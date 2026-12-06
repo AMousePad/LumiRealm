@@ -251,14 +251,31 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
 
   // ─── @@additional_keys ──────────────────────────────────────────────
 
-  test("@@additional_keys foo, bar → key[] = original + [foo, bar]", () => {
+  test("@@additional_keys foo, bar maps onto keysecondary with AND-any selective_logic=2", () => {
     const r = applyDecoratorsToEntry(draftEntry({ key: ["apple"] }), parseDecorators("@@additional_keys foo, bar\nbody").decorators);
-    expect(r.patch.key).toEqual(["apple", "foo", "bar"]);
+    expect(r.patch.key).toBeUndefined();
+    expect(r.patch.keysecondary).toEqual(["foo", "bar"]);
+    expect(r.patch.selective).toBe(true);
+    expect(r.patch.selective_logic).toBe(2);
   });
 
-  test("multiple @@additional_keys lines accumulate", () => {
+  test("multiple @@additional_keys lines map first group to keysecondary and preserve all groups in metadata", () => {
     const r = applyDecoratorsToEntry(draftEntry({ key: ["x"] }), parseDecorators("@@additional_keys a\n@@additional_keys b, c\nbody").decorators);
-    expect(r.patch.key).toEqual(["x", "a", "b", "c"]);
+    expect(r.patch.key).toBeUndefined();
+    expect(r.patch.keysecondary).toEqual(["a"]);
+    expect(r.patch.selective).toBe(true);
+    expect(r.patch.selective_logic).toBe(2);
+    expect(r.patch.extensions?.["_risu_additional_keys"]).toEqual([["a"], ["b", "c"]]);
+  });
+
+  test("@@additional_keys preserves existing keysecondary and stashes groups in metadata", () => {
+    const r = applyDecoratorsToEntry(
+      draftEntry({ key: ["x"], keysecondary: ["existing"] }),
+      parseDecorators("@@additional_keys foo, bar\nbody").decorators,
+    );
+    expect(r.patch.key).toBeUndefined();
+    expect(r.patch.keysecondary).toBeUndefined();
+    expect(r.patch.extensions?.["_risu_additional_keys"]).toEqual([["foo", "bar"]]);
   });
 
   test("@@additional_keys with no args → no-op (no key change, applied)", () => {
@@ -447,9 +464,12 @@ describe("applyDecoratorsToEntry — composition", () => {
       position: 1,
       role: "assistant",
       priority: 10,
-      key: ["x", "foo", "bar"],
+      keysecondary: ["foo", "bar"],
+      selective: true,
+      selective_logic: 2,
       constant: true,
     });
+    expect(r.patch.key).toBeUndefined();
     expect(r.applied).toHaveLength(5);
     expect(r.dropped).toHaveLength(0);
     expect(r.stashed).toHaveLength(0);

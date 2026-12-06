@@ -368,6 +368,12 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
   presetStatus.className = 'lrm-lorebook-status';
   presetsBody.appendChild(presetStatus);
 
+  const presetUpgradeList = document.createElement('div');
+  presetUpgradeList.className = 'lrm-preset-list';
+  presetsBody.appendChild(presetUpgradeList);
+  let risuPresets: readonly import('../types/messages.js').RisuPresetSummary[] = [];
+  let hostSupportsOwnedPresets = false;
+
   // ---- Subtab activation ---------------------------------------------------
   const panelsHost = document.createElement('div');
   panelsHost.className = 'lr-subtab-panels';
@@ -392,8 +398,9 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
     regexBody.hidden = id !== 'regex';
     // The Presets panel owns its own copy of the profile list; asking only when
     // the tab is opened keeps the import panel from polling the host on mount.
-    if (id === 'presets' && presetConnections === null) {
-      sendToBackend({ type: 'request_connections_list' });
+    if (id === 'presets') {
+      if (presetConnections === null) sendToBackend({ type: 'request_connections_list' });
+      sendToBackend({ type: 'request_risu_presets' });
     }
   }
   activateSubTab(activeSubTab);
@@ -899,7 +906,33 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
   }
   renderPresetLabelControls();
 
+  function renderRisuPresetsList(): void {
+    presetUpgradeList.replaceChildren();
+    const legacy = risuPresets.filter((p) => p.mode !== 'owned-verbatim');
+    if (legacy.length === 0 || !hostSupportsOwnedPresets) return;
+    for (const preset of legacy) {
+      const row = document.createElement('div');
+      row.className = 'lrm-toolbar';
+      const label = document.createElement('span');
+      label.textContent = `${preset.name} (legacy)`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lrm-btn';
+      btn.textContent = 'Upgrade from .risup…';
+      btn.title = 'Upgrade this preset in place using its original .risup file while preserving toggles, bindings, and edits.';
+      btn.disabled = presetImportInFlight;
+      btn.addEventListener('click', () => { void uploadPresetFile(preset.id); });
+      row.appendChild(label);
+      row.appendChild(btn);
+      presetUpgradeList.appendChild(row);
+    }
+  }
+
   async function onPresetUploadClicked(): Promise<void> {
+    await uploadPresetFile(undefined);
+  }
+
+  async function uploadPresetFile(upgradePresetId: string | undefined): Promise<void> {
     if (presetImportInFlight || currentTask()) return;
     let file: File | null = null;
     try {
@@ -912,6 +945,7 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
 
     presetImportInFlight = true;
     presetUploadBtn.disabled = true;
+    renderRisuPresetsList();
     const fileName = file.name;
     const totalBytes = file.size;
     setPresetStatus(`Uploading "${fileName}" (${(totalBytes / 1024).toFixed(1)} KB)…`, false);
@@ -922,6 +956,7 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
       if (activeTus) { void activeTus.abort(true).catch(() => {}); activeTus = null; }
       presetImportInFlight = false;
       presetUploadBtn.disabled = false;
+      renderRisuPresetsList();
       setPresetStatus('Import cancelled', false);
     }, totalBytes);
     if (accepted === false) { presetImportInFlight = false; updateBusyControls(); return; }
@@ -940,6 +975,7 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
         if (cancelled) return;
         presetImportInFlight = false;
         presetUploadBtn.disabled = false;
+        renderRisuPresetsList();
         setPresetStatus(`Upload failed: ${errMsg(err)}`, true);
         opts.onImportError?.(`Upload failed: ${errMsg(err)}`);
       },
@@ -953,8 +989,19 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
         if (!uploadId) {
           presetImportInFlight = false;
           presetUploadBtn.disabled = false;
+          renderRisuPresetsList();
           setPresetStatus('Could not read upload ID from endpoint', true);
           opts.onImportError?.('Could not read upload ID from endpoint');
+          return;
+        }
+        if (upgradePresetId !== undefined) {
+          setPresetStatus(`Upgrading preset from "${fileName}"…`, false);
+          sendToBackend({
+            type: 'upgrade_preset_from_upload',
+            presetId: upgradePresetId,
+            uploadId,
+            fileName,
+          });
           return;
         }
         const labelTranslation = presetTranslateCheck.checked && presetConnectionId !== null
@@ -1312,12 +1359,31 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
       case 'standalone_regex_install':
         void onStandaloneRegexInstall(msg);
         break;
+      case 'risu_presets_pushed':
+        risuPresets = msg.presets;
+        hostSupportsOwnedPresets = msg.hostSupportsOwnedPresets;
+        renderRisuPresetsList();
+        break;
+      case 'preset_upgrade_result':
+        presetImportInFlight = false;
+        presetUploadBtn.disabled = false;
+        if (msg.ok) {
+          const editsNote = msg.preservedUserEdits && msg.preservedUserEdits.length > 0
+            ? ` (preserved user edits: ${msg.preservedUserEdits.join(', ')})`
+            : '';
+          setPresetStatus(`Upgraded "${msg.presetName ?? msg.presetId}" in place${editsNote}`, false);
+        } else {
+          setPresetStatus(msg.error || 'Preset upgrade failed', true);
+        }
+        renderRisuPresetsList();
+        break;
       case 'import_progress':
         if (presetImportInFlight) {
           if (msg.phase === 'done') {
             presetImportInFlight = false;
             presetUploadBtn.disabled = false;
             setPresetStatus(msg.message, false);
+            sendToBackend({ type: 'request_risu_presets' });
           } else if (msg.phase === 'error') {
             presetImportInFlight = false;
             presetUploadBtn.disabled = false;

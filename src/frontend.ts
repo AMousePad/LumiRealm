@@ -22,6 +22,7 @@ import { initTranslateOrchestrator } from './ui/translate-orchestrator.js';
 import { setupAlertModal } from './ui/alert-modal.js';
 import { setupPickModal } from './ui/pick-modal.js';
 import { setupLegacyReimportModal } from './ui/legacy-reimport-modal.js';
+import { setupPresetUpgradeModal } from './ui/preset-upgrade-modal.js';
 import { setupPermissionsModal } from './ui/permissions-modal.js';
 import { setupBridgeStatusBanner } from './ui/bridge-status-banner.js';
 import { logStore, isLogThreshold, DEFAULT_LOG_LEVEL, type LogThreshold } from './log/store.js';
@@ -292,6 +293,9 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   const legacyReimportModal = setupLegacyReimportModal({ ctx, sendToBackend, log: flog });
   cleanups.push(() => legacyReimportModal.destroy());
 
+  const presetUpgradeModal = setupPresetUpgradeModal({ ctx, log: flog });
+  cleanups.push(() => presetUpgradeModal.destroy());
+
   const permissionsModal = setupPermissionsModal({ ctx, sendToBackend, log: flog });
   cleanups.push(() => permissionsModal.destroy());
 
@@ -551,6 +555,13 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     }
     if (msg.type === 'notify_legacy_card_needs_reimport') {
       legacyReimportModal.handleBackendMessage(msg);
+      return;
+    }
+    if (
+      msg.type === 'notify_legacy_preset_needs_upgrade' ||
+      msg.type === 'notify_owned_preset_requires_host_update'
+    ) {
+      presetUpgradeModal.handleBackendMessage(msg);
       return;
     }
     if (msg.type === 'notify_missing_permissions') {

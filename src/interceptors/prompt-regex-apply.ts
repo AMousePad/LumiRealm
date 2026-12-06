@@ -1,7 +1,8 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import { readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { presetToggleValues } from '../state/preset-toggle-values.js';
+import { presetToggleOverrides, presetToggleValues } from '../state/preset-toggle-values.js';
+import { PRESET_REGEX_SUSPENDED_KEY, selectPresetScopedRegexRows } from '../state/preset-regex-activation.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { StoredRisuCard } from '../payload/types.js';
 import type { RunPipelineInput, PipelinePhase } from '../interpreter/evaluator/pipeline.js';
@@ -157,7 +158,12 @@ export async function buildBackendPipelineInput(
     },
     variables: {
       ...(mv.local ? { local: mv.local } : {}),
-      global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(
+        userId,
+        mv.global ?? {},
+        presetToggleValues(chatId, userId),
+        presetToggleOverrides(chatId, userId),
+      ),
       ...(chatVars ? { chat: chatVars } : {}),
     },
     legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -382,12 +388,39 @@ export async function listLivePromptRegexScripts(
   characterId: string,
   chatId: string,
   userId: string,
+  activePresetId?: string | null,
 ): Promise<readonly RegexCoreScript[]> {
   const rows = await spindle.regex_scripts.getActive({
     target: 'prompt', characterId, chatId, userId,
   });
+  let candidateRows: readonly (RawRegexRow & { readonly id?: string; readonly preset_id?: string | null; readonly metadata?: Record<string, unknown> })[] = rows as unknown as (RawRegexRow & { readonly id?: string; readonly preset_id?: string | null; readonly metadata?: Record<string, unknown> })[];
+
+  if (activePresetId !== undefined) {
+    const seenIds = new Set<string>();
+    const combined: (RawRegexRow & { readonly id?: string; readonly preset_id?: string | null; readonly metadata?: Record<string, unknown> })[] = [];
+    for (const row of candidateRows) {
+      if (typeof row.id === 'string') seenIds.add(row.id);
+      combined.push(row);
+    }
+    if (activePresetId !== null && typeof spindle.regex_scripts.list === 'function') {
+      const PAGE_SIZE = 200;
+      for (let offset = 0; ; offset += PAGE_SIZE) {
+        const page = await spindle.regex_scripts.list({ scope: 'global', limit: PAGE_SIZE, offset, userId });
+        for (const row of page.data as unknown as (RawRegexRow & { readonly id?: string; readonly preset_id?: string | null; readonly metadata?: Record<string, unknown> })[]) {
+          if (row.preset_id !== activePresetId) continue;
+          if (row.metadata?.[PRESET_REGEX_SUSPENDED_KEY] !== true) continue;
+          if (typeof row.id === 'string' && seenIds.has(row.id)) continue;
+          if (typeof row.id === 'string') seenIds.add(row.id);
+          combined.push(row);
+        }
+        if (page.data.length < PAGE_SIZE) break;
+      }
+    }
+    candidateRows = selectPresetScopedRegexRows(combined, activePresetId);
+  }
+
   const out: RegexCoreScript[] = [];
-  for (const row of rows) {
+  for (const row of candidateRows) {
     const mapped = rowToPromptScript(row);
     if (mapped) out.push(mapped);
   }

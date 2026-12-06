@@ -11,7 +11,9 @@ const WASMOON_RANDOM_DEVICE = /(\w+) = \(\) => \{\s*if \(typeof crypto == "objec
 writeFileSync(distFrontend, readFileSync(distFrontend, 'utf-8').replace(
   WASMOON_RANDOM_DEVICE,
   '$1 = () => (c) => { for (let i = 0; i < c.length; i++) c[i] = Math.random() * 256 | 0; return c; }',
-));
+// Bun inlines the builder's absolute path even in the browser-only bundle.
+).replace(/var __filename = "[^"\n]*[\\/]wasmoon[\\/]+dist[\\/]+index\.js";/g,
+  'var __filename = "/node_modules/wasmoon/dist/index.js";'));
 
 interface Check {
   readonly label: string;

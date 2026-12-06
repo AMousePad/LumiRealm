@@ -148,14 +148,18 @@ export function mapLoreBookEntryWithStats(
 
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
 
-  // Decorators live at the top of content. First non-@@ line ends the block.
   const parsed = parseDecorators(entry.content);
   const draftKey = splitKeywords(entry.key);
+  const draftSecondary = splitKeywords(entry.secondkey);
   const draftExt = buildExtensions(entry, idx);
-  const applied = applyDecoratorsToEntry({ key: draftKey, extensions: draftExt }, parsed.decorators);
+  const applied = applyDecoratorsToEntry(
+    { key: draftKey, keysecondary: draftSecondary, extensions: draftExt },
+    parsed.decorators,
+  );
 
   // Decorator patch wins over Risu mode/extension defaults for Tier 1 fields.
   const finalKey = applied.patch.key ?? draftKey;
+  const finalSecondary = applied.patch.keysecondary ?? draftSecondary;
   const finalExtensions = applied.patch.extensions ?? draftExt;
   const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
 
@@ -171,7 +175,7 @@ export function mapLoreBookEntryWithStats(
     world_book_id: worldBookId,
     uid: entry.id ?? uuid(),
     key: finalKey,
-    keysecondary: splitKeywords(entry.secondkey),
+    keysecondary: finalSecondary,
 
     content: finalContent,
     comment: entry.comment,
@@ -181,7 +185,7 @@ export function mapLoreBookEntryWithStats(
     role: applied.patch.role ?? null,
     order_value: entry.insertorder,
 
-    selective: entry.selective,
+    selective: applied.patch.selective ?? entry.selective,
     constant: applied.patch.constant ?? constant,
     disabled: applied.patch.disabled ?? disabled,
 
@@ -207,7 +211,7 @@ export function mapLoreBookEntryWithStats(
     sticky: 0,
     cooldown: 0,
     delay: 0,
-    selective_logic: 0,
+    selective_logic: applied.patch.selective_logic ?? 0,
     use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
 
     vectorized: false,

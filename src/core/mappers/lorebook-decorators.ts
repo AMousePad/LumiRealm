@@ -125,21 +125,16 @@ interface MutableState {
   exclude_recursion?: boolean;
   constant?: boolean;
   disabled?: boolean;
-  additional_keys: string[];
+  additionalKeyGroups: string[][];
   reverse_depth_seen: boolean;
 }
 
-/**
- * Apply Tier 1 decorators to a draft entry. Pure: returns patch + lists,
- * does not mutate input. @@@ fallback fires only when the prior decorator
- * suspended (returned false in Risu).
- */
 export function applyDecoratorsToEntry(
-  entry: Pick<LumiWorldBookEntry, "key" | "extensions">,
+  entry: Pick<LumiWorldBookEntry, "key" | "extensions"> & { readonly keysecondary?: readonly string[] },
   decorators: readonly ParsedDecorator[],
 ): ApplyDecoratorsResult {
   const state: MutableState = {
-    additional_keys: [],
+    additionalKeyGroups: [],
     reverse_depth_seen: false,
   };
   const applied: ParsedDecorator[] = [];
@@ -185,17 +180,33 @@ export function applyDecoratorsToEntry(
   if (state.exclude_recursion !== undefined) patch.exclude_recursion = state.exclude_recursion;
   if (state.constant !== undefined) patch.constant = state.constant;
   if (state.disabled !== undefined) patch.disabled = state.disabled;
-  if (state.additional_keys.length > 0) {
-    patch.key = [...entry.key, ...state.additional_keys];
+
+  let extOut: Record<string, unknown> | null = null;
+  const ensureExt = (): Record<string, unknown> => {
+    if (!extOut) extOut = { ...entry.extensions };
+    return extOut;
+  };
+
+  // Risu ANDs each additional_keys group with primary keys, never ORs into key[].
+  if (state.additionalKeyGroups.length > 0) {
+    const existingSecondary = entry.keysecondary ?? [];
+    if (existingSecondary.length === 0) {
+      patch.keysecondary = [...state.additionalKeyGroups[0]!];
+      patch.selective = true;
+      patch.selective_logic = 2;
+    }
+    if (state.additionalKeyGroups.length > 1 || existingSecondary.length > 0) {
+      ensureExt()["_risu_additional_keys"] = state.additionalKeyGroups.map((group) => [...group]);
+    }
   }
 
-  // Tier 2/3 decorators stay inline in content. Runtime worldInfoInterceptor
-  // re-parses entry.content per activation, so no extension stash is needed.
   if (state.reverse_depth_seen) {
-    const ext = { ...entry.extensions };
-    ext["_risu_reverse_depth_note"] =
+    ensureExt()["_risu_reverse_depth_note"] =
       "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
-    patch.extensions = ext;
+  }
+
+  if (extOut) {
+    patch.extensions = extOut;
   }
 
   return { patch, applied, stashed, dropped };
@@ -289,7 +300,7 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
     }
     case "additional_keys": {
       if (args.length === 0) return { kind: "applied" };
-      for (const k of args) state.additional_keys.push(k);
+      state.additionalKeyGroups.push([...args]);
       return { kind: "applied" };
     }
     case "match_full_word": {
