@@ -202,6 +202,19 @@ describe("evaluator: #when scoped block", () => {
     const tmpl = "{{#when::0}}A\n{{:else}}\nB{{/when}}";
     expect(evaluate(tmpl, makeCtx())).toBe("B");
   });
+  test("truthiness matches exact '1' or 'true' without trimming whitespace", () => {
+    expect(evaluate("{{#when::keep:: 1}}a{{:else}}b{{/}}", makeCtx())).toBe("b");
+    expect(evaluate("{{#when::keep::1 }}a{{:else}}b{{/}}", makeCtx())).toBe("b");
+    expect(evaluate("{{#when::keep:: true}}a{{:else}}b{{/}}", makeCtx())).toBe("b");
+    expect(evaluate("{{#when::not:: 1}}a{{:else}}b{{/}}", makeCtx())).toBe("a");
+    expect(evaluate("{{#when::1::and:: 1}}a{{:else}}b{{/}}", makeCtx())).toBe("b");
+    expect(evaluate("{{#when::var::spaced}}a{{:else}}b{{/}}", makeCtx({ local: { spaced: " 1" } }))).toBe("b");
+  });
+  test("malformed binary operators do not throw when the left operand is missing", () => {
+    expect(evaluate("{{#when::and::1}}a{{:else}}b{{/}}", makeCtx())).toBe("b");
+    expect(evaluate("{{#when::or::0}}a{{:else}}b{{/}}", makeCtx())).toBe("b");
+    expect(evaluate("{{#when::or::1}}a{{:else}}b{{/}}", makeCtx())).toBe("a");
+  });
 });
 
 describe("evaluator: #each splice semantics (parser.svelte.ts:1693)", () => {

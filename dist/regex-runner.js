@@ -13,8 +13,7 @@ var __esm = (fn, res, err) => () => {
 
 // src/interpreter/evaluator/scoped.ts
 function isTruthy(s) {
-  const t = s.trim();
-  return t === "true" || t === "1";
+  return s === "true" || s === "1";
 }
 function trimLines(p1) {
   return p1.split(`
