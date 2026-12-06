@@ -1,0 +1,278 @@
+{
+  "risuCommit": "7b2e80bdfd534dcf7a4eabc1f0907a552a448ac4",
+  "tier1": {
+    "dynamic_name_replace": "HeLLo",
+    "dynamic_name_mixed_case": "HeLLo",
+    "dynamic_name_equal": "1",
+    "dynamic_arg_random_choices": "green",
+    "dynamic_nested_braces_in_lastmessageid": "2",
+    "dynamic_nested_logic_gate": "active",
+    "dynamic_each_slot_globalvar": "MATCH",
+    "norm_case_replace": "HeLLo",
+    "norm_upper_replace": "HeLLo",
+    "norm_leading_space_replace": "HeLLo",
+    "norm_underscore_replace": "HeLLo",
+    "norm_hyphen_replace": "HeLLo",
+    "norm_hyphen_greater_equal": "1|0",
+    "norm_mixed_greater_equal": "1",
+    "norm_capital_random": "beta",
+    "norm_not_equal_variants": "1|1|0",
+    "norm_prev_chat_log_variants": "First user line|First user line|First user line",
+    "single_colon_replace": "HeLLo",
+    "single_colon_roll_1": "1",
+    "single_colon_roll_20": "11",
+    "single_colon_random": "beta",
+    "single_colon_getglobalvar": "enabled",
+    "single_colon_when_falsy": "b",
+    "when_keep_leading_space_falsy": "b",
+    "when_keep_trailing_space_falsy": "b",
+    "when_not_leading_space": "a",
+    "when_malformed_and_1": "b",
+    "when_malformed_or_0": "b",
+    "when_malformed_or_1": "a",
+    "when_malformed_is_1": "b",
+    "when_malformed_vis_1": "b",
+    "when_malformed_tis_1": "b",
+    "when_space_truthy_and_falsy": "yes|no|ok",
+    "when_operators_logic_rtl": "T|F|T|F",
+    "when_operators_eq_cmp": "1|1|1|1|1|0",
+    "when_operators_var_toggle": "1|1|1|0|1|0",
+    "when_unknown_operator_fallback": "T|F",
+    "when_modes_whitespace": "[  A  \n  B  ]|[\n  A\n]|[A\nB]",
+    "when_legacy_false_short_circuits": "|",
+    "when_normal_false_eager_side_effect": "b|ran",
+    "when_multiline_else_nested": "innerB",
+    "if_vs_if_pure_whitespace": "[A\nB]|[\n  A\n  B\n]",
+    "if_leading_space_and_tail": "[]|[B]",
+    "if_no_comparison_operator": "[]|[]",
+    "each_json_and_array_and_keep": "[xy]|[pq]|[ x\n y\n]",
+    "each_nested_2d": "12-34-",
+    "escape_and_escape_keep": "[char]|[\n  char\n]",
+    "numbered_and_short_closers": "AC",
+    "slot_bare_literal": "A{{slot}}B{{slot}}C",
+    "slot_inside_when": "Head {{slot}} Tail",
+    "slot_named_outside_each": "X{{slot::missing}}Y",
+    "comment_space_literal": "A{{// inline note}}B",
+    "comment_double_colon_literal": "A{{//::inline note}}B",
+    "comment_single_colon_literal": "A{{//:inline note}}B",
+    "collision_replace_arg_order": "bonono",
+    "collision_join_array_first": "a, b, c",
+    "collision_split_json_array": "[\"a\",\"b\",\"c\"]",
+    "collision_startswith_endswith": "1|0|1|0",
+    "collision_date_time_iso": "2026-3-5|9:4:7|1772701447|2026|1970|1970",
+    "collision_range_filter": "[\"1\",\"3\"]|[\"a\",\"b\"]|[\"a\",\"b\",\"a\"]|[\"a\",\"\",\"b\"]",
+    "collision_pick_stable": "alpha|alpha|3",
+    "collision_min_max_sum": "0|0|5|10",
+    "collision_roll_edges": "1|NaN|1|11|8",
+    "collision_random_comma_and_args": "two|two|y",
+    "collision_logic_and_compare": "1|0|1|1|0|1|0|1|0|1|1|1|0",
+    "collision_trim_length_contains": "[hi]|5|1|0",
+    "collision_xor_roundtrip": "secret-text",
+    "collision_calc_expressions": "14|12|1|1|0|1",
+    "frame_greeting_only_chat": "id=-1|p0=Out of range|last={{lastmessage}}|pchar=Opening greeting",
+    "frame_multi_turn_chat": "id=2|p0=First user line|p1=First reply line|p2=Second user line|prev=First reply line|neg=Out of range|nan=Out of range|oob=Out of range",
+    "var_tempvar_within_pass": "start|start|next|",
+    "var_setvar_literal_in_prompt_pass": "{{setvar::stage::9}}|{{addvar::score::5}}|1|10",
+    "var_precedence_chat_char_preset_null": "chat=from-chat|char=from-char|preset=from-preset|missing=null|gmissing=null",
+    "position_literal_in_pure_cbs": "A{{position::slot1}}B",
+    "position_pt_pre_cbs_eval": "Val=5",
+    "position_pt_nested_depth5": "DEPTH5-42",
+    "position_pt_self_loop_stripped": "XY"
+  },
+  "tier2": {
+    "t2_description_raw_vs_resolved_empty": [
+      {
+        "role": "user",
+        "content": "<Profile>\nBase profile for Aria.\n\nDescription of Aria: \n</Profile>"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "t2_description_full_and_desc_lore": [
+      {
+        "role": "system",
+        "content": "[DESC]\nBefore header lore.\n[/DESC]"
+      },
+      {
+        "role": "user",
+        "content": "[DESC]\nHerbalist in the valley.\n\nDescription of Aria: Calm and observant.\n\nCircumstances and context of the dialogue: Evening rain at the shop.\n[/DESC]"
+      },
+      {
+        "role": "system",
+        "content": "[DESC]\nAfter footer lore.\n[/DESC]"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "t2_description_all_empty_inner_format": [
+      {
+        "role": "system",
+        "content": "<Card></Card>"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Ping"
+      }
+    ],
+    "t2_persona_slot_single_fill_and_cbs_order": [
+      {
+        "role": "user",
+        "content": "[5:Wanderer score 2/{{slot}}]"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Go"
+      }
+    ],
+    "t2_persona_three_way_gated_placement": [
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Look around"
+      },
+      {
+        "role": "system",
+        "content": "TOP:Northern scout."
+      }
+    ],
+    "t2_authornote_default_text_fallback": [
+      {
+        "role": "user",
+        "content": "<Note>Default pacing note</Note>"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Continue"
+      }
+    ],
+    "t2_authornote_chat_note_overrides_default": [
+      {
+        "role": "system",
+        "content": "<Note>Focus on Aria</Note>"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Continue"
+      }
+    ],
+    "t2_position_pt_slots_pre_cbs_depth5_and_order": [
+      {
+        "role": "system",
+        "content": "A=Sum=5|L=Order-10\nOrder-30|C=|G=|M=\n\nNormal lore entry"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Ordinary message"
+      }
+    ],
+    "t2_cross_block_tempvar_reset_and_setvar_literal": [
+      {
+        "role": "system",
+        "content": "B1=from1|W={{setvar::persisted::99}}"
+      },
+      {
+        "role": "user",
+        "content": "B2=tmp[]|persisted[10]"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Check vars"
+      }
+    ],
+    "t2_message_frame_multi_slice_chat_and_global_note": [
+      {
+        "role": "system",
+        "content": "Head id=3 prev=Turn 2 user"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "assistant",
+        "content": "Greeting excluded from frame"
+      },
+      {
+        "role": "user",
+        "content": "Turn 0 user"
+      },
+      {
+        "role": "assistant",
+        "content": "Turn 1 bot"
+      },
+      {
+        "role": "assistant",
+        "content": "<Recent>"
+      },
+      {
+        "role": "user",
+        "content": "Turn 2 user"
+      },
+      {
+        "role": "user",
+        "content": "<Current>"
+      },
+      {
+        "role": "assistant",
+        "content": "Turn 3 bot"
+      },
+      {
+        "role": "system",
+        "content": "Wrapped(BaseGlobal Aria)\n\nFinal end directive"
+      }
+    ],
+    "t2_dynamic_toggle_loop_and_when_modes": [
+      {
+        "role": "user",
+        "content": "scan=1|when_rtl=OFF|when_ok=ON|space=F|legacy=|vars=from-char/from-preset"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Start"
+      }
+    ]
+  }
+}
