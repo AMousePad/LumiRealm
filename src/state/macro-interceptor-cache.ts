@@ -80,6 +80,7 @@ export function cacheMacroInterceptor(
   touchedVars: readonly string[],
   volatile: boolean,
 ): void {
+  if (volatile) return;
   const now = Date.now();
   evictIfNeeded(now);
   cache.set(key(chatId, template, commit, ctxKey), { result, touchedVars, volatile, ts: now });

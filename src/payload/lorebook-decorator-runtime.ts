@@ -104,6 +104,7 @@ export interface InterceptorOutcome {
   /** Tier 3 position pt_*: per-NAME joined content. Backend exposes to the
    *  `{{position::NAME}}` macro evaluator. */
   readonly positionPt: readonly PositionPtEntry[];
+  readonly outletOnlyIds: readonly string[];
 }
 
 export interface StickyWrite {
@@ -554,17 +555,21 @@ export function computeInjectAndPositionPlans(
   entries: readonly WorldInfoEntryView[],
   /** Disabled entry ids, not eligible as inject_lore targets. */
   disabledIds: ReadonlySet<string>,
+  opts?: { readonly deferPositionPtToHost?: boolean },
 ): {
   readonly mutated: readonly MutatedEntry[];
   readonly injectAt: readonly InjectAtPlan[];
   readonly positionPt: readonly PositionPtEntry[];
   /** Entry IDs to add to the disabled vote (injectors of either kind). */
   readonly addDisabled: readonly string[];
+  readonly outletOnlyIds: readonly string[];
 } {
+  const deferPt = opts?.deferPositionPtToHost === true;
   const mutated: MutatedEntry[] = [];
   const injectAt: InjectAtPlan[] = [];
   const positionPtByName: Map<string, string[]> = new Map();
   const addDisabled: string[] = [];
+  const outletOnlyIds: string[] = [];
 
   const survivors = entries.filter((e) => !e.disabled && !disabledIds.has(e.id));
 
@@ -646,21 +651,35 @@ export function computeInjectAndPositionPlans(
     });
   }
 
-  // Single-pass disabled-voting: each entry contributes at most one disable
-  // vote regardless of how many decorator roles it carries.
   for (const c of classified) {
     const isInjector = c.plan !== null;
     const isSlotFiller = c.posPt !== null;
-    if (isInjector || isSlotFiller) {
+    if (isInjector) {
       addDisabled.push(c.entry.id);
+    } else if (isSlotFiller) {
+      // Capable hosts route pt_* via outlet_only so keyword match, recursion, and budget still run.
+      if (deferPt) {
+        outletOnlyIds.push(c.entry.id);
+      } else {
+        addDisabled.push(c.entry.id);
+      }
     }
   }
 
-  // Emit mutated entries: non-injector, non-slot-filler whose content changed
-  // (typically inject_lore targets).
   for (const c of classified) {
     if (c.plan !== null) continue;
-    if (c.posPt !== null) continue;
+    if (c.posPt !== null) {
+      if (!deferPt) continue;
+      const final = targetContent.get(c.entry.id);
+      const originalStripped = getStrippedContent(c.entry);
+      if (final !== undefined && final !== originalStripped) {
+        const hasStash = Array.isArray(c.entry.extensions?.['_risu_decorators'])
+          && (c.entry.extensions?.['_risu_decorators'] as unknown[]).length > 0;
+        const content = hasStash ? final : `@@position pt_${c.posPt}\n${final}`;
+        mutated.push({ entryId: c.entry.id, content });
+      }
+      continue;
+    }
     const final = targetContent.get(c.entry.id);
     if (final !== undefined && final !== c.entry.content) {
       mutated.push({ entryId: c.entry.id, content: final });
@@ -673,12 +692,13 @@ export function computeInjectAndPositionPlans(
     positionPt.push({ name, content: parts.join('\n') });
   }
 
-  return { mutated, injectAt, positionPt, addDisabled };
+  return { mutated, injectAt, positionPt, addDisabled, outletOnlyIds };
 }
 
 export function runWorldInfoInterceptor(
   ctx: WorldInfoCtx,
   verbose?: (msg: string) => void,
+  opts?: { readonly deferPositionPtToHost?: boolean },
 ): InterceptorOutcome {
   const disabled: string[] = [];
   const forced: string[] = [];
@@ -712,7 +732,7 @@ export function runWorldInfoInterceptor(
 
   // Pass 2: Tier 3 inject + position over Tier-2 survivors only.
   const disabledSet = new Set<string>(disabled);
-  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet);
+  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, opts);
   for (const id of t3.addDisabled) {
     if (!disabledSet.has(id)) {
       disabled.push(id);
@@ -730,6 +750,7 @@ export function runWorldInfoInterceptor(
     mutated: t3.mutated,
     injectAt: t3.injectAt,
     positionPt: t3.positionPt,
+    outletOnlyIds: t3.outletOnlyIds,
   };
 }
 

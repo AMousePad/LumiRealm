@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { runPipeline } from '../../src/interpreter/evaluator/pipeline.js';
+import { parseRisuDefaultVariables } from '../../src/core/preset/owned-metadata.js';
+import { assembleRisuPromptTemplate } from '../../src/core/preset/runtime-evaluator.js';
 import goldenJson from './preset-parity-golden.json';
 import {
   DEFAULT_CHAR_ID,
@@ -20,34 +22,11 @@ interface KnownFailureInfo {
 }
 
 const KNOWN_FAILURES: Readonly<Record<string, KnownFailureInfo>> = {
-  when_keep_leading_space_falsy: { reason: 'isTruthy currently trims whitespace' },
-  when_keep_trailing_space_falsy: { reason: 'isTruthy currently trims whitespace' },
-  when_not_leading_space: { reason: 'isTruthy currently trims whitespace' },
-  when_malformed_and_1: { reason: 'isTruthy throws TypeError on missing left operand', knownThrow: true },
-  when_malformed_or_0: { reason: 'isTruthy throws TypeError on missing left operand', knownThrow: true },
-  slot_bare_literal: { reason: 'slot handler currently wipes bare slot macro' },
-  slot_inside_when: { reason: 'slot handler currently wipes slot inside block' },
-  slot_named_outside_each: { reason: 'slot handler currently wipes named slot outside #each' },
   comment_double_colon_literal: { reason: 'comment handler currently strips double-colon comment macro' },
   comment_single_colon_literal: { reason: 'comment handler currently strips single-colon comment macro' },
   frame_greeting_only_chat: { reason: 'lastmessage returns empty string instead of literal on empty chat' },
-  var_precedence_chat_char_preset_null: { reason: 'evaluator context does not yet accept templateDefaultVariables' },
   position_literal_in_pure_cbs: { reason: 'position handler currently strips placeholder in pure CBS pass' },
-  position_pt_pre_cbs_eval: { reason: 'position expansion runs during CBS instead of pre-CBS pass' },
-  position_pt_nested_depth5: { reason: 'position expansion is single-pass instead of depth-5 pre-CBS pass' },
-  position_pt_self_loop_stripped: { reason: 'position expansion does not terminate cycles pre-CBS' },
 };
-
-function parseKeyValue(raw: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!raw) return out;
-  for (const line of raw.split('\n')) {
-    const idx = line.indexOf('=');
-    if (idx <= 0) continue;
-    out[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-  }
-  return out;
-}
 
 function evaluateTier1Case(c: Tier1ParityInput): string {
   const messages = (c.messages ?? []).map((m) => ({
@@ -57,7 +36,8 @@ function evaluateTier1Case(c: Tier1ParityInput): string {
   }));
   const mode = c.mode ?? 'prompt';
   const phase = mode === 'runVar' ? 'commit' : 'display';
-  const charDefaults = parseKeyValue(c.vars?.charDefaults);
+  const charDefaults = parseRisuDefaultVariables(c.vars?.charDefaults);
+  const presetDefaults = parseRisuDefaultVariables(c.vars?.presetDefaults);
 
   return runPipeline({
     template: c.template,
@@ -83,6 +63,7 @@ function evaluateTier1Case(c: Tier1ParityInput): string {
       ...(c.vars?.global ? { global: c.vars.global } : {}),
     },
     ...(Object.keys(charDefaults).length > 0 ? { scriptstateDefaults: charDefaults } : {}),
+    ...(Object.keys(presetDefaults).length > 0 ? { presetDefaultVariables: presetDefaults } : {}),
     ...(c.positionPt ? { positionPt: c.positionPt } : {}),
     ...(c.role ? { currentMessageRoleOverride: c.role } : {}),
     currentMessageIndexOverride: -1,
@@ -134,6 +115,43 @@ describe('Preset parity corpus (RisuAI oracle)', () => {
       expect(outcome).toBeDefined();
       expect(outcome?.threw).toBeUndefined();
       expect(outcome?.value).toBe(expected);
+    });
+  }
+});
+
+describe('Preset parity corpus Tier 2 (sendChat multi-block runtime evaluator)', () => {
+  let randomSpy: ReturnType<typeof spyOn> | null = null;
+
+  beforeAll(() => {
+    setSystemTime(new Date(FIXED_CLOCK_MS));
+    randomSpy = spyOn(Math, 'random').mockReturnValue(FIXED_RANDOM);
+  });
+
+  afterAll(() => {
+    setSystemTime();
+    randomSpy?.mockRestore();
+  });
+
+  for (const c of tier2Cases) {
+    test(`[${c.category}] ${c.id} (${c.risuRef})`, () => {
+      const expected = golden.tier2[c.id];
+      expect(expected).toBeDefined();
+      const actual = assembleRisuPromptTemplate({
+        chatId: DEFAULT_CHAT_ID,
+        characterId: DEFAULT_CHAR_ID,
+        character: c.character,
+        ...(c.userName !== undefined ? { userName: c.userName } : {}),
+        ...(c.personaPrompt !== undefined ? { personaPrompt: c.personaPrompt } : {}),
+        ...(c.chatNote !== undefined ? { chatNote: c.chatNote } : {}),
+        ...(c.globalVars !== undefined ? { globalVars: c.globalVars } : {}),
+        ...(c.scriptstate !== undefined ? { scriptstate: c.scriptstate } : {}),
+        ...(c.templateDefaultVariables !== undefined ? { templateDefaultVariables: c.templateDefaultVariables } : {}),
+        ...(c.postEndInnerFormat !== undefined ? { postEndInnerFormat: c.postEndInnerFormat } : {}),
+        ...(c.lorebook !== undefined ? { lorebook: c.lorebook } : {}),
+        promptTemplate: c.promptTemplate,
+        ...(c.messages !== undefined ? { messages: c.messages } : {}),
+      });
+      expect(actual).toEqual(expected!.map(({ role, content }) => ({ role: role as 'system' | 'user' | 'assistant', content })));
     });
   }
 });

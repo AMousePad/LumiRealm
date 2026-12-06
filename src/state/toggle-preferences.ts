@@ -1,3 +1,5 @@
+import { clearPresetToggleOverride } from './preset-toggle-values.js';
+
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 const PATH = 'lumirealm/toggle-preferences.json';
@@ -85,16 +87,20 @@ export function collectLegacyGlobals(sources: {
  * hide a legacy toggle, so deleting one cannot resurrect an old chat value, and
  * a key no store defines stays missing.
  */
+// Preset overrides from the host Preset Variables UI sit above saved toggle preferences
+// so explicit preset edits are never shadowed by stale per-user keys.
 export function mergeEffectiveGlobals<T extends string | null>(
   legacy: Record<string, T>,
   preferences: Record<string, string> | null,
   presetToggles: Readonly<Record<string, string>> = {},
+  presetOverrides: Readonly<Record<string, string>> = {},
 ): Record<string, T | string> {
-  if (preferences === null) return { ...presetToggles, ...legacy };
+  if (preferences === null) return { ...presetToggles, ...legacy, ...presetOverrides };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith('toggle_'))),
     ...preferences,
+    ...presetOverrides,
   };
 }
 
@@ -107,8 +113,11 @@ export async function readEffectiveGlobals<T extends string | null>(
   userId: string,
   legacy: Record<string, T>,
   presetToggles: Readonly<Record<string, string>> = {},
+  presetOverrides: Readonly<Record<string, string>> = {},
 ): Promise<Record<string, T | string>> {
-  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles));
+  return exclusive(userId, async () =>
+    mergeEffectiveGlobals(legacy, await read(userId), presetToggles, presetOverrides),
+  );
 }
 
 export async function writeTogglePreference(userId: string, key: string, value: string | null, legacy: Record<string, string | null>): Promise<void> {
@@ -118,5 +127,6 @@ export async function writeTogglePreference(userId: string, key: string, value: 
     if (value === null) delete preferences[key];
     else preferences[key] = value;
     await spindle.userStorage.setJson(PATH, preferences, { userId });
+    clearPresetToggleOverride(userId, key);
   });
 }

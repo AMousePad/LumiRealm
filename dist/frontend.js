@@ -677,8 +677,10 @@ var init_context_reads = __esm(() => {
   register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
   register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
   register("role", (ctx) => {
+    if (ctx.promptBlockRole !== undefined)
+      return ctx.promptBlockRole;
     if (ctx.role !== null)
-      return lumiRoleToRisu(ctx.role);
+      return ctx.role === "system" ? "system" : lumiRoleToRisu(ctx.role);
     if (ctx.cbsContext)
       return "null";
     if (ctx.promptRegexLiteralVars)
@@ -14979,6 +14981,24 @@ async function uploadImageFile(file, name) {
 // src/interpreter/evaluator/pipeline.ts
 init_scanner();
 
+// src/core/preset/position-slots.ts
+var POSITION_MACRO_RE = /\{\{position::(.+?)\}\}/g;
+function resolvePositionSlots(text, positionPt, maxDepth = 5) {
+  if (!text || !text.includes("{{position::"))
+    return text;
+  let current = text;
+  for (let i = 0;i < maxDepth; i++) {
+    let replaced = false;
+    current = current.replace(POSITION_MACRO_RE, (_match, rawName) => {
+      replaced = true;
+      return Object.prototype.hasOwnProperty.call(positionPt, rawName) ? positionPt[rawName] : "";
+    });
+    if (!replaced)
+      break;
+  }
+  return current.replace(POSITION_MACRO_RE, "");
+}
+
 // src/interpreter/current-trigger-id.ts
 var currentTriggerId = null;
 var getCurrentTriggerId = () => currentTriggerId;
@@ -15114,6 +15134,7 @@ function buildEvaluatorContext(input) {
   const envGlobal = variables.global ?? {};
   const envChat = variables.chat ?? {};
   const defaults = input.scriptstateDefaults ?? {};
+  const presetDefaults = input.presetDefaultVariables ?? {};
   const recorder = input.recorder;
   const recordMessagesDep = () => {
     if (recorder)
@@ -15149,9 +15170,16 @@ function buildEvaluatorContext(input) {
       const fromLocal = envLocal[name];
       if (fromLocal != null)
         return fromLocal;
-      const fromDefaults = defaults[name];
-      if (fromDefaults !== undefined)
-        return fromDefaults;
+      if (Object.prototype.hasOwnProperty.call(defaults, name)) {
+        const fromDefaults = defaults[name];
+        if (fromDefaults !== undefined)
+          return fromDefaults;
+      }
+      if (Object.prototype.hasOwnProperty.call(presetDefaults, name)) {
+        const fromPreset = presetDefaults[name];
+        if (fromPreset !== undefined)
+          return fromPreset;
+      }
       return "null";
     },
     set(scope, name, value) {
@@ -15186,7 +15214,7 @@ function buildEvaluatorContext(input) {
       }
       if (scope === "global")
         return Object.prototype.hasOwnProperty.call(envGlobal, name);
-      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name);
+      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name) || Object.prototype.hasOwnProperty.call(presetDefaults, name);
     },
     delete(scope, name) {
       if (!commit)
@@ -15305,12 +15333,13 @@ function buildEvaluatorContext(input) {
     clock,
     triggerId: getCurrentTriggerId(),
     role: input.currentMessageRoleOverride ? normalizeRoleToLumi(input.currentMessageRoleOverride) : null,
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
     aiModel: input.system?.model ?? "",
     axModel: "",
     isFirstMessage: Number(chat.messageCount ?? 0) <= 1,
     currentMessageIndex: input.currentMessageIndexOverride !== undefined ? input.currentMessageIndexOverride : chat.lastMessageId != null ? Math.max(-1, chat.lastMessageId - 1) : null,
     lorebook,
-    jailbreakToggle: false,
+    jailbreakToggle: input.jailbreakToggle === true,
     maxContext: Number(input.system?.maxContext ?? 0),
     language: RISU_LANGUAGE,
     appVersion: RISU_APP_VERSION,
@@ -15382,11 +15411,14 @@ function runPipeline(input, opts) {
     chat: input.chat,
     variables: input.variables,
     ...input.scriptstateDefaults ? { scriptstateDefaults: input.scriptstateDefaults } : {},
+    ...input.presetDefaultVariables ? { presetDefaultVariables: input.presetDefaultVariables } : {},
     ...input.system ? { system: input.system } : {},
     ...input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {},
     ...input.screenHeight !== undefined ? { screenHeight: input.screenHeight } : {},
     ...input.currentMessageIndexOverride !== undefined ? { currentMessageIndexOverride: input.currentMessageIndexOverride } : {},
     ...input.currentMessageRoleOverride !== undefined ? { currentMessageRoleOverride: input.currentMessageRoleOverride } : {},
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
+    ...input.jailbreakToggle !== undefined ? { jailbreakToggle: input.jailbreakToggle } : {},
     ...input.legacyMediaFindings !== undefined ? { legacyMediaFindings: input.legacyMediaFindings } : {},
     ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
     ...input.lorebook ? { lorebook: input.lorebook } : {},
@@ -15398,7 +15430,8 @@ function runPipeline(input, opts) {
     ...input.suppressVarPersist ? { suppressVarPersist: true } : {},
     commit
   });
-  return evaluate(input.template, ctx);
+  const prepared = input.positionPt && !input.cbsContext ? resolvePositionSlots(input.template, input.positionPt, 5) : input.template;
+  return evaluate(prepared, ctx);
 }
 
 // src/util/coerce.ts
@@ -23067,15 +23100,19 @@ function runtimeLore(value) {
   return { ...value, worldBookId: String(value.world_book_id ?? ""), orderValue: Number(value.order_value ?? 0) };
 }
 
+// src/state/preset-toggle-values.ts
+var snapshots2 = new Map;
+
 // src/state/toggle-preferences.ts
 var chains2 = new Map;
-function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}) {
+function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}, presetOverrides = {}) {
   if (preferences === null)
-    return { ...presetToggles, ...legacy };
+    return { ...presetToggles, ...legacy, ...presetOverrides };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith("toggle_"))),
-    ...preferences
+    ...preferences,
+    ...presetOverrides
   };
 }
 
@@ -36125,6 +36162,11 @@ function mountModulesPanel(opts) {
   const presetStatus = document.createElement("div");
   presetStatus.className = "lrm-lorebook-status";
   presetsBody.appendChild(presetStatus);
+  const presetUpgradeList = document.createElement("div");
+  presetUpgradeList.className = "lrm-preset-list";
+  presetsBody.appendChild(presetUpgradeList);
+  let risuPresets = [];
+  let hostSupportsOwnedPresets = false;
   const panelsHost = document.createElement("div");
   panelsHost.className = "lr-subtab-panels";
   panelsHost.appendChild(charBody);
@@ -36145,8 +36187,10 @@ function mountModulesPanel(opts) {
     presetsBody.hidden = id !== "presets";
     lorebooksBody.hidden = id !== "lorebooks";
     regexBody.hidden = id !== "regex";
-    if (id === "presets" && presetConnections === null) {
-      sendToBackend({ type: "request_connections_list" });
+    if (id === "presets") {
+      if (presetConnections === null)
+        sendToBackend({ type: "request_connections_list" });
+      sendToBackend({ type: "request_risu_presets" });
     }
   }
   activateSubTab(activeSubTab);
@@ -36621,7 +36665,34 @@ filename: ${m.filename}`;
     presetConnectionSelect.setDisabled(!ready || !presetTranslateCheck.checked);
   }
   renderPresetLabelControls();
+  function renderRisuPresetsList() {
+    presetUpgradeList.replaceChildren();
+    const legacy = risuPresets.filter((p) => p.mode !== "owned-verbatim");
+    if (legacy.length === 0 || !hostSupportsOwnedPresets)
+      return;
+    for (const preset of legacy) {
+      const row = document.createElement("div");
+      row.className = "lrm-toolbar";
+      const label = document.createElement("span");
+      label.textContent = `${preset.name} (legacy)`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "lrm-btn";
+      btn.textContent = "Upgrade from .risup…";
+      btn.title = "Upgrade this preset in place using its original .risup file while preserving toggles, bindings, and edits.";
+      btn.disabled = presetImportInFlight;
+      btn.addEventListener("click", () => {
+        uploadPresetFile(preset.id);
+      });
+      row.appendChild(label);
+      row.appendChild(btn);
+      presetUpgradeList.appendChild(row);
+    }
+  }
   async function onPresetUploadClicked() {
+    await uploadPresetFile(undefined);
+  }
+  async function uploadPresetFile(upgradePresetId) {
     if (presetImportInFlight || currentTask())
       return;
     let file = null;
@@ -36635,6 +36706,7 @@ filename: ${m.filename}`;
       return;
     presetImportInFlight = true;
     presetUploadBtn.disabled = true;
+    renderRisuPresetsList();
     const fileName = file.name;
     const totalBytes = file.size;
     setPresetStatus(`Uploading "${fileName}" (${(totalBytes / 1024).toFixed(1)} KB)…`, false);
@@ -36647,6 +36719,7 @@ filename: ${m.filename}`;
       }
       presetImportInFlight = false;
       presetUploadBtn.disabled = false;
+      renderRisuPresetsList();
       setPresetStatus("Import cancelled", false);
     }, totalBytes);
     if (accepted === false) {
@@ -36669,6 +36742,7 @@ filename: ${m.filename}`;
           return;
         presetImportInFlight = false;
         presetUploadBtn.disabled = false;
+        renderRisuPresetsList();
         setPresetStatus(`Upload failed: ${errMsg(err)}`, true);
         opts.onImportError?.(`Upload failed: ${errMsg(err)}`);
       },
@@ -36683,8 +36757,19 @@ filename: ${m.filename}`;
         if (!uploadId) {
           presetImportInFlight = false;
           presetUploadBtn.disabled = false;
+          renderRisuPresetsList();
           setPresetStatus("Could not read upload ID from endpoint", true);
           opts.onImportError?.("Could not read upload ID from endpoint");
+          return;
+        }
+        if (upgradePresetId !== undefined) {
+          setPresetStatus(`Upgrading preset from "${fileName}"…`, false);
+          sendToBackend({
+            type: "upgrade_preset_from_upload",
+            presetId: upgradePresetId,
+            uploadId,
+            fileName
+          });
           return;
         }
         const labelTranslation = presetTranslateCheck.checked && presetConnectionId !== null ? { connectionId: presetConnectionId } : null;
@@ -37025,12 +37110,29 @@ filename: ${m.filename}`;
       case "standalone_regex_install":
         onStandaloneRegexInstall(msg);
         break;
+      case "risu_presets_pushed":
+        risuPresets = msg.presets;
+        hostSupportsOwnedPresets = msg.hostSupportsOwnedPresets;
+        renderRisuPresetsList();
+        break;
+      case "preset_upgrade_result":
+        presetImportInFlight = false;
+        presetUploadBtn.disabled = false;
+        if (msg.ok) {
+          const editsNote = msg.preservedUserEdits && msg.preservedUserEdits.length > 0 ? ` (preserved user edits: ${msg.preservedUserEdits.join(", ")})` : "";
+          setPresetStatus(`Upgraded "${msg.presetName ?? msg.presetId}" in place${editsNote}`, false);
+        } else {
+          setPresetStatus(msg.error || "Preset upgrade failed", true);
+        }
+        renderRisuPresetsList();
+        break;
       case "import_progress":
         if (presetImportInFlight) {
           if (msg.phase === "done") {
             presetImportInFlight = false;
             presetUploadBtn.disabled = false;
             setPresetStatus(msg.message, false);
+            sendToBackend({ type: "request_risu_presets" });
           } else if (msg.phase === "error") {
             presetImportInFlight = false;
             presetUploadBtn.disabled = false;
@@ -43263,6 +43365,132 @@ function setupLegacyReimportModal(opts) {
   };
 }
 
+// src/ui/preset-upgrade-modal.ts
+function setupPresetUpgradeModal(opts) {
+  const { ctx, log } = opts;
+  const open = new Map;
+  const shownLegacy = new Set;
+  const shownHostUpdate = new Set;
+  function showLegacyNotice(msg) {
+    if (shownLegacy.has(msg.presetId))
+      return;
+    shownLegacy.add(msg.presetId);
+    let modal;
+    try {
+      modal = ctx.ui.showModal({ title: "Legacy Preset Detected", width: 460 });
+    } catch (err) {
+      log.error("preset-upgrade-modal: showModal failed", err);
+      return;
+    }
+    const key = `legacy:${msg.presetId}`;
+    open.set(key, modal);
+    const root = modal.root;
+    root.classList.add("lr-alert-modal");
+    const lead = document.createElement("p");
+    lead.className = "lr-alert-lead";
+    lead.textContent = "Upgrade this preset in place to enable full RisuAI runtime evaluation.";
+    root.appendChild(lead);
+    const context = document.createElement("p");
+    context.className = "lr-alert-message";
+    const nameEl = document.createElement("span");
+    nameEl.className = "lr-alert-card-name";
+    nameEl.textContent = msg.presetName;
+    context.appendChild(nameEl);
+    context.appendChild(document.createTextNode(" was imported before verbatim preset storage shipped. Open LumiRealm Import -> Presets " + "and upload the original .risup file onto this preset to upgrade it in place while keeping " + "all toggle values, bindings, and custom edits."));
+    root.appendChild(context);
+    const guidance = document.createElement("p");
+    guidance.className = "lr-alert-note";
+    guidance.textContent = "Your preset continues working in legacy mode until you upgrade. This is a one-time notice.";
+    root.appendChild(guidance);
+    const actions = document.createElement("div");
+    actions.className = "lr-alert-actions";
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "lr-alert-ok";
+    okBtn.textContent = "Got it";
+    okBtn.addEventListener("click", () => {
+      try {
+        modal.dismiss();
+      } catch {}
+    });
+    actions.appendChild(okBtn);
+    root.appendChild(actions);
+    modal.onDismiss(() => {
+      open.delete(key);
+    });
+    queueMicrotask(() => {
+      try {
+        okBtn.focus();
+      } catch {}
+    });
+  }
+  function showHostUpdateRequired(msg) {
+    if (shownHostUpdate.has(msg.presetId))
+      return;
+    shownHostUpdate.add(msg.presetId);
+    let modal;
+    try {
+      modal = ctx.ui.showModal({ title: "Lumiverse Update Required", width: 460 });
+    } catch (err) {
+      log.error("preset-upgrade-modal: showModal failed", err);
+      return;
+    }
+    const key = `update:${msg.presetId}`;
+    open.set(key, modal);
+    const root = modal.root;
+    root.classList.add("lr-alert-modal");
+    const lead = document.createElement("p");
+    lead.className = "lr-alert-lead";
+    lead.textContent = "This Lumiverse version cannot evaluate verbatim RisuAI presets.";
+    root.appendChild(lead);
+    const context = document.createElement("p");
+    context.className = "lr-alert-message";
+    const nameEl = document.createElement("span");
+    nameEl.className = "lr-alert-card-name";
+    nameEl.textContent = msg.presetName;
+    context.appendChild(nameEl);
+    context.appendChild(document.createTextNode(" uses LumiRealm owned runtime evaluation, which requires a newer Lumiverse build " + "supporting owned-preset-evaluation-v1. Update Lumiverse before generating with this preset, " + "or re-import the .risup on this host."));
+    root.appendChild(context);
+    const actions = document.createElement("div");
+    actions.className = "lr-alert-actions";
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "lr-alert-ok";
+    okBtn.textContent = "Understood";
+    okBtn.addEventListener("click", () => {
+      try {
+        modal.dismiss();
+      } catch {}
+    });
+    actions.appendChild(okBtn);
+    root.appendChild(actions);
+    modal.onDismiss(() => {
+      open.delete(key);
+    });
+    queueMicrotask(() => {
+      try {
+        okBtn.focus();
+      } catch {}
+    });
+  }
+  return {
+    handleBackendMessage(msg) {
+      if (msg.type === "notify_legacy_preset_needs_upgrade")
+        showLegacyNotice(msg);
+      else if (msg.type === "notify_owned_preset_requires_host_update")
+        showHostUpdateRequired(msg);
+    },
+    destroy() {
+      for (const m of open.values()) {
+        try {
+          m.dismiss();
+        } catch {}
+      }
+      open.clear();
+    }
+  };
+}
+
 // src/ui/host-version-modal.ts
 function setupHostVersionModal(opts) {
   const { ctx, log } = opts;
@@ -44059,6 +44287,8 @@ function setup(ctx) {
   cleanups.push(() => pickModal.destroy());
   const legacyReimportModal = setupLegacyReimportModal({ ctx, sendToBackend, log: flog2 });
   cleanups.push(() => legacyReimportModal.destroy());
+  const presetUpgradeModal = setupPresetUpgradeModal({ ctx, log: flog2 });
+  cleanups.push(() => presetUpgradeModal.destroy());
   const hostVersionModal = setupHostVersionModal({ ctx, sendToBackend, log: flog2 });
   cleanups.push(() => hostVersionModal.destroy());
   const permissionsModal = setupPermissionsModal({ ctx, sendToBackend, log: flog2 });
@@ -44300,6 +44530,10 @@ function setup(ctx) {
     }
     if (msg.type === "notify_legacy_card_needs_reimport") {
       legacyReimportModal.handleBackendMessage(msg);
+      return;
+    }
+    if (msg.type === "notify_legacy_preset_needs_upgrade" || msg.type === "notify_owned_preset_requires_host_update") {
+      presetUpgradeModal.handleBackendMessage(msg);
       return;
     }
     if (msg.type === "notify_host_version_outdated") {

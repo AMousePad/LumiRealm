@@ -117,6 +117,12 @@ export interface RepairApplyResult {
   readonly elapsedMs: number;
 }
 
+export interface RisuPresetSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: 'owned-verbatim' | 'legacy-captured' | 'legacy-sourceless';
+}
+
 export type ViewerSourceRef =
   | { readonly kind: 'character'; readonly characterId: string }
   | { readonly kind: 'module'; readonly moduleId: string };
@@ -208,6 +214,13 @@ export type FrontendToBackend =
   // The backend cannot read the active Loom preset, so the frontend reports it
   // at handshake and on every change to gate imported preset regex rules.
   | { type: 'active_preset'; presetId: string | null }
+  | { type: 'request_risu_presets' }
+  | {
+      type: 'upgrade_preset_from_upload';
+      presetId: string;
+      uploadId: string;
+      fileName: string;
+    }
   // Backend replies with `set_variables` push. Also fires on every state-tick lifecycle event.
   | {
       type: 'request_variables_snapshot';
@@ -526,6 +539,29 @@ export type BackendToFrontend =
       type: 'notify_legacy_card_needs_reimport';
       characterId: string;
       characterName: string;
+    }
+  | {
+      type: 'notify_legacy_preset_needs_upgrade';
+      presetId: string;
+      presetName: string;
+    }
+  | {
+      type: 'notify_owned_preset_requires_host_update';
+      presetId: string;
+      presetName: string;
+    }
+  | {
+      type: 'risu_presets_pushed';
+      presets: readonly RisuPresetSummary[];
+      hostSupportsOwnedPresets: boolean;
+    }
+  | {
+      type: 'preset_upgrade_result';
+      presetId: string;
+      ok: boolean;
+      presetName?: string;
+      preservedUserEdits?: readonly string[];
+      error?: string;
     }
   // Host running an older Lumiverse than `spindle.json minimum_lumiverse_version`.
   // FE shows a one-time-per-mount modal nag.

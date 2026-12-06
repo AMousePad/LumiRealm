@@ -4659,8 +4659,10 @@ var init_context_reads = __esm(() => {
   register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
   register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
   register("role", (ctx) => {
+    if (ctx.promptBlockRole !== undefined)
+      return ctx.promptBlockRole;
     if (ctx.role !== null)
-      return lumiRoleToRisu(ctx.role);
+      return ctx.role === "system" ? "system" : lumiRoleToRisu(ctx.role);
     if (ctx.cbsContext)
       return "null";
     if (ctx.promptRegexLiteralVars)
@@ -10087,11 +10089,13 @@ function readPositionPtName(decorators) {
   }
   return null;
 }
-function computeInjectAndPositionPlans(entries, disabledIds) {
+function computeInjectAndPositionPlans(entries, disabledIds, opts) {
+  const deferPt = opts?.deferPositionPtToHost === true;
   const mutated = [];
   const injectAt = [];
   const positionPtByName = new Map;
   const addDisabled = [];
+  const outletOnlyIds = [];
   const survivors = entries.filter((e) => !e.disabled && !disabledIds.has(e.id));
   const sorted = [...survivors].sort((a, b) => {
     if (b.priority !== a.priority)
@@ -10148,15 +10152,32 @@ function computeInjectAndPositionPlans(entries, disabledIds) {
   for (const c of classified) {
     const isInjector = c.plan !== null;
     const isSlotFiller = c.posPt !== null;
-    if (isInjector || isSlotFiller) {
+    if (isInjector) {
       addDisabled.push(c.entry.id);
+    } else if (isSlotFiller) {
+      if (deferPt) {
+        outletOnlyIds.push(c.entry.id);
+      } else {
+        addDisabled.push(c.entry.id);
+      }
     }
   }
   for (const c of classified) {
     if (c.plan !== null)
       continue;
-    if (c.posPt !== null)
+    if (c.posPt !== null) {
+      if (!deferPt)
+        continue;
+      const final = targetContent.get(c.entry.id);
+      const originalStripped = getStrippedContent(c.entry);
+      if (final !== undefined && final !== originalStripped) {
+        const hasStash = Array.isArray(c.entry.extensions?.["_risu_decorators"]) && (c.entry.extensions?.["_risu_decorators"]).length > 0;
+        const content = hasStash ? final : `@@position pt_${c.posPt}
+${final}`;
+        mutated.push({ entryId: c.entry.id, content });
+      }
       continue;
+    }
     const final = targetContent.get(c.entry.id);
     if (final !== undefined && final !== c.entry.content) {
       mutated.push({ entryId: c.entry.id, content: final });
@@ -10167,9 +10188,9 @@ function computeInjectAndPositionPlans(entries, disabledIds) {
     positionPt.push({ name, content: parts.join(`
 `) });
   }
-  return { mutated, injectAt, positionPt, addDisabled };
+  return { mutated, injectAt, positionPt, addDisabled, outletOnlyIds };
 }
-function runWorldInfoInterceptor(ctx, verbose) {
+function runWorldInfoInterceptor(ctx, verbose, opts) {
   const disabled = [];
   const forced = [];
   const reasonCounts = {};
@@ -10199,7 +10220,7 @@ function runWorldInfoInterceptor(ctx, verbose) {
       stickyWrites.push(...writes);
   }
   const disabledSet = new Set(disabled);
-  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet);
+  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, opts);
   for (const id of t3.addDisabled) {
     if (!disabledSet.has(id)) {
       disabled.push(id);
@@ -10215,7 +10236,8 @@ function runWorldInfoInterceptor(ctx, verbose) {
     stickyWrites,
     mutated: t3.mutated,
     injectAt: t3.injectAt,
-    positionPt: t3.positionPt
+    positionPt: t3.positionPt,
+    outletOnlyIds: t3.outletOnlyIds
   };
 }
 function applyInjectAtToMessages(messages, plans, slotText) {
@@ -10744,6 +10766,8 @@ function lookupMacroInterceptor(chatId, template, commit, ctxKey) {
   return { result: entry.result, touchedVars: entry.touchedVars, volatile: entry.volatile };
 }
 function cacheMacroInterceptor(chatId, template, commit, ctxKey, result, touchedVars, volatile) {
+  if (volatile)
+    return;
   const now = Date.now();
   evictIfNeeded(now);
   cache.set(key(chatId, template, commit, ctxKey), { result, touchedVars, volatile, ts: now });
@@ -13581,6 +13605,181 @@ async function decodeRisuPreset(bytes, _fileName = "") {
   throw new TranslationError("risup/unknown_format", "Could not extract valid preset payload");
 }
 
+// src/util/sha256.ts
+var K = /* @__PURE__ */ new Uint32Array([
+  1116352408,
+  1899447441,
+  3049323471,
+  3921009573,
+  961987163,
+  1508970993,
+  2453635748,
+  2870763221,
+  3624381080,
+  310598401,
+  607225278,
+  1426881987,
+  1925078388,
+  2162078206,
+  2614888103,
+  3248222580,
+  3835390401,
+  4022224774,
+  264347078,
+  604807628,
+  770255983,
+  1249150122,
+  1555081692,
+  1996064986,
+  2554220882,
+  2821834349,
+  2952996808,
+  3210313671,
+  3336571891,
+  3584528711,
+  113926993,
+  338241895,
+  666307205,
+  773529912,
+  1294757372,
+  1396182291,
+  1695183700,
+  1986661051,
+  2177026350,
+  2456956037,
+  2730485921,
+  2820302411,
+  3259730800,
+  3345764771,
+  3516065817,
+  3600352804,
+  4094571909,
+  275423344,
+  430227734,
+  506948616,
+  659060556,
+  883997877,
+  958139571,
+  1322822218,
+  1537002063,
+  1747873779,
+  1955562222,
+  2024104815,
+  2227730452,
+  2361852424,
+  2428436474,
+  2756734187,
+  3204031479,
+  3329325298
+]);
+var rotr = (x, n) => x >>> n | x << 32 - n;
+function sha256Hex(input) {
+  const paddedLength = Math.ceil((input.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLength);
+  padded.set(input);
+  padded[input.length] = 128;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLength - 8, Math.floor(input.length / 536870912));
+  view.setUint32(paddedLength - 4, input.length * 8 >>> 0);
+  const w = new Uint32Array(64);
+  let h0 = 1779033703, h1 = 3144134277, h2 = 1013904242, h3 = 2773480762;
+  let h4 = 1359893119, h5 = 2600822924, h6 = 528734635, h7 = 1541459225;
+  for (let block = 0;block < paddedLength; block += 64) {
+    for (let t = 0;t < 16; t++)
+      w[t] = view.getUint32(block + t * 4);
+    for (let t = 16;t < 64; t++) {
+      const a = w[t - 15];
+      const b = w[t - 2];
+      const s0 = rotr(a, 7) ^ rotr(a, 18) ^ a >>> 3;
+      const s1 = rotr(b, 17) ^ rotr(b, 19) ^ b >>> 10;
+      w[t] = w[t - 16] + s0 + w[t - 7] + s1 | 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let t = 0;t < 64; t++) {
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = e & f ^ ~e & g;
+      const t1 = h + s1 + ch + K[t] + w[t] | 0;
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = a & b ^ a & c ^ b & c;
+      const t2 = s0 + maj | 0;
+      h = g;
+      g = f;
+      f = e;
+      e = d + t1 | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = t1 + t2 | 0;
+    }
+    h0 = h0 + a | 0;
+    h1 = h1 + b | 0;
+    h2 = h2 + c | 0;
+    h3 = h3 + d | 0;
+    h4 = h4 + e | 0;
+    h5 = h5 + f | 0;
+    h6 = h6 + g | 0;
+    h7 = h7 + h | 0;
+  }
+  let hex = "";
+  for (const word of [h0, h1, h2, h3, h4, h5, h6, h7])
+    hex += (word >>> 0).toString(16).padStart(8, "0");
+  return hex;
+}
+
+// src/core/preset/owned-metadata.ts
+var OWNED_PRESET_CAPABILITY = "owned-preset-evaluation-v1";
+var PRESET_METADATA_SCHEMA_VERSION = 1;
+var textEncoder = new TextEncoder;
+function hasOwnedPresetCapability(host) {
+  const cap = host?.capabilities?.[OWNED_PRESET_CAPABILITY];
+  return typeof cap === "number" ? cap >= 1 : cap === true;
+}
+function hashBlockContent(content) {
+  return sha256Hex(textEncoder.encode(content));
+}
+function hashRawPreset(raw) {
+  return sha256Hex(textEncoder.encode(JSON.stringify(raw)));
+}
+function readLumirealmPresetMeta(metadata) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata))
+    return null;
+  const root = metadata;
+  const ns = root["lumirealm"];
+  if (!ns || typeof ns !== "object" || Array.isArray(ns))
+    return null;
+  return ns;
+}
+function isOwnedVerbatimPreset(metadata) {
+  const ns = readLumirealmPresetMeta(metadata);
+  return ns?.prompt_owner === true && ns?.mode === "owned-verbatim";
+}
+function isLegacyRisuPreset(metadata) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata))
+    return false;
+  if (isOwnedVerbatimPreset(metadata))
+    return false;
+  const ns = readLumirealmPresetMeta(metadata);
+  if (ns?.mode === "legacy-translated")
+    return true;
+  const root = metadata;
+  return root["source"] === "risupreset" || typeof root["risuPresetName"] === "string";
+}
+function parseRisuDefaultVariables(raw) {
+  const out = Object.create(null);
+  if (typeof raw !== "string" || raw.length === 0)
+    return out;
+  for (const line of raw.split(`
+`)) {
+    const parts = line.split("=");
+    const key = parts[0];
+    const value = parts[1];
+    if (key && value && !Object.prototype.hasOwnProperty.call(out, key)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 // src/core/mappers/util.ts
 function splitKeywords(s) {
   if (s == null || s.length === 0)
@@ -14747,9 +14946,83 @@ function risuChatRanges(template) {
   }
   return ranges;
 }
-function translateRisuPromptBlocks(template, toggleGroups) {
+var DEFAULT_LEGACY_ORDER = [
+  "main",
+  "description",
+  "personaPrompt",
+  "chats",
+  "lastChat",
+  "jailbreak",
+  "lorebook",
+  "globalNote",
+  "authorNote"
+];
+function extractPromptSettings(raw) {
+  const ps = raw["promptSettings"] && typeof raw["promptSettings"] === "object" && !Array.isArray(raw["promptSettings"]) ? raw["promptSettings"] : null;
+  const postEndInnerFormat = typeof ps?.["postEndInnerFormat"] === "string" && ps["postEndInnerFormat"].length > 0 ? ps["postEndInnerFormat"] : undefined;
+  const out = {};
+  if (typeof ps?.["sendChatAsSystem"] === "boolean")
+    out["sendChatAsSystem"] = ps["sendChatAsSystem"];
+  if (typeof ps?.["sendName"] === "boolean")
+    out["sendName"] = ps["sendName"];
+  if (typeof ps?.["utilOverride"] === "boolean")
+    out["utilOverride"] = ps["utilOverride"];
+  if (typeof ps?.["customChainOfThought"] === "boolean")
+    out["customChainOfThought"] = ps["customChainOfThought"];
+  if (typeof ps?.["maxThoughtTagDepth"] === "number" && Number.isFinite(ps["maxThoughtTagDepth"])) {
+    out["maxThoughtTagDepth"] = ps["maxThoughtTagDepth"];
+  }
+  if (typeof ps?.["trimStartNewChat"] === "boolean")
+    out["trimStartNewChat"] = ps["trimStartNewChat"];
+  if (typeof ps?.["assistantPrefill"] === "string" && ps["assistantPrefill"].length > 0) {
+    out["assistantPrefill"] = ps["assistantPrefill"];
+  }
+  if (typeof raw["groupTemplate"] === "string" && raw["groupTemplate"].length > 0) {
+    out["groupTemplate"] = raw["groupTemplate"];
+  }
+  if (typeof raw["descriptionPrefix"] === "string" && raw["descriptionPrefix"].length > 0) {
+    out["descriptionPrefix"] = raw["descriptionPrefix"];
+  }
+  if (typeof raw["promptPreprocess"] === "boolean")
+    out["promptPreprocess"] = raw["promptPreprocess"];
+  if (typeof raw["additionalPrompt"] === "string" && raw["additionalPrompt"].length > 0) {
+    out["additionalPrompt"] = raw["additionalPrompt"];
+  }
+  if (typeof raw["jailbreakToggle"] === "boolean")
+    out["jailbreakToggle"] = raw["jailbreakToggle"];
+  if (typeof raw["chainOfThought"] === "boolean")
+    out["chainOfThought"] = raw["chainOfThought"];
+  return {
+    ...postEndInnerFormat !== undefined ? { postEndInnerFormat } : {},
+    ...Object.keys(out).length > 0 ? { promptSettings: out } : {}
+  };
+}
+function extractLegacyPrompts(raw) {
+  const out = {};
+  if (typeof raw["mainPrompt"] === "string" && raw["mainPrompt"].length > 0)
+    out["mainPrompt"] = raw["mainPrompt"];
+  if (typeof raw["jailbreak"] === "string" && raw["jailbreak"].length > 0)
+    out["jailbreak"] = raw["jailbreak"];
+  if (typeof raw["globalNote"] === "string" && raw["globalNote"].length > 0)
+    out["globalNote"] = raw["globalNote"];
+  if (Array.isArray(raw["formatingOrder"])) {
+    const order = raw["formatingOrder"].filter((v) => typeof v === "string");
+    if (order.length > 0)
+      out["formatingOrder"] = order;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+function translateRisuPromptBlocks(template, toggleGroups, opts) {
+  const owned = opts?.owned === true;
   const blocks = [];
   const defaultsByBlockId = {};
+  const blockMeta = {};
+  const recordMeta = (block, meta) => {
+    blockMeta[block.id] = {
+      ...meta,
+      baselineSha256: hashBlockContent(block.content)
+    };
+  };
   for (const group of toggleGroups) {
     const blockId = newUuid();
     const defaults = {};
@@ -14791,24 +15064,28 @@ function translateRisuPromptBlocks(template, toggleGroups) {
   }
   let seenChat = false;
   let seenPersona = false;
+  let seenDescription = false;
+  let seenPostEverything = false;
   let chats = 0;
   let chatRanges = [{ start: null, end: 0 }];
   if (Array.isArray(template)) {
     chatRanges = risuChatRanges(template);
-    for (const item of template) {
+    for (let itemIndex = 0;itemIndex < template.length; itemIndex++) {
+      const item = template[itemIndex];
       const type = typeof item["type"] === "string" ? item["type"] : "plain";
-      const roleField = ["persona", "description", "authornote"].includes(type) ? "role2" : "role";
+      const roleField = ["persona", "description", "authornote", "memory"].includes(type) ? "role2" : "role";
       const rawRole = typeof item[roleField] === "string" ? item[roleField] : "system";
       const role = rawRole === "bot" || rawRole === "assistant" || rawRole === "char" ? "assistant" : rawRole === "user" ? "user" : "system";
+      const role2 = typeof item["role2"] === "string" ? item["role2"] : undefined;
       const rawText = typeof item["text"] === "string" ? item["text"] : "";
-      const text = transformPresetTemplate(rawText);
+      const text = owned ? rawText : transformPresetTemplate(rawText);
       const name = typeof item["name"] === "string" && item["name"].trim() && item["name"] !== "undefined" ? item["name"].trim() : null;
       const type2 = typeof item["type2"] === "string" ? item["type2"] : "normal";
       const enabled = type2 !== "disabled" && item["enabled"] !== false;
       const position = !seenChat ? "pre_history" : chats < chatRanges.length ? "in_history" : "post_history";
       const depth = position === "in_history" ? -chatRanges[chats - 1].end : 0;
       if (type === "plain") {
-        blocks.push({
+        const block = {
           id: newUuid(),
           name: name || (type2 === "main" ? "# System Rule" : "Prompt Block"),
           role,
@@ -14821,16 +15098,18 @@ function translateRisuPromptBlocks(template, toggleGroups) {
           color: null,
           injectionTrigger: [],
           group: null
-        });
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "plain", type2 });
       } else if (type === "chat") {
         chats++;
         if (!seenChat) {
           seenChat = true;
-          blocks.push({
+          const block = {
             id: newUuid(),
             name: name || "Chat History",
             role: "system",
-            enabled: true,
+            enabled: owned ? enabled : true,
             position: "in_history",
             depth: 0,
             marker: "chat_history",
@@ -14839,14 +15118,16 @@ function translateRisuPromptBlocks(template, toggleGroups) {
             color: null,
             injectionTrigger: [],
             group: null
-          });
+          };
+          blocks.push(block);
+          recordMeta(block, { itemIndex, type: "chat" });
         }
       } else if (type === "persona") {
         const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const personaContent = rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{persona}}") : rawInner) : text || "{{persona}}";
-        const personaMarker = !seenPersona && personaContent === "{{persona}}" ? "persona_description" : null;
+        const personaContent = owned ? rawInner ?? rawText : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{persona}}") : rawInner) : text || "{{persona}}";
+        const personaMarker = owned ? !seenPersona ? "persona_description" : null : !seenPersona && personaContent === "{{persona}}" ? "persona_description" : null;
         seenPersona = true;
-        blocks.push({
+        const block = {
           id: newUuid(),
           name: name || "User Persona",
           role,
@@ -14859,26 +15140,32 @@ function translateRisuPromptBlocks(template, toggleGroups) {
           color: null,
           injectionTrigger: [],
           group: null
-        });
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "persona", ...role2 ? { role2 } : {} });
       } else if (type === "description") {
         const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const descContent = rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{description}}") : rawInner) : text || "{{description}}";
-        blocks.push({
+        const descContent = owned ? rawInner ?? rawText : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{description}}") : rawInner) : text || "{{description}}";
+        const descMarker = owned ? !seenDescription ? "char_description" : null : descContent === "{{description}}" ? "char_description" : null;
+        seenDescription = true;
+        const block = {
           id: newUuid(),
           name: name || "Character Description",
           role,
           enabled,
           position,
           depth,
-          marker: descContent === "{{description}}" ? "char_description" : null,
+          marker: descMarker,
           content: descContent,
           isLocked: false,
           color: null,
           injectionTrigger: [],
           group: null
-        });
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "description", ...role2 ? { role2 } : {} });
       } else if (type === "lorebook") {
-        blocks.push({
+        const block = {
           id: newUuid(),
           name: name || "World Info",
           role: "system",
@@ -14886,16 +15173,19 @@ function translateRisuPromptBlocks(template, toggleGroups) {
           position,
           depth,
           marker: "world_info_before",
-          content: text,
+          content: owned ? "" : text,
           isLocked: false,
           color: null,
           injectionTrigger: [],
           group: null
-        });
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "lorebook" });
       } else if (type === "authornote") {
         const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const anContent = rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{authornote}}") : rawInner) : text || "{{authornote}}";
-        blocks.push({
+        const defaultText = typeof item["defaultText"] === "string" ? item["defaultText"] : undefined;
+        const anContent = owned ? rawInner ?? rawText : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{authornote}}") : rawInner) : text || "{{authornote}}";
+        const block = {
           id: newUuid(),
           name: name || "Author's Note",
           role,
@@ -14908,24 +15198,36 @@ function translateRisuPromptBlocks(template, toggleGroups) {
           color: null,
           injectionTrigger: [],
           group: null
+        };
+        blocks.push(block);
+        recordMeta(block, {
+          itemIndex,
+          type: "authornote",
+          ...role2 ? { role2 } : {},
+          ...defaultText !== undefined ? { defaultText } : {}
         });
       } else if (type === "memory") {
-        blocks.push({
+        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
+        const block = {
           id: newUuid(),
           name: name || "Long Term Memory",
-          role: "system",
+          role: owned ? role : "system",
           enabled,
           position,
           depth,
           marker: null,
-          content: text,
+          content: owned ? rawInner ?? rawText : text,
           isLocked: false,
           color: null,
           injectionTrigger: [],
           group: null
-        });
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "memory", ...role2 ? { role2 } : {} });
       } else if (type === "cache") {
-        blocks.push({
+        if (owned)
+          continue;
+        const block = {
           id: newUuid(),
           name: name || "Cache Point",
           role: "system",
@@ -14938,9 +15240,11 @@ function translateRisuPromptBlocks(template, toggleGroups) {
           color: null,
           injectionTrigger: [],
           group: null
-        });
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "cache" });
       } else if (type === "jailbreak") {
-        blocks.push({
+        const block = {
           id: newUuid(),
           name: name || "Jailbreak",
           role: role === "assistant" ? "assistant" : role === "user" ? "user" : "system",
@@ -14948,14 +15252,36 @@ function translateRisuPromptBlocks(template, toggleGroups) {
           position,
           depth,
           marker: "jailbreak",
-          content: text || "{{jailbreak}}",
+          content: owned ? rawText : text || "{{jailbreak}}",
           isLocked: false,
           color: null,
           injectionTrigger: [],
           group: null
-        });
-      } else if (type === "postEverything") {} else {
-        blocks.push({
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "jailbreak" });
+      } else if (type === "postEverything") {
+        if (!owned)
+          continue;
+        seenPostEverything = true;
+        const block = {
+          id: newUuid(),
+          name: name || "Post Everything",
+          role: "system",
+          enabled,
+          position,
+          depth,
+          marker: null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "postEverything" });
+      } else {
+        const block = {
           id: newUuid(),
           name: name || String(type),
           role,
@@ -14968,12 +15294,194 @@ function translateRisuPromptBlocks(template, toggleGroups) {
           color: null,
           injectionTrigger: [],
           group: null
-        });
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type });
       }
     }
+    if (owned && !seenPostEverything) {
+      const block = {
+        id: newUuid(),
+        name: "Post Everything",
+        role: "system",
+        enabled: true,
+        position: "post_history",
+        depth: 0,
+        marker: null,
+        content: "",
+        isLocked: false,
+        color: null,
+        injectionTrigger: [],
+        group: null
+      };
+      blocks.push(block);
+      recordMeta(block, { itemIndex: -1, type: "postEverything" });
+    }
+  } else if (owned && opts?.legacyPrompts) {
+    const order = opts.legacyPrompts.formatingOrder ?? DEFAULT_LEGACY_ORDER;
+    let idx = 0;
+    for (const slot of order) {
+      const position = !seenChat ? "pre_history" : "post_history";
+      if (slot === "main" && opts.legacyPrompts.mainPrompt) {
+        const block = {
+          id: newUuid(),
+          name: "# System Rule",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: null,
+          content: opts.legacyPrompts.mainPrompt,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "plain", type2: "main" });
+      } else if (slot === "description") {
+        const block = {
+          id: newUuid(),
+          name: "Character Description",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: !seenDescription ? "char_description" : null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        seenDescription = true;
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "description" });
+      } else if (slot === "personaPrompt") {
+        const block = {
+          id: newUuid(),
+          name: "User Persona",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: !seenPersona ? "persona_description" : null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        seenPersona = true;
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "persona" });
+      } else if (slot === "lorebook") {
+        const block = {
+          id: newUuid(),
+          name: "World Info",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: "world_info_before",
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "lorebook" });
+      } else if (slot === "chats" && !seenChat) {
+        seenChat = true;
+        const block = {
+          id: newUuid(),
+          name: "Chat History",
+          role: "system",
+          enabled: true,
+          position: "in_history",
+          depth: 0,
+          marker: "chat_history",
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "chat" });
+      } else if (slot === "jailbreak" && opts.legacyPrompts.jailbreak) {
+        const block = {
+          id: newUuid(),
+          name: "Jailbreak",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: "jailbreak",
+          content: opts.legacyPrompts.jailbreak,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "jailbreak" });
+      } else if (slot === "globalNote" && opts.legacyPrompts.globalNote) {
+        const block = {
+          id: newUuid(),
+          name: "Global Note",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: null,
+          content: opts.legacyPrompts.globalNote,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "plain", type2: "globalNote" });
+      } else if (slot === "authorNote") {
+        const block = {
+          id: newUuid(),
+          name: "Author's Note",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "authornote" });
+      }
+    }
+    const postBlock = {
+      id: newUuid(),
+      name: "Post Everything",
+      role: "system",
+      enabled: true,
+      position: "post_history",
+      depth: 0,
+      marker: null,
+      content: "",
+      isLocked: false,
+      color: null,
+      injectionTrigger: [],
+      group: null
+    };
+    blocks.push(postBlock);
+    recordMeta(postBlock, { itemIndex: -1, type: "postEverything" });
   }
   if (!seenChat) {
-    blocks.push({
+    const block = {
       id: newUuid(),
       name: "Chat History",
       role: "system",
@@ -14986,11 +15494,15 @@ function translateRisuPromptBlocks(template, toggleGroups) {
       color: null,
       injectionTrigger: [],
       group: null
-    });
+    };
+    blocks.push(block);
+    recordMeta(block, { itemIndex: -1, type: "chat" });
   }
-  return { blocks, defaultsByBlockId, chatRanges };
+  return { blocks, defaultsByBlockId, chatRanges, blockMeta };
 }
-function translateRisuPreset(raw, fallbackName = "Imported Preset") {
+function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
+  const owned = opts?.owned === true;
+  const sourceCaptured = opts?.sourceCaptured === true;
   const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : fallbackName;
   const cleanSampler = (val) => {
     if (typeof val !== "number" || !Number.isFinite(val) || val <= -1000)
@@ -15015,8 +15527,11 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset") {
     streaming: true
   };
   const toggleGroups = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
-  const { blocks, defaultsByBlockId, chatRanges } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups);
+  const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
+  const legacyPrompts = extractLegacyPrompts(raw);
+  const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups, { owned, ...legacyPrompts ? { legacyPrompts } : {} });
   const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => range.start === (chatRanges[i - 1]?.end ?? null));
+  const sourceSha256 = hashRawPreset(raw);
   const regexScripts = [];
   let skippedRegex = [];
   if (Array.isArray(raw.regex) && raw.regex.length > 0) {
@@ -15050,6 +15565,33 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset") {
       });
     }
   }
+  let lumirealmMeta;
+  if (owned) {
+    lumirealmMeta = {
+      schemaVersion: PRESET_METADATA_SCHEMA_VERSION,
+      prompt_owner: true,
+      mode: "owned-verbatim",
+      ...sourceCaptured ? { sourceCaptured: true, sourceSha256 } : {},
+      blockMeta,
+      ...wholeHistory ? {} : { chatRanges },
+      ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {},
+      ...postEndInnerFormat !== undefined ? { postEndInnerFormat } : {},
+      ...promptSettings !== undefined ? { promptSettings } : {},
+      ...legacyPrompts !== undefined ? { legacyPrompts } : {}
+    };
+  } else if (sourceCaptured || !wholeHistory || typeof raw.templateDefaultVariables === "string") {
+    lumirealmMeta = {
+      ...sourceCaptured ? {
+        schemaVersion: PRESET_METADATA_SCHEMA_VERSION,
+        mode: "legacy-translated",
+        sourceCaptured: true,
+        sourceSha256,
+        blockMeta
+      } : {},
+      ...wholeHistory ? {} : { chatRanges },
+      ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {}
+    };
+  }
   const preset = {
     name,
     provider: "loom",
@@ -15070,20 +15612,32 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset") {
       ...raw.aiModel ? { risuAiModel: raw.aiModel } : {},
       ...raw.subModel ? { risuSubModel: raw.subModel } : {},
       promptVariables: defaultsByBlockId,
-      ...!wholeHistory || typeof raw.templateDefaultVariables === "string" ? {
-        lumirealm: {
-          ...wholeHistory ? {} : { chatRanges },
-          ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {}
-        }
-      } : {}
+      ...lumirealmMeta !== undefined ? { lumirealm: lumirealmMeta } : {}
     }
   };
-  return { preset, regexScripts, skippedRegex };
+  return { preset, regexScripts, skippedRegex, blockMeta, sourceSha256 };
 }
 
 // src/state/preset-regex-activation.ts
-var SUSPENDED_KEY = "lumirealm_preset_inactive";
+var PRESET_REGEX_SUSPENDED_KEY = "lumirealm_preset_inactive";
+var SUSPENDED_KEY = PRESET_REGEX_SUSPENDED_KEY;
 var PAGE_SIZE = 200;
+function selectPresetScopedRegexRows(rows, activePresetId) {
+  const out = [];
+  for (const row of rows) {
+    if (typeof row.preset_id === "string" && row.preset_id.length > 0) {
+      if (row.preset_id !== activePresetId)
+        continue;
+      const suspended = row.metadata?.[SUSPENDED_KEY] === true;
+      if (row.disabled === true && !suspended)
+        continue;
+      out.push(row);
+    } else if (row.disabled !== true) {
+      out.push(row);
+    }
+  }
+  return out;
+}
 var chains = new Map;
 function runPresetRegexExclusive(userId, fn) {
   const previous = chains.get(userId) ?? Promise.resolve();
@@ -15127,6 +15681,57 @@ function applyActivePreset(api, userId, activePresetId) {
       }
     }
   });
+}
+
+// src/state/preset-source-store.ts
+var PRESETS_SOURCE_DIR = "lumirealm/presets";
+var PRESET_SOURCE_SCHEMA_VERSION = 1;
+function presetSourcePath(presetId) {
+  return `${PRESETS_SOURCE_DIR}/${presetId}.json`;
+}
+async function writePresetSource(storage, userId, record) {
+  await storage.setJson(presetSourcePath(record.preset_id), record, { userId });
+}
+async function readPresetSource(storage, userId, presetId) {
+  const raw = await storage.getJson(presetSourcePath(presetId), {
+    fallback: null,
+    userId
+  });
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    return null;
+  const rec = raw;
+  if (rec.schema_version !== PRESET_SOURCE_SCHEMA_VERSION || typeof rec.preset_id !== "string" || !rec.raw || typeof rec.raw !== "object" || Array.isArray(rec.raw)) {
+    return null;
+  }
+  return rec;
+}
+async function deletePresetSource(storage, userId, presetId) {
+  await storage.delete(presetSourcePath(presetId), userId);
+}
+async function listPresetSourceIds(storage, userId) {
+  const files = await storage.list(`${PRESETS_SOURCE_DIR}/`, userId);
+  const ids = [];
+  const prefix = `${PRESETS_SOURCE_DIR}/`;
+  for (const path of files) {
+    const clean = path.startsWith(prefix) ? path.slice(prefix.length) : path;
+    if (!clean.endsWith(".json") || clean.includes("/"))
+      continue;
+    const id = clean.slice(0, -".json".length);
+    if (id.length > 0)
+      ids.push(id);
+  }
+  return ids;
+}
+async function pruneOrphanPresetSources(storage, userId, livePresetIds) {
+  const storedIds = await listPresetSourceIds(storage, userId);
+  let deleted = 0;
+  for (const id of storedIds) {
+    if (livePresetIds.has(id))
+      continue;
+    await deletePresetSource(storage, userId, id);
+    deleted += 1;
+  }
+  return deleted;
 }
 
 // src/realm/backend.ts
@@ -15234,7 +15839,9 @@ function setupRealmBackend(deps) {
     deps.notifyImportProgress?.({ type: "import_progress", phase: "decoding", message: `Decoding preset ${fileName}`, fraction: 0.2, error: null }, userId);
     const raw = await decodeRisuPreset(bytes, fileName);
     deps.notifyImportProgress?.({ type: "import_progress", phase: "translating", message: `Translating preset ${raw.name || fileName}`, fraction: 0.5, error: null }, userId);
-    const { preset: translatedPreset, regexScripts, skippedRegex } = translateRisuPreset(raw, fileName);
+    const owned = deps.supportsOwnedPresets?.() === true;
+    const captureSource = deps.presetSourceStorage !== undefined;
+    const { preset: translatedPreset, regexScripts, skippedRegex, sourceSha256 } = translateRisuPreset(raw, fileName, { owned, sourceCaptured: captureSource });
     if (skippedRegex.length > 0) {
       failPresetRegexImport(translatedPreset.name, skippedRegex.map((s) => `rule ${s.index + 1} "${s.script.comment ?? ""}" uses @@${s.action}, which LumiRealm cannot run from a preset`), userId);
     }
@@ -15244,7 +15851,17 @@ function setupRealmBackend(deps) {
     }
     deps.notifyImportProgress?.({ type: "import_progress", phase: "saving_payload", message: `Saving preset to Lumiverse`, fraction: 0.8, error: null }, userId);
     const created = await deps.createPreset(presetInput, userId);
-    log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}"`);
+    log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}" mode=${owned ? "owned-verbatim" : "legacy-translated"}`);
+    if (deps.presetSourceStorage) {
+      await writePresetSource(deps.presetSourceStorage, userId, {
+        schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+        preset_id: created.id,
+        filename: fileName,
+        imported_at: Date.now(),
+        source_sha256: sourceSha256,
+        raw
+      });
+    }
     await runPresetRegexExclusive(userId, () => installPresetRegex(created, regexScripts, userId));
     deps.toast?.(`Preset "${created.name}" imported (${created.prompt_order?.length ?? 0} blocks${regexScripts.length > 0 ? `, ${regexScripts.length} regex` : ""})`, "success");
     deps.notifyImportProgress?.({ type: "import_progress", phase: "done", message: `Preset "${created.name}" imported successfully`, fraction: 1, error: null }, userId);
@@ -15270,6 +15887,9 @@ function setupRealmBackend(deps) {
       for (const id of unboundIds)
         await deps.regexApi.delete(id, userId);
       await deps.deletePreset(preset.id, userId);
+      if (deps.presetSourceStorage) {
+        await deletePresetSource(deps.presetSourceStorage, userId, preset.id);
+      }
     } catch (err) {
       failures.push(`removing the partial import failed: ${errMessage(err)}`);
     }
@@ -15906,7 +16526,7 @@ var TIER1_DECORATOR_NAMES = new Set([
 ]);
 function applyDecoratorsToEntry(entry, decorators) {
   const state = {
-    additional_keys: [],
+    additionalKeyGroups: [],
     reverse_depth_seen: false
   };
   const applied = [];
@@ -15953,13 +16573,28 @@ function applyDecoratorsToEntry(entry, decorators) {
     patch.constant = state.constant;
   if (state.disabled !== undefined)
     patch.disabled = state.disabled;
-  if (state.additional_keys.length > 0) {
-    patch.key = [...entry.key, ...state.additional_keys];
+  let extOut = null;
+  const ensureExt = () => {
+    if (!extOut)
+      extOut = { ...entry.extensions };
+    return extOut;
+  };
+  if (state.additionalKeyGroups.length > 0) {
+    const existingSecondary = entry.keysecondary ?? [];
+    if (existingSecondary.length === 0) {
+      patch.keysecondary = [...state.additionalKeyGroups[0]];
+      patch.selective = true;
+      patch.selective_logic = 2;
+    }
+    if (state.additionalKeyGroups.length > 1 || existingSecondary.length > 0) {
+      ensureExt()["_risu_additional_keys"] = state.additionalKeyGroups.map((group) => [...group]);
+    }
   }
   if (state.reverse_depth_seen) {
-    const ext = { ...entry.extensions };
-    ext["_risu_reverse_depth_note"] = "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
-    patch.extensions = ext;
+    ensureExt()["_risu_reverse_depth_note"] = "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
+  }
+  if (extOut) {
+    patch.extensions = extOut;
   }
   return { patch, applied, stashed, dropped };
 }
@@ -16052,8 +16687,7 @@ function applyOne(dec, state) {
     case "additional_keys": {
       if (args.length === 0)
         return { kind: "applied" };
-      for (const k of args)
-        state.additional_keys.push(k);
+      state.additionalKeyGroups.push([...args]);
       return { kind: "applied" };
     }
     case "match_full_word": {
@@ -16275,9 +16909,11 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
   const parsed = parseDecorators(entry.content);
   const draftKey = splitKeywords(entry.key);
+  const draftSecondary = splitKeywords(entry.secondkey);
   const draftExt = buildExtensions2(entry, idx);
-  const applied = applyDecoratorsToEntry({ key: draftKey, extensions: draftExt }, parsed.decorators);
+  const applied = applyDecoratorsToEntry({ key: draftKey, keysecondary: draftSecondary, extensions: draftExt }, parsed.decorators);
   const finalKey = applied.patch.key ?? draftKey;
+  const finalSecondary = applied.patch.keysecondary ?? draftSecondary;
   const finalExtensions = applied.patch.extensions ?? draftExt;
   const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
   const stats = {
@@ -16291,14 +16927,14 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     world_book_id: worldBookId,
     uid: entry.id ?? uuid(),
     key: finalKey,
-    keysecondary: splitKeywords(entry.secondkey),
+    keysecondary: finalSecondary,
     content: finalContent,
     comment: entry.comment,
     position: applied.patch.position ?? position,
     depth: applied.patch.depth ?? 0,
     role: applied.patch.role ?? null,
     order_value: entry.insertorder,
-    selective: entry.selective,
+    selective: applied.patch.selective ?? entry.selective,
     constant: applied.patch.constant ?? constant,
     disabled: applied.patch.disabled ?? disabled,
     group_name: groupName,
@@ -16318,7 +16954,7 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     sticky: 0,
     cooldown: 0,
     delay: 0,
-    selective_logic: 0,
+    selective_logic: applied.patch.selective_logic ?? 0,
     use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
     vectorized: false,
     vector_index_status: "not_enabled",
@@ -21058,6 +21694,7 @@ function buildEvaluatorContext(input) {
   const envGlobal = variables.global ?? {};
   const envChat = variables.chat ?? {};
   const defaults = input.scriptstateDefaults ?? {};
+  const presetDefaults = input.presetDefaultVariables ?? {};
   const recorder = input.recorder;
   const recordMessagesDep = () => {
     if (recorder)
@@ -21093,9 +21730,16 @@ function buildEvaluatorContext(input) {
       const fromLocal = envLocal[name];
       if (fromLocal != null)
         return fromLocal;
-      const fromDefaults = defaults[name];
-      if (fromDefaults !== undefined)
-        return fromDefaults;
+      if (Object.prototype.hasOwnProperty.call(defaults, name)) {
+        const fromDefaults = defaults[name];
+        if (fromDefaults !== undefined)
+          return fromDefaults;
+      }
+      if (Object.prototype.hasOwnProperty.call(presetDefaults, name)) {
+        const fromPreset = presetDefaults[name];
+        if (fromPreset !== undefined)
+          return fromPreset;
+      }
       return "null";
     },
     set(scope, name, value) {
@@ -21130,7 +21774,7 @@ function buildEvaluatorContext(input) {
       }
       if (scope === "global")
         return Object.prototype.hasOwnProperty.call(envGlobal, name);
-      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name);
+      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name) || Object.prototype.hasOwnProperty.call(presetDefaults, name);
     },
     delete(scope, name) {
       if (!commit)
@@ -21249,12 +21893,13 @@ function buildEvaluatorContext(input) {
     clock,
     triggerId: getCurrentTriggerId(),
     role: input.currentMessageRoleOverride ? normalizeRoleToLumi(input.currentMessageRoleOverride) : null,
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
     aiModel: input.system?.model ?? "",
     axModel: "",
     isFirstMessage: Number(chat.messageCount ?? 0) <= 1,
     currentMessageIndex: input.currentMessageIndexOverride !== undefined ? input.currentMessageIndexOverride : chat.lastMessageId != null ? Math.max(-1, chat.lastMessageId - 1) : null,
     lorebook,
-    jailbreakToggle: false,
+    jailbreakToggle: input.jailbreakToggle === true,
     maxContext: Number(input.system?.maxContext ?? 0),
     language: RISU_LANGUAGE,
     appVersion: RISU_APP_VERSION,
@@ -27056,6 +27701,26 @@ function createLifecycleEventHandlers(deps) {
 
 // src/interpreter/evaluator/pipeline.ts
 init_scanner();
+
+// src/core/preset/position-slots.ts
+var POSITION_MACRO_RE = /\{\{position::(.+?)\}\}/g;
+function resolvePositionSlots(text, positionPt, maxDepth = 5) {
+  if (!text || !text.includes("{{position::"))
+    return text;
+  let current = text;
+  for (let i = 0;i < maxDepth; i++) {
+    let replaced = false;
+    current = current.replace(POSITION_MACRO_RE, (_match, rawName) => {
+      replaced = true;
+      return Object.prototype.hasOwnProperty.call(positionPt, rawName) ? positionPt[rawName] : "";
+    });
+    if (!replaced)
+      break;
+  }
+  return current.replace(POSITION_MACRO_RE, "");
+}
+
+// src/interpreter/evaluator/pipeline.ts
 function runPipeline(input, opts) {
   const commit = input.phase === "commit";
   const ctx = buildEvaluatorContext({
@@ -27072,11 +27737,14 @@ function runPipeline(input, opts) {
     chat: input.chat,
     variables: input.variables,
     ...input.scriptstateDefaults ? { scriptstateDefaults: input.scriptstateDefaults } : {},
+    ...input.presetDefaultVariables ? { presetDefaultVariables: input.presetDefaultVariables } : {},
     ...input.system ? { system: input.system } : {},
     ...input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {},
     ...input.screenHeight !== undefined ? { screenHeight: input.screenHeight } : {},
     ...input.currentMessageIndexOverride !== undefined ? { currentMessageIndexOverride: input.currentMessageIndexOverride } : {},
     ...input.currentMessageRoleOverride !== undefined ? { currentMessageRoleOverride: input.currentMessageRoleOverride } : {},
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
+    ...input.jailbreakToggle !== undefined ? { jailbreakToggle: input.jailbreakToggle } : {},
     ...input.legacyMediaFindings !== undefined ? { legacyMediaFindings: input.legacyMediaFindings } : {},
     ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
     ...input.lorebook ? { lorebook: input.lorebook } : {},
@@ -27088,7 +27756,8 @@ function runPipeline(input, opts) {
     ...input.suppressVarPersist ? { suppressVarPersist: true } : {},
     commit
   });
-  return evaluate(input.template, ctx);
+  const prepared = input.positionPt && !input.cbsContext ? resolvePositionSlots(input.template, input.positionPt, 5) : input.template;
+  return evaluate(prepared, ctx);
 }
 
 // src/interpreter/evaluator/strip-setvar.ts
@@ -27577,6 +28246,72 @@ ${lines.join(`
 `)}`);
 }
 
+// src/state/preset-toggle-values.ts
+var snapshots = new Map;
+function extractToggleValues(promptVariables) {
+  if (!promptVariables || typeof promptVariables !== "object" || Array.isArray(promptVariables)) {
+    return null;
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(promptVariables)) {
+    if (!key.startsWith("toggle_"))
+      continue;
+    if (typeof value !== "string" && typeof value !== "number")
+      continue;
+    out[key] = String(value);
+  }
+  return out;
+}
+function recordPresetToggleValues(chatId, userId, presetId, promptVariables, promptVariableDefaults) {
+  const id = typeof presetId === "string" && presetId.length > 0 ? presetId : null;
+  const values = extractToggleValues(promptVariables);
+  const defaults = extractToggleValues(promptVariableDefaults);
+  const current = snapshots.get(chatId);
+  if (id === null && values === null)
+    return;
+  if (values === null && current?.ownerUserId === userId && current.presetId === id)
+    return;
+  const nextValues = values ?? {};
+  const samePreset = current?.ownerUserId === userId && current.presetId === id;
+  const overrides = samePreset ? { ...current.overrides } : {};
+  for (const [key, val] of Object.entries(nextValues)) {
+    if (defaults !== null && Object.prototype.hasOwnProperty.call(defaults, key) && defaults[key] !== val) {
+      overrides[key] = val;
+    } else if (samePreset && Object.prototype.hasOwnProperty.call(current.values, key) && current.values[key] !== val) {
+      overrides[key] = val;
+    } else if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+      overrides[key] = val;
+    }
+  }
+  for (const key of Object.keys(overrides)) {
+    if (!Object.prototype.hasOwnProperty.call(nextValues, key)) {
+      delete overrides[key];
+    }
+  }
+  snapshots.set(chatId, { ownerUserId: userId, presetId: id, values: nextValues, overrides });
+}
+function presetToggleValues(chatId, userId) {
+  const hit = snapshots.get(chatId);
+  if (!hit || !userId || hit.ownerUserId !== userId)
+    return {};
+  return hit.values;
+}
+function presetToggleOverrides(chatId, userId) {
+  const hit = snapshots.get(chatId);
+  if (!hit || !userId || hit.ownerUserId !== userId)
+    return {};
+  return hit.overrides;
+}
+function clearPresetToggleOverride(userId, key) {
+  if (!userId)
+    return;
+  for (const snap of snapshots.values()) {
+    if (snap.ownerUserId === userId && Object.prototype.hasOwnProperty.call(snap.overrides, key)) {
+      delete snap.overrides[key];
+    }
+  }
+}
+
 // src/state/toggle-preferences.ts
 var PATH2 = "lumirealm/toggle-preferences.json";
 var chains3 = new Map;
@@ -27652,20 +28387,21 @@ function collectLegacyGlobals(sources) {
   copy(sources.promptVariables, true);
   return out;
 }
-function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}) {
+function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}, presetOverrides = {}) {
   if (preferences === null)
-    return { ...presetToggles, ...legacy };
+    return { ...presetToggles, ...legacy, ...presetOverrides };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith("toggle_"))),
-    ...preferences
+    ...preferences,
+    ...presetOverrides
   };
 }
 async function readTogglePreferences(userId) {
   return read(userId);
 }
-async function readEffectiveGlobals(userId, legacy, presetToggles = {}) {
-  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles));
+async function readEffectiveGlobals(userId, legacy, presetToggles = {}, presetOverrides = {}) {
+  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles, presetOverrides));
 }
 async function writeTogglePreference(userId, key, value, legacy) {
   if (!key.startsWith("toggle_"))
@@ -27677,40 +28413,278 @@ async function writeTogglePreference(userId, key, value, legacy) {
     else
       preferences[key] = value;
     await spindle.userStorage.setJson(PATH2, preferences, { userId });
+    clearPresetToggleOverride(userId, key);
   });
 }
 
-// src/state/preset-toggle-values.ts
-var snapshots = new Map;
-function toggleValues(promptVariables) {
-  if (!promptVariables || typeof promptVariables !== "object" || Array.isArray(promptVariables)) {
-    return null;
+// src/core/preset/runtime-evaluator.ts
+var DEFAULT_COT_INSTRUCTION = "<instruction> - before respond everything, Think step by step as a ai assistant how would you respond inside <Thoughts> xml tag. this must be less than 5 paragraphs.</instruction>";
+function extractAuthorsNoteText(raw) {
+  if (typeof raw === "string")
+    return raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const content = raw.content;
+    if (typeof content === "string")
+      return content;
+  }
+  return "";
+}
+function extractRisuMessageFrame(rawMessages) {
+  if (!Array.isArray(rawMessages))
+    return { messages: [] };
+  const messages = [];
+  let greetingContent;
+  let greetingIndex;
+  for (const item of rawMessages) {
+    if (!item || typeof item !== "object")
+      continue;
+    const rec = item;
+    if (rec["hidden"] === true)
+      continue;
+    const content = typeof rec["content"] === "string" ? rec["content"] : "";
+    if (rec["is_greeting"] === true) {
+      if (greetingContent === undefined) {
+        greetingContent = content;
+        if (typeof rec["greeting_index"] === "number") {
+          greetingIndex = rec["greeting_index"];
+        }
+      }
+      continue;
+    }
+    const isUser = rec["is_user"] === true || rec["role"] === "user";
+    const role = isUser ? "user" : rec["role"] === "system" ? "system" : "assistant";
+    const createdAt = typeof rec["created_at"] === "number" ? rec["created_at"] : 0;
+    messages.push({ role, content, createdAt });
+  }
+  return {
+    messages,
+    ...greetingContent !== undefined ? { greetingContent } : {},
+    ...greetingIndex !== undefined ? { greetingIndex } : {}
+  };
+}
+function readPtSlotFromEntry(entry) {
+  const ext = entry.extensions;
+  const content = typeof entry.content === "string" ? entry.content : "";
+  const hasInlineDecorators = content.trimStart().startsWith("@@");
+  const parsedInline = hasInlineDecorators ? parseDecorators(content) : null;
+  const body = parsedInline ? parsedInline.remainingContent : content;
+  const directPt = ext?.["_risu_position_pt"];
+  if (typeof directPt === "string" && directPt.length > 0) {
+    return { name: directPt, body };
+  }
+  const stash = ext?.["_risu_decorators"];
+  if (Array.isArray(stash)) {
+    for (const dec of stash) {
+      if (!dec || typeof dec !== "object")
+        continue;
+      const d = dec;
+      if (d.name !== "position" || !Array.isArray(d.args))
+        continue;
+      const arg = d.args[0];
+      if (typeof arg === "string" && arg.startsWith("pt_") && arg.length > 3) {
+        return { name: arg.slice(3), body };
+      }
+    }
+  }
+  if (parsedInline) {
+    for (const dec of parsedInline.decorators) {
+      if (dec.name !== "position")
+        continue;
+      const arg = dec.args[0];
+      if (typeof arg === "string" && arg.startsWith("pt_") && arg.length > 3) {
+        return { name: arg.slice(3), body };
+      }
+    }
+  }
+  return null;
+}
+function extractPositionPtFromActivatedEntries(entries) {
+  const buckets = new Map;
+  for (const entry of entries) {
+    const pt = readPtSlotFromEntry(entry);
+    if (!pt)
+      continue;
+    const order = typeof entry.order_value === "number" && Number.isFinite(entry.order_value) ? entry.order_value : typeof entry.priority === "number" && Number.isFinite(entry.priority) ? entry.priority : 0;
+    const list = buckets.get(pt.name) ?? [];
+    list.push({ order, body: pt.body });
+    buckets.set(pt.name, list);
   }
   const out = {};
-  for (const [key, value] of Object.entries(promptVariables)) {
-    if (!key.startsWith("toggle_"))
-      continue;
-    if (typeof value !== "string" && typeof value !== "number")
-      continue;
-    out[key] = String(value);
+  for (const [name, list] of buckets) {
+    const ordered = [...list].sort((a, b) => b.order - a.order).reverse();
+    out[name] = ordered.map((item) => item.body).join(`
+`);
   }
   return out;
 }
-function recordPresetToggleValues(chatId, userId, presetId, promptVariables) {
-  const id = typeof presetId === "string" && presetId.length > 0 ? presetId : null;
-  const values = toggleValues(promptVariables);
-  const current = snapshots.get(chatId);
-  if (id === null && values === null)
-    return;
-  if (values === null && current?.ownerUserId === userId && current.presetId === id)
-    return;
-  snapshots.set(chatId, { ownerUserId: userId, presetId: id, values: values ?? {} });
+function replaceSlotOnce(template, replacement) {
+  return template.replace("{{slot}}", () => replacement);
 }
-function presetToggleValues(chatId, userId) {
-  const hit = snapshots.get(chatId);
-  if (!hit || !userId || hit.ownerUserId !== userId)
-    return {};
-  return hit.values;
+function toRisuPromptBlockRole(role) {
+  if (role === "user")
+    return "user";
+  if (role === "assistant" || role === "bot" || role === "char")
+    return "bot";
+  return "system";
+}
+function inferBlockType(blockMeta, promptBlock) {
+  if (blockMeta?.type)
+    return blockMeta.type;
+  switch (promptBlock?.marker) {
+    case "char_description":
+      return "description";
+    case "persona_description":
+      return "persona";
+    case "jailbreak":
+      return "jailbreak";
+    case "world_info_before":
+    case "world_info_after":
+      return "lorebook";
+    default:
+      return "plain";
+  }
+}
+function evaluateOwnedPresetBlock(input) {
+  const { template, promptBlock, blockMeta, presetMeta, positionPt } = input;
+  const blockType = inferBlockType(blockMeta, promptBlock);
+  const presetDefaults = parseRisuDefaultVariables(presetMeta?.defaultVariables);
+  const promptSettings = presetMeta?.promptSettings;
+  const jailbreakEnabled = promptSettings?.jailbreakToggle !== false;
+  const cotEnabled = promptSettings?.chainOfThought !== false;
+  const basePipeline = {
+    phase: "display",
+    reparseMacroResults: false,
+    suppressVarPersist: true,
+    chatId: input.chatId,
+    ...input.userId !== undefined ? { userId: input.userId } : {},
+    ...input.characterId !== undefined ? { characterId: input.characterId } : {},
+    userName: input.userName,
+    charName: input.charName,
+    ...input.personaText ? { personaText: input.personaText } : {},
+    ...input.personaImage ? { personaImage: input.personaImage } : {},
+    character: {
+      ...input.character,
+      ...input.authorsNote ? { authorsNote: input.authorsNote } : {}
+    },
+    chat: input.chat,
+    variables: input.variables,
+    ...input.scriptstateDefaults && Object.keys(input.scriptstateDefaults).length > 0 ? { scriptstateDefaults: input.scriptstateDefaults } : {},
+    ...Object.keys(presetDefaults).length > 0 ? { presetDefaultVariables: presetDefaults } : {},
+    ...input.system ? { system: input.system } : {},
+    ...input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {},
+    ...input.screenHeight !== undefined ? { screenHeight: input.screenHeight } : {},
+    ...input.legacyMediaFindings !== undefined ? { legacyMediaFindings: input.legacyMediaFindings } : {},
+    ...input.lorebook ? { lorebook: input.lorebook } : {},
+    ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
+    currentMessageIndexOverride: -1,
+    jailbreakToggle: jailbreakEnabled
+  };
+  const pipelineOpts = input.recorder ? { recorder: input.recorder } : undefined;
+  const evalCbs = (text, opts) => {
+    const prepared = opts?.withPos ? resolvePositionSlots(text, positionPt, 5) : text;
+    return runPipeline({
+      ...basePipeline,
+      ...opts?.blockRole !== undefined ? { promptBlockRole: opts.blockRole } : {},
+      template: prepared
+    }, pipelineOpts);
+  };
+  switch (blockType) {
+    case "description": {
+      const rawDesc = input.character.description ?? "";
+      const rawPersonality = input.character.personality ?? "";
+      const rawScenario = input.character.scenario ?? "";
+      const prefix = promptSettings?.promptPreprocess ? promptSettings.descriptionPrefix ?? "" : "";
+      let base = evalCbs(prefix + rawDesc);
+      if (rawPersonality) {
+        base += evalCbs(`
+
+Description of {{char}}: ` + rawPersonality);
+      }
+      if (rawScenario) {
+        base += evalCbs(`
+
+Circumstances and context of the dialogue: ` + rawScenario);
+      }
+      if (template.trim().length > 0) {
+        return replaceSlotOnce(evalCbs(template, { withPos: true }), base);
+      }
+      return base;
+    }
+    case "persona": {
+      if (!input.personaText)
+        return "";
+      const parsedPersona = evalCbs(input.personaText);
+      if (template.trim().length > 0) {
+        return replaceSlotOnce(evalCbs(template, { withPos: true }), parsedPersona);
+      }
+      return parsedPersona;
+    }
+    case "authornote": {
+      const defaultText = blockMeta?.defaultText ?? "";
+      const rawNote = input.authorsNote || defaultText;
+      if (!rawNote)
+        return "";
+      const parsedNote = evalCbs(rawNote);
+      const slotValue = parsedNote || defaultText || "";
+      if (template.trim().length > 0) {
+        return replaceSlotOnce(evalCbs(template, { withPos: true }), slotValue);
+      }
+      return parsedNote;
+    }
+    case "memory": {
+      const memoryText = input.memoryContent ?? "";
+      if (!memoryText)
+        return "";
+      if (template.trim().length > 0) {
+        return replaceSlotOnce(evalCbs(template, { withPos: false }), memoryText);
+      }
+      return memoryText;
+    }
+    case "postEverything": {
+      const parts = [];
+      if (promptSettings?.chainOfThought === true && !promptSettings.customChainOfThought) {
+        parts.push(DEFAULT_COT_INSTRUCTION);
+      }
+      if (template.trim().length > 0) {
+        parts.push(evalCbs(template, { withPos: true }));
+      }
+      if (presetMeta?.postEndInnerFormat) {
+        parts.push(presetMeta.postEndInnerFormat);
+      }
+      return parts.join(`
+
+`);
+    }
+    case "jailbreak": {
+      if (!jailbreakEnabled)
+        return "";
+      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
+      return evalCbs(template, { withPos: true, blockRole });
+    }
+    case "cot": {
+      if (!cotEnabled)
+        return "";
+      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
+      return evalCbs(template, { withPos: true, blockRole });
+    }
+    case "chatML": {
+      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
+      return evalCbs(template, { withPos: false, blockRole });
+    }
+    case "plain":
+    default: {
+      const blockRole = promptBlock ? toRisuPromptBlockRole(promptBlock.role) : undefined;
+      let content = resolvePositionSlots(template, positionPt, 5);
+      const type2 = blockMeta?.type2 ?? "normal";
+      if (type2 === "globalNote" && input.character.postHistoryInstructions) {
+        const override = resolvePositionSlots(input.character.postHistoryInstructions, positionPt, 5);
+        content = override.replaceAll("{{original}}", () => content);
+      } else if (type2 === "main" && input.character.mainPrompt && (presetMeta?.legacyPrompts !== undefined || input.character.mainPrompt.includes("{{original}}"))) {
+        content = input.character.mainPrompt.replaceAll("{{original}}", () => content);
+      }
+      return evalCbs(content, { withPos: false, ...blockRole !== undefined ? { blockRole } : {} });
+    }
+  }
 }
 
 // src/state/recent-writes.ts
@@ -28059,7 +29033,7 @@ function makeSpindleHost(ctx) {
       const raw = await getMetadata("macro_variables");
       const global = raw?.global;
       const legacy = global && typeof global === "object" ? Object.fromEntries(Object.entries(global).map(([key, value]) => [key, toStr(value)])) : {};
-      return readEffectiveGlobals(uid, legacy, presetToggleValues(chatId, uid));
+      return readEffectiveGlobals(uid, legacy, presetToggleValues(chatId, uid), presetToggleOverrides(chatId, uid));
     },
     chat: {
       upsertLocalLore: async (entry) => {
@@ -29002,7 +29976,7 @@ async function buildBackendPipelineInput(chatId, characterId, userId, deps, pers
     },
     variables: {
       ...mv.local ? { local: mv.local } : {},
-      global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId), presetToggleOverrides(chatId, userId)),
       ...chatVars ? { chat: chatVars } : {}
     },
     legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -29040,15 +30014,45 @@ function rowToPromptScript(r) {
     ...metadata?.["repeat_raw_match"] === true ? { repeatRawMatch: true } : {}
   };
 }
-async function listLivePromptRegexScripts(characterId, chatId, userId) {
+async function listLivePromptRegexScripts(characterId, chatId, userId, activePresetId) {
   const rows = await spindle.regex_scripts.getActive({
     target: "prompt",
     characterId,
     chatId,
     userId
   });
+  let candidateRows = rows;
+  if (activePresetId !== undefined) {
+    const seenIds = new Set;
+    const combined = [];
+    for (const row of candidateRows) {
+      if (typeof row.id === "string")
+        seenIds.add(row.id);
+      combined.push(row);
+    }
+    if (activePresetId !== null && typeof spindle.regex_scripts.list === "function") {
+      const PAGE_SIZE = 200;
+      for (let offset = 0;; offset += PAGE_SIZE) {
+        const page = await spindle.regex_scripts.list({ scope: "global", limit: PAGE_SIZE, offset, userId });
+        for (const row of page.data) {
+          if (row.preset_id !== activePresetId)
+            continue;
+          if (row.metadata?.[PRESET_REGEX_SUSPENDED_KEY] !== true)
+            continue;
+          if (typeof row.id === "string" && seenIds.has(row.id))
+            continue;
+          if (typeof row.id === "string")
+            seenIds.add(row.id);
+          combined.push(row);
+        }
+        if (page.data.length < PAGE_SIZE)
+          break;
+      }
+    }
+    candidateRows = selectPresetScopedRegexRows(combined, activePresetId);
+  }
   const out = [];
-  for (const row of rows) {
+  for (const row of candidateRows) {
     const mapped = rowToPromptScript(row);
     if (mapped)
       out.push(mapped);
@@ -29139,59 +30143,147 @@ function createLumiInterceptors(deps) {
       const sourceHint = ctx.sourceHint;
       const characterPromptSource = sourceHint?.startsWith("prompt_source:character.") === true;
       const ownedSource = ctx.sourceOwner?.extensionIdentifier === "lumirealm";
-      log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
+      const envExtra = ctx.env.extra;
+      const promptBlock = ctx.env.promptBlock;
+      const presetMeta = readLumirealmPresetMeta(envExtra?.["presetMetadata"]);
+      const isOwnedPreset = ownedSource && (sourceHint === "prompt_source:preset_block" || sourceHint === "prompt_source:preset_setting" || promptBlock !== undefined);
+      const useOwnedPresetToggles = isOwnedPreset || ownedSource && isOwnedVerbatimPreset(envExtra?.["presetMetadata"]);
+      log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `owned=${ownedSource} ownedPreset=${isOwnedPreset} tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
       if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
         log.trace(`macroInterceptor.exit #${callId} path=no_cbs elapsed=${Date.now() - t0}ms`);
         return;
       }
       deps.captureUserId(ctx.userId, "macroInterceptor");
-      if (!chatId) {
+      if (!chatId && !ownedSource) {
         log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
         return;
       }
-      const active = activeCardByChat.get(chatId);
-      if (!active) {
+      const rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
+      if (!rawActive && !ownedSource) {
         log.warn(`macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` + `elapsed=${Date.now() - t0}ms \u26A0 falling back to Lumi native eval. ` + `activeCardByChat keys=[${[...activeCardByChat.keys()].map((k) => k.slice(0, 8)).join(",")}]`);
         return;
       }
-      if (ctx.userId && active.ownerUserId !== ctx.userId) {
-        log.warn(`macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` + `cached=${active.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`);
+      if (rawActive && ctx.userId && rawActive.ownerUserId !== ctx.userId && !ownedSource) {
+        log.warn(`macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` + `cached=${rawActive.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`);
         return;
       }
-      const ownerUserId = ctx.userId ?? active.ownerUserId;
-      const envExtra = ctx.env.extra;
-      recordPresetToggleValues(chatId, ownerUserId, envExtra?.presetId, envExtra?.promptVariables);
+      const active = rawActive && (!ctx.userId || rawActive.ownerUserId === ctx.userId) ? rawActive : undefined;
+      const effectiveChatId = chatId ?? (typeof envExtra?.["characterId"] === "string" ? `preview:${envExtra["characterId"]}` : "owned-preset");
+      const ownerUserId = ctx.userId ?? active?.ownerUserId ?? "";
+      recordPresetToggleValues(effectiveChatId, ownerUserId, envExtra?.["presetId"], envExtra?.["promptVariables"], envExtra?.["promptVariableDefaults"]);
       const legacyGlobals = collectLegacyGlobals({
         global: ctx.env.variables.global,
         local: ctx.env.variables.local,
-        promptVariables: envExtra?.promptVariables
+        promptVariables: envExtra?.["promptVariables"]
       });
-      const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, presetToggleValues(chatId, ownerUserId));
+      const basePresetOverrides = presetToggleOverrides(effectiveChatId, ownerUserId);
+      const ownedToggleValues = useOwnedPresetToggles ? extractToggleValues(envExtra?.["promptVariables"]) ?? {} : {};
+      const effectivePresetOverrides = useOwnedPresetToggles ? { ...basePresetOverrides, ...ownedToggleValues } : basePresetOverrides;
+      const effectiveGlobals = ownerUserId && typeof spindle !== "undefined" && spindle.userStorage ? await readEffectiveGlobals(ownerUserId, legacyGlobals, presetToggleValues(effectiveChatId, ownerUserId), effectivePresetOverrides) : { ...legacyGlobals, ...effectivePresetOverrides };
+      const activatedEntries = Array.isArray(envExtra?.["activatedWorldInfoEntries"]) ? envExtra["activatedWorldInfoEntries"] : null;
+      const resolvedPositionPt = activatedEntries !== null ? extractPositionPtFromActivatedEntries(activatedEntries) : getDecoratorBuffers(effectiveChatId)?.positionPt;
+      const authorsNoteText = extractAuthorsNoteText(envExtra?.["authorsNote"]);
+      const presetDefaultVariables = parseRisuDefaultVariables(presetMeta?.defaultVariables);
       const micDynForKey = ctx.env.dynamicMacros;
-      const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${JSON.stringify(effectiveGlobals)}`;
-      const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
-      if (hit !== null) {
-        maybeEmitMicCacheStats();
-        log.trace(`macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`);
-        return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
+      const micCtxKey = !ownedSource ? `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${chatEnv?.messageCount ?? ""}|${chatEnv?.lastMessageId ?? ""}|` + `${fnv1a(JSON.stringify(effectiveGlobals))}|${fnv1a(JSON.stringify(ctx.env.variables.chat))}|` + `${fnv1a(JSON.stringify(ctx.env.variables.local))}|${fnv1a(JSON.stringify(resolvedPositionPt ?? null))}|` + `${fnv1a(authorsNoteText)}|${fnv1a(presetMeta?.defaultVariables ?? "")}` : "";
+      if (!ownedSource) {
+        const hit = lookupMacroInterceptor(effectiveChatId, ctx.template, ctx.commit !== false, micCtxKey);
+        if (hit !== null) {
+          maybeEmitMicCacheStats();
+          log.trace(`macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`);
+          return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
+        }
       }
       const charCard = ctx.env.character;
       const envChat = ctx.env.chat;
       const envSystem = ctx.env.system;
       const namesEnv = ctx.env.names;
-      const assetIndexes = getActiveAssetIndexes(chatId);
-      const scriptstateDefaults = active.card.risuPayload.scriptstate_defaults;
+      const assetIndexes = chatId ? getActiveAssetIndexes(chatId) : undefined;
+      const scriptstateDefaults = active?.card.risuPayload.scriptstate_defaults;
       const screenDims = getScreenDims(ctx.userId);
-      const charImage = getActiveCharacterImage(chatId);
+      const charImage = chatId ? getActiveCharacterImage(chatId) : undefined;
       const personaImage = getActivePersonaImage(ctx.userId);
+      const envCharacterId = active?.card.character_id ?? (typeof envExtra?.["characterId"] === "string" ? envExtra["characterId"] : "");
       const dynamicMacros = ctx.env.dynamicMacros;
       const dynChatIndex = dynamicMacros?.chat_index;
       const dynChatIndexNum = typeof dynChatIndex === "string" && /^-?\d+$/.test(dynChatIndex) ? parseInt(dynChatIndex, 10) - 1 : undefined;
       const dynRole = typeof dynamicMacros?.role === "string" ? dynamicMacros.role : undefined;
-      const cachedMessages = getCachedMessages(chatId);
-      const activeLore = getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore));
+      const envMessageFrame = Array.isArray(envExtra?.["messages"]) ? extractRisuMessageFrame(envExtra["messages"]) : null;
+      const cachedMessages = chatId ? getCachedMessages(chatId) : null;
+      const effectiveMessages = isOwnedPreset ? envMessageFrame?.messages ?? cachedMessages ?? undefined : cachedMessages ?? envMessageFrame?.messages ?? undefined;
+      const activeLore = active && chatId ? getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore)) : [];
       if (ctx.template.includes("lorebook") || ctx.template.includes("{{#each")) {
-        log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${chatId} (tmpl mentions lorebook/each)`);
+        log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${effectiveChatId} (tmpl mentions lorebook/each)`);
+      }
+      const selectedFirstMessage = charCard.firstMessage || envMessageFrame?.greetingContent || "";
+      const characterInput = {
+        description: charCard.description ?? "",
+        personality: charCard.personality ?? "",
+        scenario: charCard.scenario ?? "",
+        exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? "",
+        mainPrompt: charCard.systemPrompt ?? "",
+        postHistoryInstructions: charCard.postHistoryInstructions ?? "",
+        creatorNotes: charCard.creatorNotes ?? "",
+        ...authorsNoteText ? { authorsNote: authorsNoteText } : {},
+        firstMessage: selectedFirstMessage,
+        alternateGreetings: charCard.alternateGreetings ?? [],
+        selectedAlternateGreetingIndex: toRisuFirstMessageIndex(envChat.greetingIndex ?? envMessageFrame?.greetingIndex),
+        selectedGreeting: selectedFirstMessage,
+        ...assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {},
+        ...assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {},
+        ...charImage ? { image: charImage } : {}
+      };
+      const chatInput = {
+        ...typeof envChat.messageCount === "number" ? { messageCount: envChat.messageCount } : {},
+        ...typeof envChat.lastMessage === "string" ? { lastMessage: envChat.lastMessage } : {},
+        ...typeof envChat.lastUserMessage === "string" ? { lastUserMessage: envChat.lastUserMessage } : {},
+        ...typeof envChat.lastCharMessage === "string" ? { lastCharMessage: envChat.lastCharMessage } : {},
+        ...typeof envChat.lastMessageId === "number" ? { lastMessageId: envChat.lastMessageId } : {},
+        ...effectiveMessages ? { messages: effectiveMessages } : {}
+      };
+      const modulesByNs = active ? deps.modulesByNamespaceFromCard(active.card) : null;
+      if (isOwnedPreset) {
+        const recorder = { touched: new Set, volatile: false };
+        const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
+        const memoryContent = typeof envExtra?.["memoryContent"] === "string" ? envExtra["memoryContent"] : "";
+        const __ppT0 = perfEnabled() ? Date.now() : 0;
+        const resolved = evaluateOwnedPresetBlock({
+          template: ctx.template,
+          ...promptBlock ? { promptBlock } : {},
+          ...blockMeta ? { blockMeta } : {},
+          presetMeta,
+          chatId: effectiveChatId,
+          ...ctx.userId !== undefined ? { userId: ctx.userId } : {},
+          ...envCharacterId ? { characterId: envCharacterId } : {},
+          userName: namesEnv.user ?? "",
+          charName: namesEnv.char ?? charCard.name ?? "",
+          personaText: charCard.persona ?? "",
+          ...personaImage ? { personaImage } : {},
+          authorsNote: authorsNoteText,
+          ...memoryContent ? { memoryContent } : {},
+          character: characterInput,
+          chat: chatInput,
+          variables: {
+            local: ctx.env.variables.local,
+            global: effectiveGlobals,
+            chat: ctx.env.variables.chat
+          },
+          ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
+          system: {
+            ...typeof envSystem.model === "string" ? { model: envSystem.model } : {},
+            ...typeof envSystem.maxContext === "number" ? { maxContext: envSystem.maxContext } : {}
+          },
+          ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
+          legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
+          lorebook: activeLore,
+          ...modulesByNs ? { modulesByNamespace: modulesByNs } : {},
+          positionPt: resolvedPositionPt ?? {},
+          recorder
+        });
+        if (__ppT0)
+          perfRecord("cbs.runPipeline", Date.now() - __ppT0);
+        log.trace(`macroInterceptor.exit #${callId} path=owned_preset elapsed=${Date.now() - t0}ms ` + `block=${promptBlock?.id ?? "<none>"} in_len=${ctx.template.length} out_len=${resolved.length}`);
+        return resolved;
       }
       let resolved;
       const recorder = { touched: new Set, volatile: false };
@@ -29201,39 +30293,17 @@ function createLumiInterceptors(deps) {
           template: ctx.template,
           reparseMacroResults: !ownedSource,
           phase: ctx.commit ? "commit" : "display",
-          chatId,
+          chatId: effectiveChatId,
           ...ctx.userId !== undefined ? { userId: ctx.userId } : {},
           ...dynChatIndexNum !== undefined ? { currentMessageIndexOverride: dynChatIndexNum } : {},
           ...dynRole !== undefined ? { currentMessageRoleOverride: dynRole } : {},
-          characterId: active.card.character_id,
+          ...envCharacterId ? { characterId: envCharacterId } : {},
           userName: namesEnv.user ?? "",
           charName: namesEnv.char ?? charCard.name ?? "",
           ...charCard.persona ? { personaText: charCard.persona } : {},
           ...personaImage ? { personaImage } : {},
-          character: {
-            description: charCard.description ?? "",
-            personality: charCard.personality ?? "",
-            scenario: charCard.scenario ?? "",
-            exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? "",
-            mainPrompt: charCard.systemPrompt ?? "",
-            postHistoryInstructions: charCard.postHistoryInstructions ?? "",
-            creatorNotes: charCard.creatorNotes ?? "",
-            firstMessage: charCard.firstMessage ?? "",
-            alternateGreetings: charCard.alternateGreetings ?? [],
-            selectedAlternateGreetingIndex: toRisuFirstMessageIndex(envChat.greetingIndex),
-            selectedGreeting: charCard.firstMessage ?? "",
-            ...assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {},
-            ...assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {},
-            ...charImage ? { image: charImage } : {}
-          },
-          chat: {
-            ...typeof envChat.messageCount === "number" ? { messageCount: envChat.messageCount } : {},
-            ...typeof envChat.lastMessage === "string" ? { lastMessage: envChat.lastMessage } : {},
-            ...typeof envChat.lastUserMessage === "string" ? { lastUserMessage: envChat.lastUserMessage } : {},
-            ...typeof envChat.lastCharMessage === "string" ? { lastCharMessage: envChat.lastCharMessage } : {},
-            ...typeof envChat.lastMessageId === "number" ? { lastMessageId: envChat.lastMessageId } : {},
-            ...cachedMessages ? { messages: cachedMessages } : {}
-          },
+          character: characterInput,
+          chat: chatInput,
           variables: {
             local: ctx.env.variables.local,
             global: effectiveGlobals,
@@ -29244,14 +30314,18 @@ function createLumiInterceptors(deps) {
             ...typeof envSystem.maxContext === "number" ? { maxContext: envSystem.maxContext } : {}
           },
           ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
+          ...Object.keys(presetDefaultVariables).length > 0 ? { presetDefaultVariables } : {},
           ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
           legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
           lorebook: activeLore,
-          ...deps.modulesByNamespaceFromCard(active.card) ? { modulesByNamespace: deps.modulesByNamespaceFromCard(active.card) } : {},
-          ...getDecoratorBuffers(chatId)?.positionPt ? { positionPt: getDecoratorBuffers(chatId).positionPt } : {}
+          ...modulesByNs ? { modulesByNamespace: modulesByNs } : {},
+          ...resolvedPositionPt ? { positionPt: resolvedPositionPt } : {}
         }, { recorder });
       } catch (err) {
-        log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
+        if (ownedSource) {
+          throw err;
+        }
+        log.warn(`macroInterceptor: runPipeline threw chat=${effectiveChatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
         return;
       }
       if (__ppT0)
@@ -29259,14 +30333,14 @@ function createLumiInterceptors(deps) {
       const resolvedMarker = /\u2605[A-Z_]+\u2605|###[A-Z_]+###/.exec(resolved)?.[0] ?? null;
       const stillHasRaw = resolved.includes("{{");
       const touchedVars = [...recorder.touched];
-      if (resolved === ctx.template) {
-        cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
+      if (!ownedSource) {
+        cacheMacroInterceptor(effectiveChatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
         maybeEmitMicCacheStats();
+      }
+      if (resolved === ctx.template) {
         log.trace(`macroInterceptor.exit #${callId} path=unchanged_passthrough elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} marker=${resolvedMarker ?? "none"}`);
         return { text: resolved, touchedVars, volatile: recorder.volatile };
       }
-      cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
-      maybeEmitMicCacheStats();
       log.trace(`macroInterceptor.exit #${callId} path=resolved elapsed=${Date.now() - t0}ms ` + `in_len=${ctx.template.length} out_len=${resolved.length} ` + `marker=${resolvedMarker ?? "none"} still_has_raw_cbs=${stillHasRaw} ` + `out_head=${JSON.stringify(resolved.slice(0, 120))}`);
       if (resolved.length > 200) {
         const panelMatches = resolved.match(/<div[^>]*class="[^"]*(?:sys-backdrop|sys-panel|status-?panel)[^"]*"/g);
@@ -29373,7 +30447,8 @@ function createLumiInterceptors(deps) {
         if (deps.isPromptRegexAuthoritative(chatId)) {
           try {
             const regexStart = Date.now();
-            const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId);
+            const activePresetId = typeof ctx.presetId === "string" ? ctx.presetId : ctx.presetId === null ? null : undefined;
+            const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId, activePresetId);
             if (scripts.length > 0) {
               const listed = Date.now();
               const prebuilt = await buildBackendPipelineInput(chatId, active.card.character_id, userId, {
@@ -29518,7 +30593,7 @@ function createLumiInterceptors(deps) {
       ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
       const hasDecoratorEntries = ctx.entries.some((e) => {
         const stash = e.extensions?.["_risu_decorators"];
-        return Array.isArray(stash) && stash.length > 0;
+        return Array.isArray(stash) && stash.length > 0 || typeof e.content === "string" && e.content.trimStart().startsWith("@@");
       });
       const selectionEntries = ctx.entries.filter((e) => typeof e.extensions?.["_risu_source_hash"] === "string");
       if (!hasDecoratorEntries && selectionEntries.length === 0 && !active) {
@@ -29548,6 +30623,7 @@ function createLumiInterceptors(deps) {
           inlineDecCount += 1;
         }
       }
+      const deferPositionPtToHost = hasOwnedPresetCapability(typeof spindle !== "undefined" ? spindle.host : undefined);
       const outcome = runWorldInfoInterceptor({
         entries: ctx.entries.map((e) => ({
           id: e.id,
@@ -29569,7 +30645,7 @@ function createLumiInterceptors(deps) {
         chatTurn: ctx.chatTurn,
         chatMetadata: ctx.chatMetadata,
         defaultScanDepth: ctx.activationSettings.globalScanDepth
-      }, verboseFn);
+      }, verboseFn, { deferPositionPtToHost });
       const outcomeContentById = new Map(outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]));
       const selectionMutations = new Map;
       if (active && ctx.userId && selectionEntries.length > 0) {
@@ -29627,7 +30703,7 @@ function createLumiInterceptors(deps) {
         const reasons = Object.entries(outcome.reasons).map(([n, c]) => `${n}:${c}`).join(",");
         log.info(`[decorators] chat=${ctx.chatId} entries=${ctx.entries.length} disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} sticky_writes=${outcome.stickyWrites.length} reasons=[${reasons}]`);
       }
-      if (outcome.disabled.length === 0 && outcome.forced.length === 0 && outcome.mutated.length === 0 && selectionMutations.size === 0 && runtimePlacements.size === 0 && selectionEntries.length === 0 && activationOverrides === undefined && additionalEntries.length === 0)
+      if (outcome.disabled.length === 0 && outcome.forced.length === 0 && outcome.mutated.length === 0 && outcome.outletOnlyIds.length === 0 && selectionMutations.size === 0 && runtimePlacements.size === 0 && selectionEntries.length === 0 && activationOverrides === undefined && additionalEntries.length === 0)
         return;
       const result = {};
       if (additionalEntries.length)
@@ -29636,12 +30712,19 @@ function createLumiInterceptors(deps) {
         result.disabled = outcome.disabled;
       if (outcome.forced.length > 0)
         result.forced = outcome.forced;
-      if (outcome.mutated.length > 0 || selectionMutations.size > 0 || runtimePlacements.size > 0 || selectionEntries.length > 0) {
+      if (outcome.mutated.length > 0 || outcome.outletOnlyIds.length > 0 || selectionMutations.size > 0 || runtimePlacements.size > 0 || selectionEntries.length > 0) {
         const mutations = new Map;
         for (const mutation of outcome.mutated) {
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content
+          });
+        }
+        for (const id of outcome.outletOnlyIds) {
+          mutations.set(id, {
+            ...mutations.get(id),
+            id,
+            placement: { type: "outlet_only" }
           });
         }
         for (const [id, selectionContent] of selectionMutations) {
@@ -29818,6 +30901,376 @@ async function translatePresetLabels(preset, opts, deps) {
   return applyPresetLabelTranslations(preset, parsePresetLabelResponse(raw, labels));
 }
 
+// src/state/legacy-preset-warnings.ts
+var LEGACY_PRESET_WARNED_PATH = "lumirealm/legacy-preset-warned.json";
+function parseLegacyPresetWarned(raw) {
+  if (!raw || typeof raw !== "object")
+    return new Set;
+  const obj = raw;
+  if (obj.schema_version !== 1)
+    return new Set;
+  if (!Array.isArray(obj.preset_ids))
+    return new Set;
+  return new Set(obj.preset_ids.filter((x) => typeof x === "string"));
+}
+async function readLegacyPresetWarned(storage, userId) {
+  try {
+    const raw = await storage.getJson(LEGACY_PRESET_WARNED_PATH, { fallback: null, userId });
+    return parseLegacyPresetWarned(raw);
+  } catch {
+    return new Set;
+  }
+}
+async function markLegacyPresetWarned(storage, userId, presetId) {
+  const existing = await readLegacyPresetWarned(storage, userId);
+  if (existing.has(presetId))
+    return { alreadyWarned: true };
+  const next = {
+    schema_version: 1,
+    preset_ids: [...existing, presetId]
+  };
+  await storage.setJson(LEGACY_PRESET_WARNED_PATH, next, { indent: 2, userId });
+  return { alreadyWarned: false };
+}
+
+// src/migrations/preset.ts
+function collectExistingVariableState(existing) {
+  const valuesByVarName = new Map;
+  const labelByVarName = new Map;
+  const optionLabelsByVarName = new Map;
+  const categoriesByFirstVar = new Map;
+  const categoriesByName = new Map;
+  const rawPromptVars = existing.metadata?.["promptVariables"] ?? {};
+  for (const bucket of Object.values(rawPromptVars)) {
+    if (!bucket || typeof bucket !== "object" || Array.isArray(bucket))
+      continue;
+    for (const [varName, value] of Object.entries(bucket)) {
+      if (!valuesByVarName.has(varName)) {
+        valuesByVarName.set(varName, value);
+      }
+    }
+  }
+  for (const block of existing.prompt_order ?? []) {
+    if (block.marker !== "category")
+      continue;
+    const vars = Array.isArray(block.variables) ? block.variables : [];
+    const info = { id: block.id, name: block.name, variables: vars };
+    if (!categoriesByName.has(block.name)) {
+      categoriesByName.set(block.name, info);
+    }
+    if (vars.length > 0 && vars[0]?.name && !categoriesByFirstVar.has(vars[0].name)) {
+      categoriesByFirstVar.set(vars[0].name, info);
+    }
+    for (const v of vars) {
+      if (!v?.name)
+        continue;
+      if (v.label && !labelByVarName.has(v.name)) {
+        labelByVarName.set(v.name, v.label);
+      }
+      if ("options" in v && Array.isArray(v.options) && v.options.length > 0) {
+        const optMap = optionLabelsByVarName.get(v.name) ?? new Map;
+        for (const opt of v.options) {
+          if (opt && typeof opt.value === "string" && typeof opt.label === "string") {
+            optMap.set(opt.value, opt.label);
+          }
+        }
+        optionLabelsByVarName.set(v.name, optMap);
+      }
+    }
+  }
+  return {
+    valuesByVarName,
+    labelByVarName,
+    optionLabelsByVarName,
+    categoriesByFirstVar,
+    categoriesByName
+  };
+}
+function stripSnapshotExtras(block) {
+  const rec = block;
+  const out = {
+    id: block.id,
+    name: block.name,
+    role: block.role,
+    enabled: block.enabled,
+    position: block.position,
+    depth: block.depth,
+    marker: block.marker,
+    content: block.content,
+    isLocked: typeof rec["isLocked"] === "boolean" ? rec["isLocked"] : false,
+    color: rec["color"] ?? null,
+    injectionTrigger: Array.isArray(rec["injectionTrigger"]) ? rec["injectionTrigger"] : [],
+    group: rec["group"] ?? null
+  };
+  if (rec["variables"] !== undefined)
+    out["variables"] = rec["variables"];
+  if (rec["characterTagTrigger"] !== undefined) {
+    out["characterTagTrigger"] = rec["characterTagTrigger"];
+  }
+  if (rec["categoryMode"] !== undefined) {
+    out["categoryMode"] = rec["categoryMode"];
+  }
+  return out;
+}
+function mergePresetInPlace(existing, raw, fallbackName, opts) {
+  const targetName = fallbackName || existing.name;
+  const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true });
+  const existingMeta = readLumirealmPresetMeta(existing.metadata);
+  const hasExistingBaselines = Boolean(existingMeta?.blockMeta && Object.keys(existingMeta.blockMeta).length > 0);
+  const legacyBaseline = hasExistingBaselines ? null : translateRisuPreset(raw, targetName, { owned: false });
+  const existingVarState = collectExistingVariableState(existing);
+  const existingBlocks = existing.prompt_order ?? [];
+  const usedExistingIds = new Set;
+  const existingByItemKey = new Map;
+  if (existingMeta?.blockMeta) {
+    for (const block of existingBlocks) {
+      const meta = existingMeta.blockMeta[block.id];
+      if (meta && meta.itemIndex >= 0) {
+        existingByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
+      }
+    }
+  }
+  const legacyBlockByItemKey = new Map;
+  if (legacyBaseline) {
+    for (const block of legacyBaseline.preset.prompt_order ?? []) {
+      const meta = legacyBaseline.blockMeta[block.id];
+      if (meta && meta.itemIndex >= 0) {
+        legacyBlockByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
+      }
+    }
+  }
+  const existingContentBlocks = existingBlocks.filter((b) => b.marker !== "category");
+  const findMatchingExistingBlock = (newBlock, newMeta) => {
+    if (newMeta && newMeta.itemIndex >= 0) {
+      const byMeta = existingByItemKey.get(`${newMeta.itemIndex}:${newMeta.type}`);
+      if (byMeta && !usedExistingIds.has(byMeta.id))
+        return byMeta;
+    }
+    const byIdentity = existingContentBlocks.find((b) => !usedExistingIds.has(b.id) && b.name === newBlock.name && b.position === newBlock.position && b.depth === newBlock.depth && b.role === newBlock.role);
+    if (byIdentity)
+      return byIdentity;
+    if (newBlock.marker) {
+      const byMarker = existingContentBlocks.find((b) => !usedExistingIds.has(b.id) && b.marker === newBlock.marker);
+      if (byMarker)
+        return byMarker;
+    }
+    return null;
+  };
+  const mergedBlocks = [];
+  const mergedPromptVariables = {};
+  const mergedBlockMeta = {};
+  const preservedUserEdits = [];
+  let preservedVariablesCount = 0;
+  let upgradedBlockCount = 0;
+  for (const newBlock of owned.preset.prompt_order ?? []) {
+    if (newBlock.marker === "category") {
+      const vars = Array.isArray(newBlock.variables) ? newBlock.variables : [];
+      const firstVarName = vars[0]?.name;
+      const matchedCat = (firstVarName ? existingVarState.categoriesByFirstVar.get(firstVarName) : undefined) ?? existingVarState.categoriesByName.get(newBlock.name);
+      const blockId = matchedCat && !usedExistingIds.has(matchedCat.id) ? matchedCat.id : newBlock.id;
+      usedExistingIds.add(blockId);
+      const remappedVars = vars.map((v) => {
+        const preservedLabel = existingVarState.labelByVarName.get(v.name) ?? v.label;
+        const optLabels = existingVarState.optionLabelsByVarName.get(v.name);
+        if ("options" in v && Array.isArray(v.options) && optLabels) {
+          return {
+            ...v,
+            label: preservedLabel,
+            options: v.options.map((opt) => ({
+              ...opt,
+              label: optLabels.get(opt.value) ?? opt.label
+            }))
+          };
+        }
+        return {
+          ...v,
+          label: preservedLabel
+        };
+      });
+      if (remappedVars.length > 0) {
+        const bucket = {};
+        for (const v of remappedVars) {
+          if (existingVarState.valuesByVarName.has(v.name)) {
+            bucket[v.name] = existingVarState.valuesByVarName.get(v.name);
+            preservedVariablesCount += 1;
+          } else {
+            bucket[v.name] = v.defaultValue;
+          }
+        }
+        mergedPromptVariables[blockId] = bucket;
+      }
+      mergedBlocks.push(stripSnapshotExtras({
+        ...newBlock,
+        id: blockId,
+        name: matchedCat?.name ?? newBlock.name,
+        ...newBlock.variables !== undefined ? { variables: remappedVars } : {}
+      }));
+      continue;
+    }
+    const newMeta = owned.blockMeta[newBlock.id];
+    const matched = findMatchingExistingBlock(newBlock, newMeta);
+    const blockId = matched ? matched.id : newBlock.id;
+    usedExistingIds.add(blockId);
+    let finalContent = newBlock.content;
+    let finalEnabled = newBlock.enabled;
+    if (matched) {
+      finalEnabled = matched.enabled;
+      const recordedBaseline = existingMeta?.blockMeta?.[matched.id]?.baselineSha256 ?? null;
+      const legacyBlock = newMeta && newMeta.itemIndex >= 0 ? legacyBlockByItemKey.get(`${newMeta.itemIndex}:${newMeta.type}`) : undefined;
+      const expectedBaseline = recordedBaseline ?? (legacyBlock ? hashBlockContent(legacyBlock.content) : null);
+      const currentHash = hashBlockContent(matched.content);
+      const userEdited = expectedBaseline !== null && currentHash !== expectedBaseline && matched.content !== newBlock.content;
+      if (userEdited && !opts?.overwriteUserEdits) {
+        finalContent = matched.content;
+        preservedUserEdits.push(matched.name || blockId);
+      } else {
+        upgradedBlockCount += 1;
+      }
+    } else {
+      upgradedBlockCount += 1;
+    }
+    const finalBlock = stripSnapshotExtras({
+      ...newBlock,
+      id: blockId,
+      name: matched ? matched.name : newBlock.name,
+      enabled: finalEnabled,
+      content: finalContent
+    });
+    mergedBlocks.push(finalBlock);
+    if (newMeta) {
+      mergedBlockMeta[blockId] = {
+        ...newMeta,
+        baselineSha256: hashBlockContent(finalContent)
+      };
+    }
+  }
+  const rawExistingPromptVars = existing.metadata?.["promptVariables"] ?? {};
+  const hasAssemblyHeader = mergedBlocks.some((b) => b.marker === "category" && b.name === "\uD83E\uDDE9 Prompt Assembly");
+  let lastAnchorId = null;
+  for (const existingBlock of existingBlocks) {
+    if (usedExistingIds.has(existingBlock.id)) {
+      lastAnchorId = existingBlock.id;
+      continue;
+    }
+    if (existingMeta?.blockMeta?.[existingBlock.id]?.type === "cache")
+      continue;
+    if (existingBlock.marker === "category" && existingBlock.name === "\uD83E\uDDE9 Prompt Assembly" && hasAssemblyHeader) {
+      continue;
+    }
+    const preserved = stripSnapshotExtras(existingBlock);
+    if (lastAnchorId !== null) {
+      const anchorIdx = mergedBlocks.findIndex((b) => b.id === lastAnchorId);
+      if (anchorIdx >= 0) {
+        mergedBlocks.splice(anchorIdx + 1, 0, preserved);
+      } else {
+        mergedBlocks.push(preserved);
+      }
+    } else {
+      mergedBlocks.unshift(preserved);
+    }
+    lastAnchorId = preserved.id;
+    const existingBucket = rawExistingPromptVars[existingBlock.id];
+    if (existingBucket && typeof existingBucket === "object" && !Array.isArray(existingBucket)) {
+      const copy = { ...existingBucket };
+      mergedPromptVariables[existingBlock.id] = copy;
+      preservedVariablesCount += Object.keys(copy).length;
+    }
+  }
+  const ownedLumirealm = readLumirealmPresetMeta(owned.preset.metadata);
+  const nextLumirealm = {
+    ...ownedLumirealm ?? {},
+    schemaVersion: 1,
+    prompt_owner: true,
+    mode: "owned-verbatim",
+    sourceCaptured: true,
+    sourceSha256: owned.sourceSha256,
+    blockMeta: mergedBlockMeta
+  };
+  const mergedMetadata = {
+    ...existing.metadata ?? {},
+    ...owned.preset.metadata ?? {},
+    promptVariables: mergedPromptVariables,
+    lumirealm: nextLumirealm
+  };
+  return {
+    prompt_order: mergedBlocks,
+    metadata: mergedMetadata,
+    preservedVariablesCount,
+    preservedUserEdits,
+    upgradedBlockCount,
+    sourceSha256: owned.sourceSha256
+  };
+}
+async function autoMigrateSourceCapturedPresets(deps, userId) {
+  const upgraded = [];
+  const preservedEdits = {};
+  const skippedNoSource = [];
+  const failed = [];
+  const PAGE_SIZE = 200;
+  const presets = [];
+  for (let offset = 0;; offset += PAGE_SIZE) {
+    const page = await deps.presetsApi.list({ limit: PAGE_SIZE, offset, userId });
+    presets.push(...page.data);
+    if (page.data.length < PAGE_SIZE || presets.length >= page.total)
+      break;
+  }
+  for (const preset of presets) {
+    if (!isLegacyRisuPreset(preset.metadata))
+      continue;
+    const stored = await readPresetSource(deps.storage, userId, preset.id);
+    if (!stored) {
+      skippedNoSource.push(preset.id);
+      continue;
+    }
+    try {
+      const merged = mergePresetInPlace(preset, stored.raw, preset.name);
+      await deps.presetsApi.update(preset.id, {
+        prompt_order: merged.prompt_order,
+        metadata: merged.metadata,
+        expected_cache_revision: preset.cache_revision
+      }, userId);
+      upgraded.push(preset.id);
+      if (merged.preservedUserEdits.length > 0) {
+        preservedEdits[preset.id] = merged.preservedUserEdits;
+      }
+    } catch (err) {
+      failed.push({
+        presetId: preset.id,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+  return { upgraded, preservedEdits, skippedNoSource, failed };
+}
+async function upgradePresetFromBytes(deps, userId, presetId, bytes, fileName, opts) {
+  const existing = await deps.presetsApi.get(presetId, userId);
+  if (!existing) {
+    throw new Error(`Preset "${presetId}" was not found`);
+  }
+  const raw = await decodeRisuPreset(bytes, fileName);
+  const merged = mergePresetInPlace(existing, raw, existing.name, opts);
+  const updated = await deps.presetsApi.update(presetId, {
+    prompt_order: merged.prompt_order,
+    metadata: merged.metadata,
+    expected_cache_revision: existing.cache_revision
+  }, userId);
+  await writePresetSource(deps.storage, userId, {
+    schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+    preset_id: updated.id,
+    filename: fileName,
+    imported_at: (deps.now ?? Date.now)(),
+    source_sha256: merged.sourceSha256,
+    raw
+  });
+  return {
+    presetId: updated.id,
+    presetName: updated.name,
+    preservedVariablesCount: merged.preservedVariablesCount,
+    preservedUserEdits: merged.preservedUserEdits,
+    upgradedBlockCount: merged.upgradedBlockCount
+  };
+}
+
 // src/interpreter/spindle-macros.ts
 init_logic();
 init_registry();
@@ -29921,7 +31374,17 @@ async function effectiveGlobals(ctx, caller) {
     return legacy;
   try {
     const presetToggles = presetToggleLayer(ctx, promptVariables, userId);
-    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles);
+    const chatId = readChatId(ctx);
+    const defaults = extractToggleValues(env?.extra?.["promptVariableDefaults"]);
+    const overrides = { ...chatId ? presetToggleOverrides(chatId, userId) : {} };
+    if (defaults) {
+      for (const [key, val] of Object.entries(presetToggles)) {
+        if (Object.prototype.hasOwnProperty.call(defaults, key) && defaults[key] !== val) {
+          overrides[key] = val;
+        }
+      }
+    }
+    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles, overrides);
   } catch (err) {
     log6.warn(`${caller}: toggle preference read failed, using chat globals: ` + `${err instanceof Error ? err.message : String(err)}`);
     return legacy;
@@ -30298,7 +31761,7 @@ function createReadonlyResolver(deps) {
       },
       variables: {
         ...mv.local ? { local: mv.local } : {},
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId)),
+        global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId), presetToggleOverrides(chatId, userId)),
         ...chatVars ? { chat: chatVars } : {}
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -30703,7 +32166,7 @@ function createFrontendLuaBackend(host, bootstrap) {
   const rpc = createFrontendLuaRpc(send);
   async function readState(chatId, characterId, userId) {
     const state = await host.runtimeState.read(chatId, characterId, userId);
-    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, presetToggleValues(chatId, userId)) };
+    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, presetToggleValues(chatId, userId), presetToggleOverrides(chatId, userId)) };
   }
   return {
     async call(chatId, characterId, operation, userId, sessionId, signal) {
@@ -32972,7 +34435,7 @@ function createVariablesTogglesService(deps) {
     }
     const scopes = {
       local: sanitizeVarMap(meta.chat_variables),
-      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), presetToggleOverrides(chatId, userId)),
       chat: sanitizeVarMap(undefined)
     };
     const cardSide = active.card.risuPayload.scriptstate_defaults ?? {};
@@ -36347,6 +37810,117 @@ spindle.on("WORLD_BOOK_CHANGED", userScoped(lifecycleHandlers.WORLD_BOOK_CHANGED
 spindle.on("WORLD_BOOK_DELETED", userScoped(lifecycleHandlers.WORLD_BOOK_DELETED));
 spindle.on("WORLD_BOOK_ENTRY_CHANGED", userScoped(lifecycleHandlers.WORLD_BOOK_ENTRY_CHANGED));
 spindle.on("WORLD_BOOK_ENTRY_DELETED", userScoped(lifecycleHandlers.WORLD_BOOK_ENTRY_DELETED));
+spindle.on("PRESET_DELETED", userScoped(async (raw, userId) => {
+  const payload = raw;
+  const presetId = payload.presetId ?? payload.id ?? payload.preset?.id ?? null;
+  if (!presetId || !userId)
+    return;
+  await deletePresetSource(presetSourceStorage(), userId, presetId).catch((err) => {
+    log7.warn(`PRESET_DELETED: deletePresetSource failed preset=${presetId}: ${errMsg(err)}`);
+  });
+}));
+function presetSourceStorage() {
+  return spindle.userStorage;
+}
+function hostSupportsOwnedPresets() {
+  return hasOwnedPresetCapability(spindle.host);
+}
+var presetAutoMigrationRanForUser = new Set;
+async function listAllUserPresets(userId) {
+  const PAGE_SIZE = 200;
+  const out = [];
+  for (let offset = 0;; offset += PAGE_SIZE) {
+    const page = await spindle.presets.list({ limit: PAGE_SIZE, offset, userId });
+    out.push(...page.data);
+    if (page.data.length < PAGE_SIZE || out.length >= page.total)
+      break;
+  }
+  return out;
+}
+async function maybeAutoMigratePresets(userId) {
+  if (!hostSupportsOwnedPresets() || presetAutoMigrationRanForUser.has(userId))
+    return;
+  presetAutoMigrationRanForUser.add(userId);
+  try {
+    const result = await autoMigrateSourceCapturedPresets({ presetsApi: spindle.presets, storage: presetSourceStorage() }, userId);
+    if (result.upgraded.length > 0) {
+      const editedCount = Object.keys(result.preservedEdits).length;
+      const suffix = editedCount > 0 ? ` (${editedCount} with preserved user edits)` : "";
+      log7.info(`preset auto-migration: upgraded ${result.upgraded.length} preset(s)${suffix}`);
+      toastFor(userId, "info", `Upgraded ${result.upgraded.length} Risu preset${result.upgraded.length === 1 ? "" : "s"} to verbatim runtime evaluation${suffix}.`, { title: "lumirealm" });
+    }
+    if (result.failed.length > 0) {
+      log7.warn(`preset auto-migration: ${result.failed.length} failed (${result.failed.map((f) => `${f.presetId}: ${f.error}`).join(", ")})`);
+    }
+  } catch (err) {
+    presetAutoMigrationRanForUser.delete(userId);
+    log7.warn(`preset auto-migration failed user=${userId}: ${errMsg(err)}`);
+  }
+}
+async function pushRisuPresetsSummary(userId) {
+  const [presets, capturedIds] = await Promise.all([
+    listAllUserPresets(userId),
+    listPresetSourceIds(presetSourceStorage(), userId).catch(() => [])
+  ]);
+  const capturedSet = new Set(capturedIds);
+  const summaries = [];
+  for (const preset of presets) {
+    if (isOwnedVerbatimPreset(preset.metadata)) {
+      summaries.push({ id: preset.id, name: preset.name, mode: "owned-verbatim" });
+    } else if (isLegacyRisuPreset(preset.metadata)) {
+      summaries.push({
+        id: preset.id,
+        name: preset.name,
+        mode: capturedSet.has(preset.id) ? "legacy-captured" : "legacy-sourceless"
+      });
+    }
+  }
+  send({
+    type: "risu_presets_pushed",
+    presets: summaries,
+    hostSupportsOwnedPresets: hostSupportsOwnedPresets()
+  }, userId);
+}
+async function checkActivePresetCompatibility(userId, presetId) {
+  if (!presetId)
+    return;
+  let preset;
+  try {
+    preset = await spindle.presets.get(presetId, userId);
+  } catch (err) {
+    log7.warn(`active_preset: presets.get failed preset=${presetId}: ${errMsg(err)}`);
+    return;
+  }
+  if (!preset)
+    return;
+  const capable = hostSupportsOwnedPresets();
+  if (!capable && isOwnedVerbatimPreset(preset.metadata)) {
+    log7.error(`active_preset: preset "${preset.name}" (${preset.id}) requires host capability owned-preset-evaluation-v1`);
+    toastFor(userId, "warning", `Preset "${preset.name}" requires a newer Lumiverse build to evaluate verbatim Risu CBS.`, { title: "lumirealm" });
+    send({
+      type: "notify_owned_preset_requires_host_update",
+      presetId: preset.id,
+      presetName: preset.name
+    }, userId);
+    return;
+  }
+  if (capable && isLegacyRisuPreset(preset.metadata)) {
+    const captured = await readPresetSource(presetSourceStorage(), userId, preset.id).catch(() => null);
+    if (captured) {
+      presetAutoMigrationRanForUser.delete(userId);
+      await maybeAutoMigratePresets(userId);
+      return;
+    }
+    const { alreadyWarned } = await markLegacyPresetWarned(spindle.userStorage, userId, preset.id);
+    if (!alreadyWarned) {
+      send({
+        type: "notify_legacy_preset_needs_upgrade",
+        presetId: preset.id,
+        presetName: preset.name
+      }, userId);
+    }
+  }
+}
 function moduleStorage() {
   return spindle.userStorage;
 }
@@ -36684,7 +38258,18 @@ var repairOrchestrator = createRepairOrchestrator({
   listStaleModuleRegexIds,
   listStaleCharRegexIds,
   deleteRegexRows: deleteRepairRegexRows,
-  clearDeadJournals,
+  clearDeadJournals: async (userId) => {
+    const cleared = await clearDeadJournals(userId);
+    try {
+      const presets = await listAllUserPresets(userId);
+      const pruned = await pruneOrphanPresetSources(presetSourceStorage(), userId, new Set(presets.map((p) => p.id)));
+      if (pruned > 0)
+        log7.info(`repair: pruned ${pruned} orphan preset source archive(s)`);
+    } catch (err) {
+      log7.warn(`repair: pruneOrphanPresetSources failed user=${userId}: ${errMsg(err)}`);
+    }
+    return cleared;
+  },
   send,
   emitOperationProgress,
   log: log7,
@@ -36735,6 +38320,8 @@ var realmHandle = setupRealmBackend({
   deletePreset: (presetId, uid) => spindle.presets.delete(presetId, uid),
   translatePresetLabels: (preset, opts) => translatePresetLabels(preset, opts, { generate: generatePresetLabels }),
   regexApi: spindle.regex_scripts,
+  supportsOwnedPresets: hostSupportsOwnedPresets,
+  presetSourceStorage: presetSourceStorage(),
   notifyImportProgress: (progress, uid) => send(progress, uid),
   toast: (msg, kind) => {
     if (kind === "error")
@@ -37052,6 +38639,10 @@ var exportHandlers = createExportHandlers({
 });
 var handlerRegistry = {
   ...importHandlers,
+  get_cards: async (msg, ctx) => {
+    await importHandlers.get_cards(msg, ctx);
+    maybeAutoMigratePresets(ctx.userId);
+  },
   ...consentHandlers,
   ...dispatchHandlers,
   ...variablesHandlers,
@@ -37085,6 +38676,37 @@ var handlerRegistry = {
   },
   active_preset: async (msg, ctx) => {
     await applyActivePreset(spindle.regex_scripts, ctx.userId, msg.presetId);
+    await checkActivePresetCompatibility(ctx.userId, msg.presetId);
+  },
+  request_risu_presets: async (_msg, ctx) => {
+    await maybeAutoMigratePresets(ctx.userId);
+    await pushRisuPresetsSummary(ctx.userId);
+  },
+  upgrade_preset_from_upload: async (msg, ctx) => {
+    try {
+      const upload = await getUpload(msg.uploadId, ctx.userId);
+      if (!upload) {
+        throw new Error("Uploaded preset file was not found");
+      }
+      const res = await upgradePresetFromBytes({ presetsApi: spindle.presets, storage: presetSourceStorage() }, ctx.userId, msg.presetId, upload.data, msg.fileName);
+      send({
+        type: "preset_upgrade_result",
+        presetId: res.presetId,
+        ok: true,
+        presetName: res.presetName,
+        preservedUserEdits: res.preservedUserEdits
+      }, ctx.userId);
+      await pushRisuPresetsSummary(ctx.userId);
+    } catch (err) {
+      send({
+        type: "preset_upgrade_result",
+        presetId: msg.presetId,
+        ok: false,
+        error: errMsg(err)
+      }, ctx.userId);
+    } finally {
+      await deleteUpload(msg.uploadId, ctx.userId).catch(() => {});
+    }
   }
 };
 var receiveHostService = createHostServices(spindle);

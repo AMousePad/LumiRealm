@@ -1,0 +1,347 @@
+import { describe, expect, test } from 'bun:test';
+import type { UserPresetDTO, UserPresetUpdateDTO } from 'lumiverse-spindle-types';
+import { translateRisuPreset } from '../../src/core/preset/risup-translator.js';
+import {
+  isLegacyRisuPreset,
+  isOwnedVerbatimPreset,
+  readLumirealmPresetMeta,
+} from '../../src/core/preset/owned-metadata.js';
+import {
+  autoMigrateSourceCapturedPresets,
+  upgradePresetFromBytes,
+  type PresetMigrationApi,
+} from '../../src/migrations/preset.js';
+import {
+  PRESET_SOURCE_SCHEMA_VERSION,
+  readPresetSource,
+  writePresetSource,
+  type PresetSourceStorageLike,
+} from '../../src/state/preset-source-store.js';
+import {
+  markLegacyPresetWarned,
+  readLegacyPresetWarned,
+} from '../../src/state/legacy-preset-warnings.js';
+
+function makeStorage(): PresetSourceStorageLike {
+  const store = new Map<string, unknown>();
+  const key = (path: string, userId?: string) => `${userId ?? ''}:${path}`;
+  return {
+    async delete(path: string, userId?: string) {
+      store.delete(key(path, userId));
+    },
+    async list(prefix: string, userId?: string) {
+      const full = key(prefix, userId);
+      const out: string[] = [];
+      for (const k of store.keys()) {
+        if (k.startsWith(full)) out.push(k.slice(`${userId ?? ''}:`.length));
+      }
+      return out;
+    },
+    async getJson<T = unknown>(path: string, opts?: { fallback?: T; userId?: string }) {
+      const k = key(path, opts?.userId);
+      if (!store.has(k)) return opts?.fallback as T;
+      return structuredClone(store.get(k)) as T;
+    },
+    async setJson(path: string, value: unknown, opts?: { userId?: string }) {
+      store.set(key(path, opts?.userId), structuredClone(value));
+    },
+  };
+}
+
+function makePresetStore(initial: UserPresetDTO[]): {
+  readonly api: PresetMigrationApi;
+  readonly getById: (id: string) => UserPresetDTO;
+} {
+  const rows = new Map(initial.map((p) => [p.id, structuredClone(p)]));
+  return {
+    getById: (id) => rows.get(id)!,
+    api: {
+      async list() {
+        const data = [...rows.values()].map((p) => structuredClone(p));
+        return { data, total: data.length };
+      },
+      async get(presetId: string) {
+        const row = rows.get(presetId);
+        return row ? structuredClone(row) : null;
+      },
+      async update(presetId: string, input: UserPresetUpdateDTO) {
+        const current = rows.get(presetId);
+        if (!current) throw new Error('not found');
+        if (input.expected_cache_revision !== current.cache_revision) {
+          throw new Error('revision mismatch');
+        }
+        const next: UserPresetDTO = {
+          ...current,
+          ...(input.prompt_order !== undefined ? { prompt_order: structuredClone(input.prompt_order) as any } : {}),
+          ...(input.metadata !== undefined ? { metadata: structuredClone(input.metadata) } : {}),
+          cache_revision: current.cache_revision + 1,
+        };
+        rows.set(presetId, next);
+        return structuredClone(next);
+      },
+    },
+  };
+}
+
+describe('Two-tier preset migration', () => {
+  const rawPreset = {
+    name: 'Test Risu Preset',
+    customPromptTemplateToggle: '=Main=group\nstyle=Style Label=select=Soft,Sharp\nflag=Enable Flag=switch',
+    templateDefaultVariables: 'tone=calm',
+    promptTemplate: [
+      { type: 'plain', type2: 'main', role: 'system', name: 'Rule Block', text: '{{#if_pure {{? {{getglobalvar::toggle_flag}}=1}}}}ON{{/if_pure}}' },
+      { type: 'plain', type2: 'normal', role: 'system', name: 'Editable Block', text: 'Original {{? 2 + 2}}' },
+      { type: 'description', role2: 'user', name: 'Desc Block', innerFormat: '<Desc>{{slot}}</Desc>' },
+      { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+    ],
+  };
+
+  test('Tier A auto-upgrades source-captured legacy preset in place while preserving edits, toggles, enabled state, and labels', async () => {
+    const storage = makeStorage();
+    const legacy = translateRisuPreset(rawPreset, 'test.risup', { owned: false, sourceCaptured: true });
+
+    const blocks = structuredClone(legacy.preset.prompt_order!);
+    const cat = blocks.find((b) => b.marker === 'category' && b.variables?.length)!;
+    cat.name = 'Translated Group';
+    const styleVar = cat.variables![0]!;
+    styleVar.label = 'Translated Style';
+    if (styleVar.type === 'select' && styleVar.options?.[1]) {
+      styleVar.options[1].label = 'Translated Sharp';
+    }
+
+    const editable = blocks.find((b) => b.name === 'Editable Block')!;
+    editable.content = 'User customized prompt text';
+    editable.enabled = false;
+
+    const existingPromptVars = structuredClone(legacy.preset.metadata!['promptVariables'] as Record<string, Record<string, unknown>>);
+    existingPromptVars[cat.id]!['toggle_style'] = '1';
+    existingPromptVars[cat.id]!['toggle_flag'] = 1;
+
+    const existingPreset: UserPresetDTO = {
+      id: 'preset-tier-a',
+      name: legacy.preset.name,
+      provider: 'loom',
+      engine: 'classic',
+      parameters: legacy.preset.parameters ?? {},
+      prompt_order: blocks as any,
+      prompts: {},
+      metadata: {
+        ...legacy.preset.metadata,
+        promptVariables: existingPromptVars,
+      },
+      cache_revision: 3,
+      created_at: 100,
+      updated_at: 200,
+    };
+
+    await writePresetSource(storage, 'u1', {
+      schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+      preset_id: 'preset-tier-a',
+      filename: 'test.risup',
+      imported_at: 100,
+      source_sha256: legacy.sourceSha256,
+      raw: rawPreset,
+    });
+
+    const { api, getById } = makePresetStore([existingPreset]);
+    const res = await autoMigrateSourceCapturedPresets({ presetsApi: api, storage }, 'u1');
+
+    expect(res.upgraded).toEqual(['preset-tier-a']);
+    expect(res.failed).toEqual([]);
+    expect(res.preservedEdits['preset-tier-a']).toEqual(['Editable Block']);
+
+    const after = getById('preset-tier-a');
+    expect(after.id).toBe('preset-tier-a');
+    expect(after.cache_revision).toBe(4);
+    expect(isOwnedVerbatimPreset(after.metadata)).toBe(true);
+
+    const ruleAfter = after.prompt_order.find((b) => b.name === 'Rule Block')!;
+    expect(ruleAfter.content).toBe('{{#if_pure {{? {{getglobalvar::toggle_flag}}=1}}}}ON{{/if_pure}}');
+
+    const editableAfter = after.prompt_order.find((b) => b.name === 'Editable Block')!;
+    expect(editableAfter.content).toBe('User customized prompt text');
+    expect(editableAfter.enabled).toBe(false);
+
+    const descAfter = after.prompt_order.find((b) => b.name === 'Desc Block')!;
+    expect(descAfter.marker).toBe('char_description');
+    expect(descAfter.content).toBe('<Desc>{{slot}}</Desc>');
+
+    const catAfter = after.prompt_order.find((b) => b.id === cat.id)!;
+    expect(catAfter.name).toBe('Translated Group');
+    const styleVarAfter = catAfter.variables![0]!;
+    expect(styleVarAfter.label).toBe('Translated Style');
+    expect(styleVarAfter.type === 'select' ? styleVarAfter.options?.[1]?.label : undefined).toBe('Translated Sharp');
+    expect((after.metadata['promptVariables'] as any)[cat.id]).toEqual({
+      toggle_style: '1',
+      toggle_flag: 1,
+    });
+  });
+
+  test('Tier B upgrades source-less legacy preset in place from .risup bytes, preserving ID, toggles, labels, and user edits', async () => {
+    const storage = makeStorage();
+    const legacy = translateRisuPreset(rawPreset, 'old.risup', { owned: false });
+
+    const blocks = structuredClone(legacy.preset.prompt_order!);
+    const cat = blocks.find((b) => b.marker === 'category' && b.variables?.length)!;
+    cat.name = 'Custom Translated Category';
+    const editable = blocks.find((b) => b.name === 'Editable Block')!;
+    editable.content = 'My hand-edited block';
+
+    const existingPromptVars = structuredClone(legacy.preset.metadata!['promptVariables'] as Record<string, Record<string, unknown>>);
+    existingPromptVars[cat.id]!['toggle_style'] = '1';
+
+    const existingPreset: UserPresetDTO = {
+      id: 'preset-tier-b',
+      name: legacy.preset.name,
+      provider: 'loom',
+      engine: 'classic',
+      parameters: legacy.preset.parameters ?? {},
+      prompt_order: blocks as any,
+      prompts: {},
+      metadata: {
+        source: 'risupreset',
+        risuPresetName: rawPreset.name,
+        promptVariables: existingPromptVars,
+      },
+      cache_revision: 1,
+      created_at: 100,
+      updated_at: 200,
+    };
+
+    expect(isLegacyRisuPreset(existingPreset.metadata)).toBe(true);
+
+    const { api, getById } = makePresetStore([existingPreset]);
+    const bytes = new TextEncoder().encode(JSON.stringify(rawPreset));
+    const upgraded = await upgradePresetFromBytes(
+      { presetsApi: api, storage },
+      'u1',
+      'preset-tier-b',
+      bytes,
+      'original.risup',
+    );
+
+    expect(upgraded.presetId).toBe('preset-tier-b');
+    expect(upgraded.preservedVariablesCount).toBe(2);
+    expect(upgraded.preservedUserEdits).toEqual(['Editable Block']);
+
+    const after = getById('preset-tier-b');
+    expect(isOwnedVerbatimPreset(after.metadata)).toBe(true);
+    expect(readLumirealmPresetMeta(after.metadata)?.sourceCaptured).toBe(true);
+    expect(after.prompt_order.find((b) => b.name === 'Rule Block')!.content).toBe(
+      '{{#if_pure {{? {{getglobalvar::toggle_flag}}=1}}}}ON{{/if_pure}}',
+    );
+    expect(after.prompt_order.find((b) => b.name === 'Editable Block')!.content).toBe('My hand-edited block');
+    expect((after.metadata['promptVariables'] as any)[cat.id]['toggle_style']).toBe('1');
+    expect(after.prompt_order.find((b) => b.id === cat.id)!.name).toBe('Custom Translated Category');
+
+    const stored = await readPresetSource(storage, 'u1', 'preset-tier-b');
+    expect(stored?.raw.name).toBe('Test Risu Preset');
+  });
+
+  test('Tier A and Tier B preserve user-added custom blocks, custom block promptVariables, and renamed block titles while dropping obsolete cache blocks', async () => {
+    const storage = makeStorage();
+    const legacy = translateRisuPreset(rawPreset, 'custom.risup', { owned: false, sourceCaptured: true });
+
+    const blocks = structuredClone(legacy.preset.prompt_order!) as any[];
+    const editable = blocks.find((b) => b.name === 'Editable Block')!;
+    editable.name = 'Renamed Editable Title';
+
+    const ruleIdx = blocks.findIndex((b) => b.name === 'Rule Block');
+    blocks.splice(ruleIdx + 1, 0, {
+      id: 'user-custom-block',
+      name: 'My Custom Loom Block',
+      role: 'system',
+      enabled: true,
+      position: 'pre_history',
+      depth: 0,
+      marker: null,
+      content: 'Custom user instruction',
+      isLocked: false,
+      color: null,
+      injectionTrigger: [],
+      group: null,
+      variables: [
+        { id: 'v-custom', name: 'custom_var', label: 'Custom Var', type: 'text', defaultValue: 'abc' },
+      ],
+    });
+    blocks.push({
+      id: 'legacy-cache-block',
+      name: 'Cache',
+      role: 'system',
+      enabled: true,
+      position: 'pre_history',
+      depth: 0,
+      marker: null,
+      content: '',
+      isLocked: false,
+      color: null,
+      injectionTrigger: [],
+      group: null,
+    });
+
+    const existingPromptVars = structuredClone(legacy.preset.metadata!['promptVariables'] as Record<string, Record<string, unknown>>);
+    existingPromptVars['user-custom-block'] = { custom_var: 'user-edited-val' };
+
+    const existingLumirealm = structuredClone(readLumirealmPresetMeta(legacy.preset.metadata)!) as any;
+    existingLumirealm.blockMeta['legacy-cache-block'] = {
+      itemIndex: 99,
+      type: 'cache',
+      baselineSha256: 'deadbeef',
+    };
+
+    const existingPreset: UserPresetDTO = {
+      id: 'preset-custom-preserve',
+      name: legacy.preset.name,
+      provider: 'loom',
+      engine: 'classic',
+      parameters: legacy.preset.parameters ?? {},
+      prompt_order: blocks,
+      prompts: {},
+      metadata: {
+        ...legacy.preset.metadata,
+        promptVariables: existingPromptVars,
+        lumirealm: existingLumirealm,
+      },
+      cache_revision: 1,
+      created_at: 100,
+      updated_at: 200,
+    };
+
+    await writePresetSource(storage, 'u1', {
+      schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+      preset_id: 'preset-custom-preserve',
+      filename: 'custom.risup',
+      imported_at: 100,
+      source_sha256: legacy.sourceSha256,
+      raw: rawPreset,
+    });
+
+    const { api, getById } = makePresetStore([existingPreset]);
+    const res = await autoMigrateSourceCapturedPresets({ presetsApi: api, storage }, 'u1');
+    expect(res.upgraded).toEqual(['preset-custom-preserve']);
+
+    const after = getById('preset-custom-preserve');
+    const renamedAfter = after.prompt_order.find((b) => b.id === editable.id)!;
+    expect(renamedAfter.name).toBe('Renamed Editable Title');
+
+    const customAfter = after.prompt_order.find((b) => b.id === 'user-custom-block')!;
+    expect(customAfter).toBeDefined();
+    expect(customAfter.content).toBe('Custom user instruction');
+    const ruleAfterIdx = after.prompt_order.findIndex((b) => b.name === 'Rule Block');
+    const customAfterIdx = after.prompt_order.findIndex((b) => b.id === 'user-custom-block');
+    expect(customAfterIdx).toBe(ruleAfterIdx + 1);
+    expect((after.metadata['promptVariables'] as any)['user-custom-block']).toEqual({
+      custom_var: 'user-edited-val',
+    });
+
+    expect(after.prompt_order.find((b) => b.id === 'legacy-cache-block')).toBeUndefined();
+  });
+
+  test('legacy preset warning tracks one-time notices per preset ID', async () => {
+    const storage = makeStorage();
+    expect((await readLegacyPresetWarned(storage, 'u1')).size).toBe(0);
+    expect(await markLegacyPresetWarned(storage, 'u1', 'p-1')).toEqual({ alreadyWarned: false });
+    expect(await markLegacyPresetWarned(storage, 'u1', 'p-1')).toEqual({ alreadyWarned: true });
+    expect((await readLegacyPresetWarned(storage, 'u1')).has('p-1')).toBe(true);
+  });
+});
