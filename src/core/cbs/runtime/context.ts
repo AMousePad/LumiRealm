@@ -98,6 +98,7 @@ export interface RisuRuntimeContext {
   readonly clock: Clock;
   readonly triggerId: string | null;
   readonly role: Message["role"] | null;
+  readonly promptBlockRole?: "system" | "user" | "bot";
   readonly functions: FunctionRegistry;
   readonly aiModel: string;
   readonly axModel: string;

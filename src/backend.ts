@@ -128,6 +128,23 @@ import { createRepairHandlers } from './handlers/repair.js';
 import { createLifecycleEventHandlers } from './events/lifecycle.js';
 import { createLumiInterceptors } from './interceptors/lumi-hooks.js';
 import { translatePresetLabels } from './core/preset/preset-labels.js';
+import {
+  hasOwnedPresetCapability,
+  isLegacyRisuPreset,
+  isOwnedVerbatimPreset,
+} from './core/preset/owned-metadata.js';
+import {
+  deletePresetSource,
+  listPresetSourceIds,
+  pruneOrphanPresetSources,
+  readPresetSource,
+  type PresetSourceStorageLike,
+} from './state/preset-source-store.js';
+import { markLegacyPresetWarned } from './state/legacy-preset-warnings.js';
+import {
+  autoMigrateSourceCapturedPresets,
+  upgradePresetFromBytes,
+} from './migrations/preset.js';
 import { invalidateToggleMacroCache, registerSpindleMacros } from './interpreter/spindle-macros.js';
 import { createPromptRegexRunnerClient } from './interceptors/prompt-regex-runner-client.js';
 import { createReadonlyResolver } from './state/readonly-resolver.js';
@@ -1127,6 +1144,139 @@ spindle.on('WORLD_BOOK_CHANGED', userScoped(lifecycleHandlers.WORLD_BOOK_CHANGED
 spindle.on('WORLD_BOOK_DELETED', userScoped(lifecycleHandlers.WORLD_BOOK_DELETED));
 spindle.on('WORLD_BOOK_ENTRY_CHANGED', userScoped(lifecycleHandlers.WORLD_BOOK_ENTRY_CHANGED));
 spindle.on('WORLD_BOOK_ENTRY_DELETED', userScoped(lifecycleHandlers.WORLD_BOOK_ENTRY_DELETED));
+(spindle.on as (event: string, handler: (raw: unknown, userId?: string) => void) => void)(
+  'PRESET_DELETED',
+  userScoped(async (raw, userId) => {
+    const payload = raw as { id?: string; presetId?: string; preset?: { id?: string } };
+    const presetId = payload.presetId ?? payload.id ?? payload.preset?.id ?? null;
+    if (!presetId || !userId) return;
+    await deletePresetSource(presetSourceStorage(), userId, presetId).catch((err) => {
+      log.warn(`PRESET_DELETED: deletePresetSource failed preset=${presetId}: ${errMsg(err)}`);
+    });
+  }),
+);
+
+function presetSourceStorage(): PresetSourceStorageLike {
+  return spindle.userStorage as unknown as PresetSourceStorageLike;
+}
+
+function hostSupportsOwnedPresets(): boolean {
+  return hasOwnedPresetCapability(
+    (spindle as { host?: { capabilities?: Readonly<Record<string, unknown>> } }).host,
+  );
+}
+
+const presetAutoMigrationRanForUser = new Set<string>();
+
+async function listAllUserPresets(userId: string) {
+  const PAGE_SIZE = 200;
+  const out = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const page = await spindle.presets.list({ limit: PAGE_SIZE, offset, userId });
+    out.push(...page.data);
+    if (page.data.length < PAGE_SIZE || out.length >= page.total) break;
+  }
+  return out;
+}
+
+async function maybeAutoMigratePresets(userId: string): Promise<void> {
+  if (!hostSupportsOwnedPresets() || presetAutoMigrationRanForUser.has(userId)) return;
+  presetAutoMigrationRanForUser.add(userId);
+  try {
+    const result = await autoMigrateSourceCapturedPresets(
+      { presetsApi: spindle.presets, storage: presetSourceStorage() },
+      userId,
+    );
+    if (result.upgraded.length > 0) {
+      const editedCount = Object.keys(result.preservedEdits).length;
+      const suffix = editedCount > 0 ? ` (${editedCount} with preserved user edits)` : '';
+      log.info(`preset auto-migration: upgraded ${result.upgraded.length} preset(s)${suffix}`);
+      toastFor(
+        userId,
+        'info',
+        `Upgraded ${result.upgraded.length} Risu preset${result.upgraded.length === 1 ? '' : 's'} to verbatim runtime evaluation${suffix}.`,
+        { title: 'lumirealm' },
+      );
+    }
+    if (result.failed.length > 0) {
+      log.warn(`preset auto-migration: ${result.failed.length} failed (${result.failed.map((f) => `${f.presetId}: ${f.error}`).join(', ')})`);
+    }
+  } catch (err) {
+    presetAutoMigrationRanForUser.delete(userId);
+    log.warn(`preset auto-migration failed user=${userId}: ${errMsg(err)}`);
+  }
+}
+
+async function pushRisuPresetsSummary(userId: string): Promise<void> {
+  const [presets, capturedIds] = await Promise.all([
+    listAllUserPresets(userId),
+    listPresetSourceIds(presetSourceStorage(), userId).catch(() => []),
+  ]);
+  const capturedSet = new Set(capturedIds);
+  const summaries = [];
+  for (const preset of presets) {
+    if (isOwnedVerbatimPreset(preset.metadata)) {
+      summaries.push({ id: preset.id, name: preset.name, mode: 'owned-verbatim' as const });
+    } else if (isLegacyRisuPreset(preset.metadata)) {
+      summaries.push({
+        id: preset.id,
+        name: preset.name,
+        mode: capturedSet.has(preset.id) ? ('legacy-captured' as const) : ('legacy-sourceless' as const),
+      });
+    }
+  }
+  send({
+    type: 'risu_presets_pushed',
+    presets: summaries,
+    hostSupportsOwnedPresets: hostSupportsOwnedPresets(),
+  }, userId);
+}
+
+async function checkActivePresetCompatibility(userId: string, presetId: string | null): Promise<void> {
+  if (!presetId) return;
+  let preset;
+  try {
+    preset = await spindle.presets.get(presetId, userId);
+  } catch (err) {
+    log.warn(`active_preset: presets.get failed preset=${presetId}: ${errMsg(err)}`);
+    return;
+  }
+  if (!preset) return;
+  const capable = hostSupportsOwnedPresets();
+  if (!capable && isOwnedVerbatimPreset(preset.metadata)) {
+    log.error(
+      `active_preset: preset "${preset.name}" (${preset.id}) requires host capability owned-preset-evaluation-v1`,
+    );
+    toastFor(
+      userId,
+      'warning',
+      `Preset "${preset.name}" requires a newer Lumiverse build to evaluate verbatim Risu CBS.`,
+      { title: 'lumirealm' },
+    );
+    send({
+      type: 'notify_owned_preset_requires_host_update',
+      presetId: preset.id,
+      presetName: preset.name,
+    }, userId);
+    return;
+  }
+  if (capable && isLegacyRisuPreset(preset.metadata)) {
+    const captured = await readPresetSource(presetSourceStorage(), userId, preset.id).catch(() => null);
+    if (captured) {
+      presetAutoMigrationRanForUser.delete(userId);
+      await maybeAutoMigratePresets(userId);
+      return;
+    }
+    const { alreadyWarned } = await markLegacyPresetWarned(spindle.userStorage, userId, preset.id);
+    if (!alreadyWarned) {
+      send({
+        type: 'notify_legacy_preset_needs_upgrade',
+        presetId: preset.id,
+        presetName: preset.name,
+      }, userId);
+    }
+  }
+}
 
 function moduleStorage(): import('./state/modules-store.js').UserStorageLike {
   return spindle.userStorage as unknown as import('./state/modules-store.js').UserStorageLike;
@@ -1520,7 +1670,21 @@ const repairOrchestrator = createRepairOrchestrator({
   listStaleModuleRegexIds,
   listStaleCharRegexIds,
   deleteRegexRows: deleteRepairRegexRows,
-  clearDeadJournals,
+  clearDeadJournals: async (userId: string) => {
+    const cleared = await clearDeadJournals(userId);
+    try {
+      const presets = await listAllUserPresets(userId);
+      const pruned = await pruneOrphanPresetSources(
+        presetSourceStorage(),
+        userId,
+        new Set(presets.map((p) => p.id)),
+      );
+      if (pruned > 0) log.info(`repair: pruned ${pruned} orphan preset source archive(s)`);
+    } catch (err) {
+      log.warn(`repair: pruneOrphanPresetSources failed user=${userId}: ${errMsg(err)}`);
+    }
+    return cleared;
+  },
   send,
   emitOperationProgress,
   log,
@@ -1604,6 +1768,8 @@ const realmHandle: RealmBackendHandle = setupRealmBackend({
   translatePresetLabels: (preset, opts) =>
     translatePresetLabels(preset, opts, { generate: generatePresetLabels }),
   regexApi: spindle.regex_scripts,
+  supportsOwnedPresets: hostSupportsOwnedPresets,
+  presetSourceStorage: presetSourceStorage(),
   notifyImportProgress: (progress, uid) => send(progress as any, uid),
   toast: (msg, kind) => {
     if (kind === 'error') spindle.toast?.error(msg);
@@ -1925,6 +2091,10 @@ const exportHandlers = createExportHandlers({
 // handler entry here trips a compile-time error.
 const handlerRegistry: HandlerRegistry = {
   ...importHandlers,
+  get_cards: async (msg, ctx) => {
+    await importHandlers.get_cards(msg, ctx);
+    void maybeAutoMigratePresets(ctx.userId);
+  },
   ...consentHandlers,
   ...dispatchHandlers,
   ...variablesHandlers,
@@ -1958,6 +2128,43 @@ const handlerRegistry: HandlerRegistry = {
   },
   active_preset: async (msg, ctx) => {
     await applyActivePreset(spindle.regex_scripts, ctx.userId, msg.presetId);
+    await checkActivePresetCompatibility(ctx.userId, msg.presetId);
+  },
+  request_risu_presets: async (_msg, ctx) => {
+    await maybeAutoMigratePresets(ctx.userId);
+    await pushRisuPresetsSummary(ctx.userId);
+  },
+  upgrade_preset_from_upload: async (msg, ctx) => {
+    try {
+      const upload = await getUpload(msg.uploadId, ctx.userId);
+      if (!upload) {
+        throw new Error('Uploaded preset file was not found');
+      }
+      const res = await upgradePresetFromBytes(
+        { presetsApi: spindle.presets, storage: presetSourceStorage() },
+        ctx.userId,
+        msg.presetId,
+        upload.data,
+        msg.fileName,
+      );
+      send({
+        type: 'preset_upgrade_result',
+        presetId: res.presetId,
+        ok: true,
+        presetName: res.presetName,
+        preservedUserEdits: res.preservedUserEdits,
+      }, ctx.userId);
+      await pushRisuPresetsSummary(ctx.userId);
+    } catch (err) {
+      send({
+        type: 'preset_upgrade_result',
+        presetId: msg.presetId,
+        ok: false,
+        error: errMsg(err),
+      }, ctx.userId);
+    } finally {
+      await deleteUpload(msg.uploadId, ctx.userId).catch(() => {});
+    }
   },
 };
 

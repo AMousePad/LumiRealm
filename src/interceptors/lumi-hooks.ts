@@ -2,10 +2,27 @@ import type { GenerationContextShape, LlmMessage } from '../adapters/spindle-ext
 type HostApi = import('lumiverse-spindle-types').SpindleAPI;
 type MacroHandler = Parameters<HostApi['registerMacroInterceptor']>[0];
 type InterceptHandler = import('lumiverse-spindle-types').InterceptorHandler;
+type WorldInfoPlacement =
+  | import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO
+  | { readonly type: 'outlet_only' };
+type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
+  readonly placement?: WorldInfoPlacement;
+};
+type WorldInfoResult = Omit<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO, 'mutated'> & {
+  readonly additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[];
+  readonly mutated?: readonly WorldInfoMutation[];
+};
 declare const spindle: Omit<HostApi, 'registerInterceptor' | 'registerContextHandler' | 'registerMacroInterceptor' | 'registerWorldInfoInterceptor'> & {
-  registerWorldInfoInterceptor(handler: (ctx: import('lumiverse-spindle-types').WorldInfoInterceptorCtxDTO) => Promise<(import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO & { additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[] }) | void>, priority: number): void;
-  registerMacroInterceptor(handler: (ctx: Parameters<MacroHandler>[0] & { sourceOwner?: { extensionIdentifier: string } }) => ReturnType<MacroHandler>, priority: number, options: { handlesOwnedSources: boolean }): void;
-  registerInterceptor(handler: (messages: Parameters<InterceptHandler>[0], context: Parameters<InterceptHandler>[1] & { frontendSessionId?: string }, signal?: AbortSignal) => ReturnType<InterceptHandler>, priority: number, options: { required: boolean }): unknown;
+  registerWorldInfoInterceptor(handler: (ctx: import('lumiverse-spindle-types').WorldInfoInterceptorCtxDTO) => Promise<WorldInfoResult | void>, priority: number): void;
+  registerMacroInterceptor(
+    handler: (ctx: Parameters<MacroHandler>[0] & {
+      readonly sourceOwner?: { readonly extensionIdentifier: string };
+      readonly assemblyId?: string;
+    }) => ReturnType<MacroHandler> | Promise<string | void>,
+    priority: number,
+    options: { handlesOwnedSources: boolean },
+  ): void;
+  registerInterceptor(handler: (messages: Parameters<InterceptHandler>[0], context: Parameters<InterceptHandler>[1] & { frontendSessionId?: string; presetId?: string | null }, signal?: AbortSignal) => ReturnType<InterceptHandler>, priority: number, options: { required: boolean }): unknown;
   registerContextHandler(handler: (context: unknown, signal?: AbortSignal) => Promise<unknown>, priority: number, options: { timeoutMs: number; required: boolean }): void;
 };
 
@@ -24,9 +41,29 @@ import {
   lookupMacroInterceptor,
   cacheMacroInterceptor,
   macroInterceptorCacheStats,
+  fnv1a,
 } from '../state/macro-interceptor-cache.js';
 import { collectLegacyGlobals, readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { presetToggleValues, recordPresetToggleValues } from '../state/preset-toggle-values.js';
+import {
+  extractToggleValues,
+  presetToggleOverrides,
+  presetToggleValues,
+  recordPresetToggleValues,
+} from '../state/preset-toggle-values.js';
+import {
+  hasOwnedPresetCapability,
+  isOwnedVerbatimPreset,
+  parseRisuDefaultVariables,
+  readLumirealmPresetMeta,
+} from '../core/preset/owned-metadata.js';
+import {
+  evaluateOwnedPresetBlock,
+  extractAuthorsNoteText,
+  extractPositionPtFromActivatedEntries,
+  extractRisuMessageFrame,
+  type ActivatedWorldInfoEntryView,
+  type PromptBlockSnapshotView,
+} from '../core/preset/runtime-evaluator.js';
 import { rememberOurWrite } from '../state/recent-writes.js';
 import { expectChatChange } from '../state/own-chat-change.js';
 import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
@@ -203,10 +240,21 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const sourceHint = (ctx as { sourceHint?: string }).sourceHint;
       const characterPromptSource = sourceHint?.startsWith('prompt_source:character.') === true;
       const ownedSource = ctx.sourceOwner?.extensionIdentifier === 'lumirealm';
+      const envExtra = (ctx.env as { extra?: Record<string, unknown> }).extra;
+      const promptBlock = (ctx.env as { promptBlock?: PromptBlockSnapshotView }).promptBlock;
+      const presetMeta = readLumirealmPresetMeta(envExtra?.['presetMetadata']);
+      const isOwnedPreset = ownedSource && (
+        sourceHint === 'prompt_source:preset_block' ||
+        sourceHint === 'prompt_source:preset_setting' ||
+        promptBlock !== undefined
+      );
+      const useOwnedPresetToggles = isOwnedPreset || (
+        ownedSource && isOwnedVerbatimPreset(envExtra?.['presetMetadata'])
+      );
       log.trace(
         `macroInterceptor.enter #${callId} chat=${chatId ?? '<none>'} active_present=${activeBefore} ` +
           `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? '<none>'} userId=${ctx.userId ?? '<none>'} ` +
-          `tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` +
+          `owned=${ownedSource} ownedPreset=${isOwnedPreset} tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` +
           `lumi_messageCount=${chatEnv?.messageCount ?? '?'} lumi_lastMessageId=${chatEnv?.lastMessageId ?? '?'} ` +
           `tmpl_head=${JSON.stringify(templateHead)}`,
       );
@@ -218,12 +266,12 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
 
       deps.captureUserId(ctx.userId, 'macroInterceptor');
 
-      if (!chatId) {
+      if (!chatId && !ownedSource) {
         log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
         return;
       }
-      const active = activeCardByChat.get(chatId);
-      if (!active) {
+      const rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
+      if (!rawActive && !ownedSource) {
         log.warn(
           `macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` +
             `elapsed=${Date.now() - t0}ms ⚠ falling back to Lumi native eval. ` +
@@ -231,38 +279,71 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         );
         return;
       }
-      if (ctx.userId && active.ownerUserId !== ctx.userId) {
+      if (rawActive && ctx.userId && rawActive.ownerUserId !== ctx.userId && !ownedSource) {
         log.warn(
           `macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` +
-            `cached=${active.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`,
+            `cached=${rawActive.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`,
         );
         return;
       }
 
-      const ownerUserId = ctx.userId ?? active.ownerUserId;
-      const envExtra = (ctx.env as { extra?: { presetId?: unknown; promptVariables?: unknown } }).extra;
-      recordPresetToggleValues(chatId, ownerUserId, envExtra?.presetId, envExtra?.promptVariables);
+      const active = rawActive && (!ctx.userId || rawActive.ownerUserId === ctx.userId)
+        ? rawActive
+        : undefined;
+      const effectiveChatId = chatId ?? (typeof envExtra?.['characterId'] === 'string' ? `preview:${envExtra['characterId']}` : 'owned-preset');
+      const ownerUserId = ctx.userId ?? active?.ownerUserId ?? '';
+      recordPresetToggleValues(
+        effectiveChatId,
+        ownerUserId,
+        envExtra?.['presetId'],
+        envExtra?.['promptVariables'],
+        envExtra?.['promptVariableDefaults'],
+      );
       const legacyGlobals = collectLegacyGlobals({
         global: ctx.env.variables.global,
         local: ctx.env.variables.local,
-        promptVariables: envExtra?.promptVariables,
+        promptVariables: envExtra?.['promptVariables'],
       });
-      const effectiveGlobals = await readEffectiveGlobals(
-        ownerUserId,
-        legacyGlobals,
-        presetToggleValues(chatId, ownerUserId),
-      );
+      const basePresetOverrides = presetToggleOverrides(effectiveChatId, ownerUserId);
+      const ownedToggleValues = useOwnedPresetToggles ? (extractToggleValues(envExtra?.['promptVariables']) ?? {}) : {};
+      const effectivePresetOverrides = useOwnedPresetToggles
+        ? { ...basePresetOverrides, ...ownedToggleValues }
+        : basePresetOverrides;
+      const effectiveGlobals = ownerUserId && typeof spindle !== 'undefined' && spindle.userStorage
+        ? await readEffectiveGlobals(
+            ownerUserId,
+            legacyGlobals,
+            presetToggleValues(effectiveChatId, ownerUserId),
+            effectivePresetOverrides,
+          )
+        : { ...legacyGlobals, ...effectivePresetOverrides };
+
+      const activatedEntries = Array.isArray(envExtra?.['activatedWorldInfoEntries'])
+        ? (envExtra['activatedWorldInfoEntries'] as readonly ActivatedWorldInfoEntryView[])
+        : null;
+      const resolvedPositionPt = activatedEntries !== null
+        ? extractPositionPtFromActivatedEntries(activatedEntries)
+        : readDecoratorBuffers(effectiveChatId)?.positionPt;
+      const authorsNoteText = extractAuthorsNoteText(envExtra?.['authorsNote']);
+      const presetDefaultVariables = parseRisuDefaultVariables(presetMeta?.defaultVariables);
 
       const micDynForKey = (ctx.env as { dynamicMacros?: Record<string, string> }).dynamicMacros;
-      const micCtxKey = `${micDynForKey?.chat_index ?? ''}|${micDynForKey?.role ?? ''}|${ownedSource}|${JSON.stringify(effectiveGlobals)}`;
-      const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
-      if (hit !== null) {
-        maybeEmitMicCacheStats();
-        log.trace(
-          `macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` +
-            `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`,
-        );
-        return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
+      const micCtxKey = !ownedSource
+        ? `${micDynForKey?.chat_index ?? ''}|${micDynForKey?.role ?? ''}|${chatEnv?.messageCount ?? ''}|${chatEnv?.lastMessageId ?? ''}|` +
+          `${fnv1a(JSON.stringify(effectiveGlobals))}|${fnv1a(JSON.stringify(ctx.env.variables.chat))}|` +
+          `${fnv1a(JSON.stringify(ctx.env.variables.local))}|${fnv1a(JSON.stringify(resolvedPositionPt ?? null))}|` +
+          `${fnv1a(authorsNoteText)}|${fnv1a(presetMeta?.defaultVariables ?? '')}`
+        : '';
+      if (!ownedSource) {
+        const hit = lookupMacroInterceptor(effectiveChatId, ctx.template, ctx.commit !== false, micCtxKey);
+        if (hit !== null) {
+          maybeEmitMicCacheStats();
+          log.trace(
+            `macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` +
+              `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`,
+          );
+          return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
+        }
       }
 
       const charCard = ctx.env.character as {
@@ -294,11 +375,13 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       };
       const namesEnv = ctx.env.names as { user?: string; char?: string };
 
-      const assetIndexes = getActiveAssetIndexes(chatId);
-      const scriptstateDefaults = active.card.risuPayload.scriptstate_defaults;
+      const assetIndexes = chatId ? getActiveAssetIndexes(chatId) : undefined;
+      const scriptstateDefaults = active?.card.risuPayload.scriptstate_defaults;
       const screenDims = getScreenDims(ctx.userId);
-      const charImage = getActiveCharacterImage(chatId);
+      const charImage = chatId ? getActiveCharacterImage(chatId) : undefined;
       const personaImage = getActivePersonaImage(ctx.userId);
+      const envCharacterId = active?.card.character_id
+        ?? (typeof envExtra?.['characterId'] === 'string' ? envExtra['characterId'] : '');
 
       const dynamicMacros = (ctx.env as { dynamicMacros?: Record<string, string> }).dynamicMacros;
       const dynChatIndex = dynamicMacros?.chat_index;
@@ -306,10 +389,100 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         ? parseInt(dynChatIndex, 10) - 1
         : undefined;
       const dynRole = typeof dynamicMacros?.role === 'string' ? dynamicMacros.role : undefined;
-      const cachedMessages = getCachedMessages(chatId);
-      const activeLore = getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore));
+      const envMessageFrame = Array.isArray(envExtra?.['messages'])
+        ? extractRisuMessageFrame(envExtra['messages'])
+        : null;
+      const cachedMessages = chatId ? getCachedMessages(chatId) : null;
+      const effectiveMessages = isOwnedPreset
+        ? (envMessageFrame?.messages ?? cachedMessages ?? undefined)
+        : (cachedMessages ?? envMessageFrame?.messages ?? undefined);
+      const activeLore = active && chatId
+        ? getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore))
+        : [];
       if (ctx.template.includes('lorebook') || ctx.template.includes('{{#each')) {
-        log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${chatId} (tmpl mentions lorebook/each)`);
+        log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${effectiveChatId} (tmpl mentions lorebook/each)`);
+      }
+
+      const selectedFirstMessage = charCard.firstMessage || envMessageFrame?.greetingContent || '';
+      const characterInput = {
+        description: charCard.description ?? '',
+        personality: charCard.personality ?? '',
+        scenario: charCard.scenario ?? '',
+        exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? '',
+        mainPrompt: charCard.systemPrompt ?? '',
+        postHistoryInstructions: charCard.postHistoryInstructions ?? '',
+        creatorNotes: charCard.creatorNotes ?? '',
+        ...(authorsNoteText ? { authorsNote: authorsNoteText } : {}),
+        firstMessage: selectedFirstMessage,
+        alternateGreetings: charCard.alternateGreetings ?? [],
+        selectedAlternateGreetingIndex: toRisuFirstMessageIndex(
+          envChat.greetingIndex ?? envMessageFrame?.greetingIndex,
+        ),
+        selectedGreeting: selectedFirstMessage,
+        ...(assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {}),
+        ...(assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {}),
+        ...(charImage ? { image: charImage } : {}),
+      };
+      const chatInput = {
+        ...(typeof envChat.messageCount === 'number' ? { messageCount: envChat.messageCount } : {}),
+        ...(typeof envChat.lastMessage === 'string' ? { lastMessage: envChat.lastMessage } : {}),
+        ...(typeof envChat.lastUserMessage === 'string' ? { lastUserMessage: envChat.lastUserMessage } : {}),
+        ...(typeof envChat.lastCharMessage === 'string' ? { lastCharMessage: envChat.lastCharMessage } : {}),
+        ...(typeof envChat.lastMessageId === 'number' ? { lastMessageId: envChat.lastMessageId } : {}),
+        ...(effectiveMessages ? { messages: effectiveMessages } : {}),
+      };
+      const modulesByNs = active ? deps.modulesByNamespaceFromCard(active.card) : null;
+
+      // Owned preset blocks evaluate via the dedicated runtime evaluator and return a bare string
+      // so the host treats the output as opaque without second-pass macro reparsing.
+      if (isOwnedPreset) {
+        const recorder: VarReadRecorder = { touched: new Set<string>(), volatile: false };
+        const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
+        const memoryContent = typeof envExtra?.['memoryContent'] === 'string' ? envExtra['memoryContent'] : '';
+        const __ppT0 = perfEnabled() ? Date.now() : 0;
+        const resolved = evaluateOwnedPresetBlock({
+          template: ctx.template,
+          ...(promptBlock ? { promptBlock } : {}),
+          ...(blockMeta ? { blockMeta } : {}),
+          presetMeta,
+          chatId: effectiveChatId,
+          ...(ctx.userId !== undefined ? { userId: ctx.userId } : {}),
+          ...(envCharacterId ? { characterId: envCharacterId } : {}),
+          userName: namesEnv.user ?? '',
+          charName: namesEnv.char ?? charCard.name ?? '',
+          personaText: charCard.persona ?? '',
+          ...(personaImage ? { personaImage } : {}),
+          authorsNote: authorsNoteText,
+          ...(memoryContent ? { memoryContent } : {}),
+          character: characterInput,
+          chat: chatInput,
+          variables: {
+            local: ctx.env.variables.local,
+            global: effectiveGlobals,
+            chat: ctx.env.variables.chat,
+          },
+          ...(scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0
+            ? { scriptstateDefaults }
+            : {}),
+          system: {
+            ...(typeof envSystem.model === 'string' ? { model: envSystem.model } : {}),
+            ...(typeof envSystem.maxContext === 'number'
+              ? { maxContext: envSystem.maxContext }
+              : {}),
+          },
+          ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
+          legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
+          lorebook: activeLore,
+          ...(modulesByNs ? { modulesByNamespace: modulesByNs } : {}),
+          positionPt: resolvedPositionPt ?? {},
+          recorder,
+        });
+        if (__ppT0) perfRecord('cbs.runPipeline', Date.now() - __ppT0);
+        log.trace(
+          `macroInterceptor.exit #${callId} path=owned_preset elapsed=${Date.now() - t0}ms ` +
+            `block=${promptBlock?.id ?? '<none>'} in_len=${ctx.template.length} out_len=${resolved.length}`,
+        );
+        return resolved;
       }
 
       let resolved: string;
@@ -320,41 +493,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           template: ctx.template,
           reparseMacroResults: !ownedSource,
           phase: ctx.commit ? 'commit' : 'display',
-          chatId,
+          chatId: effectiveChatId,
           ...(ctx.userId !== undefined ? { userId: ctx.userId } : {}),
           ...(dynChatIndexNum !== undefined ? { currentMessageIndexOverride: dynChatIndexNum } : {}),
           ...(dynRole !== undefined ? { currentMessageRoleOverride: dynRole } : {}),
-          characterId: active.card.character_id,
+          ...(envCharacterId ? { characterId: envCharacterId } : {}),
           userName: namesEnv.user ?? '',
           charName: namesEnv.char ?? charCard.name ?? '',
           ...(charCard.persona ? { personaText: charCard.persona } : {}),
           ...(personaImage ? { personaImage } : {}),
-          character: {
-            description: charCard.description ?? '',
-            personality: charCard.personality ?? '',
-            scenario: charCard.scenario ?? '',
-            exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? '',
-            mainPrompt: charCard.systemPrompt ?? '',
-            postHistoryInstructions: charCard.postHistoryInstructions ?? '',
-            creatorNotes: charCard.creatorNotes ?? '',
-            firstMessage: charCard.firstMessage ?? '',
-            alternateGreetings: charCard.alternateGreetings ?? [],
-            selectedAlternateGreetingIndex: toRisuFirstMessageIndex(
-              envChat.greetingIndex,
-            ),
-            selectedGreeting: charCard.firstMessage ?? '',
-            ...(assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {}),
-            ...(assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {}),
-            ...(charImage ? { image: charImage } : {}),
-          },
-          chat: {
-            ...(typeof envChat.messageCount === 'number' ? { messageCount: envChat.messageCount } : {}),
-            ...(typeof envChat.lastMessage === 'string' ? { lastMessage: envChat.lastMessage } : {}),
-            ...(typeof envChat.lastUserMessage === 'string' ? { lastUserMessage: envChat.lastUserMessage } : {}),
-            ...(typeof envChat.lastCharMessage === 'string' ? { lastCharMessage: envChat.lastCharMessage } : {}),
-            ...(typeof envChat.lastMessageId === 'number' ? { lastMessageId: envChat.lastMessageId } : {}),
-            ...(cachedMessages ? { messages: cachedMessages } : {}),
-          },
+          character: characterInput,
+          chat: chatInput,
           variables: {
             local: ctx.env.variables.local,
             global: effectiveGlobals,
@@ -369,16 +518,20 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           ...(scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0
             ? { scriptstateDefaults }
             : {}),
+          ...(Object.keys(presetDefaultVariables).length > 0
+            ? { presetDefaultVariables }
+            : {}),
           ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
           legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
           lorebook: activeLore,
-          ...(deps.modulesByNamespaceFromCard(active.card) ? { modulesByNamespace: deps.modulesByNamespaceFromCard(active.card)! } : {}),
-          ...(readDecoratorBuffers(chatId)?.positionPt
-            ? { positionPt: readDecoratorBuffers(chatId)!.positionPt }
-            : {}),
+          ...(modulesByNs ? { modulesByNamespace: modulesByNs } : {}),
+          ...(resolvedPositionPt ? { positionPt: resolvedPositionPt } : {}),
         }, { recorder });
       } catch (err) {
-        log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
+        if (ownedSource) {
+          throw err;
+        }
+        log.warn(`macroInterceptor: runPipeline threw chat=${effectiveChatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
         return;
       }
       if (__ppT0) perfRecord("cbs.runPipeline", Date.now() - __ppT0);
@@ -387,17 +540,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const stillHasRaw = resolved.includes('{{');
 
       const touchedVars = [...recorder.touched];
-      if (resolved === ctx.template) {
-        cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
+      if (!ownedSource) {
+        cacheMacroInterceptor(effectiveChatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
         maybeEmitMicCacheStats();
+      }
+      if (resolved === ctx.template) {
         log.trace(
           `macroInterceptor.exit #${callId} path=unchanged_passthrough elapsed=${Date.now() - t0}ms ` +
             `tmpl_len=${ctx.template.length} marker=${resolvedMarker ?? 'none'}`,
         );
         return { text: resolved, touchedVars, volatile: recorder.volatile };
       }
-      cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
-      maybeEmitMicCacheStats();
       // Doc-boundary normalize is NOT applied here. macroInterceptor fires for both replace_string and find_regex, and wrapping a find_regex would break compilation.
       log.trace(
         `macroInterceptor.exit #${callId} path=resolved elapsed=${Date.now() - t0}ms ` +
@@ -546,7 +699,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         if (deps.isPromptRegexAuthoritative(chatId)) {
           try {
             const regexStart = Date.now();
-            const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId);
+            const activePresetId = typeof ctx.presetId === 'string'
+              ? ctx.presetId
+              : ctx.presetId === null
+              ? null
+              : undefined;
+            const scripts = await listLivePromptRegexScripts(
+              active.card.character_id,
+              chatId,
+              userId,
+              activePresetId,
+            );
             if (scripts.length > 0) {
               const listed = Date.now();
               const prebuilt = await buildBackendPipelineInput(
@@ -733,7 +896,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
       const hasDecoratorEntries = ctx.entries.some((e) => {
         const stash = e.extensions?.['_risu_decorators'];
-        return Array.isArray(stash) && stash.length > 0;
+        return (Array.isArray(stash) && stash.length > 0)
+          || (typeof e.content === 'string' && e.content.trimStart().startsWith('@@'));
       });
       const selectionEntries = ctx.entries.filter(
         (e) => typeof e.extensions?.['_risu_source_hash'] === 'string',
@@ -770,6 +934,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           inlineDecCount += 1;
         }
       }
+      const deferPositionPtToHost = hasOwnedPresetCapability(
+        typeof spindle !== 'undefined' ? (spindle as { host?: { capabilities?: Record<string, unknown> } }).host : undefined,
+      );
       const outcome = runWorldInfoInterceptor(
         {
           entries: ctx.entries.map((e) => ({
@@ -794,6 +961,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           defaultScanDepth: ctx.activationSettings.globalScanDepth,
         },
         verboseFn,
+        { deferPositionPtToHost },
       );
       const outcomeContentById = new Map(
         outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]),
@@ -898,6 +1066,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         outcome.disabled.length === 0 &&
         outcome.forced.length === 0 &&
         outcome.mutated.length === 0 &&
+        outcome.outletOnlyIds.length === 0 &&
         selectionMutations.size === 0 &&
         runtimePlacements.size === 0 &&
         selectionEntries.length === 0 &&
@@ -907,13 +1076,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[];
         disabled?: readonly string[];
         forced?: readonly string[];
-        mutated?: readonly {
-          id: string;
-          content?: string;
-          selectionContent?: string;
-          placement?: import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO;
-          outputOrder?: 'insertion';
-        }[];
+        mutated?: readonly WorldInfoMutation[];
         activationOverrides?: {
           disableRecursion?: true;
         };
@@ -923,21 +1086,23 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       if (outcome.forced.length > 0) result.forced = outcome.forced;
       if (
         outcome.mutated.length > 0 ||
+        outcome.outletOnlyIds.length > 0 ||
         selectionMutations.size > 0 ||
         runtimePlacements.size > 0 ||
         selectionEntries.length > 0
       ) {
-        const mutations = new Map<string, {
-          id: string;
-          content?: string;
-          selectionContent?: string;
-          placement?: import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO;
-          outputOrder?: 'insertion';
-        }>();
+        const mutations = new Map<string, WorldInfoMutation>();
         for (const mutation of outcome.mutated) {
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content,
+          });
+        }
+        for (const id of outcome.outletOnlyIds) {
+          mutations.set(id, {
+            ...mutations.get(id),
+            id,
+            placement: { type: 'outlet_only' },
           });
         }
         for (const [id, selectionContent] of selectionMutations) {

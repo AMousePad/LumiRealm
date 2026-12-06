@@ -1,0 +1,417 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { translateRisuPreset } from '../../src/core/preset/risup-translator.js';
+import { OWNED_PRESET_CAPABILITY } from '../../src/core/preset/owned-metadata.js';
+import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
+import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
+import { resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
+
+const LUMIVERSE_DIR = process.env['LUMIVERSE_DIR'] ?? '';
+const hasLumiverse = Boolean(
+  LUMIVERSE_DIR && existsSync(join(LUMIVERSE_DIR, 'src', 'services', 'prompt-assembly.service.ts')),
+);
+
+const savedSpindle = (globalThis as { spindle?: unknown }).spindle;
+
+describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse assemblePrompt', () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) cleanups.pop()!();
+    (globalThis as { spindle?: unknown }).spindle = savedSpindle;
+    resetMacroInterceptorCache();
+    resetPresetToggleValues();
+  });
+
+  async function loadLumiverseModules() {
+    const load = (rel: string) => import(pathToFileURL(join(LUMIVERSE_DIR, rel)).href);
+    const [
+      dbMod,
+      macrosMod,
+      macroIntMod,
+      wiIntMod,
+      charMod,
+      chatMod,
+      personaMod,
+      presetMod,
+      assemblyMod,
+      settingsMod,
+      wbMod,
+      charWbMod,
+      regexMod,
+    ] = await Promise.all([
+      load('src/db/connection.ts'),
+      load('src/macros/index.ts'),
+      load('src/spindle/macro-interceptor.ts'),
+      load('src/spindle/world-info-interceptor.ts'),
+      load('src/services/characters.service.ts'),
+      load('src/services/chats.service.ts'),
+      load('src/services/personas.service.ts'),
+      load('src/services/presets.service.ts'),
+      load('src/services/prompt-assembly.service.ts'),
+      load('src/services/settings.service.ts'),
+      load('src/services/world-books.service.ts'),
+      load('src/utils/character-world-books.ts'),
+      load('src/services/regex-scripts.service.ts'),
+    ]);
+    return {
+      dbMod,
+      macrosMod,
+      macroIntMod,
+      wiIntMod,
+      charMod,
+      chatMod,
+      personaMod,
+      presetMod,
+      assemblyMod,
+      settingsMod,
+      wbMod,
+      charWbMod,
+      regexMod,
+    };
+  }
+
+  function wireLumiRealmIntoLumiverse(
+    mods: Awaited<ReturnType<typeof loadLumiverseModules>>,
+    userId: string,
+    storedTogglePrefs: Record<string, string> | (() => never) = { toggle_mode: '0' },
+  ): void {
+    (globalThis as { spindle?: unknown }).spindle = {
+      host: { capabilities: { [OWNED_PRESET_CAPABILITY]: 1 } },
+      registerMacroInterceptor(handler: any, priority: number, options: { handlesOwnedSources: boolean }) {
+        const unreg = mods.macroIntMod.macroInterceptorChain.register({
+          extensionId: 'install-lumirealm',
+          extensionIdentifier: 'lumirealm',
+          handlesOwnedSources: options.handlesOwnedSources,
+          userId,
+          priority,
+          handler,
+        });
+        cleanups.push(unreg);
+      },
+      registerWorldInfoInterceptor(handler: any, priority: number) {
+        const unreg = mods.wiIntMod.worldInfoInterceptorChain.register({
+          extensionId: 'lumirealm',
+          userId,
+          priority,
+          handler,
+        });
+        cleanups.push(unreg);
+      },
+      registerMessageContentProcessor() {},
+      registerInterceptor() {},
+      registerContextHandler() {},
+      userStorage: {
+        getJson: async () => (typeof storedTogglePrefs === 'function' ? storedTogglePrefs() : storedTogglePrefs),
+        setJson: async () => {},
+      },
+    };
+
+    createLumiInterceptors({
+      activeCardByChat: new Map(),
+      captureUserId() {},
+      ensureActiveCardForChat: async () => null,
+      getCachedSettingsSync: () => ({ legacyMediaFindings: false }),
+      modulesByNamespaceFromCard: () => null,
+      log: { info() {}, warn() {}, error() {}, trace() {}, debug() {} },
+      errMsg: String,
+    } as unknown as CreateLumiInterceptorsDeps).registerAll();
+  }
+
+  test('runs verbatim Risu preset on non-Risu card with pinned WI, #when, dynamic macros, pt_ recursion/budget, opaque output, and squash', async () => {
+    const mods = await loadLumiverseModules();
+    const USER_ID = 'e2e-user-1';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    const baselinePath = join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql');
+    db.run(await Bun.file(baselinePath).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+
+    wireLumiRealmIntoLumiverse(mods, USER_ID, { toggle_mode: '0' });
+
+    const book = mods.wbMod.createWorldBook(USER_ID, { name: 'E2E Lore' });
+    mods.wbMod.createEntry(USER_ID, book.id, {
+      comment: 'PinnedBefore',
+      constant: true,
+      position: 7,
+      wi_marker: 'char_description',
+      wi_marker_side: 'before',
+      content: 'Pinned BEFORE desc',
+    });
+    mods.wbMod.createEntry(USER_ID, book.id, {
+      comment: 'PinnedAfter',
+      constant: true,
+      position: 7,
+      wi_marker: 'char_description',
+      wi_marker_side: 'after',
+      content: 'Pinned AFTER desc',
+    });
+    mods.wbMod.createEntry(USER_ID, book.id, {
+      comment: 'PtTrigger',
+      key: ['dragon'],
+      content: '@@position pt_chain\n{{position::leaf}} phoenix',
+      position: 0,
+      priority: 300,
+      order_value: 10,
+    });
+    mods.wbMod.createEntry(USER_ID, book.id, {
+      comment: 'PtRecursiveLeaf',
+      key: ['phoenix'],
+      content: '@@position pt_leaf\nCalc={{? 6 * 7}}',
+      position: 0,
+      priority: 250,
+      order_value: 20,
+    });
+    mods.wbMod.createEntry(USER_ID, book.id, {
+      comment: 'PtEvictedByBudget',
+      key: ['dragon'],
+      content: '@@position pt_chain\n' + 'Oversized '.repeat(400),
+      position: 0,
+      priority: 1,
+      order_value: 30,
+    });
+
+    mods.settingsMod.putSetting(USER_ID, 'worldInfoSettings', {
+      maxTokenBudget: 120,
+      maxRecursionPasses: 3,
+    });
+
+    const character = mods.charMod.createCharacter(USER_ID, {
+      name: 'Aria',
+      description: 'Base desc for {{char}}',
+      personality: '{{getvar::empty_trait}}',
+      scenario: '',
+      system_prompt: 'Host auto system prompt must be suppressed',
+      post_history_instructions: 'Host auto PHI must be suppressed',
+      extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    mods.personaMod.createPersona(USER_ID, { name: 'Kael', description: 'Northern scout', is_default: true });
+    const chat = mods.chatMod.createChat(USER_ID, {
+      character_id: character.id,
+      metadata: {
+        chat_variables: { op: 'replace', empty_trait: '' },
+        authors_note: { content: 'Focus on {{char}}', depth: 1, role: 'system' },
+      },
+    });
+    mods.chatMod.createMessage(
+      chat.id,
+      { is_user: false, name: 'Aria', content: 'Opening greeting', extra: { greeting: true, greeting_index: 0 } },
+      USER_ID,
+    );
+    mods.chatMod.createMessage(
+      chat.id,
+      { is_user: true, name: 'Kael', content: 'Tell me about the dragon' },
+      USER_ID,
+    );
+
+    const { preset: translated } = translateRisuPreset({
+      name: 'E2E Owned Preset',
+      customPromptTemplateToggle: 'mode=Mode=switch',
+      templateDefaultVariables: 'preset_v=from-preset',
+      promptSettings: { postEndInnerFormat: 'Post end literal {{user}}' },
+      promptTemplate: [
+        {
+          type: 'plain',
+          type2: 'normal',
+          role: 'system',
+          name: 'DynamicBlock',
+          text:
+            'dyn={{{{getvar::op}}::Hello::l::L}}|' +
+            'when={{#when::toggle::mode}}ON{{:else}}OFF{{/}}|' +
+            'space={{#when::keep:: 1}}T{{:else}}F{{/}}|' +
+            'malformed={{#when::and::1}}T{{:else}}F{{/}}|' +
+            'id={{lastmessageid}}|' +
+            'p0={{previous_chat_log::0}}|' +
+            'pv={{getvar::preset_v}}|' +
+            'pt={{position::chain}}|' +
+            'opaque={{slot}} <tag> <b>open\n\n\nkept',
+        },
+        { type: 'description', role2: 'user', name: 'Description', innerFormat: '<Card>\n{{slot}}\n</Card>' },
+        { type: 'authornote', role2: 'system', name: 'AuthorNote', innerFormat: '<AN>{{slot}}</AN>' },
+        { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+      ],
+    }, 'e2e.risup', { owned: true });
+
+    const toggleBlock = translated.prompt_order!.find((b) => b.marker === 'category' && b.variables?.length)!;
+    const promptVariables = structuredClone(translated.metadata!['promptVariables'] as Record<string, Record<string, unknown>>);
+    promptVariables[toggleBlock.id]!['toggle_mode'] = 1;
+
+    const savedPreset = mods.presetMod.createPreset(USER_ID, {
+      name: translated.name,
+      provider: 'openai',
+      metadata: {
+        ...translated.metadata,
+        promptVariables,
+      },
+      prompts: {
+        promptBehavior: { emptySendNudge: '' },
+        completionSettings: { squashSystemMessages: true },
+      },
+      prompt_order: translated.prompt_order as any,
+    });
+
+    const assembled = await mods.assemblyMod.assemblePrompt({
+      userId: USER_ID,
+      chatId: chat.id,
+      generationType: 'normal',
+      presetOverride: savedPreset,
+      macroCommit: false,
+      skipPromptRegex: false,
+    });
+
+    const contents = assembled.messages.map((m: { content: string }) => m.content);
+
+    // DynamicBlock + AuthorNote are separated by PinnedBefore/Description/PinnedAfter, preserving opaque text and triple newlines.
+    expect(contents[0]).toBe(
+      'dyn=HeLLo|when=ON|space=F|malformed=F|id=0|p0=Tell me about the dragon|pv=from-preset|pt=Calc=42 phoenix|opaque={{slot}} <tag> <b>open\n\n\nkept',
+    );
+    expect(contents[1]).toBe('Pinned BEFORE desc');
+    expect(contents[2]).toBe('<Card>\nBase desc for Aria\n\nDescription of Aria: \n</Card>');
+    expect(contents[3]).toBe('Pinned AFTER desc');
+    expect(contents[4]).toBe('<AN>Focus on Aria</AN>');
+    expect(contents[5]).toBe('Opening greeting');
+    expect(contents[6]).toBe('Tell me about the dragon');
+    expect(contents[7]).toBe('Post end literal {{user}}');
+
+    const fullJoined = contents.join('\n');
+    expect(fullJoined).not.toContain('Oversized');
+    expect(fullJoined).not.toContain('Host auto system prompt must be suppressed');
+    expect(fullJoined).not.toContain('Host auto PHI must be suppressed');
+  });
+
+  test('preserves squash opacity boundaries and evaluates owned preset regex on non-Risu cards', async () => {
+    const mods = await loadLumiverseModules();
+    const USER_ID = 'e2e-user-squash';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+
+    wireLumiRealmIntoLumiverse(mods, USER_ID, { toggle_tag: '0' });
+
+    const book = mods.wbMod.createWorldBook(USER_ID, { name: 'Native WI' });
+    mods.wbMod.createEntry(USER_ID, book.id, {
+      comment: 'NativeEntry',
+      constant: true,
+      position: 0,
+      content: 'Native WI for {{user}}',
+    });
+
+    const character = mods.charMod.createCharacter(USER_ID, {
+      name: 'Lyra',
+      extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    mods.personaMod.createPersona(USER_ID, { name: 'Rowan', is_default: true });
+    const chat = mods.chatMod.createChat(USER_ID, { character_id: character.id });
+    mods.chatMod.createMessage(chat.id, { is_user: true, name: 'Rowan', content: 'Hello' }, USER_ID);
+
+    mods.regexMod.createRegexScript(
+      USER_ID,
+      {
+        name: 'Owned Preset Regex',
+        find_regex: 'REPLACE_ME',
+        replace_string: 'TAG={{getglobalvar::toggle_tag}}',
+        flags: 'g',
+        placement: ['world_info'],
+        scope: 'global',
+        target: ['prompt'],
+        substitute_macros: 'after',
+      },
+      { extensionIdentifier: 'lumirealm' },
+    );
+
+    const { preset: translated } = translateRisuPreset({
+      name: 'Squash & Regex Preset',
+      customPromptTemplateToggle: 'tag=Tag=switch',
+      promptTemplate: [
+        { type: 'plain', role: 'system', name: 'S1', text: 'First\n\n\n{{slot}} REPLACE_ME' },
+        { type: 'plain', role: 'system', name: 'S2', text: 'Second {{// keep literal}}' },
+        { type: 'lorebook', name: 'WI' },
+        { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+      ],
+    }, 'squash.risup', { owned: true });
+
+    const toggleBlock = translated.prompt_order!.find((b) => b.marker === 'category' && b.variables?.length)!;
+    const promptVariables = structuredClone(translated.metadata!['promptVariables'] as Record<string, Record<string, unknown>>);
+    promptVariables[toggleBlock.id]!['toggle_tag'] = 1;
+
+    const savedPreset = mods.presetMod.createPreset(USER_ID, {
+      name: translated.name,
+      provider: 'openai',
+      metadata: { ...translated.metadata, promptVariables },
+      prompts: {
+        promptBehavior: { emptySendNudge: '' },
+        completionSettings: { squashSystemMessages: true },
+      },
+      prompt_order: translated.prompt_order as any,
+    });
+
+    const assembled = await mods.assemblyMod.assemblePrompt({
+      userId: USER_ID,
+      chatId: chat.id,
+      generationType: 'normal',
+      presetOverride: savedPreset,
+      macroCommit: false,
+      skipPromptRegex: false,
+    });
+
+    const contents = assembled.messages.map((m: { content: string }) => m.content);
+    expect(contents).toEqual([
+      'First\n\n\n{{slot}} TAG=1\n\nSecond {{// keep literal}}',
+      'Native WI for Rowan',
+      'Hello',
+    ]);
+  });
+
+  test('propagates owned preset errors loudly through Lumiverse assemblePrompt', async () => {
+    const mods = await loadLumiverseModules();
+    const USER_ID = 'e2e-user-err';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+
+    wireLumiRealmIntoLumiverse(mods, USER_ID, () => {
+      throw new Error('forced owned preset failure');
+    });
+
+    const character = mods.charMod.createCharacter(USER_ID, { name: 'Aria' });
+    const chat = mods.chatMod.createChat(USER_ID, { character_id: character.id });
+    mods.chatMod.createMessage(chat.id, { is_user: true, name: 'User', content: 'Hi' }, USER_ID);
+
+    const { preset: translated } = translateRisuPreset({
+      name: 'Err Preset',
+      promptTemplate: [
+        { type: 'plain', role: 'system', name: 'Boom', text: 'Hello' },
+        { type: 'chat' },
+      ],
+    }, 'err.risup', { owned: true });
+
+    const savedPreset = mods.presetMod.createPreset(USER_ID, {
+      name: translated.name,
+      provider: 'openai',
+      metadata: translated.metadata,
+      prompts: { promptBehavior: { emptySendNudge: '' } },
+      prompt_order: translated.prompt_order as any,
+    });
+
+    await expect(
+      mods.assemblyMod.assemblePrompt({
+        userId: USER_ID,
+        chatId: chat.id,
+        generationType: 'normal',
+        presetOverride: savedPreset,
+        macroCommit: false,
+        skipPromptRegex: true,
+      }),
+    ).rejects.toThrow(/forced owned preset failure/);
+  });
+});
