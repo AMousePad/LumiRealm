@@ -1480,7 +1480,6 @@ var init_chat_context = __esm(() => {
 function register10(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Display", scoped: false });
 }
-var DOC_ONLY;
 var init_display = __esm(() => {
   init_registry();
   register10("decbo", () => "", "Displays as { without being re-lexed by the parser (PUA sentinel).");
@@ -1512,12 +1511,6 @@ var init_display = __esm(() => {
       return "";
     return map[name] ?? "";
   }, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
-  DOC_ONLY = [
-    ["slot", "{{slot::VAR}} inside a scoped block. Resolved by #each/#func/call handlers."]
-  ];
-  for (const [name, desc] of DOC_ONLY) {
-    register10(name, () => "", desc);
-  }
   register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
   register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
 });
