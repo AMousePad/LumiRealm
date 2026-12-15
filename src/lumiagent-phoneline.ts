@@ -8,6 +8,7 @@
 // `<callerExtId>.phoneline_request` before reading our endpoint; rpcPool
 // is pull-only so this stays serial within a turn.
 
+import { userIdAls } from './interpreter/runtime/als.js';
 import type { SpindleAPI, CharacterDTO } from 'lumiverse-spindle-types';
 import { readEnvelope, writeEnvelope, listModules, type ModuleEnvelope, type UserStorageLike } from './state/modules-store.js';
 import { parseBridgePermissionError } from './bridge-permissions.js';
@@ -725,12 +726,7 @@ export interface BridgeStatusBroadcast {
   readonly forCaller?: string;
 }
 
-// Per-caller failure state, populated on inheritance-check failures at
-// envelope-read time and cleared on the next successful read from that
-// caller. Survives between calls so the banner reflects the last outcome.
-const lastDialFailure = new Map<string, readonly string[]>();
-
-function buildBridgeBroadcast(): BridgeStatusBroadcast {
+function buildBridgeBroadcast(lastDialFailure: ReadonlyMap<string, readonly string[]>): BridgeStatusBroadcast {
   if (lastDialFailure.size === 0) {
     return { offline: false, missingPermissions: [] };
   }
@@ -752,13 +748,15 @@ function buildBridgeBroadcast(): BridgeStatusBroadcast {
 
 export function registerLumiagentPhoneline(
   spindle: SpindleAPI,
+  account: string,
   moduleStorage: () => UserStorageLike,
   log: (msg: string) => void = () => {},
   onModuleEnvelopeWritten?: OnModuleEnvelopeWritten,
   mutations: MutationDeps = {},
   notifyBridgeStatus: (payload: BridgeStatusBroadcast) => void = () => {},
 ): void {
-  spindle.rpcPool.handle('lumirealm.phoneline', async (rctx) => {
+  const lastDialFailure = new Map<string, readonly string[]>();
+  const handleRequest: Parameters<SpindleAPI['rpcPool']['handle']>[1] = async (rctx) => {
     const requesterId = rctx.requesterExtensionId;
     if (!requesterId) throw new Error('requester extension id missing');
     if (!ALLOWED_CALLERS.has(requesterId)) {
@@ -774,24 +772,23 @@ export function registerLumiagentPhoneline(
       if (missing) {
         lastDialFailure.set(requesterId, missing);
         log(`lumiagent-phoneline: bridge offline, LumiRealm missing permissions: [${missing.join(',')}]`);
-        try { notifyBridgeStatus(buildBridgeBroadcast()); } catch { /* */ }
+        try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { /* */ }
       } else if (lastDialFailure.delete(requesterId)) {
-        try { notifyBridgeStatus(buildBridgeBroadcast()); } catch { /* */ }
+        try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { /* */ }
       }
       throw new Error(`could not read pending request from ${requesterId}: ${message}`);
     }
+    if (!req || typeof req !== 'object') throw new Error('malformed request');
+    if (req.op !== 'describe' && !req.userId) throw new Error('request missing userId');
+    if (req.op !== 'describe' && req.userId !== account) throw new Error('Request belongs to another account');
     // Envelope read succeeded. Only push when this caller's prior dial had
     // failed, so successful calls on a healthy bridge don't fan out a no-op
     // notification per call.
     if (lastDialFailure.delete(requesterId)) {
       log(`lumiagent-phoneline: bridge restored for "${requesterId}"`);
-      try { notifyBridgeStatus(buildBridgeBroadcast()); } catch { /* */ }
+      try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { /* */ }
     }
-    if (!req || typeof req !== 'object') throw new Error('malformed request');
-
     if (req.op === 'describe') return MANIFEST;
-
-    if (!req.userId) throw new Error('request missing userId');
 
     if (req.op === 'system_prompt') {
       const text = await buildSystemPromptFragment(spindle, req.userId, req.characterId);
@@ -825,7 +822,9 @@ export function registerLumiagentPhoneline(
       return dispatchMutation(req, mutations);
     }
     throw new Error(`unknown op: ${(req as { op?: string }).op}`);
-  });
+  };
+  spindle.rpcPool.handle('lumirealm.phoneline', ctx =>
+    userIdAls.run(account, () => handleRequest(ctx)));
 
   log('lumiagent phone line ready (manifest, system_prompt, check_write, check_read, module_envelope, mutations)');
 }

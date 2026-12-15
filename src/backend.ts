@@ -181,7 +181,7 @@ import {
 import { resolveAlertDismissal } from './interpreter/alert-bridge.js';
 import { resolvePickResolution } from './interpreter/pick-bridge.js';
 import { userIdAls, currentUserId } from './interpreter/runtime/als.js';
-import { checkHostVersion, readHostBuildReport, readRuntimeVersionInfo, type LumiverseBuildInfo } from './util/version-check.js';
+import { readHostBuildReport, readRuntimeVersionInfo, type LumiverseBuildInfo } from './util/version-check.js';
 import { decodeModuleCharx } from './core/charx/index.js';
 import { decodeRisum } from './core/risum/index.js';
 import { openRisumUpload, type UploadChunk } from './core/risum/upload-reader.js';
@@ -199,12 +199,12 @@ import {
   readGlobalModuleArtifacts,
   writeGlobalModuleArtifacts,
 } from './state/modules-store.js';
-import { registerLumiagentPhoneline } from './lumiagent-phoneline.js';
+import { registerLumiagentPhoneline, type BridgeStatusBroadcast } from './lumiagent-phoneline.js';
 import { probeLumiagentBridge } from './bridge-permissions.js';
 
+if (!spindle.host?.capabilities['account-scoped-rpc-pool-v1']) throw new Error('LumiRealm requires account-scoped Shared RPC. Update Lumiverse.');
 const runtimeVersionInfo = readRuntimeVersionInfo(spindle);
 const EXTENSION_VERSION = runtimeVersionInfo.extensionVersion;
-const MINIMUM_LUMIVERSE_VERSION = runtimeVersionInfo.minimumLumiverseVersion;
 
 // ALS-backed user attribution: each event handler runs its body inside a
 // `userIdAls.run(userId, ...)` frame, so `currentUserId()` returns the firing
@@ -223,7 +223,10 @@ function userScoped(
 ): (raw: unknown, userId: string | undefined, frontendSessionId?: string) => Promise<void> {
   return (raw, userId, frontendSessionId) =>
     userId
-      ? userIdAls.run(userId, () => handler(raw, userId, frontendSessionId))
+      ? userIdAls.run(userId, () => {
+          activateBridge(userId);
+          return handler(raw, userId, frontendSessionId);
+        })
       : handler(raw, userId, frontendSessionId);
 }
 
@@ -252,13 +255,6 @@ const log = {
 
 log.info(`backend boot: version=${EXTENSION_VERSION} features=[lorebook-cache,worldbook-events]`);
 
-const hostVersionCheck = checkHostVersion(runtimeVersionInfo.hostVersion, MINIMUM_LUMIVERSE_VERSION);
-const hostVersionTag = hostVersionCheck.needsUpdate ? 'WARN' : 'ok';
-log.info(
-  `host-version: lumiverse=${runtimeVersionInfo.hostVersion} min=${MINIMUM_LUMIVERSE_VERSION} ${hostVersionTag}`,
-);
-if (hostVersionCheck.needsUpdate) log.warn(hostVersionCheck.message);
-
 void initPermissions(log);
 
 subscribeToMissingChanges((missing) => {
@@ -282,39 +278,33 @@ subscribeToMissingChanges((missing) => {
   }
 });
 
-function broadcastBridgeStatus(payload: {
-  offline: boolean;
-  missingPermissions: readonly string[];
-  forCaller?: string;
-}): void {
-  for (const userId of capturedUserIds) {
-    try {
-      spindle.sendToFrontend({ type: 'notify_bridge_status', ...payload }, userId);
-    } catch (err) {
-      log.warn(`bridge_status: sendToFrontend failed userId=${userId}: ${errMsg(err)}`);
-    }
+const bridgeAccounts = new Set<string>();
+const pendingProbes = new Set<string>();
+
+// Permission changes have no caller. Probe on each account's next host callback.
+subscribeToMissingChanges(() => {
+  for (const user of bridgeAccounts) pendingProbes.add(user);
+});
+
+function activateBridge(user: string): void {
+  if (!bridgeAccounts.has(user)) {
+    registerBridge(user);
+    bridgeAccounts.add(user);
+  }
+  if (pendingProbes.delete(user)) {
+    void probeLumiagentBridge(spindle).then(missing => {
+      sendBridgeStatus(user, { offline: !!missing?.length, missingPermissions: missing ?? [], forCaller: 'lumiagent' });
+    });
   }
 }
 
-// On any permission change in this extension, probe the LumiAgent bridge to
-// surface a banner immediately rather than waiting for LumiAgent to dial in.
-// Symmetric to LumiAgent's own re-dial-on-perm-change behaviour.
-subscribeToMissingChanges(() => {
-  void (async () => {
-    const missing = await probeLumiagentBridge(spindle);
-    if (missing && missing.length > 0) {
-      log.warn(`permissions.changed: lumiagent bridge probe failed, LumiRealm missing=[${missing.join(',')}]`);
-      broadcastBridgeStatus({
-        offline: true,
-        missingPermissions: missing,
-        forCaller: 'lumiagent',
-      });
-    } else {
-      log.info(`permissions.changed: lumiagent bridge probe ok (or endpoint absent), clearing any banner`);
-      broadcastBridgeStatus({ offline: false, missingPermissions: [] });
-    }
-  })();
-});
+function sendBridgeStatus(user: string, status: BridgeStatusBroadcast): void {
+  try {
+    spindle.sendToFrontend({ type: 'notify_bridge_status', ...status }, user);
+  } catch (err) {
+    log.warn(`bridge_status: sendToFrontend failed userId=${user}: ${errMsg(err)}`);
+  }
+}
 
 // Without this guard any rejection from a card's Lua bridge call kills the worker.
 {
@@ -1137,8 +1127,9 @@ function moduleStorage(): import('./state/modules-store.js').UserStorageLike {
 // the module_envelope surface ops. Forward-bound: charactersAttachedTo and
 // invalidateActiveForCharacter are declared below; the callback only runs
 // at runtime once they exist.
-registerLumiagentPhoneline(
+const registerBridge = (account: string) => registerLumiagentPhoneline(
   spindle,
+  account,
   moduleStorage,
   (msg) => spindle.log.info(msg),
   async (env, userId) => {
@@ -1174,7 +1165,7 @@ registerLumiagentPhoneline(
       return { ok: true };
     },
   },
-  broadcastBridgeStatus,
+  status => sendBridgeStatus(account, status),
 );
 
 const moduleUploader = createModuleUploader({
@@ -1733,7 +1724,6 @@ const importHandlers = createImportHandlers({
   lastSentBgHtmlByChat,
   activeCardByChat,
   lastActiveChatByUser,
-  hostVersionCheck,
   getMissingPermissions,
   permissionPurpose: PERMISSION_PURPOSE,
   listCards: async (uid) => listCards(uid),
@@ -1756,7 +1746,6 @@ const importHandlers = createImportHandlers({
   },
   deleteCardByChar: (cid, uid, mode) => deleteCardByChar(cid, uid, mode),
   emitOperationProgress,
-  notifyHostVersionOutdated: (msg, uid) => spindle.sendToFrontend(msg, uid),
   notifyMissingPermissions: (msg, uid) => spindle.sendToFrontend(msg as never, uid),
   log,
   errMsg,
@@ -1964,6 +1953,7 @@ const handlerRegistry: HandlerRegistry = {
 const receiveHostService = createHostServices(spindle, getSkipAssetThumbnails);
 
 spindle.onFrontendMessage(userScoped(async (raw, userId, frontendSessionId) => {
+  if ((raw as {type?: unknown} | null)?.type === 'lv_host_check') return;
   captureUserId(userId, 'frontend-message');
   markFrontendReady(userId);
   const msg = raw as FrontendToBackend;

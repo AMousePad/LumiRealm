@@ -8,9 +8,9 @@
   "scripts": {
     "typecheck": "bun --bun tsc --noEmit -p tsconfig.build.json",
     "typecheck:all": "bun --bun tsc --noEmit",
-    "build:backend": "bun build src/backend.ts --outfile dist/backend.js --target bun",
+    "build:backend": "bun build src/host-backend.ts --outfile dist/backend.js --target bun",
     "build:runner": "bun build src/regex-runner.ts --outfile dist/regex-runner.js --target bun",
-    "build:frontend": "bun build src/frontend.ts --outfile dist/frontend.js --target browser --external module",
+    "build:frontend": "bun build src/host-frontend.ts --outfile dist/frontend.js --target browser --external module",
     "build:patch": "bun scripts/patch-bundle.ts",
     "check:fe-hazards": "bun scripts/check-fe-hazards.ts",
     "build": "bun run typecheck && bun run build:backend && bun run build:runner && bun run build:frontend && bun run build:patch && bun run check:fe-hazards",

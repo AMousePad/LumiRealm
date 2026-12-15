@@ -1,6 +1,5 @@
-import type { BackendToFrontend, CardSummary } from '../types/messages.js';
+import type { CardSummary } from '../types/messages.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { HostVersionCheckResult } from '../util/version-check.js';
 import type { PresetImportOptions } from '../realm/backend.js';
 import type { Handler } from './types.js';
 
@@ -18,7 +17,6 @@ export interface ImportHandlerDeps {
   readonly lastSentBgHtmlByChat: Map<string, string>;
   readonly activeCardByChat: Map<string, ActiveCard>;
   readonly lastActiveChatByUser: Map<string, string>;
-  readonly hostVersionCheck: HostVersionCheckResult;
   readonly getMissingPermissions: () => readonly string[];
   readonly permissionPurpose: Readonly<Record<string, string>>;
   readonly listCards: (userId: string) => Promise<readonly CardSummary[]>;
@@ -66,10 +64,6 @@ export interface ImportHandlerDeps {
     fraction: number | null,
     error?: string,
   ) => void;
-  readonly notifyHostVersionOutdated: (
-    msg: Extract<BackendToFrontend, { type: 'notify_host_version_outdated' }>,
-    userId: string,
-  ) => void;
   readonly notifyMissingPermissions: (msg: unknown, userId: string) => void;
   readonly log: { readonly info: (m: string) => void; readonly warn: (m: string) => void; readonly error: (m: string) => void };
   readonly errMsg: (e: unknown) => string;
@@ -94,14 +88,6 @@ export function createImportHandlers(deps: ImportHandlerDeps): {
       }
       if (ctx.userId) getCardsInFlight.add(ctx.userId);
       try {
-        const hostVersionCheck = deps.hostVersionCheck;
-        if (hostVersionCheck.needsUpdate) {
-          deps.notifyHostVersionOutdated({
-            type: 'notify_host_version_outdated',
-            hostVersion: hostVersionCheck.hostVersion,
-            minimum: hostVersionCheck.minimum,
-          }, ctx.userId);
-        }
         const missingPerms = deps.getMissingPermissions();
         if (missingPerms.length > 0) {
           const purposes: Record<string, string> = {};

@@ -22,7 +22,6 @@ import { initTranslateOrchestrator } from './ui/translate-orchestrator.js';
 import { setupAlertModal } from './ui/alert-modal.js';
 import { setupPickModal } from './ui/pick-modal.js';
 import { setupLegacyReimportModal } from './ui/legacy-reimport-modal.js';
-import { setupHostVersionModal } from './ui/host-version-modal.js';
 import { setupPermissionsModal } from './ui/permissions-modal.js';
 import { setupBridgeStatusBanner } from './ui/bridge-status-banner.js';
 import { logStore, isLogThreshold, DEFAULT_LOG_LEVEL, type LogThreshold } from './log/store.js';
@@ -94,12 +93,18 @@ function persistLogStateToLocalStorage(state: { enabled: boolean; includeChatDat
 }
 
 export function setup(ctx: SpindleFrontendContext): () => void {
+  ctx.deferReady();
+  const teardown = mount(ctx);
+  ctx.ready();
+  return teardown;
+}
+
+export function mount(ctx: SpindleFrontendContext): () => void {
   hydrateLogStateFromLocalStorage();
   flog.info('frontend setup: begin');
   const cleanups: (() => void)[] = [];
 
   setupUuid(ctx);
-  ctx.deferReady();
 
   const display = ctx.display;
   if (!display) throw new Error('LumiRealm requires the current Lumiverse display resolver API');
@@ -286,9 +291,6 @@ export function setup(ctx: SpindleFrontendContext): () => void {
 
   const legacyReimportModal = setupLegacyReimportModal({ ctx, sendToBackend, log: flog });
   cleanups.push(() => legacyReimportModal.destroy());
-
-  const hostVersionModal = setupHostVersionModal({ ctx, sendToBackend, log: flog });
-  cleanups.push(() => hostVersionModal.destroy());
 
   const permissionsModal = setupPermissionsModal({ ctx, sendToBackend, log: flog });
   cleanups.push(() => permissionsModal.destroy());
@@ -551,10 +553,6 @@ export function setup(ctx: SpindleFrontendContext): () => void {
       legacyReimportModal.handleBackendMessage(msg);
       return;
     }
-    if (msg.type === 'notify_host_version_outdated') {
-      hostVersionModal.handleBackendMessage(msg);
-      return;
-    }
     if (msg.type === 'notify_missing_permissions') {
       permissionsModal.handleBackendMessage(msg);
       return;
@@ -598,7 +596,6 @@ export function setup(ctx: SpindleFrontendContext): () => void {
   }, HANDSHAKE_RETRY_MS);
   cleanups.push(() => window.clearInterval(retry));
 
-  ctx.ready();
   flog.info('frontend setup: done');
   return () => {
     flog.info('frontend teardown');

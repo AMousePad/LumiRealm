@@ -2,7 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
 
 const ROOT = resolve(import.meta.dir, '..');
-const ENTRY = resolve(ROOT, 'src/frontend.ts');
+const ENTRY = resolve(ROOT, 'src/host-frontend.ts');
 const BUNDLE = resolve(ROOT, 'dist/frontend.js');
 
 const ALLOWLIST = new Set<string>([

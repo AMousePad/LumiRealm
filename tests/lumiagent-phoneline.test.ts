@@ -15,7 +15,7 @@ beforeEach(async () => {
     handle(endpoint: string, callback: typeof handler) { handler = callback; return endpoint; },
     async read() { if (failure) throw new Error(failure); return { op: 'describe' }; },
   } } as unknown as SpindleAPI;
-  registerLumiagentPhoneline(spindle, () => { throw new Error('Storage should not be used during discovery'); }, () => {}, undefined, {}, (status) => broadcasts.push(status));
+  registerLumiagentPhoneline(spindle, 'user', () => { throw new Error('Storage should not be used during discovery'); }, () => {}, undefined, {}, (status) => broadcasts.push(status));
   await handler(context);
   broadcasts.length = 0;
 });
@@ -68,7 +68,7 @@ describe('on-demand agent docs', () => {
       },
       characters: { async get() { characterReads++; return character; } },
     } as unknown as SpindleAPI;
-    registerLumiagentPhoneline(spindle, () => { throw new Error('Docs must not open module storage'); });
+    registerLumiagentPhoneline(spindle, 'user', () => { throw new Error('Docs must not open module storage'); });
     return {
       call: async (value: unknown, requesterExtensionId = 'lumiagent') => {
         request = value;
@@ -120,4 +120,46 @@ describe('on-demand agent docs', () => {
     const plain = docsBridge({ extensions: {} } as CharacterDTO);
     expect(await plain.call({ op: 'system_prompt', userId: 'user', characterId: 'character' })).toEqual({ text: null });
   });
+});
+
+test('account handlers isolate failures, recovery and request identity', async () => {
+  const handlers: (typeof handler)[] = [];
+  let envelope: unknown = { op: 'describe' };
+  const spindle = { rpcPool: {
+    handle(_: string, fn: typeof handler) { handlers.push(fn); },
+    async read() { if (failure) throw new Error(failure); return envelope; },
+  } } as unknown as SpindleAPI;
+  const notices: string[] = [];
+  for (const user of ['owner', 'guest']) {
+    registerLumiagentPhoneline(spindle, user, () => { throw new Error('Unexpected storage read'); },
+      () => {}, undefined, {}, status => notices.push(user + '/' + status.offline));
+  }
+  failure = inherited('characters');
+  await expect(Promise.resolve().then(() => handlers[1](context))).rejects.toThrow('characters');
+  failure = null;
+  await handlers[0](context);
+  expect(notices).toEqual(['guest/true']);
+  await handlers[1](context);
+  expect(notices).toEqual(['guest/true', 'guest/false']);
+  envelope = { op: 'check_read', userId: 'owner', extPath: 'test' };
+  await expect(Promise.resolve().then(() => handlers[1](context))).rejects.toThrow('account');
+});
+
+test('a delayed mutation runs under the registered account for log attribution', async () => {
+  const { currentUserId } = await import('../src/interpreter/runtime/als.js');
+  let invocation: typeof handler;
+  const spindle = { rpcPool: {
+    handle(_: string, fn: typeof handler) { invocation = fn; },
+    async read() { return { op: 'set_chat_variable', userId: 'guest', chatId: 'chat', key: 'test', value: 'v' }; },
+  } } as unknown as SpindleAPI;
+  let loggedAs: string | null = null;
+  registerLumiagentPhoneline(spindle, 'guest', () => { throw new Error('Unexpected storage read'); },
+    undefined, undefined, { async writeLocalVariable() {
+      await Promise.resolve();
+      loggedAs = currentUserId();
+      return { ok: true };
+    } });
+  await invocation!(context);
+  expect(loggedAs).toBe('guest');
+  expect(currentUserId()).toBeNull();
 });
