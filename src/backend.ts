@@ -1961,7 +1961,7 @@ const handlerRegistry: HandlerRegistry = {
   },
 };
 
-const receiveHostService = createHostServices(spindle);
+const receiveHostService = createHostServices(spindle, getSkipAssetThumbnails);
 
 spindle.onFrontendMessage(userScoped(async (raw, userId, frontendSessionId) => {
   captureUserId(userId, 'frontend-message');

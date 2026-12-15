@@ -10867,7 +10867,7 @@ async function readStagedBytes(files, source, userId, maxBytes) {
 }
 
 // src/host-services/backend.ts
-function createHostServices(host) {
+function createHostServices(host, getSkipAssetThumbnails) {
   async function execute(request, userId) {
     switch (request.operation) {
       case "activation.prepare":
@@ -10909,7 +10909,12 @@ function createHostServices(host) {
         return host.files.delete(request.input.id, userId);
       case "image.upload": {
         const data = await readStagedBytes(host.files, { fileId: request.input.fileId }, userId, 50 * 1024 * 1024);
-        return (await host.images.upload({ data, filename: request.input.name, mime_type: request.input.mimeType }, userId)).id;
+        return (await host.images.upload({
+          data,
+          filename: request.input.name,
+          mime_type: request.input.mimeType,
+          skip_thumbnail_processing: await getSkipAssetThumbnails(userId)
+        }, userId)).id;
       }
       default:
         throw new HostServiceError("Unknown host operation");
@@ -37095,7 +37100,7 @@ var handlerRegistry = {
     await applyActivePreset(spindle.regex_scripts, ctx.userId, msg.presetId);
   }
 };
-var receiveHostService = createHostServices(spindle);
+var receiveHostService = createHostServices(spindle, getSkipAssetThumbnails);
 spindle.onFrontendMessage(userScoped(async (raw, userId, frontendSessionId) => {
   captureUserId(userId, "frontend-message");
   markFrontendReady(userId);

@@ -10,7 +10,7 @@ describe('Spindle service transport', () => {
     const prepare = mock(async (input: unknown) => input);
     const replies: unknown[][] = [];
     const host = { regex_scripts: { prepareActivationPatterns: prepare }, sendToFrontend: (...args: unknown[]) => replies.push(args) } as unknown as SpindleAPI;
-    const receive = createHostServices(host);
+    const receive = createHostServices(host, async () => false);
     const request = { type: 'host_service', requestId: 'request', operation: 'activation.prepare', input: { patterns: ['{{char}}'], userId: 'forged' } };
     await receive(request, 'owner', 'tab');
     expect(prepare).toHaveBeenCalledWith({ patterns: ['{{char}}'], userId: 'owner' });
@@ -21,12 +21,17 @@ describe('Spindle service transport', () => {
   test('chunks image uploads and deletes staging after success or host rejection', async () => {
     const { host: staged, data } = stagedHost();
     let uploaded: Uint8Array | undefined;
+    const skips: (boolean | undefined)[] = [];
+    let skip = true;
     let reject = false;
     let receive: (message: unknown) => void = () => {};
     const backend = createHostServices({ ...staged,
-      images: { upload: async (input: { data: Uint8Array }) => { if (reject) throw new Error('Upload refused'); uploaded = input.data; return { id: 'image' }; } },
+      images: { upload: async (input: { data: Uint8Array; skip_thumbnail_processing?: boolean }) => { skips.push(input.skip_thumbnail_processing); if (reject) throw new Error('Upload refused'); uploaded = input.data; return { id: 'image' }; } },
       sendToFrontend: receiveReply,
-    } as unknown as SpindleAPI);
+    } as unknown as SpindleAPI, async userId => {
+      expect(userId).toBe('user');
+      return skip;
+    });
     function receiveReply(value: unknown) { receive(value); }
     const stop = setupHostServices({
       onBackendMessage(handler) { receive = handler; return () => {}; },
@@ -37,6 +42,9 @@ describe('Spindle service transport', () => {
       expect(await uploadImageFile(new Blob([bytes]), 'image.png')).toBe('image');
       expect(uploaded).toEqual(bytes);
       expect(data.size).toBe(0);
+      skip = false;
+      expect(await uploadImageFile(new Blob([bytes]), 'image.png')).toBe('image');
+      expect(skips).toEqual([true, false]);
       reject = true;
       await expect(uploadImageFile(new Blob([bytes]), 'image.png')).rejects.toThrow('Upload refused');
       expect(data.size).toBe(0);
@@ -54,7 +62,7 @@ describe('Spindle service transport', () => {
 
   test('rejects oversized upload frames before decoding them', async () => {
     const sendToFrontend = mock(() => {});
-    const backend = createHostServices({ sendToFrontend } as unknown as SpindleAPI);
+    const backend = createHostServices({ sendToFrontend } as unknown as SpindleAPI, async () => false);
     await backend({ type: 'host_service', requestId: 'large', operation: 'file.write', input: { base64: 'A'.repeat(2 * 1024 * 1024) } }, 'user', 'tab');
     expect(sendToFrontend).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: 'File chunk exceeds 1 MiB' }), 'user', { frontendSessionId: 'tab' });
   });

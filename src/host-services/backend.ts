@@ -2,7 +2,7 @@ import type { SpindleAPI } from 'lumiverse-spindle-types';
 import { HostServiceError, type HostRequest, type HostReply } from './protocol.js';
 import { readStagedBytes } from './files.js';
 
-export function createHostServices(host: SpindleAPI) {
+export function createHostServices(host: SpindleAPI, getSkipAssetThumbnails: (userId: string) => Promise<boolean>) {
   async function execute(request: HostRequest, userId: string): Promise<unknown> {
     switch (request.operation) {
       case 'activation.prepare': return host.regex_scripts.prepareActivationPatterns({ ...request.input, userId });
@@ -34,7 +34,10 @@ export function createHostServices(host: SpindleAPI) {
       case 'file.delete': return host.files.delete(request.input.id, userId);
       case 'image.upload': {
         const data = await readStagedBytes(host.files, { fileId: request.input.fileId }, userId, 50 * 1024 * 1024);
-        return (await host.images.upload({ data, filename: request.input.name, mime_type: request.input.mimeType }, userId)).id;
+        return (await host.images.upload({
+          data, filename: request.input.name, mime_type: request.input.mimeType,
+          skip_thumbnail_processing: await getSkipAssetThumbnails(userId),
+        }, userId)).id;
       }
       default: throw new HostServiceError('Unknown host operation');
     }
