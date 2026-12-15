@@ -177,6 +177,24 @@ test('named Lua settings refresh cached regex labels after changed variables, wi
   expect(calls.map(call => call.request.kind)).toEqual(['bootstrap', 'state.write']);
 });
 
+test('Risu form submission passes the key and JSON metadata to Lua and refreshes the row', async () => {
+  const { runtime, config, resolver } = await fixture(`
+    onFormSubmit = async(function(id, key, meta)
+      local fields = json.decode(meta).data
+      setChatVar(id, 'selection', key .. ':' .. fields.intent .. ':' .. fields.choice[2])
+    end)
+    function onButtonClick(id) error('unexpected button callback') end
+  `);
+  const content = '<form class="panel" risu-form="setup"><button name="intent" value="apply">Go</button></form>';
+  const rendered = await resolver.applyScripts({ content, scripts: [], context });
+  expect(rendered?.content).toContain('<div data-lr-form');
+  expect(rendered?.content).toContain('risu-form="setup"');
+  expect(rendered?.content).not.toContain('</form>');
+  const meta = JSON.stringify({ data: { intent: 'apply', choice: ['first', 'second'] } });
+  expect(await runtime.manual(config.chatId, { kind: 'form', value: 'setup', meta })).toBe(true);
+  expect(getDisplaySnapshot(config.chatId)?.vars.local.selection).toBe('setup:apply:second');
+});
+
 test('button Lua keeps the live-variable cache behavior of runLuaButtonTrigger', async () => {
   const { runtime, config, refreshes } = await fixture(`function onButtonClick(id) setChatVar(id,'label','changed') end`);
   refreshes.length = 0;

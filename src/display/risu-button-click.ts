@@ -1,7 +1,8 @@
 import type { FrontendToBackend } from '../types/messages.js';
 import type { DisplayLuaTrigger } from './snapshot.js';
+import { formTarget, readRisuForm, type FormAction } from './risu-form.js';
 
-type RisuButtonMessage = Extract<FrontendToBackend, { type: 'manual_trigger' | 'manual_button_click' }>;
+export type RisuButtonMessage = FormAction | Extract<FrontendToBackend, { type: 'manual_trigger' | 'manual_button_click' }>;
 
 export function manualActionWillRun(triggers: readonly DisplayLuaTrigger[], message: RisuButtonMessage): boolean {
   return message.type === 'manual_trigger' ? triggers.length > 0 : triggers.some(trigger => trigger.source.effect[0]?.type === 'triggerlua');
@@ -98,42 +99,51 @@ export function createRisuButtonClickHandler(deps: RisuButtonClickDeps): (event:
     const path = event.composedPath() as EventTarget[];
     const target = path[0] as Element | undefined;
     if (!target || typeof target.closest !== 'function') return;
-    rememberDetailsDefault(target);
-    const element = target.closest('[risu-trigger], [risu-btn]');
-    if (!element) return;
-    const triggerName = element.getAttribute('risu-trigger');
-    const btn = triggerName ? null : element.getAttribute('risu-btn');
-    if (!triggerName && !btn) return;
+    const implicit = event.type === 'keydown';
+    if (implicit && (event as KeyboardEvent).key !== 'Enter') return;
+    if (!implicit) rememberDetailsDefault(target);
+    const element = implicit ? null : target.closest('[risu-trigger], [risu-btn]');
+    const triggerName = element?.getAttribute('risu-trigger');
+    const btn = triggerName ? null : element?.getAttribute('risu-btn');
+    const submitter = formTarget(target, event);
+    if (!triggerName && !btn && !submitter) return;
     // Risu binds this per chat row, so buttons in background HTML stay inert.
     const messageId = findInPath(path, '[data-message-id]')?.dataset['messageId'];
     const content = findInPath(path, '[data-component="MessageContent"]');
     if (!messageId || !content) return;
-    const idAttr = element.getAttribute('risu-id') ?? undefined;
+    const idAttr = element?.getAttribute('risu-id') ?? undefined;
     const chatId = deps.getChatId();
     if (!chatId) {
       deps.log.warn(`manual click: active chat isn't a lumirealm chat, ignoring ${triggerName ?? `btn=${btn}`}`);
       return;
     }
     event.stopPropagation();
-    let message: RisuButtonMessage;
+    const actions: RisuButtonMessage[] = [];
     if (triggerName) {
       deps.log.info(`manual-trigger click: triggerName=${triggerName} triggerId=${idAttr ?? '<none>'} chatId=${chatId}`);
-      message = { type: 'manual_trigger', triggerName, ...(idAttr !== undefined ? { triggerId: idAttr } : {}), chatId };
-    } else {
+      actions.push({ type: 'manual_trigger', triggerName, ...(idAttr !== undefined ? { triggerId: idAttr } : {}), chatId });
+    } else if (btn) {
       deps.log.info(`manual-button click: btn=${btn} btnId=${idAttr ?? '<none>'} chatId=${chatId}`);
-      message = { type: 'manual_button_click', btn: btn!, ...(idAttr !== undefined ? { btnId: idAttr } : {}), chatId };
+      actions.push({ type: 'manual_button_click', btn, ...(idAttr !== undefined ? { btnId: idAttr } : {}), chatId });
     }
-    const willRun = deps.willRun(message);
+    if (submitter) {
+      event.preventDefault();
+      const action = readRisuForm(submitter, implicit, chatId);
+      if (action) actions.push(action);
+    }
+    if (!actions.length) return;
+    const willRun = actions.some(action => deps.willRun(action));
     // Risu's reload detaches the row before the browser activates the click, so a run has no label follow-up click or navigation. With no run, activation stands.
     if (willRun) event.preventDefault();
-    void deps.run(message).catch((error: unknown) => {
-      deps.log.error('Frontend Lua action failed', error);
-      // Activation was already cancelled, so without a reload the click would do nothing.
-      return willRun;
-    }).then((reload) => {
-      if (!reload) return;
-      resetNativeControls(content);
-      deps.invalidateMessage(messageId);
-    }).catch((error: unknown) => deps.log.error('Risu message reload failed', error));
+    for (const action of actions) {
+      void deps.run(action).catch((error: unknown) => {
+        deps.log.error('Frontend Lua action failed', error);
+        return willRun;
+      }).then(reload => {
+        if (!reload) return;
+        resetNativeControls(content);
+        deps.invalidateMessage(messageId);
+      }).catch((error: unknown) => deps.log.error('Risu message reload failed', error));
+    }
   };
 }

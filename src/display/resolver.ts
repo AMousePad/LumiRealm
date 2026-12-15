@@ -27,6 +27,7 @@ import {
 } from './snapshot.js';
 import { isRisuRegexScript, type FeRegexScript, type FeRegexMatch } from './regex-apply.js';
 import { ActivationPatternError, createActivationPatternCache, type ActivationPatternCache } from './activation-patterns.js';
+import { preserveRisuForms } from './risu-form.js';
 import { messageReloadDepKey } from './risu-button-click.js';
 import { applyRegexScriptsCore, formatRuleTimings, type RegexCoreScript } from './regex-core.js';
 import { logStore } from '../log/store.js';
@@ -494,7 +495,7 @@ export function createDisplayResolver(
 
       log.info(`applyScripts.dbg chat=${chatId} msg=${args.context.messageId ?? '?'} placement=${args.context.isUser ? 'user' : 'ai'} rules=${args.scripts.length} inMarks=[${dbgMarks(args.content)}] outMarks=[${dbgMarks(feContent)}] cacheable=${!recorder.volatile}`);
 
-      const content = stripDisplayStyleImports(feContent);
+      const content = preserveRisuForms(stripDisplayStyleImports(feContent), args.context.messageId);
       noteOutput(args.context.messageId, content);
       return {
         content,

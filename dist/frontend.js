@@ -16264,6 +16264,93 @@ function subscribeActivationPatternChanges(events, cache, invalidate) {
   };
 }
 
+// src/display/risu-form.ts
+function preserveRisuForms(html, messageId = "") {
+  let index = 0;
+  let template;
+  let probe;
+  if (!/risu-form\s*=/i.test(html))
+    return html;
+  return html.replace(/<form(?=\s)((?:"[^"]*"|'[^']*'|[^"'<>])*)>([\s\S]*?)<\/form\s*>/gi, (original, attrs, body) => {
+    if (!/\srisu-form\s*=/i.test(attrs))
+      return original;
+    const prefix = "lr-" + fnv1a(messageId) + "-" + index++ + "-";
+    const scoped = body.replace(/<input\s(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) => {
+      if (!/\stype\s*=\s*(?:"radio"|'radio'|radio(?=[\s/>]))/i.test(tag))
+        return tag;
+      template ??= document.createElement("template");
+      probe ??= document.createElement("form");
+      template.innerHTML = tag;
+      const input = template.content.querySelector("input");
+      if (!input?.name || input.name.trim() in document || input.name.trim() in probe)
+        return tag;
+      input.name = prefix + input.name;
+      return input.outerHTML;
+    });
+    return '<div data-lr-form="' + prefix + '"' + attrs + ">" + scoped + "</div>";
+  });
+}
+var groupSelector = "[data-lr-form][risu-form]";
+var implicitTypes = new Set(["text", "search", "url", "tel", "email", "password", "date", "month", "week", "time", "datetime-local", "number"]);
+function formTarget(target, event) {
+  if (event.type === "keydown") {
+    const key = event;
+    if (key.key !== "Enter" || key.isComposing || !(target instanceof HTMLInputElement) || !implicitTypes.has(target.type))
+      return null;
+    return target.closest(groupSelector) ? target : null;
+  }
+  const button = target.closest("button, input");
+  return button && (button.type === "submit" || button.type === "image") && button.closest(groupSelector) ? button : null;
+}
+function readRisuForm(target, implicit, chatId) {
+  const group = target.closest(groupSelector);
+  const value = group?.getAttribute("risu-form");
+  if (!group || !value)
+    return null;
+  const fields = Array.from(group.querySelectorAll("input,button,textarea,select")).filter((field) => field.closest(groupSelector) === group);
+  const submitter = implicit ? fields.find((field) => field.type === "submit" || field.type === "image") : target;
+  if (implicit && submitter instanceof HTMLElement) {
+    submitter.click();
+    return null;
+  }
+  if (submitter?.matches(":disabled"))
+    return null;
+  if (!submitter && fields.filter((field) => field instanceof HTMLInputElement && implicitTypes.has(field.type)).length > 1)
+    return null;
+  const prefix = group.getAttribute("data-lr-form");
+  const form = group.ownerDocument.createElement("form");
+  let button;
+  const validate = !group.hasAttribute("novalidate") && !submitter?.hasAttribute("formnovalidate");
+  for (const field of fields) {
+    if (field.matches(":disabled"))
+      continue;
+    if (validate && !field.reportValidity())
+      return null;
+    const copy = field.cloneNode(true);
+    copy.removeAttribute("form");
+    if (copy.type === "radio" && copy.name.startsWith(prefix))
+      copy.name = copy.name.slice(prefix.length);
+    if (copy instanceof HTMLSelectElement && field instanceof HTMLSelectElement) {
+      for (const option of field.options)
+        copy.options[option.index].selected = option.selected;
+    }
+    Node.prototype.appendChild.call(form, copy);
+    if (field === submitter)
+      button = copy;
+  }
+  if (submitter && !button)
+    return null;
+  const data = Object.create(null);
+  for (const [key, item] of new FormData(form, button)) {
+    const old = data[key];
+    if (Array.isArray(old))
+      old.push(item);
+    else
+      data[key] = old === undefined ? item : [old, item];
+  }
+  return { type: "form", chatId, value, meta: JSON.stringify({ data }) };
+}
+
 // src/display/risu-button-click.ts
 function manualActionWillRun(triggers, message) {
   return message.type === "manual_trigger" ? triggers.length > 0 : triggers.some((trigger) => trigger.source.effect[0]?.type === "triggerlua");
@@ -16349,45 +16436,58 @@ function createRisuButtonClickHandler(deps) {
     const target = path[0];
     if (!target || typeof target.closest !== "function")
       return;
-    rememberDetailsDefault(target);
-    const element = target.closest("[risu-trigger], [risu-btn]");
-    if (!element)
+    const implicit = event.type === "keydown";
+    if (implicit && event.key !== "Enter")
       return;
-    const triggerName = element.getAttribute("risu-trigger");
-    const btn = triggerName ? null : element.getAttribute("risu-btn");
-    if (!triggerName && !btn)
+    if (!implicit)
+      rememberDetailsDefault(target);
+    const element = implicit ? null : target.closest("[risu-trigger], [risu-btn]");
+    const triggerName = element?.getAttribute("risu-trigger");
+    const btn = triggerName ? null : element?.getAttribute("risu-btn");
+    const submitter = formTarget(target, event);
+    if (!triggerName && !btn && !submitter)
       return;
     const messageId = findInPath(path, "[data-message-id]")?.dataset["messageId"];
     const content = findInPath(path, '[data-component="MessageContent"]');
     if (!messageId || !content)
       return;
-    const idAttr = element.getAttribute("risu-id") ?? undefined;
+    const idAttr = element?.getAttribute("risu-id") ?? undefined;
     const chatId = deps.getChatId();
     if (!chatId) {
       deps.log.warn(`manual click: active chat isn't a lumirealm chat, ignoring ${triggerName ?? `btn=${btn}`}`);
       return;
     }
     event.stopPropagation();
-    let message;
+    const actions = [];
     if (triggerName) {
       deps.log.info(`manual-trigger click: triggerName=${triggerName} triggerId=${idAttr ?? "<none>"} chatId=${chatId}`);
-      message = { type: "manual_trigger", triggerName, ...idAttr !== undefined ? { triggerId: idAttr } : {}, chatId };
-    } else {
+      actions.push({ type: "manual_trigger", triggerName, ...idAttr !== undefined ? { triggerId: idAttr } : {}, chatId });
+    } else if (btn) {
       deps.log.info(`manual-button click: btn=${btn} btnId=${idAttr ?? "<none>"} chatId=${chatId}`);
-      message = { type: "manual_button_click", btn, ...idAttr !== undefined ? { btnId: idAttr } : {}, chatId };
+      actions.push({ type: "manual_button_click", btn, ...idAttr !== undefined ? { btnId: idAttr } : {}, chatId });
     }
-    const willRun = deps.willRun(message);
+    if (submitter) {
+      event.preventDefault();
+      const action = readRisuForm(submitter, implicit, chatId);
+      if (action)
+        actions.push(action);
+    }
+    if (!actions.length)
+      return;
+    const willRun = actions.some((action) => deps.willRun(action));
     if (willRun)
       event.preventDefault();
-    deps.run(message).catch((error) => {
-      deps.log.error("Frontend Lua action failed", error);
-      return willRun;
-    }).then((reload) => {
-      if (!reload)
-        return;
-      resetNativeControls(content);
-      deps.invalidateMessage(messageId);
-    }).catch((error) => deps.log.error("Risu message reload failed", error));
+    for (const action of actions) {
+      deps.run(action).catch((error) => {
+        deps.log.error("Frontend Lua action failed", error);
+        return willRun;
+      }).then((reload) => {
+        if (!reload)
+          return;
+        resetNativeControls(content);
+        deps.invalidateMessage(messageId);
+      }).catch((error) => deps.log.error("Risu message reload failed", error));
+    }
   };
 }
 
@@ -22051,7 +22151,7 @@ async function runFrontendLuaOperation(operation, env, signal) {
       lowLevelAccess: Boolean(trigger.source.lowLevelAccess)
     });
     try {
-      await runtime.runLua(trigger.luaCode, { entry: "onButtonClick", args: [undefined, operation.value] });
+      await runtime.runLua(trigger.luaCode, operation.kind === "form" ? { entry: "onFormSubmit", args: [undefined, operation.value, operation.meta] } : { entry: "onButtonClick", args: [undefined, operation.value] });
     } finally {
       await runtime.flush();
     }
@@ -22808,7 +22908,7 @@ function createDisplayResolver(writeback, activationPatterns = createActivationP
         return null;
       }
       log6.info(`applyScripts.dbg chat=${chatId} msg=${args.context.messageId ?? "?"} placement=${args.context.isUser ? "user" : "ai"} rules=${args.scripts.length} inMarks=[${dbgMarks(args.content)}] outMarks=[${dbgMarks(feContent)}] cacheable=${!recorder.volatile}`);
-      const content = stripDisplayStyleImports(feContent);
+      const content = preserveRisuForms(stripDisplayStyleImports(feContent), args.context.messageId);
       noteOutput(args.context.messageId, content);
       return {
         content,
@@ -44001,7 +44101,7 @@ function setup(ctx) {
   });
   cleanups.push(ctx.dom.addStyle(STYLES));
   flog2.info("frontend setup: styles injected");
-  const runManualAction = (msg) => frontendLua.manual(msg.chatId, msg.type === "manual_trigger" ? { kind: "manual", name: msg.triggerName, ...msg.triggerId !== undefined ? { triggerId: msg.triggerId } : {} } : { kind: "button", value: msg.btn });
+  const runManualAction = (msg) => frontendLua.manual(msg.chatId, msg.type === "form" ? { kind: "form", value: msg.value, meta: msg.meta } : msg.type === "manual_trigger" ? { kind: "manual", name: msg.triggerName, ...msg.triggerId !== undefined ? { triggerId: msg.triggerId } : {} } : { kind: "button", value: msg.btn });
   const sendToBackend = (msg) => {
     if (msg.type === "manual_trigger" || msg.type === "manual_button_click") {
       runManualAction(msg).catch((error) => flog2.error("Frontend Lua action failed", error));
@@ -44107,8 +44207,10 @@ function setup(ctx) {
     invalidateMessage: (messageId) => display.invalidate([messageReloadDepKey(messageId)]),
     log: flog2
   });
-  document.addEventListener("click", onClickCapture, true);
-  cleanups.push(() => document.removeEventListener("click", onClickCapture, true));
+  for (const event of ["click", "keydown"]) {
+    document.addEventListener(event, onClickCapture, true);
+    cleanups.push(() => document.removeEventListener(event, onClickCapture, true));
+  }
   const debugHook = {
     get activeChatId() {
       return activeRisuChatId;

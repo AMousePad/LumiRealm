@@ -3,7 +3,7 @@ import { setupHostServices } from './host-services/client.js';
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend, FrontendToBackend } from './types/messages.js';
 import { createDisplayResolver } from './display/resolver.js';
-import { createNativeResetScheduler, createRisuButtonClickHandler, isStreamingMessage, manualActionWillRun, messageReloadDepKey } from './display/risu-button-click.js';
+import { type RisuButtonMessage, createNativeResetScheduler, createRisuButtonClickHandler, isStreamingMessage, manualActionWillRun, messageReloadDepKey } from './display/risu-button-click.js';
 import { setupFrontendLua } from './frontend-lua/frontend.js';
 import { ACTIVATION_INPUT_DEP_KEY, createActivationPatternCache, subscribeActivationPatternChanges } from './display/activation-patterns.js';
 import {
@@ -204,8 +204,10 @@ export function setup(ctx: SpindleFrontendContext): () => void {
   cleanups.push(ctx.dom.addStyle(STYLES));
   flog.info('frontend setup: styles injected');
 
-  const runManualAction = (msg: Extract<FrontendToBackend, { type: 'manual_trigger' | 'manual_button_click' }>): Promise<boolean> =>
-    frontendLua.manual(msg.chatId, msg.type === 'manual_trigger'
+  const runManualAction = (msg: RisuButtonMessage): Promise<boolean> =>
+    frontendLua.manual(msg.chatId, msg.type === 'form'
+      ? { kind: 'form', value: msg.value, meta: msg.meta }
+      : msg.type === 'manual_trigger'
       ? { kind: 'manual', name: msg.triggerName, ...(msg.triggerId !== undefined ? { triggerId: msg.triggerId } : {}) }
       : { kind: 'button', value: msg.btn });
 
@@ -335,8 +337,10 @@ export function setup(ctx: SpindleFrontendContext): () => void {
     invalidateMessage: messageId => display.invalidate([messageReloadDepKey(messageId)]),
     log: flog,
   });
-  document.addEventListener('click', onClickCapture, /* capture */ true);
-  cleanups.push(() => document.removeEventListener('click', onClickCapture, /* capture */ true));
+  for (const event of ['click', 'keydown']) {
+    document.addEventListener(event, onClickCapture, true);
+    cleanups.push(() => document.removeEventListener(event, onClickCapture, true));
+  }
 
   // window.__riCompat.fire(triggerName, triggerId?): console entry point for manual triggers.
   // Non-enumerable so it stays out of auto-complete on unrelated objects.

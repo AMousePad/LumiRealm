@@ -107,7 +107,9 @@ export async function runFrontendLuaOperation(operation: FrontendLuaOperation, e
       ...options(), binding: 'manual', lowLevelAccess: Boolean(trigger.source.lowLevelAccess),
     });
     try {
-      await runtime.runLua(trigger.luaCode, { entry: 'onButtonClick', args: [undefined, operation.value] });
+      await runtime.runLua(trigger.luaCode, operation.kind === 'form'
+        ? { entry: 'onFormSubmit', args: [undefined, operation.value, operation.meta] }
+        : { entry: 'onButtonClick', args: [undefined, operation.value] });
     } finally { await runtime.flush(); }
   }
   return ran;
