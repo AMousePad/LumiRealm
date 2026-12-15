@@ -1,3 +1,4 @@
+import { zipSync } from 'fflate';
 import { strict as assert } from 'node:assert';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -49,12 +50,15 @@ const host = {
 let server: ReturnType<typeof Bun.serve> | undefined;
 try {
   const mode = process.argv[2] ?? 'staged';
-  const count = mode === 'large' ? 128 : 8;
-  const assetSize = mode === 'large' ? 40 * 1024 ** 2 : 32 * 1024 ** 2;
+  const count = mode === 'many' ? 10315 : mode === 'large' ? 128 : 8;
+  const assetSize = mode === 'many' ? 128 : mode === 'large' ? 40 * 1024 ** 2 : 32 * 1024 ** 2;
   const bytes = new Uint8Array(assetSize).fill(123);
   const asset = await stageBytes(host.files, bytes, 'asset.bin', 'user');
   const card = await stageBytes(host.files, new TextEncoder().encode(JSON.stringify({ spec: 'chara_card_v3', spec_version: '3.0', data: { name: 'Synthetic' } })), 'card.json', 'user');
-  const archive = await host.archives.create([
+  const archive = mode === 'many' ? await stageBytes(host.files, zipSync({
+    'card.json': await readStagedBytes(host.files, card, 'user', 1024),
+    ...Object.fromEntries(Array.from({ length: count }, (_, i) => [`assets/${i}.bin`, bytes])),
+  }, { level: 0 }), 'card.charx', 'user') : await host.archives.create([
     { name: 'card.json', source: { fileId: card.fileId } },
     ...Array.from({ length: count }, (_, i) => ({ name: `assets/${i}.bin`, source: { fileId: asset.fileId }, store: true })),
   ], { userId: 'user', maxBytes: count * assetSize + 1024 ** 2 });

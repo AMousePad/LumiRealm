@@ -11912,6 +11912,40 @@ function decompress(bytes, rec, dataOff) {
   }
   throw new TranslationError("zip/unsupported_method", `unsupported compression method ${rec.method} for entry`);
 }
+async function largeZipIndex(size, read) {
+  if (size < 8192 * 46)
+    return null;
+  const tailSize = Math.min(size, EOCD_MAX_COMMENT + 22 + 20);
+  const tail = await read(size - tailSize, tailSize);
+  let end = tail.length - 22;
+  while (end >= 0 && (readU32(tail, end) !== SIG_EOCD2 || end + 22 + readU16(tail, end + 20) !== tail.length))
+    end--;
+  if (end < 0)
+    throw new TranslationError("zip/no_eocd", "Missing ZIP directory");
+  let count = readU16(tail, end + 10);
+  let length = readU32(tail, end + 12);
+  let offset = readU32(tail, end + 16);
+  if (count === 65535 || length === 4294967295 || offset === 4294967295) {
+    if (readU32(tail, end - 20) !== SIG_EOCD64_LOCATOR)
+      throw new TranslationError("zip/bad_cd", "Missing ZIP64 locator");
+    const record = await read(Number(readU64(tail, end - 12)), 56);
+    if (readU32(record, 0) !== SIG_EOCD64)
+      throw new TranslationError("zip/bad_cd", "Missing ZIP64 directory");
+    count = Number(readU64(record, 32));
+    length = Number(readU64(record, 40));
+    offset = Number(readU64(record, 48));
+  }
+  if (count < 8192 && length <= 1024 ** 2)
+    return null;
+  if (count > 1e5 || length > 64 * 1024 ** 2)
+    throw new TranslationError("zip/bad_cd", "ZIP directory exceeds import limits");
+  const bytes = await read(offset, length);
+  const records = parseCentralDirectory(bytes, 0, length, count, 0);
+  if (records.length !== count)
+    throw new TranslationError("zip/bad_cd", "Incomplete ZIP directory");
+  const decoder = new TextDecoder;
+  return records.map((record) => ({ name: decoder.decode(record.nameBytes), size: record.uncompressedSize }));
+}
 function readZip(bytes, opts) {
   const eocd = findEocd(bytes);
   const { cdOffset, cdSize, cdCount, prefixDelta } = resolveCentralDirectory(bytes, eocd);
@@ -12173,11 +12207,46 @@ function readCharxEntries(files, opts = {}) {
 
 // src/core/charx/staged-reader.ts
 var MAX_ENTRY = 64 * 1024 * 1024;
+var MAX_EXPANDED = 20 * 1024 ** 3;
+function rangeReader(host, source, size, userId) {
+  let cached;
+  return async (offset, length) => {
+    if (offset < 0 || offset + length > size)
+      throw new TranslationError("charx/bad_zip", "Invalid archive range");
+    const bytes = new Uint8Array(length);
+    for (let done = 0;done < length; ) {
+      const pos = offset + done;
+      if (!cached || pos < cached.offset || pos >= cached.offset + cached.data.length) {
+        cached = await host.files.readChunk(source, pos, userId);
+        if (cached.offset !== pos || cached.size !== size || !cached.data.length)
+          throw new TranslationError("charx/bad_zip", "Incomplete archive range");
+      }
+      const start = pos - cached.offset;
+      const part = cached.data.subarray(start, start + length - done);
+      bytes.set(part, done);
+      done += part.length;
+    }
+    return bytes;
+  };
+}
+async function removeFiles(host, ids, userId) {
+  const errors = [];
+  for (const id of ids) {
+    try {
+      await host.files.delete(id, userId);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length)
+    throw new AggregateError(errors, "Could not clean up imported files");
+}
 async function withStagedCard(host, source, fileName, userId, consume) {
   const cleanup = [];
   try {
     let first = await host.files.readChunk(source, 0, userId);
     let archive = source;
+    let archiveSize = first.size;
     let isPolyglot = false;
     if (first.data[0] === 255 && first.data[1] === 216) {
       const prefix = new Uint8Array(Math.min(first.size, 10 * 1024 * 1024 + 6));
@@ -12206,45 +12275,95 @@ async function withStagedCard(host, source, fileName, userId, consume) {
       }
       await host.files.finish(zip.fileId, userId);
       archive = { fileId: zip.fileId };
+      archiveSize = written;
       isPolyglot = true;
     } else if (!isZipArchive(first.data)) {
       const bytes = await readStagedBytes(host.files, source, userId, 2 * 1024 ** 3);
       const converted = convertToCharx(bytes, fileName);
       return await consume({ bundle: readCharx(converted.bytes), assets: new Map });
     }
-    const entries = await host.archives.extract(archive, { userId, maxDecompressedBytes: 20 * 1024 ** 3 });
-    cleanup.push(...entries.map((entry) => entry.file.fileId));
+    const index = await largeZipIndex(archiveSize, rangeReader(host, archive, archiveSize, userId));
     const metadata = new Map;
     const assets = new Map;
     const oversized = [];
     let metadataBytes = 0;
-    for (const { name, file } of entries) {
-      if (file.size > MAX_ENTRY) {
-        oversized.push({ name, uncompressedSize: file.size });
-        continue;
+    async function extract(names) {
+      const entries = await host.archives.extract(archive, { userId, maxDecompressedBytes: MAX_EXPANDED, ...names && { entries: names } });
+      const ids = entries.map((entry) => entry.file.fileId);
+      if (!names)
+        cleanup.push(...ids);
+      try {
+        const isMetadata = (name) => name.endsWith(".json") || name === "module.risum";
+        const size = names ? entries.reduce((sum, { name, file }) => isMetadata(name) || file.size > MAX_ENTRY ? sum : sum + file.size, 0) : 0;
+        const pack = names ? await host.files.create({ fileName: "assets.bin", size, userId }) : null;
+        if (pack)
+          cleanup.push(pack.fileId);
+        let written = 0;
+        const readPack = pack && rangeReader(host, pack, size, userId);
+        for (const { name, file } of entries) {
+          if (file.size > MAX_ENTRY) {
+            oversized.push({ name, uncompressedSize: file.size });
+            continue;
+          }
+          const read = () => readStagedBytes(host.files, file, userId, MAX_ENTRY);
+          if (isMetadata(name)) {
+            metadataBytes += file.size;
+            if (metadataBytes > 2 * 1024 ** 3)
+              throw new TranslationError("charx/total_size_exceeded", "Card metadata exceeds 2 GiB");
+            metadata.set(name, await read());
+          } else if (pack && readPack) {
+            const start = written;
+            for (let pos = 0;pos < file.size; ) {
+              const { data } = await host.files.readChunk(file, pos, userId);
+              if (!data.length)
+                throw new TranslationError("charx/bad_zip", "Incomplete asset");
+              written = await host.files.writeChunk(pack.fileId, written, data, userId);
+              pos += data.length;
+            }
+            assets.set(name, { byteLength: file.size, read: () => readPack(start, file.size) });
+          } else
+            assets.set(name, { byteLength: file.size, read });
+        }
+        if (pack)
+          await host.files.finish(pack.fileId, userId);
+      } finally {
+        if (names)
+          await removeFiles(host, ids, userId);
       }
-      const read = () => readStagedBytes(host.files, { fileId: file.fileId }, userId, MAX_ENTRY);
-      if (name.endsWith(".json") || name === "module.risum") {
-        metadataBytes += file.size;
-        if (metadataBytes > 2 * 1024 ** 3)
-          throw new TranslationError("charx/total_size_exceeded", "Card metadata exceeds 2 GiB");
-        metadata.set(name, await read());
-      } else
-        assets.set(name, { byteLength: file.size, read });
+    }
+    if (!index)
+      await extract();
+    else {
+      const seen = new Set;
+      let total = 0;
+      let names = [];
+      let nameBytes = 0;
+      const encoder = new TextEncoder;
+      for (const { name, size } of index) {
+        if (name.endsWith("/"))
+          continue;
+        if (seen.has(name))
+          throw new TranslationError("charx/bad_zip", "Duplicate archive entry");
+        seen.add(name);
+        total += size;
+        if (total > MAX_EXPANDED)
+          throw new TranslationError("charx/total_size_exceeded", "Card exceeds 20 GiB");
+        const length = encoder.encode(name).length;
+        if (names.length >= 2048 || nameBytes + length > 1024 ** 2) {
+          await extract(names);
+          names = [];
+          nameBytes = 0;
+        }
+        names.push(name);
+        nameBytes += length;
+      }
+      if (names.length)
+        await extract(names);
     }
     const bundle = readCharxEntries(metadata, { zipOversized: oversized, isPolyglot });
     return await consume({ bundle, assets });
   } finally {
-    const errors = [];
-    for (const id of cleanup) {
-      try {
-        await host.files.delete(id, userId);
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    if (errors.length)
-      throw new AggregateError(errors, "Could not clean up imported files");
+    await removeFiles(host, cleanup, userId);
   }
 }
 

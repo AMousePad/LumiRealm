@@ -28,9 +28,12 @@ export function stagedHost() {
       async delete(id) { refs.delete(id); return data.delete(id); },
     },
     archives: {
-      async extract(source: SpindleFileSource) {
+      async extract(source: SpindleFileSource, options) {
         const id = 'fileId' in source ? source.fileId : source.uploadId;
-        return Promise.all(Object.entries(unzipSync(data.get(id)!)).map(async ([name, bytes]) => ({ name, file: await stageBytes(host.files, bytes, name, 'user') })));
+        const selected = options?.entries && new Set(options.entries);
+        const entries = Object.entries(unzipSync(data.get(id)!, { filter: entry => !selected || selected.has(entry.name) }));
+        if (data.size + entries.length + 1 > 10000) throw new Error('Too many staged files (max 10000)');
+        return Promise.all(entries.map(async ([name, bytes]) => ({ name, file: await stageBytes(host.files, bytes, name, 'user') })));
       },
       async create(entries, options) {
         const files: Zippable = {};

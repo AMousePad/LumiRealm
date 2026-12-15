@@ -168,6 +168,34 @@ function decompress(bytes: Uint8Array, rec: CdRecord, dataOff: number): Uint8Arr
 }
 
 
+// Spindle extracts exact names and validates their CRCs, but cannot list a ZIP.
+export async function largeZipIndex(size: number, read: (offset: number, length: number) => Promise<Uint8Array>) {
+  if (size < 8192 * 46) return null;
+  const tailSize = Math.min(size, EOCD_MAX_COMMENT + 22 + 20);
+  const tail = await read(size - tailSize, tailSize);
+  let end = tail.length - 22;
+  while (end >= 0 && (readU32(tail, end) !== SIG_EOCD || end + 22 + readU16(tail, end + 20) !== tail.length)) end--;
+  if (end < 0) throw new TranslationError('zip/no_eocd', 'Missing ZIP directory');
+  let count = readU16(tail, end + 10);
+  let length = readU32(tail, end + 12);
+  let offset = readU32(tail, end + 16);
+  if (count === 0xffff || length === 0xffffffff || offset === 0xffffffff) {
+    if (readU32(tail, end - 20) !== SIG_EOCD64_LOCATOR) throw new TranslationError('zip/bad_cd', 'Missing ZIP64 locator');
+    const record = await read(Number(readU64(tail, end - 12)), 56);
+    if (readU32(record, 0) !== SIG_EOCD64) throw new TranslationError('zip/bad_cd', 'Missing ZIP64 directory');
+    count = Number(readU64(record, 32));
+    length = Number(readU64(record, 40));
+    offset = Number(readU64(record, 48));
+  }
+  if (count < 8192 && length <= 1024 ** 2) return null;
+  if (count > 100_000 || length > 64 * 1024 ** 2) throw new TranslationError('zip/bad_cd', 'ZIP directory exceeds import limits');
+  const bytes = await read(offset, length);
+  const records = parseCentralDirectory(bytes, 0, length, count, 0);
+  if (records.length !== count) throw new TranslationError('zip/bad_cd', 'Incomplete ZIP directory');
+  const decoder = new TextDecoder();
+  return records.map(record => ({ name: decoder.decode(record.nameBytes), size: record.uncompressedSize }));
+}
+
 export function readZip(bytes: Uint8Array, opts: ReadZipOptions): ZipReadResult {
   const eocd = findEocd(bytes);
   const { cdOffset, cdSize, cdCount, prefixDelta } = resolveCentralDirectory(bytes, eocd);

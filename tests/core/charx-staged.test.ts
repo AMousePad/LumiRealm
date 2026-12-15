@@ -62,6 +62,23 @@ test('a 5 GiB asset collection stays deferred and cleanup runs on import failure
   expect([...data.keys()]).toEqual([source.fileId]);
 });
 
+test('imports more than 10,000 files with deferred reads and releases each batch', async () => {
+  const { host, data } = stagedHost();
+  const files: Record<string, Uint8Array> = { 'card.json': card };
+  for (let i = 0; i < 10315; i++) files[`assets/${i}.png`] = Uint8Array.of(i & 255);
+  files['x_meta/end.json'] = new TextEncoder().encode('{"type":"Image"}');
+  const source = await stageBytes(host.files, zipSync(files, { level: 0 }), 'large.charx', 'user');
+  await withStagedCard(host, source, 'large.charx', 'user', async prepared => {
+    expect(prepared.assets.size).toBe(10315);
+    expect(prepared.bundle.xMeta.get('x_meta/end.json')).toEqual({ type: 'Image' });
+    for (const i of [10314, 0, 5000, 10314]) {
+      const name = `assets/${i}.png`;
+      expect(await prepared.assets.get(name)!.read()).toEqual(files[name]!);
+    }
+  });
+  expect([...data.keys()]).toEqual([source.fileId]);
+});
+
 test('export reads original assets on the backend and keeps only the downloadable archive', async () => {
   const { host, images, data } = stagedHost();
   images.set('original', Uint8Array.of(0, 0x80, 0xff));
