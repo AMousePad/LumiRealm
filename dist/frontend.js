@@ -14995,7 +14995,7 @@ function setCurrentTriggerId(triggerId) {
 }
 // spindle.json
 var spindle_default = {
-  version: "0.12.7",
+  version: "0.12.8",
   name: "LumiRealm",
   identifier: "lumirealm",
   author: "amousepad",
