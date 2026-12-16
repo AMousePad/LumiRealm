@@ -527,13 +527,6 @@ export type BackendToFrontend =
       characterId: string;
       characterName: string;
     }
-  // Host running an older Lumiverse than `spindle.json minimum_lumiverse_version`.
-  // FE shows a one-time-per-mount modal nag.
-  | {
-      type: 'notify_host_version_outdated';
-      hostVersion: string;
-      minimum: string;
-    }
   // Manifest declares required permissions the host has not granted.
   // FE shows a one-time-per-mount modal nag.
   | {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { checkHostVersion, readHostBuildReport, readRuntimeVersionInfo } from '../../src/util/version-check.js';
+import { readHostBuildReport, readRuntimeVersionInfo } from '../../src/util/version-check.js';
 
 describe('runtime version authority', () => {
   test('extracts extension, minimum, and host versions', () => {
@@ -11,18 +11,6 @@ describe('runtime version authority', () => {
       minimumLumiverseVersion: '1.1.5',
       hostVersion: '1.1.5',
     });
-  });
-
-  test('accepts equal and newer hosts', () => {
-    expect(checkHostVersion('1.1.5', '1.1.5').needsUpdate).toBe(false);
-    expect(checkHostVersion('1.2.0', '1.1.5').needsUpdate).toBe(false);
-  });
-
-  test('rejects an older host', () => {
-    const result = checkHostVersion('1.1.4', '1.1.5');
-    expect(result.needsUpdate).toBe(true);
-    expect(result.hostVersion).toBe('1.1.4');
-    expect(result.minimum).toBe('1.1.5');
   });
 
   test('requires a non-empty manifest minimum', () => {

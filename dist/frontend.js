@@ -14890,7 +14890,7 @@ function setupUuid(ctx) {
 function newUuid() {
   if (!source)
     throw new Error("newUuid called before setupUuid");
-  return source.v7();
+  return source.v4();
 }
 
 // src/host-services/protocol.ts

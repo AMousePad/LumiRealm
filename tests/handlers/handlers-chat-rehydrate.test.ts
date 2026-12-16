@@ -11,7 +11,6 @@ function harness(owned = true, remembered = true, onStyleMode: ImportHandlerDeps
     lastSentBgHtmlByChat: new Map([['chat', 'previous-css']]),
     activeCardByChat: new Map([['chat', active]]),
     lastActiveChatByUser: new Map(remembered ? [['user', 'chat']] : []),
-    hostVersionCheck: { needsUpdate: false },
     getMissingPermissions: () => [],
     listCards: async () => [],
     pushCards() {},

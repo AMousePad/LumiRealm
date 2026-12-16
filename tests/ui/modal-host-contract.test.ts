@@ -8,7 +8,6 @@ import type {
 import type { BackendToFrontend, FrontendToBackend } from '../../src/types/messages.js';
 import { setupAlertModal } from '../../src/ui/alert-modal.js';
 import type { FrontendLog } from '../../src/ui/drawer.js';
-import { setupHostVersionModal } from '../../src/ui/host-version-modal.js';
 import { setupLegacyReimportModal } from '../../src/ui/legacy-reimport-modal.js';
 import { setupPermissionsModal } from '../../src/ui/permissions-modal.js';
 import { setupPickModal } from '../../src/ui/pick-modal.js';
@@ -90,7 +89,6 @@ const cases: readonly {
   setup: ModalSetup;
   message: BackendToFrontend;
   expected: SpindleModalOptions;
-  expectedText?: string;
 }[] = [
   {
     setup: setupAlertModal,
@@ -112,16 +110,6 @@ const cases: readonly {
     message: { type: 'notify_legacy_card_needs_reimport', characterId: 'char-1', characterName: 'Card' },
     expected: { title: 'Legacy Card Detected', width: 460 },
   },
-  {
-    setup: setupHostVersionModal,
-    message: {
-      type: 'notify_host_version_outdated',
-      hostVersion: '1.0.0',
-      minimum: '1.1.5',
-    },
-    expected: { title: 'Update Lumiverse', width: 460 },
-    expectedText: 'Required: Lumiverse 1.1.5 or newer. This host is running 1.0.0.',
-  },
 ];
 
 describe('modal host contract', () => {
@@ -133,7 +121,6 @@ describe('modal host contract', () => {
       expect(host.options).toEqual([item.expected]);
       expect(host.handles).toHaveLength(1);
       expect(host.handles[0]!.root.childElementCount).toBeGreaterThan(0);
-      if (item.expectedText) expect(host.handles[0]!.root.textContent).toContain(item.expectedText);
       controller.destroy();
     }
     await Promise.resolve();
