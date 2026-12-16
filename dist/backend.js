@@ -15056,7 +15056,7 @@ function normalizeRoleToLumi(r) {
 var spindle_default;
 var init_spindle = __esm(() => {
   spindle_default = {
-    version: "0.12.8",
+    version: "0.12.9",
     name: "LumiRealm",
     identifier: "lumirealm",
     author: "amousepad",
