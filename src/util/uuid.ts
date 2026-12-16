@@ -7,7 +7,8 @@ export function setupUuid(ctx: Pick<SpindleFrontendContext, 'uuid'>): void {
   source = ctx.uuid;
 }
 
+// The host rejects runtime messages whose id is not a v4 UUID.
 export function newUuid(): string {
   if (!source) throw new Error('newUuid called before setupUuid');
-  return source.v7();
+  return source.v4();
 }

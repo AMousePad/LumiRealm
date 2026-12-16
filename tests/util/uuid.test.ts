@@ -5,9 +5,9 @@ import { testUuid } from '../helpers/uuid-stub.js';
 
 afterEach(() => setupUuid({ uuid: testUuid }));
 
-test('newUuid draws from the host frontend UUID API', () => {
+test('newUuid uses the v4 form the host requires for runtime messages', () => {
   setupUuid({ uuid: { v4: () => 'v4-id', v7: () => 'v7-id' } });
-  expect(newUuid()).toBe('v7-id');
+  expect(newUuid()).toBe('v4-id');
 });
 
 test('setupUuid fails loudly on a host without frontend UUIDs', () => {
