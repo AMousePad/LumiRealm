@@ -410,6 +410,68 @@ describe('Two-tier preset migration', () => {
     ]);
   });
 
+  test('a partial archive write leaves a legacy preset untouched and retryable', async () => {
+    const legacy = translateRisuPreset(rawPreset, 'source.risup');
+    const existing = { ...legacy.preset, id: 'retry', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const { api, getById } = makePresetStore([existing]);
+    const storage = makeStorage();
+    const set = storage.setJson;
+    storage.setJson = async (...args) => { await set(...args); throw new Error('write failed'); };
+    const upgrade = () => upgradePresetFromBytes({ presetsApi: api, storage }, 'u1', existing.id,
+      new TextEncoder().encode(JSON.stringify(rawPreset)), 'source.risup');
+    await expect(upgrade()).rejects.toThrow(/write failed/);
+    expect(getById(existing.id)).toEqual(existing);
+    expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
+    storage.setJson = set;
+    await upgrade();
+    expect(isOwnedVerbatimPreset(getById(existing.id).metadata)).toBe(true);
+    expect((await readPresetSource(storage, 'u1', existing.id))?.raw).toEqual(rawPreset);
+  });
+
+  test('a revision conflict only removes an archive staged by this upgrade', async () => {
+    const legacy = translateRisuPreset(rawPreset, 'source.risup');
+    const existing = { ...legacy.preset, id: 'conflict', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const { api } = makePresetStore([existing]);
+    const storage = makeStorage();
+    const bytes = new TextEncoder().encode(JSON.stringify(rawPreset));
+    const upgrade = () => upgradePresetFromBytes({ presetsApi: api, storage }, 'u1', existing.id, bytes, 'source.risup');
+    api.update = async () => {
+      expect((await readPresetSource(storage, 'u1', existing.id))?.raw).toEqual(rawPreset);
+      throw new Error('revision mismatch');
+    };
+    await expect(upgrade()).rejects.toThrow(/revision mismatch/);
+    expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
+    const previous = { schema_version: PRESET_SOURCE_SCHEMA_VERSION, preset_id: existing.id, filename: 'older.risup',
+      imported_at: 1, source_sha256: legacy.sourceSha256, raw: rawPreset };
+    await writePresetSource(storage, 'u1', previous);
+    await expect(upgrade()).rejects.toThrow(/revision mismatch/);
+    expect(await readPresetSource(storage, 'u1', existing.id)).toEqual(previous);
+  });
+
+  test('isolates damaged sources and read errors from other automatic migrations', async () => {
+    const legacy = translateRisuPreset(rawPreset, 'source.risup', { sourceCaptured: true });
+    const rows = ['bad-read', 'bad-id', 'bad-data', 'good'].map(id => ({
+      ...legacy.preset, id, cache_revision: 2, created_at: 1, updated_at: 1,
+    } as UserPresetDTO));
+    const { api, getById } = makePresetStore(rows);
+    const storage = makeStorage();
+    const read = storage.getJson;
+    storage.getJson = (path, opts) => {
+      if (path.endsWith('bad-read.json')) throw new Error('read failed');
+      return read(path, opts);
+    };
+    for (const { id } of rows) {
+      await storage.setJson(`lumirealm/presets/${id}.json`, {
+        schema_version: PRESET_SOURCE_SCHEMA_VERSION, preset_id: id === 'bad-id' ? 'other' : id,
+        filename: 'source.risup', imported_at: 1, source_sha256: id === 'bad-data' ? 'incorrect' : legacy.sourceSha256, raw: rawPreset,
+      }, { userId: 'u1' });
+    }
+    const result = await autoMigrateSourceCapturedPresets({ presetsApi: api, storage }, 'u1');
+    expect(result.upgraded).toEqual(['good']);
+    expect(result.failed.map(f => f.presetId)).toEqual(['bad-read', 'bad-id', 'bad-data']);
+    for (const row of rows.slice(0, -1)) expect(getById(row.id)).toEqual(row);
+  });
+
   test('rejects ambiguous translated edits before modifying the preset or source archive', async () => {
     const raw = { name: 'Rule', promptTemplate: [{ type: 'plain', name: 'Rule', text: '{{getvar::x}}' }] };
     const legacy = translateRisuPreset(raw, 'rule.risup');

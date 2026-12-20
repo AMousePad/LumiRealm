@@ -2151,7 +2151,9 @@ const handlerRegistry: HandlerRegistry = {
         presetName: res.presetName,
         preservedUserEdits: res.preservedUserEdits,
       }, ctx.userId);
-      await pushRisuPresetsSummary(ctx.userId);
+      await pushRisuPresetsSummary(ctx.userId).catch((err) => {
+        log.warn(`could not refresh the preset list after upgrade: ${errMsg(err)}`);
+      });
     } catch (err) {
       send({
         type: 'preset_upgrade_result',

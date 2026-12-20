@@ -178,7 +178,7 @@ export interface PresetBackendHarness {
 
 export function makePresetBackend(
   store: RegexStore,
-  extra: { readonly translatePresetLabels?: RealmBackendDeps['translatePresetLabels'] } = {},
+  extra: Pick<RealmBackendDeps, 'translatePresetLabels' | 'presetSourceStorage'> = {},
 ): PresetBackendHarness {
   const creates: UserPresetCreateDTO[] = [];
   const presetIds: string[] = [];
@@ -189,9 +189,7 @@ export function makePresetBackend(
     log: { info: () => {}, warn: () => {}, error: () => {} },
     importCardFromBytes: async () => {},
     importPreparedCard: async () => {},
-    ...(extra.translatePresetLabels !== undefined
-      ? { translatePresetLabels: extra.translatePresetLabels }
-      : {}),
+    ...extra,
     createPreset: async (input) => {
       creates.push(input);
       const id = `preset-${creates.length}`;

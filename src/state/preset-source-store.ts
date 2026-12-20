@@ -1,3 +1,5 @@
+import { TranslationError } from '../core/errors.js';
+import { hashRawPreset } from '../core/preset/owned-metadata.js';
 import type { RisuPresetRaw } from '../core/preset/risup-decoder.js';
 
 export const PRESETS_SOURCE_DIR = 'lumirealm/presets';
@@ -47,16 +49,17 @@ export async function readPresetSource(
     fallback: null,
     userId,
   });
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw == null) return null;
   const rec = raw as Partial<StoredPresetSource>;
   if (
     rec.schema_version !== PRESET_SOURCE_SCHEMA_VERSION ||
-    typeof rec.preset_id !== 'string' ||
+    rec.preset_id !== presetId ||
     !rec.raw ||
     typeof rec.raw !== 'object' ||
-    Array.isArray(rec.raw)
+    Array.isArray(rec.raw) ||
+    rec.source_sha256 !== hashRawPreset(rec.raw)
   ) {
-    return null;
+    throw new TranslationError('risup/archive_invalid', 'The archived preset source is damaged or belongs to another preset.');
   }
   return rec as StoredPresetSource;
 }

@@ -5673,11 +5673,11 @@ async function readPresetSource(storage, userId, presetId) {
     fallback: null,
     userId
   });
-  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+  if (raw == null)
     return null;
   const rec = raw;
-  if (rec.schema_version !== PRESET_SOURCE_SCHEMA_VERSION || typeof rec.preset_id !== "string" || !rec.raw || typeof rec.raw !== "object" || Array.isArray(rec.raw)) {
-    return null;
+  if (rec.schema_version !== PRESET_SOURCE_SCHEMA_VERSION || rec.preset_id !== presetId || !rec.raw || typeof rec.raw !== "object" || Array.isArray(rec.raw) || rec.source_sha256 !== hashRawPreset(rec.raw)) {
+    throw new TranslationError("risup/archive_invalid", "The archived preset source is damaged or belongs to another preset.");
   }
   return rec;
 }
@@ -5710,6 +5710,10 @@ async function pruneOrphanPresetSources(storage, userId, livePresetIds) {
   return deleted;
 }
 var PRESETS_SOURCE_DIR = "lumirealm/presets", PRESET_SOURCE_SCHEMA_VERSION = 1;
+var init_preset_source_store = __esm(() => {
+  init_errors();
+  init_owned_metadata();
+});
 
 // src/realm/backend.ts
 function isRealmFrontendMessage(msg) {
@@ -5824,14 +5828,18 @@ function setupRealmBackend(deps) {
     const created = await deps.createPreset(presetInput, userId);
     log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}" mode=${owned ? "owned-verbatim" : "legacy-translated"}`);
     if (deps.presetSourceStorage) {
-      await writePresetSource(deps.presetSourceStorage, userId, {
-        schema_version: PRESET_SOURCE_SCHEMA_VERSION,
-        preset_id: created.id,
-        filename: fileName,
-        imported_at: Date.now(),
-        source_sha256: sourceSha256,
-        raw
-      });
+      try {
+        await writePresetSource(deps.presetSourceStorage, userId, {
+          schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+          preset_id: created.id,
+          filename: fileName,
+          imported_at: Date.now(),
+          source_sha256: sourceSha256,
+          raw
+        });
+      } catch (err) {
+        return rollbackPreset(created, userId, [`saving the preset source failed: ${errMessage(err)}`]);
+      }
     }
     await runPresetRegexExclusive(userId, () => installPresetRegex(created, regexScripts, userId));
     deps.toast?.(`Preset "${created.name}" imported (${created.prompt_order?.length ?? 0} blocks${regexScripts.length > 0 ? `, ${regexScripts.length} regex` : ""})`, "success");
@@ -5854,13 +5862,22 @@ function setupRealmBackend(deps) {
     }
     if (failures.length === 0)
       return;
-    try {
-      for (const id of unboundIds)
-        await deps.regexApi.delete(id, userId);
-      await deps.deletePreset(preset.id, userId);
-      if (deps.presetSourceStorage) {
-        await deletePresetSource(deps.presetSourceStorage, userId, preset.id);
+    return rollbackPreset(preset, userId, failures, unboundIds);
+  }
+  async function rollbackPreset(preset, userId, failures, unboundIds = []) {
+    for (const id of unboundIds) {
+      try {
+        if (!await deps.regexApi.delete(id, userId))
+          failures.push(`could not remove unbound rule ${id}`);
+      } catch (err) {
+        failures.push(`removing unbound rule ${id} failed: ${errMessage(err)}`);
       }
+    }
+    try {
+      if (!await deps.deletePreset(preset.id, userId))
+        failures.push("could not remove the partial preset");
+      else if (deps.presetSourceStorage)
+        await deletePresetSource(deps.presetSourceStorage, userId, preset.id);
     } catch (err) {
       failures.push(`removing the partial import failed: ${errMessage(err)}`);
     }
@@ -5932,6 +5949,7 @@ var init_backend2 = __esm(() => {
   init_risup_decoder();
   init_risup_translator();
   init_preset_regex_activation();
+  init_preset_source_store();
   PresetRegexImportError = class PresetRegexImportError extends Error {
     constructor(message) {
       super(message);
@@ -32528,6 +32546,15 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     sourceSha256: owned.sourceSha256
   };
 }
+function saveUpgrade(deps, userId, preset, merged) {
+  return deps.presetsApi.update(preset.id, {
+    ...deps.preserveBlockLinks ? { preserve_block_links: true } : {},
+    prompt_order: merged.prompt_order,
+    prompts: merged.prompts,
+    metadata: merged.metadata,
+    expected_cache_revision: preset.cache_revision
+  }, userId);
+}
 async function autoMigrateSourceCapturedPresets(deps, userId) {
   const upgraded = [];
   const preservedEdits = {};
@@ -32544,20 +32571,14 @@ async function autoMigrateSourceCapturedPresets(deps, userId) {
   for (const preset of presets) {
     if (!isLegacyRisuPreset(preset.metadata))
       continue;
-    const stored = await readPresetSource(deps.storage, userId, preset.id);
-    if (!stored) {
-      skippedNoSource.push(preset.id);
-      continue;
-    }
     try {
+      const stored = readLumirealmPresetMeta(preset.metadata)?.sourceCaptured ? await readPresetSource(deps.storage, userId, preset.id) : null;
+      if (!stored) {
+        skippedNoSource.push(preset.id);
+        continue;
+      }
       const merged = mergePresetInPlace(preset, stored.raw, preset.name, deps);
-      await deps.presetsApi.update(preset.id, {
-        ...deps.preserveBlockLinks ? { preserve_block_links: true } : {},
-        prompt_order: merged.prompt_order,
-        prompts: merged.prompts,
-        metadata: merged.metadata,
-        expected_cache_revision: preset.cache_revision
-      }, userId);
+      await saveUpgrade(deps, userId, preset, merged);
       upgraded.push(preset.id);
       if (merged.preservedUserEdits.length > 0) {
         preservedEdits[preset.id] = merged.preservedUserEdits;
@@ -32581,21 +32602,36 @@ async function upgradePresetFromBytes(deps, userId, presetId, bytes, fileName, o
     ...opts,
     ...deps.preserveBlockLinks ? { preserveBlockLinks: true } : {}
   });
-  const updated = await deps.presetsApi.update(presetId, {
-    ...deps.preserveBlockLinks ? { preserve_block_links: true } : {},
-    prompt_order: merged.prompt_order,
-    prompts: merged.prompts,
-    metadata: merged.metadata,
-    expected_cache_revision: existing.cache_revision
-  }, userId);
-  await writePresetSource(deps.storage, userId, {
-    schema_version: PRESET_SOURCE_SCHEMA_VERSION,
-    preset_id: updated.id,
-    filename: fileName,
-    imported_at: (deps.now ?? Date.now)(),
-    source_sha256: merged.sourceSha256,
-    raw
-  });
+  const key = JSON.stringify([userId, presetId]);
+  if (activeUpgrades.has(key))
+    throw new TranslationError("risup/migration_conflict", "This upgrade is already running.");
+  activeUpgrades.add(key);
+  let updated;
+  try {
+    const previous = await readPresetSource(deps.storage, userId, presetId);
+    if (previous && previous.source_sha256 !== merged.sourceSha256) {
+      throw new TranslationError("risup/source_mismatch", "Select the original file for this preset.");
+    }
+    try {
+      if (!previous) {
+        await writePresetSource(deps.storage, userId, {
+          schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+          preset_id: presetId,
+          filename: fileName,
+          imported_at: (deps.now ?? Date.now)(),
+          source_sha256: merged.sourceSha256,
+          raw
+        });
+      }
+      updated = await saveUpgrade(deps, userId, existing, merged);
+    } catch (err) {
+      if (!previous)
+        await deletePresetSource(deps.storage, userId, presetId);
+      throw err;
+    }
+  } finally {
+    activeUpgrades.delete(key);
+  }
   return {
     presetId: updated.id,
     presetName: updated.name,
@@ -32604,12 +32640,15 @@ async function upgradePresetFromBytes(deps, userId, presetId, bytes, fileName, o
     upgradedBlockCount: merged.upgradedBlockCount
   };
 }
+var activeUpgrades;
 var init_preset = __esm(() => {
   init_errors();
   init_preset_content();
   init_risup_decoder();
   init_risup_translator();
   init_owned_metadata();
+  init_preset_source_store();
+  activeUpgrades = new Set;
 });
 
 // src/interpreter/spindle-macros.ts
@@ -39044,6 +39083,7 @@ var init_backend4 = __esm(() => {
   init_lumi_hooks();
   init_preset_labels();
   init_owned_metadata();
+  init_preset_source_store();
   init_preset();
   init_spindle_macros();
   init_prompt_regex_runner_client();
@@ -40248,7 +40288,9 @@ var init_backend4 = __esm(() => {
           presetName: res.presetName,
           preservedUserEdits: res.preservedUserEdits
         }, ctx.userId);
-        await pushRisuPresetsSummary(ctx.userId);
+        await pushRisuPresetsSummary(ctx.userId).catch((err) => {
+          log7.warn(`could not refresh the preset list after upgrade: ${errMsg(err)}`);
+        });
       } catch (err) {
         send({
           type: "preset_upgrade_result",

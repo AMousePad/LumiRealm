@@ -17,6 +17,7 @@ import {
 } from '../core/preset/owned-metadata.js';
 import {
   PRESET_SOURCE_SCHEMA_VERSION,
+  deletePresetSource,
   readPresetSource,
   writePresetSource,
   type PresetSourceStorageLike,
@@ -348,6 +349,16 @@ export function mergePresetInPlace(
   };
 }
 
+function saveUpgrade(deps: PresetMigrationDeps, userId: string, preset: UserPresetDTO, merged: MergedPresetUpgrade) {
+  return deps.presetsApi.update(preset.id, {
+    ...(deps.preserveBlockLinks ? { preserve_block_links: true } : {}),
+    prompt_order: merged.prompt_order,
+    prompts: merged.prompts,
+    metadata: merged.metadata,
+    expected_cache_revision: preset.cache_revision,
+  }, userId);
+}
+
 export async function autoMigrateSourceCapturedPresets(
   deps: PresetMigrationDeps,
   userId: string,
@@ -367,24 +378,15 @@ export async function autoMigrateSourceCapturedPresets(
 
   for (const preset of presets) {
     if (!isLegacyRisuPreset(preset.metadata)) continue;
-    const stored = await readPresetSource(deps.storage, userId, preset.id);
-    if (!stored) {
-      skippedNoSource.push(preset.id);
-      continue;
-    }
     try {
+      const stored = readLumirealmPresetMeta(preset.metadata)?.sourceCaptured
+        ? await readPresetSource(deps.storage, userId, preset.id) : null;
+      if (!stored) {
+        skippedNoSource.push(preset.id);
+        continue;
+      }
       const merged = mergePresetInPlace(preset, stored.raw, preset.name, deps);
-      await deps.presetsApi.update(
-        preset.id,
-        {
-          ...(deps.preserveBlockLinks ? { preserve_block_links: true } : {}),
-          prompt_order: merged.prompt_order,
-          prompts: merged.prompts,
-          metadata: merged.metadata,
-          expected_cache_revision: preset.cache_revision,
-        },
-        userId,
-      );
+      await saveUpgrade(deps, userId, preset, merged);
       upgraded.push(preset.id);
       if (merged.preservedUserEdits.length > 0) {
         preservedEdits[preset.id] = merged.preservedUserEdits;
@@ -399,6 +401,8 @@ export async function autoMigrateSourceCapturedPresets(
 
   return { upgraded, preservedEdits, skippedNoSource, failed };
 }
+
+const activeUpgrades = new Set<string>();
 
 export async function upgradePresetFromBytes(
   deps: PresetMigrationDeps,
@@ -416,25 +420,31 @@ export async function upgradePresetFromBytes(
   const merged = mergePresetInPlace(existing, raw, existing.name, {
     ...opts, ...(deps.preserveBlockLinks ? { preserveBlockLinks: true } : {}),
   });
-  const updated = await deps.presetsApi.update(
-    presetId,
-    {
-      ...(deps.preserveBlockLinks ? { preserve_block_links: true } : {}),
-      prompt_order: merged.prompt_order,
-      prompts: merged.prompts,
-      metadata: merged.metadata,
-      expected_cache_revision: existing.cache_revision,
-    },
-    userId,
-  );
-  await writePresetSource(deps.storage, userId, {
-    schema_version: PRESET_SOURCE_SCHEMA_VERSION,
-    preset_id: updated.id,
-    filename: fileName,
-    imported_at: (deps.now ?? Date.now)(),
-    source_sha256: merged.sourceSha256,
-    raw,
-  });
+  const key = JSON.stringify([userId, presetId]);
+  if (activeUpgrades.has(key)) throw new TranslationError('risup/migration_conflict', 'This upgrade is already running.');
+  activeUpgrades.add(key);
+  let updated: UserPresetDTO;
+  try {
+    const previous = await readPresetSource(deps.storage, userId, presetId);
+    if (previous && previous.source_sha256 !== merged.sourceSha256) {
+      throw new TranslationError('risup/source_mismatch', 'Select the original file for this preset.');
+    }
+    // The revision-checked host write is the commit point. Keep any pre-existing archive on conflict.
+    try {
+      if (!previous) {
+        await writePresetSource(deps.storage, userId, {
+          schema_version: PRESET_SOURCE_SCHEMA_VERSION, preset_id: presetId, filename: fileName,
+          imported_at: (deps.now ?? Date.now)(), source_sha256: merged.sourceSha256, raw,
+        });
+      }
+      updated = await saveUpgrade(deps, userId, existing, merged);
+    } catch (err) {
+      if (!previous) await deletePresetSource(deps.storage, userId, presetId);
+      throw err;
+    }
+  } finally {
+    activeUpgrades.delete(key);
+  }
   return {
     presetId: updated.id,
     presetName: updated.name,

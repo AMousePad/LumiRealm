@@ -195,14 +195,18 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
     log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}" mode=${owned ? 'owned-verbatim' : 'legacy-translated'}`);
 
     if (deps.presetSourceStorage) {
-      await writePresetSource(deps.presetSourceStorage, userId, {
-        schema_version: PRESET_SOURCE_SCHEMA_VERSION,
-        preset_id: created.id,
-        filename: fileName,
-        imported_at: Date.now(),
-        source_sha256: sourceSha256,
-        raw,
-      });
+      try {
+        await writePresetSource(deps.presetSourceStorage, userId, {
+          schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+          preset_id: created.id,
+          filename: fileName,
+          imported_at: Date.now(),
+          source_sha256: sourceSha256,
+          raw,
+        });
+      } catch (err) {
+        return rollbackPreset(created, userId, [`saving the preset source failed: ${errMessage(err)}`]);
+      }
     }
 
     await runPresetRegexExclusive(userId, () => installPresetRegex(created, regexScripts, userId));
@@ -233,13 +237,23 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
       }
     }
     if (failures.length === 0) return;
-    // Deleting the preset deletes its bound rows; a row the host left unbound needs its own delete.
-    try {
-      for (const id of unboundIds) await deps.regexApi.delete(id, userId);
-      await deps.deletePreset(preset.id, userId);
-      if (deps.presetSourceStorage) {
-        await deletePresetSource(deps.presetSourceStorage, userId, preset.id);
+    return rollbackPreset(preset, userId, failures, unboundIds);
+  }
+
+  async function rollbackPreset(
+    preset: UserPresetDTO, userId: string, failures: string[], unboundIds: readonly string[] = [],
+  ): Promise<never> {
+    // The host cascades only bound rules, so a failed unbound delete must not block the others.
+    for (const id of unboundIds) {
+      try {
+        if (!await deps.regexApi.delete(id, userId)) failures.push(`could not remove unbound rule ${id}`);
+      } catch (err) {
+        failures.push(`removing unbound rule ${id} failed: ${errMessage(err)}`);
       }
+    }
+    try {
+      if (!await deps.deletePreset(preset.id, userId)) failures.push('could not remove the partial preset');
+      else if (deps.presetSourceStorage) await deletePresetSource(deps.presetSourceStorage, userId, preset.id);
     } catch (err) {
       failures.push(`removing the partial import failed: ${errMessage(err)}`);
     }
