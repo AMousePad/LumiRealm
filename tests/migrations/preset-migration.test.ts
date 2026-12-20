@@ -8,6 +8,7 @@ import {
 } from '../../src/core/preset/owned-metadata.js';
 import {
   autoMigrateSourceCapturedPresets,
+  mergePresetInPlace,
   upgradePresetFromBytes,
   type PresetMigrationApi,
 } from '../../src/migrations/preset.js';
@@ -421,6 +422,51 @@ describe('Two-tier preset migration', () => {
       new TextEncoder().encode(JSON.stringify(raw)), 'test.risup')).rejects.toThrow(/Rule/);
     expect(getById(existing.id)).toEqual(existing);
     expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
+  });
+
+  for (const captured of [false, true]) {
+    test(`preserves edited placement, activation, variable identity and order (captured=${captured})`, () => {
+      const { preset } = translateRisuPreset(rawPreset, 'source.risup', { owned: false, sourceCaptured: captured });
+      const existing = { ...preset, id: 'edited', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+      if (!captured) delete existing.metadata['lumirealm'];
+      const cat = existing.prompt_order.find(b => b.variables?.length)!;
+      const rule = existing.prompt_order.find(b => b.name === 'Rule Block')!;
+      const editable = existing.prompt_order.find(b => b.name === 'Editable Block')!;
+      const originalVar = structuredClone(cat.variables![0]!);
+      const added = { id: 'custom', type: 'text' as const, name: 'detail', label: 'Detail', defaultValue: 'Default' };
+      Object.assign(editable, {
+        role: 'assistant', position: 'in_history', depth: 4,
+        injectionTrigger: ['continue'], characterTagTrigger: ['crew'], isLocked: true,
+        group: 'my-group', color: '#123456', variables: [added],
+      });
+      const values = existing.metadata['promptVariables'] as Record<string, Record<string, unknown>>;
+      values[editable.id] = { detail: 'My value' };
+      cat.variables!.push({ ...added, id: 'another' });
+      values[cat.id]!['detail'] = 'Other value';
+      const i = existing.prompt_order.indexOf(editable);
+      const j = existing.prompt_order.indexOf(rule);
+      [existing.prompt_order[i], existing.prompt_order[j]] = [rule, editable];
+      const merged = mergePresetInPlace(existing, rawPreset);
+      expect<unknown>(merged.prompt_order.filter(b => b.name === editable.name))
+        .toEqual([{ ...editable, content: 'Original {{? 2 + 2}}' }]);
+      expect(merged.prompt_order.findIndex(b => b.id === editable.id)).toBeLessThan(merged.prompt_order.findIndex(b => b.id === rule.id));
+      expect(merged.prompt_order.find(b => b.id === cat.id)?.variables).toEqual([originalVar, ...cat.variables!.slice(1)]);
+      expect(merged.metadata['promptVariables']).toEqual(values);
+    });
+  }
+
+  test('stops before rewriting a host-only binding or a shared block on an older host', () => {
+    const { preset } = translateRisuPreset(rawPreset, 'source.risup', { owned: false, sourceCaptured: true });
+    const existing = { ...preset, id: 'linked', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const block = existing.prompt_order.find(b => b.name === 'Editable Block')!;
+    Object.assign(block, { placementBinding: { variableId: 'v', options: {} } });
+    expect(() => mergePresetInPlace(existing, rawPreset)).toThrow(/link|binding/i);
+    const linked = mergePresetInPlace(existing, rawPreset, undefined, { preserveBlockLinks: true });
+    expect(linked.prompt_order.find(b => b.id === block.id)).not.toHaveProperty('placementBinding');
+    Object.assign(block, { placementBinding: undefined, stashId: 'shared' });
+    expect(() => mergePresetInPlace(existing, rawPreset)).toThrow(/link|shared/i);
+    Object.assign(block, { sealed: true });
+    expect(() => mergePresetInPlace(existing, rawPreset, undefined, { preserveBlockLinks: true })).toThrow(/sealed/i);
   });
 
   test('legacy preset warning tracks one-time notices per preset ID', async () => {

@@ -1150,6 +1150,14 @@ function presetSourceStorage(): PresetSourceStorageLike {
   return spindle.userStorage as unknown as PresetSourceStorageLike;
 }
 
+function presetMigrationDeps() {
+  const capabilities = spindle.host?.capabilities as Readonly<Record<string, unknown>> | undefined;
+  return {
+    presetsApi: spindle.presets, storage: presetSourceStorage(),
+    preserveBlockLinks: capabilities?.['presets-preserve-block-links-v1'] === 1,
+  };
+}
+
 function hostSupportsOwnedPresets(): boolean {
   return hasOwnedPresetCapability(
     (spindle as { host?: { capabilities?: Readonly<Record<string, unknown>> } }).host,
@@ -1174,7 +1182,7 @@ async function maybeAutoMigratePresets(userId: string): Promise<void> {
   presetAutoMigrationRanForUser.add(userId);
   try {
     const result = await autoMigrateSourceCapturedPresets(
-      { presetsApi: spindle.presets, storage: presetSourceStorage() },
+      presetMigrationDeps(),
       userId,
     );
     if (result.upgraded.length > 0) {
@@ -2130,7 +2138,7 @@ const handlerRegistry: HandlerRegistry = {
         throw new Error('Uploaded preset file was not found');
       }
       const res = await upgradePresetFromBytes(
-        { presetsApi: spindle.presets, storage: presetSourceStorage() },
+        presetMigrationDeps(),
         ctx.userId,
         msg.presetId,
         upload.data,

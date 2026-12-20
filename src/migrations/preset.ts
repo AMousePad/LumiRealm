@@ -1,7 +1,6 @@
 import type {
   PromptBlockDTO,
   PromptBlockSnapshotDTO,
-  PromptVariableDefDTO,
   UserPresetDTO,
   UserPresetUpdateDTO,
 } from 'lumiverse-spindle-types';
@@ -36,6 +35,7 @@ export interface PresetMigrationDeps {
   readonly presetsApi: PresetMigrationApi;
   readonly storage: PresetSourceStorageLike;
   readonly now?: () => number;
+  readonly preserveBlockLinks?: boolean;
 }
 
 export interface MergedPresetUpgrade {
@@ -61,71 +61,6 @@ export interface UpgradePresetFromBytesResult {
   readonly preservedVariablesCount: number;
   readonly preservedUserEdits: readonly string[];
   readonly upgradedBlockCount: number;
-}
-
-interface ExistingCategoryInfo {
-  readonly id: string;
-  readonly name: string;
-  readonly variables: readonly PromptVariableDefDTO[];
-}
-
-function collectExistingVariableState(existing: UserPresetDTO): {
-  readonly valuesByVarName: Map<string, unknown>;
-  readonly labelByVarName: Map<string, string>;
-  readonly optionLabelsByVarName: Map<string, Map<string, string>>;
-  readonly categoriesByFirstVar: Map<string, ExistingCategoryInfo>;
-  readonly categoriesByName: Map<string, ExistingCategoryInfo>;
-} {
-  const valuesByVarName = new Map<string, unknown>();
-  const labelByVarName = new Map<string, string>();
-  const optionLabelsByVarName = new Map<string, Map<string, string>>();
-  const categoriesByFirstVar = new Map<string, ExistingCategoryInfo>();
-  const categoriesByName = new Map<string, ExistingCategoryInfo>();
-
-  const rawPromptVars = (existing.metadata?.['promptVariables'] ?? {}) as Record<string, unknown>;
-  for (const bucket of Object.values(rawPromptVars)) {
-    if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue;
-    for (const [varName, value] of Object.entries(bucket as Record<string, unknown>)) {
-      if (!valuesByVarName.has(varName)) {
-        valuesByVarName.set(varName, value);
-      }
-    }
-  }
-
-  for (const block of existing.prompt_order ?? []) {
-    if (block.marker !== 'category') continue;
-    const vars = Array.isArray(block.variables) ? (block.variables as PromptVariableDefDTO[]) : [];
-    const info: ExistingCategoryInfo = { id: block.id, name: block.name, variables: vars };
-    if (!categoriesByName.has(block.name)) {
-      categoriesByName.set(block.name, info);
-    }
-    if (vars.length > 0 && vars[0]?.name && !categoriesByFirstVar.has(vars[0].name)) {
-      categoriesByFirstVar.set(vars[0].name, info);
-    }
-    for (const v of vars) {
-      if (!v?.name) continue;
-      if (v.label && !labelByVarName.has(v.name)) {
-        labelByVarName.set(v.name, v.label);
-      }
-      if ('options' in v && Array.isArray(v.options) && v.options.length > 0) {
-        const optMap = optionLabelsByVarName.get(v.name) ?? new Map<string, string>();
-        for (const opt of v.options) {
-          if (opt && typeof opt.value === 'string' && typeof opt.label === 'string') {
-            optMap.set(opt.value, opt.label);
-          }
-        }
-        optionLabelsByVarName.set(v.name, optMap);
-      }
-    }
-  }
-
-  return {
-    valuesByVarName,
-    labelByVarName,
-    optionLabelsByVarName,
-    categoriesByFirstVar,
-    categoriesByName,
-  };
 }
 
 function stripSnapshotExtras(block: PromptBlockDTO | PromptBlockSnapshotDTO): PromptBlockDTO {
@@ -158,7 +93,7 @@ export function mergePresetInPlace(
   existing: UserPresetDTO,
   raw: RisuPresetRaw,
   fallbackName?: string,
-  opts?: { readonly overwriteUserEdits?: boolean },
+  opts?: { readonly overwriteUserEdits?: boolean; readonly preserveBlockLinks?: boolean },
 ): MergedPresetUpgrade {
   const targetName = fallbackName || existing.name;
   const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true });
@@ -173,16 +108,34 @@ export function mergePresetInPlace(
   }
   const legacyBaseline = translateRisuPreset(raw, targetName, { owned: false });
 
-  const existingVarState = collectExistingVariableState(existing);
   const existingBlocks: readonly PromptBlockSnapshotDTO[] = existing.prompt_order ?? [];
   const usedExistingIds = new Set<string>();
+  const rawExistingPromptVars = (existing.metadata?.['promptVariables'] ?? {}) as Record<string, unknown>;
+  const hasStash = (block: PromptBlockSnapshotDTO) => !!(block as { stashId?: string }).stashId;
+  const seenIds = new Set<string>();
+  for (const block of existingBlocks) {
+    if (seenIds.has(block.id)) {
+      throw new TranslationError('risup/migration_conflict', 'Duplicate prompt block ID.');
+    }
+    seenIds.add(block.id);
+    if (block.sealed || block.sealedKey || block.sealedSource) {
+      throw new TranslationError('risup/migration_conflict', `Cannot migrate sealed block "${block.name}".`);
+    }
+    if ((block.placementBinding || hasStash(block)) && !opts?.preserveBlockLinks) {
+      throw new TranslationError('risup/migration_conflict', 'Update Lumiverse to preserve linked blocks and placement bindings.');
+    }
+  }
 
   const existingByItemKey = new Map<string, PromptBlockSnapshotDTO>();
   if (existingMeta?.blockMeta) {
     for (const block of existingBlocks) {
       const meta = existingMeta.blockMeta[block.id];
       if (meta) {
-        existingByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
+        const key = `${meta.itemIndex}:${meta.type}`;
+        if (existingByItemKey.has(key)) {
+          throw new TranslationError('risup/migration_conflict', `Ambiguous source for "${block.name}".`);
+        }
+        existingByItemKey.set(key, block);
       }
     }
   }
@@ -204,12 +157,16 @@ export function mergePresetInPlace(
     if (!legacy) return;
     const candidates = existingContentBlocks.filter(b =>
       !usedExistingIds.has(b.id) && !existingMeta?.blockMeta?.[b.id] &&
-      b.position === legacy.position && b.depth === legacy.depth && b.role === legacy.role &&
       b.marker === legacy.marker,
     );
     const named = candidates.filter(b => b.name === legacy.name);
-    const exact = named.find(b => b.content === legacy.content);
-    if (exact) return exact;
+    const exact = named.filter(b => b.content === legacy.content);
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) {
+      const aligned = exact.filter(b => b.position === legacy.position && b.depth === legacy.depth && b.role === legacy.role);
+      if (aligned.length === 1) return aligned[0];
+      throw new TranslationError('risup/migration_conflict', `Ambiguous duplicate block "${legacy.name}".`);
+    }
     const renamed = candidates.filter(b => b.content === legacy.content);
     if (renamed.length === 1 && (!named.length || legacy.content)) return renamed[0];
     if (named.length === 1) return named[0];
@@ -231,54 +188,16 @@ export function mergePresetInPlace(
 
   for (const newBlock of owned.preset.prompt_order ?? []) {
     if (newBlock.marker === 'category') {
-      const vars = Array.isArray(newBlock.variables) ? (newBlock.variables as PromptVariableDefDTO[]) : [];
-      const firstVarName = vars[0]?.name;
-      const matchedCat =
-        (firstVarName ? existingVarState.categoriesByFirstVar.get(firstVarName) : undefined) ??
-        existingVarState.categoriesByName.get(newBlock.name);
-      const blockId = matchedCat && !usedExistingIds.has(matchedCat.id) ? matchedCat.id : newBlock.id;
-      usedExistingIds.add(blockId);
-
-      const remappedVars: PromptVariableDefDTO[] = vars.map((v) => {
-        const preservedLabel = existingVarState.labelByVarName.get(v.name) ?? v.label;
-        const optLabels = existingVarState.optionLabelsByVarName.get(v.name);
-        if ('options' in v && Array.isArray(v.options) && optLabels) {
-          return {
-            ...v,
-            label: preservedLabel,
-            options: v.options.map((opt) => ({
-              ...opt,
-              label: optLabels.get(opt.value) ?? opt.label,
-            })),
-          } as PromptVariableDefDTO;
-        }
-        return {
-          ...v,
-          label: preservedLabel,
-        } as PromptVariableDefDTO;
-      });
-
-      if (remappedVars.length > 0) {
-        const bucket: Record<string, unknown> = {};
-        for (const v of remappedVars) {
-          if (existingVarState.valuesByVarName.has(v.name)) {
-            bucket[v.name] = existingVarState.valuesByVarName.get(v.name);
-            preservedVariablesCount += 1;
-          } else {
-            bucket[v.name] = v.defaultValue;
-          }
-        }
-        mergedPromptVariables[blockId] = bucket;
+      const available = existingBlocks.filter(b => b.marker === 'category' && !usedExistingIds.has(b.id));
+      const firstVar = newBlock.variables?.[0]?.name;
+      const byVariable = firstVar ? available.filter(b => b.variables?.some(v => v.name === firstVar)) : [];
+      const matches = byVariable.length ? byVariable : available.filter(b => b.name === newBlock.name);
+      if (matches.length > 1) {
+        throw new TranslationError('risup/migration_conflict', `Ambiguous category "${newBlock.name}".`);
       }
-
-      mergedBlocks.push(
-        stripSnapshotExtras({
-          ...newBlock,
-          id: blockId,
-          name: matchedCat?.name ?? newBlock.name,
-          ...(newBlock.variables !== undefined ? { variables: remappedVars } : {}),
-        }),
-      );
+      const category = matches[0] ?? newBlock;
+      usedExistingIds.add(category.id);
+      mergedBlocks.push(stripSnapshotExtras(category));
       continue;
     }
 
@@ -287,6 +206,8 @@ export function mergePresetInPlace(
     const legacyBlock = legacyBlockByItemKey.get(key) ??
       (newBlock.marker === 'chat_history' ? legacyBlockByItemKey.get('-1:chat') : undefined);
     const matched = findMatchingExistingBlock(key, legacyBlock);
+    if (!matched && legacyBlock && existingMeta?.blockMeta &&
+        Object.values(existingMeta.blockMeta).some(m => `${m.itemIndex}:${m.type}` === key)) continue;
     const blockId = matched ? matched.id : newBlock.id;
     usedExistingIds.add(blockId);
 
@@ -294,7 +215,10 @@ export function mergePresetInPlace(
     let finalEnabled = newBlock.enabled;
 
     if (matched) {
-      finalEnabled = matched.enabled;
+      if (legacyBlock && matched.marker !== legacyBlock.marker) {
+        throw new TranslationError('risup/migration_conflict', `The marker of "${matched.name}" was changed.`);
+      }
+      if (matched.enabled !== legacyBlock?.enabled) finalEnabled = matched.enabled;
       const recordedBaseline = existingMeta?.blockMeta?.[matched.id]?.baselineSha256 ?? null;
       const expectedBaseline = recordedBaseline
         ?? (legacyBlock ? hashBlockContent(legacyBlock.content) : null);
@@ -313,13 +237,20 @@ export function mergePresetInPlace(
       upgradedBlockCount += 1;
     }
 
-    const finalBlock = stripSnapshotExtras({
-      ...newBlock,
-      id: blockId,
-      name: matched ? matched.name : newBlock.name,
-      enabled: finalEnabled,
-      content: finalContent,
-    });
+    const finalBlock = matched ? stripSnapshotExtras(matched) : { ...newBlock };
+    finalBlock.enabled = finalEnabled;
+    finalBlock.content = finalContent;
+    if (matched && legacyBlock) {
+      finalBlock.marker = newBlock.marker;
+      if (matched.role === legacyBlock.role) finalBlock.role = newBlock.role;
+      if (matched.position === legacyBlock.position && matched.depth === legacyBlock.depth) {
+        finalBlock.position = newBlock.position;
+        finalBlock.depth = newBlock.depth;
+      }
+      if (hasStash(matched) && (finalContent !== matched.content || matched.marker !== finalBlock.marker)) {
+        throw new TranslationError('risup/migration_conflict', `Unlink shared block "${matched.name}" before changing its source.`);
+      }
+    }
     mergedBlocks.push(finalBlock);
 
     if (newMeta) {
@@ -330,7 +261,13 @@ export function mergePresetInPlace(
     }
   }
 
-  const rawExistingPromptVars = (existing.metadata?.['promptVariables'] ?? {}) as Record<string, unknown>;
+  // Reuse the live order of retained blocks. New structural slots stay at their template positions.
+  const byId = new Map(mergedBlocks.map(b => [b.id, b]));
+  const retained = existingBlocks.filter(b => byId.has(b.id));
+  let next = 0;
+  for (const [index, block] of mergedBlocks.entries()) {
+    if (seenIds.has(block.id)) mergedBlocks[index] = byId.get(retained[next++]!.id)!;
+  }
   const hasAssemblyHeader = mergedBlocks.some(
     (b) => b.marker === 'category' && b.name === '🧩 Prompt Assembly',
   );
@@ -361,12 +298,16 @@ export function mergePresetInPlace(
       mergedBlocks.unshift(preserved);
     }
     lastAnchorId = preserved.id;
+  }
 
-    const existingBucket = rawExistingPromptVars[existingBlock.id];
+  for (const block of mergedBlocks) {
+    const existingBucket = rawExistingPromptVars[block.id];
     if (existingBucket && typeof existingBucket === 'object' && !Array.isArray(existingBucket)) {
       const copy = { ...(existingBucket as Record<string, unknown>) };
-      mergedPromptVariables[existingBlock.id] = copy;
+      mergedPromptVariables[block.id] = copy;
       preservedVariablesCount += Object.keys(copy).length;
+    } else if (block.variables?.length) {
+      mergedPromptVariables[block.id] = Object.fromEntries(block.variables.map(v => [v.name, v.defaultValue]));
     }
   }
 
@@ -432,10 +373,11 @@ export async function autoMigrateSourceCapturedPresets(
       continue;
     }
     try {
-      const merged = mergePresetInPlace(preset, stored.raw, preset.name);
+      const merged = mergePresetInPlace(preset, stored.raw, preset.name, deps);
       await deps.presetsApi.update(
         preset.id,
         {
+          ...(deps.preserveBlockLinks ? { preserve_block_links: true } : {}),
           prompt_order: merged.prompt_order,
           prompts: merged.prompts,
           metadata: merged.metadata,
@@ -471,10 +413,13 @@ export async function upgradePresetFromBytes(
     throw new Error(`Preset "${presetId}" was not found`);
   }
   const raw = await decodeRisuPreset(bytes, fileName);
-  const merged = mergePresetInPlace(existing, raw, existing.name, opts);
+  const merged = mergePresetInPlace(existing, raw, existing.name, {
+    ...opts, ...(deps.preserveBlockLinks ? { preserveBlockLinks: true } : {}),
+  });
   const updated = await deps.presetsApi.update(
     presetId,
     {
+      ...(deps.preserveBlockLinks ? { preserve_block_links: true } : {}),
       prompt_order: merged.prompt_order,
       prompts: merged.prompts,
       metadata: merged.metadata,
