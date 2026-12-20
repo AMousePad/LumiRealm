@@ -4928,8 +4928,11 @@ function extractPromptSettings(raw) {
   const out = {};
   if (Array.isArray(raw.promptTemplate) && typeof ps?.["sendChatAsSystem"] === "boolean")
     out["sendChatAsSystem"] = ps["sendChatAsSystem"];
-  if (typeof ps?.["sendName"] === "boolean")
+  if (Array.isArray(raw.promptTemplate) && typeof ps?.["sendName"] === "boolean")
     out["sendName"] = ps["sendName"];
+  const groupRole = raw["groupOtherBotRole"];
+  if (groupRole === "user" || groupRole === "assistant" || groupRole === "system")
+    out["groupOtherBotRole"] = groupRole;
   if (typeof ps?.["utilOverride"] === "boolean")
     out["utilOverride"] = ps["utilOverride"];
   if (typeof ps?.["customChainOfThought"] === "boolean")
@@ -5594,6 +5597,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
         promptBehavior: {
           newChatPrompt: separator,
           newGroupChatPrompt: separator,
+          ownerHistory: promptSettings?.sendName ? "all" : "macros",
           includeNewChatPromptInHistory: true,
           emptySendNudge: ""
         },
@@ -28632,6 +28636,7 @@ function evaluateOwnedPresetBlock(input) {
   const cotEnabled = promptSettings?.chainOfThought === true;
   const basePipeline = {
     phase: "display",
+    visualize: false,
     reparseMacroResults: false,
     suppressVarPersist: true,
     chatId: input.chatId,
@@ -28656,6 +28661,7 @@ function evaluateOwnedPresetBlock(input) {
     ...input.lorebook ? { lorebook: input.lorebook } : {},
     ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
     currentMessageIndexOverride: -1,
+    ...input.historyRole ? { currentMessageRoleOverride: input.historyRole } : {},
     jailbreakToggle: jailbreakEnabled
   };
   const pipelineOpts = input.recorder ? { recorder: input.recorder } : undefined;
@@ -28750,6 +28756,7 @@ Circumstances and context of the dialogue: ` + rawScenario);
       const blockRole = toRisuPromptBlockRole(promptBlock?.role);
       return evalCbs(template, { withPos: true, blockRole });
     }
+    case "history":
     case "chatML":
       return evalCbs(template);
     case "plain":
@@ -28774,6 +28781,74 @@ var init_runtime_evaluator = __esm(() => {
   init_owned_metadata();
   init_chat_ml();
   init_position_slots();
+});
+
+// src/core/preset/risu-history.ts
+function parseExamples(source, charName) {
+  const examples = [];
+  let current;
+  for (const line of source.split(`
+`)) {
+    const text = line.trim();
+    const lower = text.toLocaleLowerCase();
+    if (lower === "<start>") {
+      examples.push({ role: "system", content: "[Start a new chat]" });
+      current = undefined;
+      continue;
+    }
+    const assistant = lower.startsWith("{{char}}:") || lower.startsWith("<bot>:") || lower.startsWith(charName + ":");
+    if (assistant || lower.startsWith("{{user}}:") || lower.startsWith("<user>:")) {
+      const role = assistant ? "assistant" : "user";
+      current = { role, name: "example_" + role, content: text.split(":", 2)[1].trimStart() };
+      examples.push(current);
+    } else if (current)
+      current.content += `
+` + text;
+  }
+  return examples;
+}
+function isTurn(value) {
+  const turn = value;
+  return typeof turn?.content === "string" && (turn.role === "user" || turn.role === "assistant" || turn.role === "system") && (turn.greeting === undefined || typeof turn.greeting === "boolean");
+}
+function renderRisuHistory(input, turns) {
+  if (!Array.isArray(turns))
+    throw new TypeError("Missing preset history turns");
+  const settings = input.presetMeta?.promptSettings;
+  const render = (template, role) => template.includes("{{") ? evaluateOwnedPresetBlock({
+    ...input,
+    template,
+    blockMeta: { type: "history", itemIndex: -1, baselineSha256: "" },
+    ...role ? { historyRole: role } : {}
+  }) : template;
+  const examples = parseExamples(input.template, input.charName);
+  for (const example of examples)
+    example.content = render(example.content);
+  return {
+    examples,
+    turns: turns.map((turn) => {
+      if (!isTurn(turn))
+        throw new TypeError("Invalid preset history turn");
+      let role = turn.role;
+      let content = render(turn.content, turn.greeting ? undefined : role);
+      if (turn.greeting) {
+        if (settings?.sendName)
+          return { role, content: input.charName + ": " + content, nameAdded: true };
+        return { role, content };
+      }
+      if (settings?.sendName && role !== "system") {
+        const form = settings.groupTemplate || `<{{char}}'s Message>
+{{slot}}
+</{{char}}'s Message>`;
+        content = replaceSlotOnce(render(form), content);
+        role = settings.groupOtherBotRole ?? "assistant";
+      }
+      return { role, content: content.replace(/<Thoughts>(.+)<\/Thoughts>/gms, "") };
+    })
+  };
+}
+var init_risu_history = __esm(() => {
+  init_runtime_evaluator();
 });
 
 // src/state/recent-writes.ts
@@ -30217,8 +30292,8 @@ var init_prompt_regex_apply = __esm(() => {
 function systemizeChat(message) {
   if (message.role !== "user" && message.role !== "assistant")
     return message;
-  const { name, memo, reasoning_content, thinking_blocks, reasoning_details, partial, ...rest } = message;
-  const prefix = name?.startsWith("example_") ? name + ": " : message.attr?.includes("nameAdded") ? "" : message.role + ": ";
+  const { name, memo, reasoning_content, thinking_blocks, reasoning_details, thought_signature, partial, ...rest } = message;
+  const prefix = name?.startsWith("example_") ? name + ": " : message.__historyNameAdded || message.attr?.includes("nameAdded") ? "" : message.role + ": ";
   let content = rest.content;
   if (typeof content === "string")
     content = prefix + content;
@@ -30983,7 +31058,7 @@ function createLumiInterceptors(deps) {
       const envExtra = ctx.env.extra;
       const promptBlock = ctx.env.promptBlock;
       const presetMeta = readLumirealmPresetMeta(envExtra?.["presetMetadata"]);
-      const isOwnedPreset = ownedSource && (sourceHint === "prompt_source:preset_block" || sourceHint === "prompt_source:preset_setting" || promptBlock !== undefined);
+      const isOwnedPreset = ownedSource && (sourceHint === "prompt_source:preset_block" || sourceHint === "prompt_source:preset_setting" || sourceHint === "prompt_source:preset_history" || promptBlock !== undefined);
       const useOwnedPresetToggles = isOwnedPreset || ownedSource && (isOwnedVerbatimPreset(envExtra?.["presetMetadata"]) || !activeBefore && sourceHint?.startsWith("regex_script:") && typeof envExtra?.["presetId"] === "string");
       log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `owned=${ownedSource} ownedPreset=${isOwnedPreset} tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
       if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
@@ -31090,7 +31165,7 @@ function createLumiInterceptors(deps) {
         if (worldInfoEntryId !== undefined && !worldInfo) {
           throw new TypeError("Owned preset requested an entry outside the activated World Info snapshot");
         }
-        const resolved = evaluateOwnedPresetBlock({
+        const input = {
           ...worldInfo ? { worldInfoContent: worldInfo.content } : {},
           template: ctx.template,
           ...promptBlock ? { promptBlock } : {},
@@ -31123,7 +31198,12 @@ function createLumiInterceptors(deps) {
           ...modulesByNs ? { modulesByNamespace: modulesByNs } : {},
           positionPt: resolvedPositionPt ?? {},
           recorder
-        });
+        };
+        if (sourceHint === "prompt_source:preset_history") {
+          const history = renderRisuHistory(input, envExtra?.["presetHistoryTurns"]);
+          return { text: "", history, volatile: true };
+        }
+        const resolved = evaluateOwnedPresetBlock(input);
         if (__ppT0)
           perfRecord("cbs.runPipeline", Date.now() - __ppT0);
         log.trace(`macroInterceptor.exit #${callId} path=owned_preset elapsed=${Date.now() - t0}ms ` + `block=${promptBlock?.id ?? "<none>"} in_len=${ctx.template.length} out_len=${resolved.length}`);
@@ -31648,6 +31728,7 @@ var init_lumi_hooks = __esm(() => {
   init_preset_toggle_values();
   init_owned_metadata();
   init_runtime_evaluator();
+  init_risu_history();
   init_recent_writes();
   init_own_chat_change();
   init_recent_flush_cache();

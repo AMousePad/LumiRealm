@@ -68,8 +68,10 @@ import {
   extractPositionPtFromActivatedEntries,
   extractRisuMessageFrame,
   type ActivatedWorldInfoEntryView,
+  type OwnedPresetBlockEvalInput,
   type PromptBlockSnapshotView,
 } from '../core/preset/runtime-evaluator.js';
+import { renderRisuHistory } from '../core/preset/risu-history.js';
 import { rememberOurWrite } from '../state/recent-writes.js';
 import { expectChatChange } from '../state/own-chat-change.js';
 import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
@@ -276,6 +278,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const isOwnedPreset = ownedSource && (
         sourceHint === 'prompt_source:preset_block' ||
         sourceHint === 'prompt_source:preset_setting' ||
+        sourceHint === 'prompt_source:preset_history' ||
         promptBlock !== undefined
       );
       const useOwnedPresetToggles = isOwnedPreset || (
@@ -480,7 +483,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         if (worldInfoEntryId !== undefined && !worldInfo) {
           throw new TypeError('Owned preset requested an entry outside the activated World Info snapshot');
         }
-        const resolved = evaluateOwnedPresetBlock({
+        const input: OwnedPresetBlockEvalInput = {
           ...(worldInfo ? { worldInfoContent: worldInfo.content } : {}),
           template: ctx.template,
           ...(promptBlock ? { promptBlock } : {}),
@@ -517,7 +520,12 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           ...(modulesByNs ? { modulesByNamespace: modulesByNs } : {}),
           positionPt: resolvedPositionPt ?? {},
           recorder,
-        });
+        };
+        if (sourceHint === 'prompt_source:preset_history') {
+          const history = renderRisuHistory(input, envExtra?.['presetHistoryTurns']);
+          return { text: '', history, volatile: true };
+        }
+        const resolved = evaluateOwnedPresetBlock(input);
         if (__ppT0) perfRecord('cbs.runPipeline', Date.now() - __ppT0);
         log.trace(
           `macroInterceptor.exit #${callId} path=owned_preset elapsed=${Date.now() - t0}ms ` +

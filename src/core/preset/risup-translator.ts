@@ -408,7 +408,9 @@ function extractPromptSettings(raw: RisuPresetRaw): {
     : undefined;
   const out: Record<string, unknown> = {};
   if (Array.isArray(raw.promptTemplate) && typeof ps?.['sendChatAsSystem'] === 'boolean') out['sendChatAsSystem'] = ps['sendChatAsSystem'];
-  if (typeof ps?.['sendName'] === 'boolean') out['sendName'] = ps['sendName'];
+  if (Array.isArray(raw.promptTemplate) && typeof ps?.['sendName'] === 'boolean') out['sendName'] = ps['sendName'];
+  const groupRole = raw['groupOtherBotRole'];
+  if (groupRole === 'user' || groupRole === 'assistant' || groupRole === 'system') out['groupOtherBotRole'] = groupRole;
   if (typeof ps?.['utilOverride'] === 'boolean') out['utilOverride'] = ps['utilOverride'];
   if (typeof ps?.['customChainOfThought'] === 'boolean') out['customChainOfThought'] = ps['customChainOfThought'];
   if (typeof ps?.['maxThoughtTagDepth'] === 'number' && Number.isFinite(ps['maxThoughtTagDepth'])) {
@@ -1134,6 +1136,7 @@ export function translateRisuPreset(
       prompts: {
         promptBehavior: {
           newChatPrompt: separator, newGroupChatPrompt: separator,
+          ownerHistory: promptSettings?.sendName ? 'all' : 'macros',
           includeNewChatPromptInHistory: true, emptySendNudge: '',
         },
         completionSettings: { squashSystemMessages: squash },

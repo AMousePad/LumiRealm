@@ -2,7 +2,13 @@ import type { LlmMessageDTO } from 'lumiverse-spindle-types';
 import { isFromEnd, type RisuChatRange } from '../core/preset/risup-translator.js';
 import type { LumirealmPresetMetadata } from '../core/preset/owned-metadata.js';
 
-type HistoryMessage = LlmMessageDTO & { __isHistoryPrefix?: boolean; __isHistoryItem?: boolean; attr?: string[]; memo?: string };
+type HistoryMessage = LlmMessageDTO & {
+  __isHistoryPrefix?: boolean;
+  __isHistoryItem?: boolean;
+  __historyNameAdded?: boolean;
+  attr?: string[];
+  memo?: string;
+};
 
 const isChatRange = (range: unknown, owned: boolean): range is RisuChatRange => {
   const { start, end, chatAsOriginalOnSystem } = (range ?? {}) as Partial<RisuChatRange>;
@@ -14,8 +20,8 @@ const isChatRange = (range: unknown, owned: boolean): range is RisuChatRange => 
 // Risu's systemizeChat removes speaker metadata once it has moved the name into the text.
 function systemizeChat(message: HistoryMessage): HistoryMessage {
   if (message.role !== 'user' && message.role !== 'assistant') return message;
-  const { name, memo, reasoning_content, thinking_blocks, reasoning_details, partial, ...rest } = message;
-  const prefix = name?.startsWith('example_') ? name + ': ' : message.attr?.includes('nameAdded') ? '' : message.role + ': ';
+  const { name, memo, reasoning_content, thinking_blocks, reasoning_details, thought_signature, partial, ...rest } = message;
+  const prefix = name?.startsWith('example_') ? name + ': ' : (message.__historyNameAdded || message.attr?.includes('nameAdded')) ? '' : message.role + ': ';
   let content = rest.content;
   if (typeof content === 'string') content = prefix + content;
   else if (prefix) {

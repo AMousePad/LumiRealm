@@ -328,6 +328,46 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       clearDecoratorBuffers('non-risu-chat');
     }
 
+    const speaker = translateRisuPreset({
+      name: 'Speaker', promptTemplate: [{ type: 'chat' }], promptSettings: { sendName: true },
+      groupTemplate: '[{{char}}] {{slot}}', groupOtherBotRole: 'user',
+    }, 'speaker.risup', { owned: true }).preset;
+    expect(speaker.prompts).toMatchObject({ promptBehavior: { ownerHistory: 'all' } });
+    expect(preset.prompts).toMatchObject({ promptBehavior: { ownerHistory: 'macros' } });
+    const renderHistory = (metadata: unknown, turns: unknown[]) => macroHandler!({
+      ...context, sourceHint: 'prompt_source:preset_history',
+      template: '<START>\n{{user}}: Hi {{char}}\n<bot>: Yes\nMore',
+      env: { ...context.env, promptBlock: undefined, extra: {
+        ...context.env.extra, presetMetadata: metadata, presetHistoryTurns: turns,
+      } },
+    });
+    expect(await renderHistory(speaker.metadata, [
+      { role: 'assistant', content: 'Hello {{user}}', greeting: true },
+      { role: 'user', content: 'Hello $$', greeting: false },
+    ])).toMatchObject({ history: {
+      examples: [
+        { role: 'system', content: '[Start a new chat]' },
+        { role: 'user', content: 'Hi NonRisuChar', name: 'example_user' },
+        { role: 'assistant', content: 'Yes\nMore', name: 'example_assistant' },
+      ],
+      turns: [
+        { role: 'assistant', content: 'NonRisuChar: Hello Traveler', nameAdded: true },
+        { role: 'user', content: '[NonRisuChar] Hello $' },
+      ],
+    } });
+    expect(await renderHistory(preset.metadata, [
+      { role: 'user', content: '{{//dragon}}' },
+      { role: 'assistant', content: '{{comment:dragon}}' },
+      { role: 'assistant', content: '{{role}}:<Thoughts>hidden</Thoughts>Yes' },
+      { role: 'user', content: '{{role}}:Ask' },
+    ])).toMatchObject({ history: { turns: [
+      { role: 'user', content: '{{//dragon}}' },
+      { role: 'assistant', content: '' },
+      { role: 'assistant', content: 'char:Yes' },
+      { role: 'user', content: 'user:Ask' },
+    ] } });
+    await expect(renderHistory(preset.metadata, [{ role: 'wrong', content: 'x' }])).rejects.toThrow(TypeError);
+
     const memory = async (enabled: boolean) => macroHandler!({
       ...context, template: '<M>{{slot}}</M>',
       env: {

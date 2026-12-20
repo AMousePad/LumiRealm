@@ -175,6 +175,7 @@ export function toOpenAiRole(role: string | undefined): 'system' | 'user' | 'ass
 }
 
 export interface OwnedPresetBlockEvalInput {
+  readonly historyRole?: 'system' | 'assistant' | 'user';
   readonly worldInfoContent?: string;
   readonly template: string;
   readonly promptBlock?: PromptBlockSnapshotView;
@@ -233,6 +234,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
 
   const basePipeline: Omit<RunPipelineInput, 'template'> = {
     phase: 'display',
+    visualize: false,
     reparseMacroResults: false,
     suppressVarPersist: true,
     chatId: input.chatId,
@@ -259,6 +261,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     ...(input.lorebook ? { lorebook: input.lorebook } : {}),
     ...(input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {}),
     currentMessageIndexOverride: -1,
+    ...(input.historyRole ? { currentMessageRoleOverride: input.historyRole } : {}),
     jailbreakToggle: jailbreakEnabled,
   };
 
@@ -361,6 +364,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       return evalCbs(template, { withPos: true, blockRole });
     }
 
+    case 'history':
     case 'chatML':
       return evalCbs(template);
 

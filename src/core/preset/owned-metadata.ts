@@ -26,6 +26,7 @@ export interface OwnedPresetSettingsMeta {
   readonly trimStartNewChat?: boolean;
   readonly assistantPrefill?: string;
   readonly groupTemplate?: string;
+  readonly groupOtherBotRole?: 'assistant' | 'user' | 'system';
   readonly descriptionPrefix?: string;
   readonly promptPreprocess?: boolean;
   readonly additionalPrompt?: string;
