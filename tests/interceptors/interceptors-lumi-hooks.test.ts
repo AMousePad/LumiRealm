@@ -476,6 +476,23 @@ describe('createLumiInterceptors', () => {
     expect(stub.chatsUpdateCalls).toEqual([]);
   });
 
+  test('runCurrentChatFunction strips writes in stored turns only for an owned preset', async () => {
+    setupSpindle(stub, captured);
+    const { deps } = makeMockDeps();
+    deps.activeCardByChat.set('chat-1', makeStubActiveCard());
+    createLumiInterceptors(deps).registerAll();
+    const messages = [
+      { role: 'system', content: 'Rule{{setvar::x::1}}' },
+      { role: 'assistant', content: 'Welcome{{setvar::x::2}}', __isChatHistory: true, __isHistoryGreeting: true },
+      { role: 'user', content: 'Hi{{setvar::x::3}}', __isChatHistory: true },
+    ];
+    const out = await captured.interceptor!(messages, {
+      chatId: 'chat-1', userId: 'user-1', generationType: 'normal', isDryRun: true,
+      presetMetadata: { mode: 'owned-verbatim', prompt_owner: true },
+    });
+    expect(out).toMatchObject([messages[0], messages[1], { content: 'Hi' }]);
+  });
+
   test('interceptor: passthrough when chatId missing', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();

@@ -310,6 +310,9 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       '@@position after_desc\n@@role assistant\nEnd',
       'Lore {{char}}',
       '@@position pt_title\nTitle',
+      '@@position personality\nTraits',
+      '@@position scenario\nScene',
+      '@@reverse_depth 0\nDepth {{position::title}}',
     ].entries()) {
       const row = mapLoreBookEntry(loreBookSchema.parse({
         key: '', secondkey: '', comment: 'Lore ' + i, insertorder: i + 1, mode: 'normal',
@@ -339,8 +342,9 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       ['system', '[Title]Second Aria\n\n[Title]First'],
       ['user', '[Title]Base'],
       ['assistant', '[Title]End'],
-      ['system', 'Head\n\nLore Aria'],
+      ['system', '[Title]Traits\n\n[Title]Scene\n\nHead\n\nLore Aria'],
       ['user', 'Hi'],
+      ['system', 'Depth Title'],
     ]);
   });
 

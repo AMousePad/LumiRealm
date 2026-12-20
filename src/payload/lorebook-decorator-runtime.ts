@@ -157,6 +157,11 @@ function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
   return parseInlineDecorators(entry.content).decorators;
 }
 
+export function hasAfterDescriptionPosition(entry: WorldInfoEntryView): boolean {
+  return readDecorators(entry).some(({ name, args }) =>
+    name === 'position' && (args[0] === 'personality' || args[0] === 'scenario'));
+}
+
 /** Parse a `@@…` decorator block off the top of a content string. Returns the
  *  decorators plus the post-strip body so callers can use the stripped form
  *  (positionPt aggregation, mutated emit) and Lumi's prompt assembly never

@@ -30403,6 +30403,9 @@ function readDecorators(entry) {
   }
   return parseInlineDecorators(entry.content).decorators;
 }
+function hasAfterDescriptionPosition(entry) {
+  return readDecorators(entry).some(({ name, args }) => name === "position" && (args[0] === "personality" || args[0] === "scenario"));
+}
 function parseInlineDecorators(content) {
   if (typeof content !== "string" || content.length === 0 || !content.startsWith("@@")) {
     return { decorators: [], remainingContent: content };
@@ -31358,7 +31361,10 @@ function createLumiInterceptors(deps) {
           log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
         }
         stage.mark("messageVarPass");
+        const owned = isOwnedVerbatimPreset({ lumirealm: ctx.presetMetadata });
         out = out.map((m) => {
+          if (owned && (!m.__isChatHistory || ("__isHistoryGreeting" in m) && m.__isHistoryGreeting === true))
+            return m;
           if (typeof m.content === "string") {
             if (!hasSetvarFamily(m.content))
               return m;
@@ -31521,9 +31527,11 @@ function createLumiInterceptors(deps) {
         };
       }) : [];
       ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
+      const owner = ctx;
+      const ownsPreset = owner.ownsPreset === true;
       const hasDecoratorEntries = ctx.entries.some((e) => {
         const stash = e.extensions?.["_risu_decorators"];
-        return Array.isArray(stash) && stash.length > 0 || typeof e.content === "string" && e.content.trimStart().startsWith("@@");
+        return Array.isArray(stash) && stash.length > 0 || ownsPreset && typeof e.content === "string" && e.content.trimStart().startsWith("@@");
       });
       const selectionEntries = ctx.entries.filter((e) => typeof e.extensions?.["_risu_source_hash"] === "string");
       if (!hasDecoratorEntries && selectionEntries.length === 0 && !active) {
@@ -31531,8 +31539,6 @@ function createLumiInterceptors(deps) {
         return;
       }
       const activationOverrides = active && cardDisablesRecursiveWorldInfo(active) ? { disableRecursion: true } : undefined;
-      const owner = ctx;
-      const ownsPreset = owner.ownsPreset === true;
       const runtimePlacements = active ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset) : new Map;
       log.info(`[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`);
       const verbose = (() => {
@@ -31688,7 +31694,7 @@ function createLumiInterceptors(deps) {
             const side = entry.extensions["_risu_description_side"];
             if (entry.position === 0 && side === "before")
               placement = descriptionPlacement("before");
-            else if (entry.position === 1 && side === "after")
+            else if (entry.position === 1 && side === "after" || entry.position === 0 && !side && hasAfterDescriptionPosition(entry))
               placement = descriptionPlacement("after");
             else if (entry.position === 0)
               placement = { type: "preset_block", marker: "world_info_before", side: "before" };

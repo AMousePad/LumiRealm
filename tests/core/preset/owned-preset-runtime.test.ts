@@ -460,7 +460,13 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       errMsg: String,
     } as unknown as CreateLumiInterceptorsDeps).registerAll();
 
+    const native = await wiHandler!({
+      chatId: 'native', userId: 'u1', messages: [], chatMetadata: {}, activationSettings: {},
+      entries: [{ id: 'native-entry', content: '@@ heading\nBody', extensions: {} }],
+    });
+    expect(native).toBeUndefined();
     const result = await wiHandler!({
+      ownsPreset: true,
       chatId: 'non-risu-chat',
       characterId: 'plain-char',
       userId: 'u1',
