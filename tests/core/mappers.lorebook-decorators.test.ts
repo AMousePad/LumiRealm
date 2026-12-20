@@ -170,6 +170,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@depth 5\nbody").decorators);
     expect(r.patch.position).toBe(4);
     expect(r.patch.depth).toBe(5);
+    expect(r.patch.extensions?._risu_depth_direction).toBe("from_start");
   });
 
   test("@@depth NaN → DROPPED (Risu: if(NaN) return false)", () => {
@@ -182,6 +183,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@reverse_depth 3\nbody").decorators);
     expect(r.patch.position).toBe(4);
     expect(r.patch.depth).toBe(3);
+    expect(r.patch.extensions?._risu_depth_direction).toBe("from_end");
     expect(typeof r.patch.extensions?._risu_reverse_depth_note).toBe("string");
   });
 

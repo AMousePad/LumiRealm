@@ -2,7 +2,7 @@ import type { LlmMessageDTO } from 'lumiverse-spindle-types';
 import { isFromEnd, type RisuChatRange } from '../core/preset/risup-translator.js';
 import type { LumirealmPresetMetadata } from '../core/preset/owned-metadata.js';
 
-type HistoryMessage = LlmMessageDTO & { __isHistoryPrefix?: boolean; attr?: string[]; memo?: string };
+type HistoryMessage = LlmMessageDTO & { __isHistoryPrefix?: boolean; __isHistoryItem?: boolean; attr?: string[]; memo?: string };
 
 const isChatRange = (range: unknown, owned: boolean): range is RisuChatRange => {
   const { start, end, chatAsOriginalOnSystem } = (range ?? {}) as Partial<RisuChatRange>;
@@ -34,8 +34,8 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
   if (!Array.isArray(ranges) || !ranges.every(range => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
-  // The prefix participates in sendChat slices without a source turn ID.
-  const inHistory = (message: HistoryMessage) => message.__isChatHistory || (owned && message.__isHistoryPrefix === true);
+  // Synthetic lore and the prefix participate in sendChat slices without a source turn ID.
+  const inHistory = (message: HistoryMessage) => message.__isChatHistory || (owned && (message.__isHistoryPrefix === true || message.__isHistoryItem === true));
   const total = messages.filter(inHistory).length;
   const slices = ranges.map(({ start, end, chatAsOriginalOnSystem }) => ({
     start: start === null ? 0 : start < 0 ? total + start : start,

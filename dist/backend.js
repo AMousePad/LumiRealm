@@ -10440,8 +10440,10 @@ function applyDecoratorsToEntry(entry, decorators) {
       ensureExt()["_risu_additional_keys"] = state.additionalKeyGroups.map((group) => [...group]);
     }
   }
-  if (state.reverse_depth_seen) {
-    ensureExt()["_risu_reverse_depth_note"] = "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
+  if (state.position === 4) {
+    ensureExt()["_risu_depth_direction"] = state.reverse_depth_seen ? "from_end" : "from_start";
+    if (state.reverse_depth_seen)
+      ensureExt()["_risu_reverse_depth_note"] = "reverse_depth counts from the end of chat history.";
   }
   if (extOut) {
     patch.extensions = extOut;
@@ -10477,6 +10479,7 @@ function applyOne(dec, state) {
         return { kind: "dropped", reason: `depth NaN: ${intArg}` };
       state.position = 4;
       state.depth = n;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     case "reverse_depth": {
@@ -30235,7 +30238,7 @@ function applyRisuChatRanges(messages, presetMetadata) {
   if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
-  const inHistory = (message) => message.__isChatHistory || owned && message.__isHistoryPrefix === true;
+  const inHistory = (message) => message.__isChatHistory || owned && (message.__isHistoryPrefix === true || message.__isHistoryItem === true);
   const total = messages.filter(inHistory).length;
   const slices = ranges.map(({ start, end, chatAsOriginalOnSystem }) => ({
     start: start === null ? 0 : start < 0 ? total + start : start,
@@ -31597,6 +31600,16 @@ function createLumiInterceptors(deps) {
               placement = descriptionPlacement("after");
             else if (entry.position === 0)
               placement = { type: "preset_block", marker: "world_info_before", side: "before" };
+            else if (entry.position === 4) {
+              const direction = entry.extensions["_risu_depth_direction"] ?? (entry.extensions["_risu_reverse_depth_note"] ? "from_end" : "from_start");
+              if (direction === "from_end" || entry.depth > 0)
+                placement = {
+                  type: "chat_depth",
+                  depth: Math.max(0, entry.depth),
+                  direction: direction === "from_end" ? "from_end" : "from_start",
+                  role: entry.role === "assistant" || entry.role === "user" ? entry.role : "system"
+                };
+            }
           }
           mutations.set(entry.id, {
             ...current,

@@ -546,6 +546,24 @@ describe('createLumiInterceptors', () => {
     ] });
   });
 
+  test('owned standalone depth entries retain their Risu direction and role', async () => {
+    setupSpindle(stub, captured);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const base = { content: 'Lore', constant: true, key: [], position: 4, role: 'assistant',
+      extensions: { _risu_source_hash: 'stamp' } };
+    const out = await captured.worldInfoInterceptor!({
+      chatId: 'chat-1', ownsPreset: true, entries: [
+        { ...base, id: 'one', depth: 1 },
+        { ...base, id: 'two', depth: 0, extensions: { ...base.extensions, _risu_reverse_depth_note: 'previous import' } },
+      ], messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    });
+    expect(out).toMatchObject({ mutated: [
+      { id: 'one', placement: { type: 'chat_depth', depth: 1, direction: 'from_start', role: 'assistant' } },
+      { id: 'two', placement: { type: 'chat_depth', depth: 0, direction: 'from_end', role: 'assistant' } },
+    ] });
+  });
+
   test('worldInfoInterceptor: handles missing userId cleanly', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();

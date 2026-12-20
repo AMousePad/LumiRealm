@@ -54,6 +54,16 @@ test('sendChatAsSystem covers a whole template, examples, named turns, media and
   expect(applyRisuChatRanges(messages, legacy.preset.metadata!['lumirealm'])).toEqual(messages);
 });
 
+test('Risu slices include depth lore but exclude unrelated host injections', () => {
+  const rows = [
+    { role: 'user', content: 'Last turn', __isChatHistory: true },
+    { role: 'system', content: 'Host injection' },
+    { role: 'system', content: 'Depth', __isHistoryItem: true },
+  ] as LlmMessageDTO[];
+  const owned = { mode: 'owned-verbatim', chatRanges: [{ start: -1, end: 0 }] };
+  expect(applyRisuChatRanges(rows, owned)).toEqual(rows.slice(1));
+});
+
 type RisuChat = { rangeStart: number; rangeEnd: number | 'end' };
 
 // Port of Risu's sendChat 'chat' case over the host history, which has no example or separator prefix.

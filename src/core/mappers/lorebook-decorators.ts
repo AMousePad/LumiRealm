@@ -205,9 +205,9 @@ export function applyDecoratorsToEntry(
     }
   }
 
-  if (state.reverse_depth_seen) {
-    ensureExt()["_risu_reverse_depth_note"] =
-      "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
+  if (state.position === 4) {
+    ensureExt()["_risu_depth_direction"] = state.reverse_depth_seen ? "from_end" : "from_start";
+    if (state.reverse_depth_seen) ensureExt()["_risu_reverse_depth_note"] = "reverse_depth counts from the end of chat history.";
   }
 
   if (extOut) {
@@ -249,6 +249,7 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
       if (Number.isNaN(n)) return { kind: "dropped", reason: `depth NaN: ${intArg}` };
       state.position = 4; // Lumi `depth`
       state.depth = n;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     case "reverse_depth": {
@@ -256,8 +257,6 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
       if (intArg === undefined) return { kind: "dropped", reason: "missing reverse_depth arg" };
       const n = parseInt(intArg, 10);
       if (Number.isNaN(n)) return { kind: "dropped", reason: `reverse_depth NaN: ${intArg}` };
-      // Risu reverse_depth counts from chat start, Lumi depth from end.
-      // Approximation: keep depth value, flag divergence.
       state.position = 4;
       state.depth = n;
       state.reverse_depth_seen = true;
