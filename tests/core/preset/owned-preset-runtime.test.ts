@@ -506,6 +506,27 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     }
   });
 
+  test('getAuthorNoteDefaultText shares the first default even if empty, then falls back per wrapper', () => {
+    const render = (first: string, authorsNote = '') => {
+      const { preset, blockMeta } = translateRisuPreset({ promptTemplate: [
+        { type: 'authornote', defaultText: first },
+        { type: 'authornote', defaultText: 'Later', innerFormat: '[{{slot}}]' },
+        { type: 'chat' },
+      ] }, 'notes.risup', { owned: true });
+      const second = Object.values(blockMeta).find(b => b.itemIndex === 1)!;
+      return evaluateOwnedPresetBlock({
+        template: '[{{slot}}]', blockMeta: second, presetMeta: readLumirealmPresetMeta(preset.metadata),
+        chatId: 'chat', userName: 'User', charName: 'Char', personaText: '', authorsNote,
+        character: { description: '', personality: '', scenario: '' }, chat: { messages: [] },
+        variables: {}, positionPt: {},
+      });
+    };
+    expect(render('Pacing')).toBe('[Pacing]');
+    expect(render('')).toBe('');
+    expect(render('Pacing', 'Live')).toBe('[Live]');
+    expect(render('{{comment::hidden}}')).toBe('[Later]');
+  });
+
   test('sendChat uses explicit switches for conditional blocks and jbtoggled', () => {
     const evalBlock = (type: string, enabled?: boolean) => evaluateOwnedPresetBlock({
       template: 'switch={{jbtoggled}}', blockMeta: { itemIndex: 0, type, baselineSha256: '' },

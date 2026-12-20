@@ -316,11 +316,13 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     }
 
     case 'authornote': {
-      const defaultText = blockMeta?.defaultText ?? '';
-      const rawNote = input.authorsNote || defaultText;
+      const firstNote = Object.values(presetMeta?.blockMeta ?? {})
+        .filter(meta => meta.type === 'authornote')
+        .sort((a, b) => a.itemIndex - b.itemIndex)[0] ?? blockMeta;
+      const rawNote = input.authorsNote || firstNote?.defaultText;
       if (!rawNote) return '';
       const parsedNote = evalCbs(rawNote);
-      const slotValue = parsedNote || defaultText || '';
+      const slotValue = parsedNote || blockMeta?.defaultText || '';
       if (template.trim().length > 0) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), slotValue);
       }
@@ -655,9 +657,7 @@ export function assembleRisuPromptTemplate(input: RisuPromptAssemblyInput): Risu
     }
   };
 
-  const firstDefaultAuthorNote = template.find(
-    (card) => card.type === 'authornote' && typeof card.defaultText === 'string' && card.defaultText.length > 0,
-  )?.defaultText ?? '';
+  const authorNote = input.chatNote || template.find(card => card.type === 'authornote')?.defaultText;
 
   for (let i = 0; i < template.length; i++) {
     const card = template[i]!;
@@ -699,14 +699,16 @@ export function assembleRisuPromptTemplate(input: RisuPromptAssemblyInput): Risu
       }
 
       case 'authornote': {
+        if (!authorNote) break;
         const content = evaluateOwnedPresetBlock({
           ...baseEvalInput,
+          authorsNote: authorNote,
           template: card.innerFormat ?? '',
           blockMeta: {
             itemIndex: i,
             type: 'authornote',
             ...(card.role2 ? { role2: card.role2 } : {}),
-            defaultText: card.defaultText ?? firstDefaultAuthorNote,
+            defaultText: card.defaultText ?? '',
             baselineSha256: '',
           },
         });

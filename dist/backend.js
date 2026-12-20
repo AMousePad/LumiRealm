@@ -28708,12 +28708,12 @@ Circumstances and context of the dialogue: ` + rawScenario);
       return parsedPersona;
     }
     case "authornote": {
-      const defaultText = blockMeta?.defaultText ?? "";
-      const rawNote = input.authorsNote || defaultText;
+      const firstNote = Object.values(presetMeta?.blockMeta ?? {}).filter((meta) => meta.type === "authornote").sort((a, b) => a.itemIndex - b.itemIndex)[0] ?? blockMeta;
+      const rawNote = input.authorsNote || firstNote?.defaultText;
       if (!rawNote)
         return "";
       const parsedNote = evalCbs(rawNote);
-      const slotValue = parsedNote || defaultText || "";
+      const slotValue = parsedNote || blockMeta?.defaultText || "";
       if (template.trim().length > 0) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), slotValue);
       }
