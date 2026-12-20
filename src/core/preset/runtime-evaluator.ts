@@ -227,8 +227,8 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
   const blockType = inferBlockType(blockMeta, promptBlock);
   const presetDefaults = parseRisuDefaultVariables(presetMeta?.defaultVariables);
   const promptSettings = presetMeta?.promptSettings;
-  const jailbreakEnabled = promptSettings?.jailbreakToggle !== false;
-  const cotEnabled = promptSettings?.chainOfThought !== false;
+  const jailbreakEnabled = promptSettings?.jailbreakToggle === true;
+  const cotEnabled = promptSettings?.chainOfThought === true;
 
   const basePipeline: Omit<RunPipelineInput, 'template'> = {
     phase: 'display',
@@ -376,9 +376,9 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       } else if (
         type2 === 'main' &&
         input.character.mainPrompt &&
-        (presetMeta?.legacyPrompts !== undefined || input.character.mainPrompt.includes('{{original}}'))
+        presetMeta?.legacyPrompts !== undefined
       ) {
-        content = input.character.mainPrompt.replaceAll('{{original}}', () => content);
+        content = input.character.mainPrompt.replaceAll('{{original}}', content);
       }
       return evalCbs(content, { withPos: false, ...(blockRole !== undefined ? { blockRole } : {}) });
     }

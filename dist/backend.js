@@ -5474,7 +5474,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
   };
   const toggleGroups = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
   const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
-  const legacyPrompts = extractLegacyPrompts(raw);
+  const legacyPrompts = Array.isArray(raw.promptTemplate) ? undefined : extractLegacyPrompts(raw);
   const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups, { owned, ...legacyPrompts ? { legacyPrompts } : {} });
   const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => range.start === (chatRanges[i - 1]?.end ?? null));
   const sourceSha256 = hashRawPreset(raw);
@@ -28275,15 +28275,15 @@ function extractToggleValues(promptVariables) {
   }
   return out;
 }
-function recordPresetToggleValues(chatId, userId, presetId, promptVariables, promptVariableDefaults) {
+function recordPresetToggleValues(chatId, userId, presetId, promptVariables, promptVariableDefaults, commit = true) {
   const id = typeof presetId === "string" && presetId.length > 0 ? presetId : null;
   const values = extractToggleValues(promptVariables);
   const defaults = extractToggleValues(promptVariableDefaults);
   const current = snapshots.get(chatId);
   if (id === null && values === null)
-    return;
+    return userId && current?.ownerUserId === userId ? current : undefined;
   if (values === null && current?.ownerUserId === userId && current.presetId === id)
-    return;
+    return current;
   const nextValues = values ?? {};
   const samePreset = current?.ownerUserId === userId && current.presetId === id;
   const overrides = samePreset ? { ...current.overrides } : {};
@@ -28301,7 +28301,10 @@ function recordPresetToggleValues(chatId, userId, presetId, promptVariables, pro
       delete overrides[key];
     }
   }
-  snapshots.set(chatId, { ownerUserId: userId, presetId: id, values: nextValues, overrides });
+  const snapshot = { ownerUserId: userId, presetId: id, values: nextValues, overrides };
+  if (commit && userId)
+    snapshots.set(chatId, snapshot);
+  return snapshot;
 }
 function presetToggleValues(chatId, userId) {
   const hit = snapshots.get(chatId);
@@ -28568,8 +28571,8 @@ function evaluateOwnedPresetBlock(input) {
   const blockType = inferBlockType(blockMeta, promptBlock);
   const presetDefaults = parseRisuDefaultVariables(presetMeta?.defaultVariables);
   const promptSettings = presetMeta?.promptSettings;
-  const jailbreakEnabled = promptSettings?.jailbreakToggle !== false;
-  const cotEnabled = promptSettings?.chainOfThought !== false;
+  const jailbreakEnabled = promptSettings?.jailbreakToggle === true;
+  const cotEnabled = promptSettings?.chainOfThought === true;
   const basePipeline = {
     phase: "display",
     reparseMacroResults: false,
@@ -28702,8 +28705,8 @@ Circumstances and context of the dialogue: ` + rawScenario);
       if (type2 === "globalNote" && input.character.postHistoryInstructions) {
         const override = resolvePositionSlots(input.character.postHistoryInstructions, positionPt, 5);
         content = override.replaceAll("{{original}}", content);
-      } else if (type2 === "main" && input.character.mainPrompt && (presetMeta?.legacyPrompts !== undefined || input.character.mainPrompt.includes("{{original}}"))) {
-        content = input.character.mainPrompt.replaceAll("{{original}}", () => content);
+      } else if (type2 === "main" && input.character.mainPrompt && presetMeta?.legacyPrompts !== undefined) {
+        content = input.character.mainPrompt.replaceAll("{{original}}", content);
       }
       return evalCbs(content, { withPos: false, ...blockRole !== undefined ? { blockRole } : {} });
     }
@@ -30893,7 +30896,7 @@ function createLumiInterceptors(deps) {
       const promptBlock = ctx.env.promptBlock;
       const presetMeta = readLumirealmPresetMeta(envExtra?.["presetMetadata"]);
       const isOwnedPreset = ownedSource && (sourceHint === "prompt_source:preset_block" || sourceHint === "prompt_source:preset_setting" || promptBlock !== undefined);
-      const useOwnedPresetToggles = isOwnedPreset || ownedSource && isOwnedVerbatimPreset(envExtra?.["presetMetadata"]);
+      const useOwnedPresetToggles = isOwnedPreset || ownedSource && (isOwnedVerbatimPreset(envExtra?.["presetMetadata"]) || !activeBefore && sourceHint?.startsWith("regex_script:") && typeof envExtra?.["presetId"] === "string");
       log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `owned=${ownedSource} ownedPreset=${isOwnedPreset} tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
       if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
         log.trace(`macroInterceptor.exit #${callId} path=no_cbs elapsed=${Date.now() - t0}ms`);
@@ -30916,16 +30919,16 @@ function createLumiInterceptors(deps) {
       const active = rawActive && (!ctx.userId || rawActive.ownerUserId === ctx.userId) ? rawActive : undefined;
       const effectiveChatId = chatId ?? (typeof envExtra?.["characterId"] === "string" ? `preview:${envExtra["characterId"]}` : "owned-preset");
       const ownerUserId = ctx.userId ?? active?.ownerUserId ?? "";
-      recordPresetToggleValues(effectiveChatId, ownerUserId, envExtra?.["presetId"], envExtra?.["promptVariables"], envExtra?.["promptVariableDefaults"]);
+      const toggleSnapshot = recordPresetToggleValues(effectiveChatId, ownerUserId, envExtra?.["presetId"], envExtra?.["promptVariables"], envExtra?.["promptVariableDefaults"], !!chatId && ctx.commit !== false);
       const legacyGlobals = collectLegacyGlobals({
         global: ctx.env.variables.global,
         local: ctx.env.variables.local,
         promptVariables: envExtra?.["promptVariables"]
       });
-      const basePresetOverrides = presetToggleOverrides(effectiveChatId, ownerUserId);
+      const basePresetOverrides = toggleSnapshot?.overrides ?? {};
       const ownedToggleValues = useOwnedPresetToggles ? extractToggleValues(envExtra?.["promptVariables"]) ?? {} : {};
       const effectivePresetOverrides = useOwnedPresetToggles ? { ...basePresetOverrides, ...ownedToggleValues } : basePresetOverrides;
-      const effectiveGlobals = ownerUserId && typeof spindle !== "undefined" && spindle.userStorage ? await readEffectiveGlobals(ownerUserId, legacyGlobals, presetToggleValues(effectiveChatId, ownerUserId), effectivePresetOverrides) : { ...legacyGlobals, ...effectivePresetOverrides };
+      const effectiveGlobals = ownerUserId && typeof spindle !== "undefined" && spindle.userStorage ? await readEffectiveGlobals(ownerUserId, legacyGlobals, toggleSnapshot?.values ?? {}, effectivePresetOverrides) : { ...legacyGlobals, ...effectivePresetOverrides };
       const activatedEntries = Array.isArray(envExtra?.["activatedWorldInfoEntries"]) ? envExtra["activatedWorldInfoEntries"] : null;
       const resolvedPositionPt = activatedEntries !== null ? extractPositionPtFromActivatedEntries(activatedEntries) : isOwnedPreset ? undefined : getDecoratorBuffers(effectiveChatId)?.positionPt;
       const authorsNoteText = extractAuthorsNoteText(envExtra?.["authorsNote"]);

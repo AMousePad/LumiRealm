@@ -1023,7 +1023,7 @@ export function translateRisuPreset(
 
   const toggleGroups = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
   const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
-  const legacyPrompts = extractLegacyPrompts(raw);
+  const legacyPrompts = Array.isArray(raw.promptTemplate) ? undefined : extractLegacyPrompts(raw);
   const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(
     raw.promptTemplate,
     toggleGroups,

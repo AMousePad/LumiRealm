@@ -53,8 +53,6 @@ import {
 import { collectLegacyGlobals, readEffectiveGlobals } from '../state/toggle-preferences.js';
 import {
   extractToggleValues,
-  presetToggleOverrides,
-  presetToggleValues,
   recordPresetToggleValues,
 } from '../state/preset-toggle-values.js';
 import {
@@ -280,7 +278,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         promptBlock !== undefined
       );
       const useOwnedPresetToggles = isOwnedPreset || (
-        ownedSource && isOwnedVerbatimPreset(envExtra?.['presetMetadata'])
+        ownedSource && (isOwnedVerbatimPreset(envExtra?.['presetMetadata']) ||
+          (!activeBefore && sourceHint?.startsWith('regex_script:') && typeof envExtra?.['presetId'] === 'string'))
       );
       log.trace(
         `macroInterceptor.enter #${callId} chat=${chatId ?? '<none>'} active_present=${activeBefore} ` +
@@ -323,19 +322,20 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         : undefined;
       const effectiveChatId = chatId ?? (typeof envExtra?.['characterId'] === 'string' ? `preview:${envExtra['characterId']}` : 'owned-preset');
       const ownerUserId = ctx.userId ?? active?.ownerUserId ?? '';
-      recordPresetToggleValues(
+      const toggleSnapshot = recordPresetToggleValues(
         effectiveChatId,
         ownerUserId,
         envExtra?.['presetId'],
         envExtra?.['promptVariables'],
         envExtra?.['promptVariableDefaults'],
+        !!chatId && ctx.commit !== false,
       );
       const legacyGlobals = collectLegacyGlobals({
         global: ctx.env.variables.global,
         local: ctx.env.variables.local,
         promptVariables: envExtra?.['promptVariables'],
       });
-      const basePresetOverrides = presetToggleOverrides(effectiveChatId, ownerUserId);
+      const basePresetOverrides = toggleSnapshot?.overrides ?? {};
       const ownedToggleValues = useOwnedPresetToggles ? (extractToggleValues(envExtra?.['promptVariables']) ?? {}) : {};
       const effectivePresetOverrides = useOwnedPresetToggles
         ? { ...basePresetOverrides, ...ownedToggleValues }
@@ -344,7 +344,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         ? await readEffectiveGlobals(
             ownerUserId,
             legacyGlobals,
-            presetToggleValues(effectiveChatId, ownerUserId),
+            toggleSnapshot?.values ?? {},
             effectivePresetOverrides,
           )
         : { ...legacyGlobals, ...effectivePresetOverrides };

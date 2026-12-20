@@ -26,13 +26,14 @@ export function recordPresetToggleValues(
   presetId: unknown,
   promptVariables: unknown,
   promptVariableDefaults?: unknown,
-): void {
+  commit = true,
+): PresetToggleSnapshot | undefined {
   const id = typeof presetId === 'string' && presetId.length > 0 ? presetId : null;
   const values = extractToggleValues(promptVariables);
   const defaults = extractToggleValues(promptVariableDefaults);
   const current = snapshots.get(chatId);
-  if (id === null && values === null) return;
-  if (values === null && current?.ownerUserId === userId && current.presetId === id) return;
+  if (id === null && values === null) return userId && current?.ownerUserId === userId ? current : undefined;
+  if (values === null && current?.ownerUserId === userId && current.presetId === id) return current;
 
   const nextValues = values ?? {};
   const samePreset = current?.ownerUserId === userId && current.presetId === id;
@@ -53,7 +54,9 @@ export function recordPresetToggleValues(
     }
   }
 
-  snapshots.set(chatId, { ownerUserId: userId, presetId: id, values: nextValues, overrides });
+  const snapshot = { ownerUserId: userId, presetId: id, values: nextValues, overrides };
+  if (commit && userId) snapshots.set(chatId, snapshot);
+  return snapshot;
 }
 
 export function presetToggleValues(chatId: string, userId: string): Record<string, string> {

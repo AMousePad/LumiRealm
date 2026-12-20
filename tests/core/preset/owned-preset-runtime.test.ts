@@ -3,6 +3,7 @@ import { setDecoratorBuffers, clearDecoratorBuffers } from '../../../src/interpr
 import { translateRisuPreset } from '../../../src/core/preset/risup-translator.js';
 import {
   OWNED_PRESET_CAPABILITY,
+  type LumirealmPresetMetadata,
   hasOwnedPresetCapability,
   isLegacyRisuPreset,
   isOwnedVerbatimPreset,
@@ -438,7 +439,23 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     }
   });
 
-  test('sendChat replaces dollar patterns in globalNote and leaves the legacy main wrapper unchanged', () => {
+  test('sendChat uses explicit switches for conditional blocks and jbtoggled', () => {
+    const evalBlock = (type: string, enabled?: boolean) => evaluateOwnedPresetBlock({
+      template: 'switch={{jbtoggled}}', blockMeta: { itemIndex: 0, type, baselineSha256: '' },
+      presetMeta: enabled === undefined ? {} : { promptSettings: { jailbreakToggle: enabled, chainOfThought: enabled } },
+      chatId: 'chat', userName: 'User', charName: 'Char', personaText: '', authorsNote: '',
+      character: { description: '', personality: '', scenario: '' }, chat: { messages: [] },
+      variables: {}, positionPt: {},
+    });
+    expect(evalBlock('plain')).toBe('switch=0');
+    for (const type of ['jailbreak', 'cot']) {
+      expect(evalBlock(type)).toBe('');
+      expect(evalBlock(type, false)).toBe('');
+      expect(evalBlock(type, true)).toBe('switch=1');
+    }
+  });
+
+  test('sendChat distinguishes globalNote and legacy main substitution from a template main block', () => {
     const out = evaluateOwnedPresetBlock({
       template: 'Price $$50 and $& literal {{original}}',
       blockMeta: { itemIndex: 0, type: 'plain', type2: 'globalNote', baselineSha256: '' },
@@ -459,8 +476,9 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     });
     expect(out).toBe('Wrap[Price $50 and {{original}} literal {{original}}]');
 
-    const mainOut = evaluateOwnedPresetBlock({
+    const mainOut = (raw: Record<string, unknown>) => evaluateOwnedPresetBlock({
       template: 'Cost $$99 $&',
+      presetMeta: translateRisuPreset(raw, 'main.risup', { owned: true }).preset.metadata!['lumirealm'] as LumirealmPresetMetadata,
       blockMeta: { itemIndex: 0, type: 'plain', type2: 'main', baselineSha256: '' },
       chatId: 'c-dollar',
       userName: 'U',
@@ -477,7 +495,9 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       variables: {},
       positionPt: {},
     });
-    expect(mainOut).toBe('Head(Cost $$99 $&)');
+    const raw = { mainPrompt: 'Cost $$99 $&' };
+    expect(mainOut({ ...raw, promptTemplate: [{ type: 'plain', type2: 'main', text: raw.mainPrompt }] })).toBe(raw.mainPrompt);
+    expect(mainOut(raw)).toBe('Head(Cost $99 {{original}})');
   });
 
   test('macro-interceptor-cache never caches volatile results', () => {
