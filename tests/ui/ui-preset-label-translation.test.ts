@@ -63,7 +63,7 @@ const CONNECTIONS = [
   { id: 'conn-2', name: 'Cheap Local', provider: 'ollama', model: 'llama3', is_default: false },
 ];
 
-function build(): {
+function build(hooks: Partial<Parameters<typeof mountModulesPanel>[0]> = {}): {
   root: HTMLElement;
   panel: ModulesPanelHandle;
   send: ReturnType<typeof mock>;
@@ -72,6 +72,7 @@ function build(): {
   (window.document.body as unknown as { appendChild(n: unknown): void }).appendChild(root);
   const send = mock((_msg: FrontendToBackend) => {});
   const panel = mountModulesPanel({
+    ...hooks,
     root,
     sendToBackend: send,
     log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, trace: () => {} },
@@ -104,6 +105,46 @@ function ssPick(window: Window, triggerId: string, value: string): void {
 }
 
 describe('preset label translation controls', () => {
+  test('locks cancellation after upload and releases the global task only for its own upgrade result', async () => {
+    const { setupImportOverlay } = await import('../../src/ui/import-overlay.js');
+    const { currentTask } = await import('../../src/ui/busy.js');
+    const overlay = setupImportOverlay({ info() {}, warn() {} }, () => {});
+    const { root, panel, send } = build({
+      onImportStart: (name, cancel) => overlay.notifyImportStart(name, 'module', cancel),
+      onPresetUpgradeStart: (id) => overlay.notifyPresetUpgradeStart(id),
+    });
+    try {
+      openPresets(root);
+      panel.handleBackendMessage({ type: 'risu_presets_pushed', hostSupportsOwnedPresets: true,
+        presets: [{ id: 'p', name: 'Legacy', mode: 'legacy-sourceless' }] });
+      const button = () => Array.from(root.querySelectorAll('button')).find(b => b.textContent.startsWith('Upgrade from'))!;
+      const cancel = () => Array.from(window.document.querySelectorAll('.lr-import-overlay button')).find(b => b.textContent === 'Cancel')!;
+      for (const ok of [false, true]) {
+        button().click();
+        await Promise.resolve();
+        await Promise.resolve();
+        const upload = uploads.at(-1)!;
+        expect(cancel().hasAttribute('hidden')).toBe(false);
+        const uploadId = ok ? 'retry' : 'first';
+        upload.url = '/api/v1/spindle-uploads/' + uploadId;
+        upload.options.onSuccess!();
+        expect(sentMessages(send).at(-1)).toMatchObject({ type: 'upgrade_preset_from_upload', presetId: 'p', uploadId });
+        expect(cancel().hasAttribute('hidden')).toBe(true);
+        for (const id of ['different', uploadId]) {
+          const result = { type: 'preset_upgrade_result', presetId: 'p', uploadId: id, ok, error: 'bad input' } as const;
+          overlay.handleBackendMessage(result);
+          panel.handleBackendMessage(result);
+          expect(Boolean(currentTask())).toBe(id !== uploadId);
+          expect(button().disabled).toBe(id !== uploadId);
+        }
+        expect(window.document.querySelector('.lr-import-overlay')!.textContent).toContain(ok ? 'Upgraded' : 'bad input');
+      }
+    } finally {
+      overlay.destroy();
+      panel.destroy();
+    }
+  });
+
   test('opening the Presets subtab asks for the connection list', () => {
     const { root, send } = build();
     expect(sentTypes(send)).not.toContain('request_connections_list');

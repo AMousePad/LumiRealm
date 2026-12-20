@@ -77,6 +77,7 @@ export interface CreateSidebarOptions {
   readonly onImportStart?: (fileName: string, onCancel?: () => boolean | void, totalBytes?: number) => boolean | void;
   readonly onImportError?: (message: string) => void;
   readonly onUploadProgress?: (sent: number, total: number) => void;
+  readonly onPresetUpgradeStart?: (uploadId: string) => void;
   readonly onModuleImportStart?: (fileName: string, onCancel?: () => boolean | void, totalBytes?: number) => boolean | void;
 }
 
@@ -176,6 +177,7 @@ export function createSidebar(opts: CreateSidebarOptions): SidebarHandle {
               ...(opts.onImportError ? { onImportError: opts.onImportError } : {}),
               ...(opts.onUploadProgress ? { onUploadProgress: opts.onUploadProgress } : {}),
             }),
+          ...(opts.onPresetUpgradeStart ? { onPresetUpgradeStart: opts.onPresetUpgradeStart } : {}),
           ...(opts.onModuleImportStart ? { onImportStart: opts.onModuleImportStart } : {}),
           ...(opts.onImportError ? { onImportError: opts.onImportError } : {}),
           ...(opts.onUploadProgress ? { onUploadProgress: opts.onUploadProgress } : {}),

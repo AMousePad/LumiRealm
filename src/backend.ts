@@ -2146,6 +2146,7 @@ const handlerRegistry: HandlerRegistry = {
       );
       send({
         type: 'preset_upgrade_result',
+        uploadId: msg.uploadId,
         presetId: res.presetId,
         ok: true,
         presetName: res.presetName,
@@ -2157,6 +2158,7 @@ const handlerRegistry: HandlerRegistry = {
     } catch (err) {
       send({
         type: 'preset_upgrade_result',
+        uploadId: msg.uploadId,
         presetId: msg.presetId,
         ok: false,
         error: errMsg(err),

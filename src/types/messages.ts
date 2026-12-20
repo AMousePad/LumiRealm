@@ -557,6 +557,7 @@ export type BackendToFrontend =
     }
   | {
       type: 'preset_upgrade_result';
+      uploadId: string;
       presetId: string;
       ok: boolean;
       presetName?: string;

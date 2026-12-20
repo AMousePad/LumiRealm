@@ -36720,6 +36720,7 @@ filename: ${m.filename}`;
     sendToBackend({ type: "request_modules" });
   });
   let presetImportInFlight = false;
+  let pendingUpgrade = null;
   presetUploadBtn.addEventListener("click", () => {
     onPresetUploadClicked();
   });
@@ -36804,6 +36805,7 @@ filename: ${m.filename}`;
     if (accepted === false) {
       presetImportInFlight = false;
       updateBusyControls();
+      renderRisuPresetsList();
       return;
     }
     const upload = new Upload(file, {
@@ -36842,6 +36844,8 @@ filename: ${m.filename}`;
           return;
         }
         if (upgradePresetId !== undefined) {
+          pendingUpgrade = uploadId;
+          opts.onPresetUpgradeStart?.(uploadId);
           setPresetStatus(`Upgrading preset from "${fileName}"…`, false);
           sendToBackend({
             type: "upgrade_preset_from_upload",
@@ -37195,6 +37199,9 @@ filename: ${m.filename}`;
         renderRisuPresetsList();
         break;
       case "preset_upgrade_result":
+        if (pendingUpgrade !== msg.uploadId)
+          break;
+        pendingUpgrade = null;
         presetImportInFlight = false;
         presetUploadBtn.disabled = false;
         if (msg.ok) {
@@ -37206,7 +37213,7 @@ filename: ${m.filename}`;
         renderRisuPresetsList();
         break;
       case "import_progress":
-        if (presetImportInFlight) {
+        if (presetImportInFlight && pendingUpgrade === null) {
           if (msg.phase === "done") {
             presetImportInFlight = false;
             presetUploadBtn.disabled = false;
@@ -40039,6 +40046,7 @@ function createSidebar(opts) {
             ...opts.onImportError ? { onImportError: opts.onImportError } : {},
             ...opts.onUploadProgress ? { onUploadProgress: opts.onUploadProgress } : {}
           }),
+          ...opts.onPresetUpgradeStart ? { onPresetUpgradeStart: opts.onPresetUpgradeStart } : {},
           ...opts.onModuleImportStart ? { onImportStart: opts.onModuleImportStart } : {},
           ...opts.onImportError ? { onImportError: opts.onImportError } : {},
           ...opts.onUploadProgress ? { onUploadProgress: opts.onUploadProgress } : {}
@@ -40949,6 +40957,7 @@ function setupImportOverlay(log, sendToBackend) {
   let pendingConsentRequestId = null;
   let pendingCancel = null;
   let importing = false;
+  let pendingUpgrade = null;
   const queuedOperations = new Map;
   function setIndeterminate() {
     progressOuter.classList.add("lr-import-progress-indeterminate");
@@ -41028,6 +41037,8 @@ function setupImportOverlay(log, sendToBackend) {
     phaseEl.textContent = PHASE_LABEL[phase] ?? phase;
     messageEl.textContent = message || "";
     lastPhase = phase;
+    if (phase === "done" || phase === "error")
+      pendingUpgrade = null;
     if (phase === "done" || phase === "error" || phase === "saving_payload")
       lockCancel();
     if (phase === "done") {
@@ -41151,6 +41162,12 @@ function setupImportOverlay(log, sendToBackend) {
     titleEl.classList.add("lr-busy");
     return true;
   }
+  function notifyPresetUpgradeStart(uploadId) {
+    if (!importing)
+      return;
+    pendingUpgrade = uploadId;
+    applyProgress("saving_payload", "Upgrading preset…", null);
+  }
   function setUploadProgress(sent, total) {
     if (!importing)
       return;
@@ -41181,7 +41198,18 @@ function setupImportOverlay(log, sendToBackend) {
         }
         break;
       }
+      case "preset_upgrade_result": {
+        if (pendingUpgrade !== msg.uploadId)
+          break;
+        if (msg.ok)
+          applyProgress("done", `Upgraded "${msg.presetName ?? msg.presetId}"`, 1);
+        else
+          applyProgress("error", msg.error || "Preset upgrade failed", null);
+        break;
+      }
       case "import_progress": {
+        if (pendingUpgrade !== null)
+          break;
         if (!visible && msg.phase !== "done" && msg.phase !== "error") {
           showOverlay(label || "character");
         }
@@ -41232,7 +41260,7 @@ function setupImportOverlay(log, sendToBackend) {
       finishTask(task.id);
     overlay.remove();
   }
-  return { handleBackendMessage, notifyImportStart, setUploadProgress, notifyImportError: (message) => {
+  return { handleBackendMessage, notifyImportStart, notifyPresetUpgradeStart, setUploadProgress, notifyImportError: (message) => {
     if (importing)
       applyProgress("error", message, null);
   }, destroy };
@@ -44244,6 +44272,7 @@ function mount(ctx) {
       onImportStart: (fileName, onCancel, totalBytes) => importOverlay.notifyImportStart(fileName, "drawer", onCancel, totalBytes),
       onUploadProgress: (sent, total) => importOverlay.setUploadProgress(sent, total),
       onImportError: (message) => importOverlay.notifyImportError(message),
+      onPresetUpgradeStart: importOverlay.notifyPresetUpgradeStart,
       onModuleImportStart: (fileName, onCancel, totalBytes) => importOverlay.notifyImportStart(fileName, "module", onCancel, totalBytes)
     });
     cleanups.push(() => sidebar?.destroy());

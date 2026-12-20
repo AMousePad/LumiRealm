@@ -256,6 +256,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
         importOverlay.notifyImportStart(fileName, 'drawer', onCancel, totalBytes),
       onUploadProgress: (sent, total) => importOverlay.setUploadProgress(sent, total),
       onImportError: message => importOverlay.notifyImportError(message),
+      onPresetUpgradeStart: importOverlay.notifyPresetUpgradeStart,
       onModuleImportStart: (fileName, onCancel, totalBytes) =>
         importOverlay.notifyImportStart(fileName, 'module', onCancel, totalBytes),
     });

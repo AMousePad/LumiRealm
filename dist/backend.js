@@ -40283,6 +40283,7 @@ var init_backend4 = __esm(() => {
         const res = await upgradePresetFromBytes(presetMigrationDeps(), ctx.userId, msg.presetId, upload.data, msg.fileName);
         send({
           type: "preset_upgrade_result",
+          uploadId: msg.uploadId,
           presetId: res.presetId,
           ok: true,
           presetName: res.presetName,
@@ -40294,6 +40295,7 @@ var init_backend4 = __esm(() => {
       } catch (err) {
         send({
           type: "preset_upgrade_result",
+          uploadId: msg.uploadId,
           presetId: msg.presetId,
           ok: false,
           error: errMsg(err)

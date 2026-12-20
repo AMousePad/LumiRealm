@@ -116,6 +116,7 @@ export interface MountModulesPanelOptions {
     readonly destroy: () => void;
   };
   readonly onImportStart?: (label: string, onCancel?: () => boolean | void, totalBytes?: number) => boolean | void;
+  readonly onPresetUpgradeStart?: (uploadId: string) => void;
   readonly onImportError?: (message: string) => void;
   readonly onUploadProgress?: (sent: number, total: number) => void;
 }
@@ -883,6 +884,7 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
 
   // Standalone preset import (.risup / .risupreset / .json)
   let presetImportInFlight = false;
+  let pendingUpgrade: string | null = null;
   presetUploadBtn.addEventListener('click', () => { void onPresetUploadClicked(); });
   presetTranslateCheck.addEventListener('change', () => { renderPresetLabelControls(); });
 
@@ -959,7 +961,7 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
       renderRisuPresetsList();
       setPresetStatus('Import cancelled', false);
     }, totalBytes);
-    if (accepted === false) { presetImportInFlight = false; updateBusyControls(); return; }
+    if (accepted === false) { presetImportInFlight = false; updateBusyControls(); renderRisuPresetsList(); return; }
 
     const upload = new tus.Upload(file, {
       endpoint: UPLOAD_ENDPOINT,
@@ -995,6 +997,8 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
           return;
         }
         if (upgradePresetId !== undefined) {
+          pendingUpgrade = uploadId;
+          opts.onPresetUpgradeStart?.(uploadId);
           setPresetStatus(`Upgrading preset from "${fileName}"…`, false);
           sendToBackend({
             type: 'upgrade_preset_from_upload',
@@ -1365,6 +1369,8 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
         renderRisuPresetsList();
         break;
       case 'preset_upgrade_result':
+        if (pendingUpgrade !== msg.uploadId) break;
+        pendingUpgrade = null;
         presetImportInFlight = false;
         presetUploadBtn.disabled = false;
         if (msg.ok) {
@@ -1378,7 +1384,7 @@ export function mountModulesPanel(opts: MountModulesPanelOptions): ModulesPanelH
         renderRisuPresetsList();
         break;
       case 'import_progress':
-        if (presetImportInFlight) {
+        if (presetImportInFlight && pendingUpgrade === null) {
           if (msg.phase === 'done') {
             presetImportInFlight = false;
             presetUploadBtn.disabled = false;
