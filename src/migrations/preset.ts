@@ -7,7 +7,7 @@ import type {
 import { TranslationError } from '../core/errors.js';
 import { restoreEditedSource } from './preset-content.js';
 import { decodeRisuPreset, type RisuPresetRaw } from '../core/preset/risup-decoder.js';
-import { translateRisuPreset } from '../core/preset/risup-translator.js';
+import { expandChatML, translateRisuPreset } from '../core/preset/risup-translator.js';
 import {
   hashBlockContent,
   isLegacyRisuPreset,
@@ -97,7 +97,7 @@ export function mergePresetInPlace(
   opts?: { readonly overwriteUserEdits?: boolean; readonly preserveBlockLinks?: boolean },
 ): MergedPresetUpgrade {
   const targetName = fallbackName || existing.name;
-  const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true });
+  const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true, deferChatML: true });
   const existingMeta = readLumirealmPresetMeta(existing.metadata);
   if (!isLegacyRisuPreset(existing.metadata)) {
     throw new TranslationError('risup/not_legacy', 'Only a legacy Risu preset can be upgraded.');
@@ -219,6 +219,9 @@ export function mergePresetInPlace(
       if (legacyBlock && matched.marker !== legacyBlock.marker) {
         throw new TranslationError('risup/migration_conflict', `The marker of "${matched.name}" was changed.`);
       }
+      if (newMeta?.type === 'chatML' && (matched.role !== legacyBlock?.role || hasStash(matched) || matched.placementBinding)) {
+        throw new TranslationError('risup/migration_conflict', `Cannot split a linked or role-edited ChatML block "${matched.name}".`);
+      }
       if (matched.enabled !== legacyBlock?.enabled) finalEnabled = matched.enabled;
       const recordedBaseline = existingMeta?.blockMeta?.[matched.id]?.baselineSha256 ?? null;
       const expectedBaseline = recordedBaseline
@@ -301,6 +304,7 @@ export function mergePresetInPlace(
     lastAnchorId = preserved.id;
   }
 
+  expandChatML(mergedBlocks, mergedBlockMeta);
   for (const block of mergedBlocks) {
     const existingBucket = rawExistingPromptVars[block.id];
     if (existingBucket && typeof existingBucket === 'object' && !Array.isArray(existingBucket)) {

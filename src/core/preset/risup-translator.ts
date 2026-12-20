@@ -4,6 +4,7 @@ import type {
   RegexScriptCreateDTO,
   UserPresetCreateDTO,
 } from 'lumiverse-spindle-types';
+import { parseChatML } from './chat-ml.js';
 import type { RisuPresetRaw } from './risup-decoder.js';
 import {
   PRESET_METADATA_SCHEMA_VERSION,
@@ -371,6 +372,7 @@ function risuChatRanges(template: readonly Record<string, unknown>[], owned: boo
 }
 
 export interface TranslatePromptBlocksOptions {
+  readonly deferChatML?: boolean;
   readonly owned?: boolean;
   readonly legacyPrompts?: OwnedLegacyPromptsMeta;
 }
@@ -970,10 +972,27 @@ export function translateRisuPromptBlocks(
     recordMeta(block, { itemIndex: -1, type: 'chat' });
   }
 
+  if (owned && !opts?.deferChatML) expandChatML(blocks, blockMeta);
   return { blocks, defaultsByBlockId, chatRanges, blockMeta };
 }
 
+// A legacy editor changed one source block. Split only after merging its edits and restoring order.
+export function expandChatML(blocks: PromptBlockDTO[], meta: Record<string, OwnedPresetBlockMeta>): void {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const original = blocks[index]!;
+    const item = meta[original.id];
+    if (item?.type !== 'chatML' || item.partIndex !== undefined) continue;
+    const parts = parseChatML(original.content).map(({ role, content }, partIndex) => {
+      const id = partIndex ? newUuid() : original.id;
+      meta[id] = { ...item, partIndex, baselineSha256: hashBlockContent(content) };
+      return { ...original, id, role, content };
+    });
+    blocks.splice(index, 1, ...parts);
+  }
+}
+
 export interface TranslateRisuPresetOptions {
+  readonly deferChatML?: boolean;
   readonly owned?: boolean;
   readonly sourceCaptured?: boolean;
 }
@@ -1026,7 +1045,7 @@ export function translateRisuPreset(
   const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(
     raw.promptTemplate,
     toggleGroups,
-    { owned, ...(legacyPrompts ? { legacyPrompts } : {}) },
+    { owned, deferChatML: opts?.deferChatML === true, ...(legacyPrompts ? { legacyPrompts } : {}) },
   );
   const wholeHistory = chatRanges.at(-1)?.end === 0
     && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));

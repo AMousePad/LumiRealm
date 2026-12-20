@@ -291,6 +291,36 @@
         "role": "user",
         "content": "Again"
       }
+    ],
+    "chatml_basic": [
+      {
+        "role": "system",
+        "content": "System Aria"
+      },
+      {
+        "role": "user",
+        "content": "Hello User"
+      },
+      {
+        "role": "assistant",
+        "content": "Reply 5"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "user",
+        "content": "Question"
+      },
+      {
+        "role": "assistant",
+        "content": "Answer"
+      },
+      {
+        "role": "user",
+        "content": "Again"
+      }
     ]
   }
 }

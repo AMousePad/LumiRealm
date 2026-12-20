@@ -7,6 +7,7 @@ import {
   type LumirealmPresetMetadata,
   type OwnedPresetBlockMeta,
 } from './owned-metadata.js';
+import { parseChatML } from './chat-ml.js';
 import { resolvePositionSlots } from './position-slots.js';
 
 export { resolvePositionSlots };
@@ -360,10 +361,8 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       return evalCbs(template, { withPos: true, blockRole });
     }
 
-    case 'chatML': {
-      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(template, { withPos: false, blockRole });
-    }
+    case 'chatML':
+      return evalCbs(template);
 
     case 'plain':
     default: {
@@ -725,6 +724,17 @@ export function assembleRisuPromptTemplate(input: RisuPromptAssemblyInput): Risu
           blockMeta: { itemIndex: i, type: 'postEverything', baselineSha256: '' },
         });
         pushPrompts([{ role: 'system', content }]);
+        break;
+      }
+
+      case 'chatML': {
+        pushPrompts(parseChatML(card.text ?? '').map(({ role, content }, partIndex) => ({
+          role,
+          content: evaluateOwnedPresetBlock({
+            ...baseEvalInput, template: content,
+            blockMeta: { itemIndex: i, partIndex, type: 'chatML', baselineSha256: '' },
+          }),
+        })));
         break;
       }
 

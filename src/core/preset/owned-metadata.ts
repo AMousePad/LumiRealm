@@ -8,6 +8,7 @@ export type PresetEvaluationMode = 'owned-verbatim' | 'legacy-translated';
 
 export interface OwnedPresetBlockMeta {
   readonly itemIndex: number;
+  readonly partIndex?: number;
   readonly type: string;
   readonly type2?: string;
   readonly role2?: string;

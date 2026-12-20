@@ -3543,6 +3543,24 @@ var init_risup_decoder = __esm(() => {
   init_errors();
 });
 
+// src/core/preset/chat-ml.ts
+function parseChatML(text) {
+  const source = text.trim();
+  const parts = source.split("<|im_start|>").filter(Boolean);
+  if (!source.startsWith("<|im_start|>") || !parts.length) {
+    throw new TranslationError("risup/invalid_chatml", "ChatML requires a message starting with <|im_start|>.");
+  }
+  return parts.map((part) => {
+    const header = /^(system|user|assistant)(?:<\|im_sep\|>| |\n)/.exec(part);
+    const role = header?.[1] === "system" || header?.[1] === "assistant" ? header[1] : "user";
+    const content = part.slice(header?.[0].length ?? 0).trim().replace(/<\|im_end\|>$/, "").replace(/<Thoughts>(.+)<\/Thoughts>/gms, "");
+    return { role, content };
+  });
+}
+var init_chat_ml = __esm(() => {
+  init_errors();
+});
+
 // src/util/sha256.ts
 function sha256Hex(input) {
   const paddedLength = Math.ceil((input.length + 9) / 64) * 64;
@@ -5445,7 +5463,23 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
     blocks.push(block);
     recordMeta(block, { itemIndex: -1, type: "chat" });
   }
+  if (owned && !opts?.deferChatML)
+    expandChatML(blocks, blockMeta);
   return { blocks, defaultsByBlockId, chatRanges, blockMeta };
+}
+function expandChatML(blocks, meta) {
+  for (let index = blocks.length - 1;index >= 0; index--) {
+    const original = blocks[index];
+    const item = meta[original.id];
+    if (item?.type !== "chatML" || item.partIndex !== undefined)
+      continue;
+    const parts = parseChatML(original.content).map(({ role, content }, partIndex) => {
+      const id = partIndex ? newUuid() : original.id;
+      meta[id] = { ...item, partIndex, baselineSha256: hashBlockContent(content) };
+      return { ...original, id, role, content };
+    });
+    blocks.splice(index, 1, ...parts);
+  }
 }
 function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
   const owned = opts?.owned === true;
@@ -5476,7 +5510,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
   const toggleGroups = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
   const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
   const legacyPrompts = Array.isArray(raw.promptTemplate) ? undefined : extractLegacyPrompts(raw);
-  const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups, { owned, ...legacyPrompts ? { legacyPrompts } : {} });
+  const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups, { owned, deferChatML: opts?.deferChatML === true, ...legacyPrompts ? { legacyPrompts } : {} });
   const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));
   const sourceSha256 = hashRawPreset(raw);
   const regexScripts = [];
@@ -5580,6 +5614,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
 }
 var isFromEnd = (bound) => Number.isInteger(bound) && bound < 0, DEFAULT_LEGACY_ORDER;
 var init_risup_translator = __esm(() => {
+  init_chat_ml();
   init_owned_metadata();
   init_regex();
   init_errors();
@@ -28712,10 +28747,8 @@ Circumstances and context of the dialogue: ` + rawScenario);
       const blockRole = toRisuPromptBlockRole(promptBlock?.role);
       return evalCbs(template, { withPos: true, blockRole });
     }
-    case "chatML": {
-      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(template, { withPos: false, blockRole });
-    }
+    case "chatML":
+      return evalCbs(template);
     case "plain":
     default: {
       const blockRole = promptBlock ? toRisuPromptBlockRole(promptBlock.role) : undefined;
@@ -28736,6 +28769,7 @@ var init_runtime_evaluator = __esm(() => {
   init_lorebook_decorators();
   init_pipeline2();
   init_owned_metadata();
+  init_chat_ml();
   init_position_slots();
 });
 
@@ -32348,7 +32382,7 @@ function stripSnapshotExtras(block) {
 }
 function mergePresetInPlace(existing, raw, fallbackName, opts) {
   const targetName = fallbackName || existing.name;
-  const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true });
+  const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true, deferChatML: true });
   const existingMeta = readLumirealmPresetMeta(existing.metadata);
   if (!isLegacyRisuPreset(existing.metadata)) {
     throw new TranslationError("risup/not_legacy", "Only a legacy Risu preset can be upgraded.");
@@ -32462,6 +32496,9 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
       if (legacyBlock && matched.marker !== legacyBlock.marker) {
         throw new TranslationError("risup/migration_conflict", `The marker of "${matched.name}" was changed.`);
       }
+      if (newMeta?.type === "chatML" && (matched.role !== legacyBlock?.role || hasStash(matched) || matched.placementBinding)) {
+        throw new TranslationError("risup/migration_conflict", `Cannot split a linked or role-edited ChatML block "${matched.name}".`);
+      }
       if (matched.enabled !== legacyBlock?.enabled)
         finalEnabled = matched.enabled;
       const recordedBaseline = existingMeta?.blockMeta?.[matched.id]?.baselineSha256 ?? null;
@@ -32535,6 +32572,7 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     }
     lastAnchorId = preserved.id;
   }
+  expandChatML(mergedBlocks, mergedBlockMeta);
   for (const block of mergedBlocks) {
     const existingBucket = rawExistingPromptVars[block.id];
     if (existingBucket && typeof existingBucket === "object" && !Array.isArray(existingBucket)) {

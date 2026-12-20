@@ -410,6 +410,36 @@ describe('Two-tier preset migration', () => {
     ]);
   });
 
+  test('expands ChatML after restoring edits and preserves the block placement and first ID', () => {
+    const text = '<|im_start|>user Hi {{getvar::x}}<|im_end|><|im_start|>assistant\n<Thoughts>private</Thoughts>Ok<|im_end|>';
+    const raw = { name: 'Example', promptTemplate: [{ type: 'chatML', name: 'Few shot', text }, { type: 'chat' }] };
+    const legacy = translateRisuPreset(raw, 'source.risup', { sourceCaptured: true });
+    const existing = { ...legacy.preset, id: 'example', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const first = existing.prompt_order.find(block => block.name === 'Few shot')!;
+    first.content = first.content.replace('Hi', 'Welcome');
+    first.enabled = false;
+    const merged = mergePresetInPlace(existing, raw);
+    const meta = readLumirealmPresetMeta(merged.metadata)!;
+    const chatML = merged.prompt_order.filter(b => meta.blockMeta?.[b.id]?.type === 'chatML');
+    expect(chatML).toMatchObject([
+      { id: first.id, role: 'user', content: 'Welcome {{getvar::x}}', enabled: false, position: 'pre_history' },
+      { role: 'assistant', content: 'Ok', enabled: false, position: 'pre_history' },
+    ]);
+    expect(chatML.map(b => meta.blockMeta?.[b.id]?.partIndex)).toEqual([0, 1]);
+    expect(merged.preservedUserEdits).toContain('Few shot');
+  });
+
+  test('ChatML keeps CBS verbatim per role and rejects malformed input before saving', () => {
+    const translate = (text: string) => translateRisuPreset({
+      promptTemplate: [{ type: 'chatML', text }, { type: 'chat' }],
+    }, 'example.risup', { owned: true });
+    const { preset } = translate(' <|im_start|>system<|im_sep|>{{getvar::x}}<|im_end|><|im_start|>other three<|im_end|> ');
+    expect(preset.prompt_order!.slice(0, 2)).toMatchObject([
+      { role: 'system', content: '{{getvar::x}}' }, { role: 'user', content: 'other three' },
+    ]);
+    expect(() => translate('No opening marker')).toThrow(/ChatML/);
+  });
+
   test('a partial archive write leaves a legacy preset untouched and retryable', async () => {
     const legacy = translateRisuPreset(rawPreset, 'source.risup');
     const existing = { ...legacy.preset, id: 'retry', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
