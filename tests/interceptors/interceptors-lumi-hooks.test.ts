@@ -506,6 +506,27 @@ describe('createLumiInterceptors', () => {
     expect(imported).not.toHaveProperty('outputOrder');
   });
 
+  test('worldInfoInterceptor: keeps all required groups and computes the Risu slice before sending it to the host', async () => {
+    setupSpindle(stub, captured);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const entry = { id: 'imported', content: 'Lore', key: ['dragon'], keysecondary: ['king', 'queen'],
+      selective: true, use_regex: false, extensions: { _risu_source_hash: 'stamp',
+        _risu_additional_keys: [['castle', 'forest'], ['moon']] } };
+    const result = await captured.worldInfoInterceptor!({
+      chatId: 'chat-1', entries: [entry, { ...entry, id: 'regex', use_regex: true, scan_depth: 2,
+        key: ['/rain/i'], keysecondary: [], extensions: { _risu_source_hash: 'stamp' } }],
+      messages: Array.from({ length: 5 }, (_, i) => ({ content: 'a', role: 'user', is_greeting: i === 0 })),
+      chatTurn: 4, chatMetadata: {},
+      activationSettings: { globalScanDepth: 5, maxRecursionPasses: 0 },
+    });
+    expect(result).toMatchObject({ mutated: [
+      { id: 'imported', scan: { messageStart: -1, excludeGreeting: true,
+        secondaryGroups: [['king', 'queen'], ['castle', 'forest'], ['moon']] } },
+      { id: 'regex', scan: { messageStart: 2, excludeGreeting: true, regexLiterals: true } },
+    ] });
+  });
+
   test('worldInfoInterceptor: handles missing userId cleanly', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();

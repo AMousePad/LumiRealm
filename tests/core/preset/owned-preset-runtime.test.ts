@@ -415,6 +415,18 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     expect(ptMap).toEqual({ hero: 'Earlier body\nHero body' });
   });
 
+  test('reverses loadLoreBookV3Prompt priority and source-index ties independent of row order', () => {
+    const entry = (name: string, priority: number, index: number) => ({
+      content: '@@position pt_list\n' + name, priority, order_value: 10, extensions: { _risu_array_index: index },
+    });
+    const first = entry('first', 20, 0);
+    const second = entry('second', 10, 1);
+    const third = entry('third', 10, 2);
+    for (const rows of [[third, first, second], [first, second, third], [second, third, first]]) {
+      expect(extractPositionPtFromActivatedEntries(rows)).toEqual({ list: 'third\nsecond\nfirst' });
+    }
+  });
+
   test('sendChat replaces dollar patterns in globalNote and leaves the legacy main wrapper unchanged', () => {
     const out = evaluateOwnedPresetBlock({
       template: 'Price $$50 and $& literal {{original}}',

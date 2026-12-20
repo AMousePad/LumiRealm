@@ -130,11 +130,11 @@ function readPtSlotFromEntry(entry: ActivatedWorldInfoEntryView): { readonly nam
   return null;
 }
 
-// Mirrors Risu's loadLoreBookV3Prompt sorting (descending order then reversed) and '\n' join.
+// loadLoreBookV3Prompt stably sorts by priority, then insertion order, and reverses the result.
 export function extractPositionPtFromActivatedEntries(
   entries: readonly ActivatedWorldInfoEntryView[],
 ): Record<string, string> {
-  const buckets = new Map<string, Array<{ readonly order: number; readonly body: string }>>();
+  const buckets = new Map<string, Array<{ order: number; priority: number; index: number; body: string }>>();
   for (const entry of entries) {
     const pt = readPtSlotFromEntry(entry);
     if (!pt) continue;
@@ -144,12 +144,13 @@ export function extractPositionPtFromActivatedEntries(
       ? entry.priority
       : 0;
     const list = buckets.get(pt.name) ?? [];
-    list.push({ order, body: pt.body });
+    const index = entry.extensions?.['_risu_array_index'];
+    list.push({ order, priority: entry.priority ?? order, index: typeof index === 'number' ? index : list.length, body: pt.body });
     buckets.set(pt.name, list);
   }
   const out: Record<string, string> = {};
   for (const [name, list] of buckets) {
-    const ordered = [...list].sort((a, b) => b.order - a.order).reverse();
+    const ordered = list.sort((a, b) => a.order - b.order || a.priority - b.priority || b.index - a.index);
     out[name] = ordered.map((item) => item.body).join('\n');
   }
   return out;

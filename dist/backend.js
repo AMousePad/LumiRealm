@@ -28500,12 +28500,13 @@ function extractPositionPtFromActivatedEntries(entries) {
       continue;
     const order = typeof entry.order_value === "number" && Number.isFinite(entry.order_value) ? entry.order_value : typeof entry.priority === "number" && Number.isFinite(entry.priority) ? entry.priority : 0;
     const list = buckets.get(pt.name) ?? [];
-    list.push({ order, body: pt.body });
+    const index = entry.extensions?.["_risu_array_index"];
+    list.push({ order, priority: entry.priority ?? order, index: typeof index === "number" ? index : list.length, body: pt.body });
     buckets.set(pt.name, list);
   }
   const out = {};
   for (const [name, list] of buckets) {
-    const ordered = [...list].sort((a, b) => b.order - a.order).reverse();
+    const ordered = list.sort((a, b) => a.order - b.order || a.priority - b.priority || b.index - a.index);
     out[name] = ordered.map((item) => item.body).join(`
 `);
   }
@@ -30763,6 +30764,27 @@ var init_lorebook_decorator_runtime = __esm(() => {
 });
 
 // src/interceptors/lumi-hooks.ts
+function risuScanOptions(entry, messageCount, defaultDepth) {
+  const groups = [];
+  if (entry.selective && entry.keysecondary.length)
+    groups.push(entry.keysecondary);
+  const additional = entry.extensions["_risu_additional_keys"];
+  if (Array.isArray(additional)) {
+    for (const group of additional) {
+      if (!Array.isArray(group) || !group.length || !group.every((key) => typeof key === "string" && key))
+        continue;
+      if (!groups.some((g) => g.length === group.length && g.every((key, i) => key === group[i])))
+        groups.push(group);
+    }
+  }
+  const depth = entry.scan_depth ?? defaultDepth;
+  return {
+    excludeGreeting: true,
+    ...typeof depth === "number" ? { messageStart: messageCount - depth } : {},
+    ...groups.length ? { secondaryGroups: groups } : {},
+    ...entry.use_regex ? { regexLiterals: true } : {}
+  };
+}
 function cardDisablesRecursiveWorldInfo(active) {
   const source = active.lumirealm.source?.card;
   if (!source || typeof source !== "object" || Array.isArray(source))
@@ -31420,11 +31442,13 @@ function createLumiInterceptors(deps) {
             placement
           });
         }
+        const messageCount = ctx.messages.filter((m) => !m.is_greeting).length;
         for (const entry of selectionEntries) {
           mutations.set(entry.id, {
             ...mutations.get(entry.id),
             id: entry.id,
-            outputOrder: "insertion"
+            outputOrder: "insertion",
+            ...!entry.constant && entry.key.length > 0 ? { scan: risuScanOptions(entry, messageCount, ctx.activationSettings.globalScanDepth) } : {}
           });
         }
         result.mutated = [...mutations.values()];

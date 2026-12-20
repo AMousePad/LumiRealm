@@ -7,6 +7,12 @@ type WorldInfoPlacement =
   | { readonly type: 'outlet_only' };
 type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
   readonly placement?: WorldInfoPlacement;
+  readonly scan?: {
+    readonly excludeGreeting: true;
+    readonly messageStart?: number;
+    readonly secondaryGroups?: readonly (readonly string[])[];
+    readonly regexLiterals?: true;
+  };
 };
 type WorldInfoResult = Omit<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO, 'mutated'> & {
   readonly additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[];
@@ -157,6 +163,30 @@ export interface CreateLumiInterceptorsDeps {
 
 export interface LumiInterceptors {
   readonly registerAll: () => void;
+}
+
+function risuScanOptions(
+  entry: import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO,
+  messageCount: number,
+  defaultDepth: number | null,
+): NonNullable<WorldInfoMutation['scan']> {
+  const groups: Array<readonly string[]> = [];
+  if (entry.selective && entry.keysecondary.length) groups.push(entry.keysecondary);
+  const additional = entry.extensions['_risu_additional_keys'];
+  if (Array.isArray(additional)) {
+    for (const group of additional) {
+      if (!Array.isArray(group) || !group.length || !group.every(key => typeof key === 'string' && key)) continue;
+      // Legacy imports also copied the first additional group into the secondary keys.
+      if (!groups.some(g => g.length === group.length && g.every((key, i) => key === group[i]))) groups.push(group);
+    }
+  }
+  const depth = entry.scan_depth ?? defaultDepth;
+  return {
+    excludeGreeting: true,
+    ...(typeof depth === 'number' ? { messageStart: messageCount - depth } : {}),
+    ...(groups.length ? { secondaryGroups: groups } : {}),
+    ...(entry.use_regex ? { regexLiterals: true } : {}),
+  };
 }
 
 function cardDisablesRecursiveWorldInfo(active: ActiveCard): boolean {
@@ -1119,11 +1149,14 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             placement,
           });
         }
+        const messageCount = ctx.messages.filter(m => !m.is_greeting).length;
         for (const entry of selectionEntries) {
           mutations.set(entry.id, {
             ...mutations.get(entry.id),
             id: entry.id,
             outputOrder: 'insertion',
+            ...(!entry.constant && entry.key.length > 0
+              ? { scan: risuScanOptions(entry, messageCount, ctx.activationSettings.globalScanDepth) } : {}),
           });
         }
         result.mutated = [...mutations.values()];
