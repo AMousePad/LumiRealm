@@ -73,6 +73,7 @@ function makePresetStore(initial: UserPresetDTO[]): {
         const next: UserPresetDTO = {
           ...current,
           ...(input.prompt_order !== undefined ? { prompt_order: structuredClone(input.prompt_order) as any } : {}),
+          ...(input.prompts !== undefined ? { prompts: structuredClone(input.prompts) } : {}),
           ...(input.metadata !== undefined ? { metadata: structuredClone(input.metadata) } : {}),
           cache_revision: current.cache_revision + 1,
         };
@@ -152,6 +153,7 @@ describe('Two-tier preset migration', () => {
 
     const after = getById('preset-tier-a');
     expect(after.id).toBe('preset-tier-a');
+    expect(after.prompts).toMatchObject({ promptBehavior: { emptySendNudge: '', newChatPrompt: '[Start a new chat]' } });
     expect(after.cache_revision).toBe(4);
     expect(isOwnedVerbatimPreset(after.metadata)).toBe(true);
 
@@ -197,7 +199,7 @@ describe('Two-tier preset migration', () => {
       engine: 'classic',
       parameters: legacy.preset.parameters ?? {},
       prompt_order: blocks as any,
-      prompts: {},
+      prompts: { promptBehavior: { emptySendNudge: 'Custom nudge' }, completionSettings: { squashSystemMessages: false } },
       metadata: {
         source: 'risupreset',
         risuPresetName: rawPreset.name,
@@ -227,6 +229,10 @@ describe('Two-tier preset migration', () => {
     const after = getById('preset-tier-b');
     expect(isOwnedVerbatimPreset(after.metadata)).toBe(true);
     expect(readLumirealmPresetMeta(after.metadata)?.sourceCaptured).toBe(true);
+    expect(after.prompts).toMatchObject({
+      promptBehavior: { emptySendNudge: 'Custom nudge', newChatPrompt: '[Start a new chat]' },
+      completionSettings: { squashSystemMessages: false },
+    });
     expect(after.prompt_order.find((b) => b.name === 'Rule Block')!.content).toBe(
       '{{#if_pure {{? {{getglobalvar::toggle_flag}}=1}}}}ON{{/if_pure}}',
     );

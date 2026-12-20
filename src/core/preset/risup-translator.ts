@@ -335,7 +335,7 @@ export function transformPresetTemplate(template: string): string {
   return result;
 }
 
-/** A Risu chat item's slice as offsets from the chat end (0 is the end); a null start is the first message. */
+/** Positive bounds count from the start, negatives from the end. Null starts and zero ends are open. */
 export interface RisuChatRange {
   readonly start: number | null;
   readonly end: number;
@@ -343,9 +343,9 @@ export interface RisuChatRange {
 
 export const isFromEnd = (bound: unknown): bound is number => Number.isInteger(bound) && (bound as number) < 0;
 
-// Risu's sendChat 'chat' case slices its chat list per item. Positive indices count from Risu's example
-// and separator prefix, which the host history lacks, and one host history cannot repeat or reorder messages.
-function risuChatRanges(template: readonly Record<string, unknown>[]): RisuChatRange[] {
+// A single host history cannot repeat, reorder or anchor intervening blocks at a dynamic depth.
+function risuChatRanges(template: readonly Record<string, unknown>[], owned: boolean): RisuChatRange[] {
+  const single = owned && template.filter(item => item['type'] === 'chat').length === 1;
   const ranges: RisuChatRange[] = [];
   for (const item of template) {
     if (item['type'] !== 'chat') continue;
@@ -353,6 +353,10 @@ function risuChatRanges(template: readonly Record<string, unknown>[]): RisuChatR
     const label = `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}]`;
     let range: RisuChatRange = { start: null, end: 0 };
     if (rangeStart !== -1000) {
+      if (single && Number.isSafeInteger(rangeStart) && (rangeEnd === 'end' || Number.isSafeInteger(rangeEnd))) {
+        if (rangeEnd === 0) return [];
+        return [{ start: rangeStart === 0 ? null : rangeStart as number, end: rangeEnd === 'end' ? 0 : rangeEnd as number }];
+      }
       if (!(rangeStart === 0 || isFromEnd(rangeStart)) || !(rangeEnd === 'end' || isFromEnd(rangeEnd))) {
         throw new TranslationError('risup/unsupported_chat_range', `${label} is not relative to the chat end`);
       }
@@ -512,7 +516,7 @@ export function translateRisuPromptBlocks(
   let chats = 0;
   let chatRanges: RisuChatRange[] = [{ start: null, end: 0 }];
   if (Array.isArray(template)) {
-    chatRanges = risuChatRanges(template);
+    chatRanges = risuChatRanges(template, owned);
     for (let itemIndex = 0; itemIndex < template.length; itemIndex++) {
       const item = template[itemIndex]!;
       const type = typeof item['type'] === 'string' ? item['type'] : 'plain';
@@ -1091,6 +1095,10 @@ export function translateRisuPreset(
     };
   }
 
+  const model = typeof raw.aiModel === 'string' ? raw.aiModel : '';
+  const separator = model.startsWith('novelai') || promptSettings?.trimStartNewChat ? '' : '[Start a new chat]';
+  const squash = !model || model.startsWith('gpt') || model.startsWith('claude') ||
+    model === 'openrouter' || model === 'reverse_proxy';
   const preset: UserPresetCreateDTO = {
     name,
     provider: 'loom',
@@ -1099,11 +1107,20 @@ export function translateRisuPreset(
       samplerOverrides,
       completionSettings: {
         useSystemPrompt: true,
-        squashSystemMessages: false,
+        squashSystemMessages: owned && squash,
         enableFunctionCalling: true,
         namesBehavior: 0,
       },
     },
+    ...(owned ? {
+      prompts: {
+        promptBehavior: {
+          newChatPrompt: separator, newGroupChatPrompt: separator,
+          includeNewChatPromptInHistory: true, emptySendNudge: '',
+        },
+        completionSettings: { squashSystemMessages: squash },
+      },
+    } : {}),
     prompt_order: blocks,
     metadata: {
       source: 'risupreset',

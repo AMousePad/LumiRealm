@@ -4875,7 +4875,8 @@ function transformPresetTemplate(template) {
   result = result.replace(/\{\{not_equal::/g, "{{risuNotEqual::");
   return result;
 }
-function risuChatRanges(template) {
+function risuChatRanges(template, owned) {
+  const single = owned && template.filter((item) => item["type"] === "chat").length === 1;
   const ranges = [];
   for (const item of template) {
     if (item["type"] !== "chat")
@@ -4884,6 +4885,11 @@ function risuChatRanges(template) {
     const label = `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}]`;
     let range = { start: null, end: 0 };
     if (rangeStart !== -1000) {
+      if (single && Number.isSafeInteger(rangeStart) && (rangeEnd === "end" || Number.isSafeInteger(rangeEnd))) {
+        if (rangeEnd === 0)
+          return [];
+        return [{ start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd }];
+      }
       if (!(rangeStart === 0 || isFromEnd(rangeStart)) || !(rangeEnd === "end" || isFromEnd(rangeEnd))) {
         throw new TranslationError("risup/unsupported_chat_range", `${label} is not relative to the chat end`);
       }
@@ -5009,7 +5015,7 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
   let chats = 0;
   let chatRanges = [{ start: null, end: 0 }];
   if (Array.isArray(template)) {
-    chatRanges = risuChatRanges(template);
+    chatRanges = risuChatRanges(template, owned);
     for (let itemIndex = 0;itemIndex < template.length; itemIndex++) {
       const item = template[itemIndex];
       const type = typeof item["type"] === "string" ? item["type"] : "plain";
@@ -5532,6 +5538,9 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
       ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {}
     };
   }
+  const model = typeof raw.aiModel === "string" ? raw.aiModel : "";
+  const separator = model.startsWith("novelai") || promptSettings?.trimStartNewChat ? "" : "[Start a new chat]";
+  const squash = !model || model.startsWith("gpt") || model.startsWith("claude") || model === "openrouter" || model === "reverse_proxy";
   const preset = {
     name,
     provider: "loom",
@@ -5540,11 +5549,22 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
       samplerOverrides,
       completionSettings: {
         useSystemPrompt: true,
-        squashSystemMessages: false,
+        squashSystemMessages: owned && squash,
         enableFunctionCalling: true,
         namesBehavior: 0
       }
     },
+    ...owned ? {
+      prompts: {
+        promptBehavior: {
+          newChatPrompt: separator,
+          newGroupChatPrompt: separator,
+          includeNewChatPromptInHistory: true,
+          emptySendNudge: ""
+        },
+        completionSettings: { squashSystemMessages: squash }
+      }
+    } : {},
     prompt_order: blocks,
     metadata: {
       source: "risupreset",
@@ -30119,23 +30139,30 @@ var init_prompt_regex_apply = __esm(() => {
 
 // src/interceptors/risu-chat-ranges.ts
 function applyRisuChatRanges(messages, presetMetadata) {
-  const ranges = presetMetadata?.chatRanges;
+  const metadata = presetMetadata;
+  const ranges = metadata?.chatRanges;
   if (ranges === undefined)
     return messages;
-  if (!Array.isArray(ranges) || !ranges.every(isChatRange)) {
+  if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, metadata?.mode === "owned-verbatim"))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
   const total = messages.filter((message) => message.__isChatHistory).length;
+  const slices = ranges.map(({ start, end }) => ({
+    start: start === null ? 0 : start < 0 ? total + start : start,
+    end: end > 0 ? end : total + end
+  }));
   let index = -1;
   return messages.filter((message) => {
     if (!message.__isChatHistory)
       return true;
     index++;
-    return ranges.some((range) => (range.start === null || index >= total + range.start) && index < total + range.end);
+    return slices.some((range) => index >= range.start && index < range.end);
   });
 }
-var isChatRange = (range) => {
+var isChatRange = (range, owned) => {
   const { start, end } = range ?? {};
+  if (owned)
+    return (start === null || Number.isSafeInteger(start)) && Number.isSafeInteger(end);
   return (start === null || isFromEnd(start)) && (end === 0 || isFromEnd(end));
 };
 var init_risu_chat_ranges = __esm(() => {
@@ -32477,8 +32504,17 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     promptVariables: mergedPromptVariables,
     lumirealm: nextLumirealm
   };
+  const prompts = { ...existing.prompts };
+  for (const [key, defaults] of Object.entries(owned.preset.prompts ?? {})) {
+    const current = prompts[key];
+    prompts[key] = {
+      ...defaults,
+      ...current && typeof current === "object" ? current : {}
+    };
+  }
   return {
     prompt_order: mergedBlocks,
+    prompts,
     metadata: mergedMetadata,
     preservedVariablesCount,
     preservedUserEdits,
@@ -32511,6 +32547,7 @@ async function autoMigrateSourceCapturedPresets(deps, userId) {
       const merged = mergePresetInPlace(preset, stored.raw, preset.name);
       await deps.presetsApi.update(preset.id, {
         prompt_order: merged.prompt_order,
+        prompts: merged.prompts,
         metadata: merged.metadata,
         expected_cache_revision: preset.cache_revision
       }, userId);
@@ -32536,6 +32573,7 @@ async function upgradePresetFromBytes(deps, userId, presetId, bytes, fileName, o
   const merged = mergePresetInPlace(existing, raw, existing.name, opts);
   const updated = await deps.presetsApi.update(presetId, {
     prompt_order: merged.prompt_order,
+    prompts: merged.prompts,
     metadata: merged.metadata,
     expected_cache_revision: existing.cache_revision
   }, userId);

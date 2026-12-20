@@ -52,6 +52,35 @@ for (const chats of [
   });
 }
 
+test('owned imports slice the separator and selected messages using absolute or relative indices', () => {
+  for (const [start, end] of [[1, 'end'], [1, 3], [0, 2], [2, -1], [-2, 'end'], [5, 'end']] as const) {
+    const preset = translateRisuPreset({
+      promptTemplate: [{ type: 'chat', rangeStart: start, rangeEnd: end }],
+      promptSettings: { trimStartNewChat: false },
+    }, 'slices.risup', { owned: true }).preset;
+    const messages = history(4);
+    const selected = applyRisuChatRanges(messages, preset.metadata!['lumirealm']).filter(m => m.__isChatHistory);
+    expect(selected.map(m => m.content)).toEqual(
+      messages.filter(m => m.__isChatHistory).slice(start, end === 'end' ? undefined : end).map(m => m.content),
+    );
+  }
+});
+
+test('owned history behavior follows sendChat without changing legacy host defaults', () => {
+  const raw = { promptTemplate: [{ type: 'chat' }] };
+  const settings = (aiModel: string, trimStartNewChat: boolean) =>
+    translateRisuPreset({ ...raw, aiModel, promptSettings: { trimStartNewChat } }, 'history.risup', { owned: true }).preset.prompts;
+  expect(settings('gpt4o', false)).toMatchObject({
+    promptBehavior: { newChatPrompt: '[Start a new chat]', includeNewChatPromptInHistory: true, emptySendNudge: '' },
+    completionSettings: { squashSystemMessages: true },
+  });
+  expect(settings('claude', true)).toMatchObject({ promptBehavior: { newChatPrompt: '' } });
+  expect(settings('novelai', false)).toMatchObject({
+    promptBehavior: { newChatPrompt: '' }, completionSettings: { squashSystemMessages: false },
+  });
+  expect(translateRisuPreset(raw).preset.prompts).toBeUndefined();
+});
+
 test('records no ranges for chat slices that cover the whole history', () => {
   expect(presetMetadata([{ rangeStart: 0, rangeEnd: -2 }, { rangeStart: -2, rangeEnd: 'end' }])).toBeUndefined();
   expect(translateRisuPreset({}).preset.metadata).not.toHaveProperty('lumirealm');

@@ -40,6 +40,7 @@ export interface PresetMigrationDeps {
 
 export interface MergedPresetUpgrade {
   readonly prompt_order: PromptBlockDTO[];
+  readonly prompts: Record<string, unknown>;
   readonly metadata: Record<string, unknown>;
   readonly preservedVariablesCount: number;
   readonly preservedUserEdits: readonly string[];
@@ -387,8 +388,17 @@ export function mergePresetInPlace(
     lumirealm: nextLumirealm,
   };
 
+  const prompts = { ...existing.prompts };
+  for (const [key, defaults] of Object.entries(owned.preset.prompts ?? {})) {
+    const current = prompts[key];
+    prompts[key] = {
+      ...(defaults as Record<string, unknown>),
+      ...(current && typeof current === 'object' ? current : {}),
+    };
+  }
   return {
     prompt_order: mergedBlocks,
+    prompts,
     metadata: mergedMetadata,
     preservedVariablesCount,
     preservedUserEdits,
@@ -427,6 +437,7 @@ export async function autoMigrateSourceCapturedPresets(
         preset.id,
         {
           prompt_order: merged.prompt_order,
+          prompts: merged.prompts,
           metadata: merged.metadata,
           expected_cache_revision: preset.cache_revision,
         },
@@ -465,6 +476,7 @@ export async function upgradePresetFromBytes(
     presetId,
     {
       prompt_order: merged.prompt_order,
+      prompts: merged.prompts,
       metadata: merged.metadata,
       expected_cache_revision: existing.cache_revision,
     },
