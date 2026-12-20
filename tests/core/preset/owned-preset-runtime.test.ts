@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { setDecoratorBuffers, clearDecoratorBuffers } from '../../../src/interpreter/decorator-buffers.js';
 import { translateRisuPreset } from '../../../src/core/preset/risup-translator.js';
 import {
   OWNED_PRESET_CAPABILITY,
@@ -280,7 +281,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     }, 'owned.risup', { owned: true });
     const blk = preset.prompt_order!.find((b) => b.name === 'Block1')!;
 
-    const res = await macroHandler!({
+    const context = {
       template: blk.content,
       sourceHint: 'prompt_source:preset_block',
       sourceOwner: { extensionIdentifier: 'lumirealm' },
@@ -311,10 +312,20 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
           ],
         },
       },
-    });
+    };
+    const res = await macroHandler!(context);
 
     expect(typeof res).toBe('string');
     expect(res).toBe('t=1|v=from-preset|id=0|pt=12|role=system');
+
+    setDecoratorBuffers('non-risu-chat', { injectAt: [], positionPt: { ep: 'stale' } });
+    try {
+      const withoutSnapshot = { ...context.env.extra, activatedWorldInfoEntries: undefined };
+      const preview = await macroHandler!({ ...context, env: { ...context.env, extra: withoutSnapshot } });
+      expect(preview).toBe('t=1|v=from-preset|id=0|pt=|role=system');
+    } finally {
+      clearDecoratorBuffers('non-risu-chat');
+    }
 
     // Owned preset regex on non-Risu card also resolves cleanly without activeCardByChat.
     const rxRes = await macroHandler!({

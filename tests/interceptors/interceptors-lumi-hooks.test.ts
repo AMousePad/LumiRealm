@@ -549,7 +549,7 @@ describe('createLumiInterceptors', () => {
     deps.activeCardByChat.set('chat-1', makeStubActiveCard());
     createLumiInterceptors(deps).registerAll();
 
-    const result = await captured.worldInfoInterceptor!({
+    const input = {
       chatId: 'chat-1',
       characterId: 'char-1',
       userId: 'user-1',
@@ -569,8 +569,10 @@ describe('createLumiInterceptors', () => {
       activationSettings: { globalScanDepth: 5 },
       generationType: 'normal',
       dryRun: false,
-    });
-
+    };
+    await captured.worldInfoInterceptor!({ ...input, purpose: 'query' });
+    expect(stub.chatsUpdateCalls).toEqual([]);
+    const result = await captured.worldInfoInterceptor!(input);
     expect(result).toBeUndefined();
     expect(stub.chatsUpdateCalls).toEqual([{
       chatId: 'chat-1',

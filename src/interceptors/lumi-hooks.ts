@@ -353,7 +353,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         : null;
       const resolvedPositionPt = activatedEntries !== null
         ? extractPositionPtFromActivatedEntries(activatedEntries)
-        : readDecoratorBuffers(effectiveChatId)?.positionPt;
+        : isOwnedPreset ? undefined : readDecoratorBuffers(effectiveChatId)?.positionPt;
       const authorsNoteText = extractAuthorsNoteText(envExtra?.['authorsNote']);
       const presetDefaultVariables = parseRisuDefaultVariables(presetMeta?.defaultVariables);
 
@@ -1032,7 +1032,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       }
 
       // Persist sticky var writes via a single chats.update RMW. expectChatChange suppresses the resulting CHAT_CHANGED echo.
-      if (outcome.stickyWrites.length > 0 && ctx.userId) {
+      if (!isQuery && outcome.stickyWrites.length > 0 && ctx.userId) {
         try {
           const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
           const meta = (chat?.metadata ?? {}) as Record<string, unknown>;

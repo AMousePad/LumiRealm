@@ -30882,7 +30882,7 @@ function createLumiInterceptors(deps) {
       const effectivePresetOverrides = useOwnedPresetToggles ? { ...basePresetOverrides, ...ownedToggleValues } : basePresetOverrides;
       const effectiveGlobals = ownerUserId && typeof spindle !== "undefined" && spindle.userStorage ? await readEffectiveGlobals(ownerUserId, legacyGlobals, presetToggleValues(effectiveChatId, ownerUserId), effectivePresetOverrides) : { ...legacyGlobals, ...effectivePresetOverrides };
       const activatedEntries = Array.isArray(envExtra?.["activatedWorldInfoEntries"]) ? envExtra["activatedWorldInfoEntries"] : null;
-      const resolvedPositionPt = activatedEntries !== null ? extractPositionPtFromActivatedEntries(activatedEntries) : getDecoratorBuffers(effectiveChatId)?.positionPt;
+      const resolvedPositionPt = activatedEntries !== null ? extractPositionPtFromActivatedEntries(activatedEntries) : isOwnedPreset ? undefined : getDecoratorBuffers(effectiveChatId)?.positionPt;
       const authorsNoteText = extractAuthorsNoteText(envExtra?.["authorsNote"]);
       const presetDefaultVariables = parseRisuDefaultVariables(presetMeta?.defaultVariables);
       const micDynForKey = ctx.env.dynamicMacros;
@@ -31366,7 +31366,7 @@ function createLumiInterceptors(deps) {
         const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(",");
         log.info(`[decorators] worldInfoInterceptor chat=${ctx.chatId} entries_in=${ctx.entries.length} dec_carriers=stashed:${stashedDecCount}+inline:${inlineDecCount} outcome: disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} stickyWrites=${outcome.stickyWrites.length} positionPt=[${ptNames}] injectAt=[${injAtLocs}]`);
       }
-      if (outcome.stickyWrites.length > 0 && ctx.userId) {
+      if (!isQuery && outcome.stickyWrites.length > 0 && ctx.userId) {
         try {
           const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
           const meta = chat?.metadata ?? {};
