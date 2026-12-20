@@ -1243,7 +1243,7 @@ async function checkActivePresetCompatibility(userId: string, presetId: string |
   const capable = hostSupportsOwnedPresets();
   if (!capable && isOwnedVerbatimPreset(preset.metadata)) {
     log.error(
-      `active_preset: preset "${preset.name}" (${preset.id}) requires host capability owned-preset-evaluation-v1`,
+      `active_preset: preset "${preset.name}" (${preset.id}) requires owned-preset-evaluation-v1 level 2`,
     );
     toastFor(
       userId,
@@ -2133,6 +2133,7 @@ const handlerRegistry: HandlerRegistry = {
   },
   upgrade_preset_from_upload: async (msg, ctx) => {
     try {
+      if (!hostSupportsOwnedPresets()) throw new Error('Update Lumiverse before upgrading this preset.');
       const upload = await getUpload(msg.uploadId, ctx.userId);
       if (!upload) {
         throw new Error('Uploaded preset file was not found');

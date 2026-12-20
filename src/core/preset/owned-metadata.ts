@@ -67,7 +67,8 @@ export function hasOwnedPresetCapability(
   host: { readonly capabilities?: Readonly<Record<string, unknown>> } | null | undefined,
 ): boolean {
   const cap = host?.capabilities?.[OWNED_PRESET_CAPABILITY];
-  return typeof cap === 'number' ? cap >= 1 : cap === true;
+  // Level 1 lacks history rendering, preset-local lore and read-only selection.
+  return typeof cap === 'number' && cap >= 2;
 }
 
 export function hashBlockContent(content: string): string {

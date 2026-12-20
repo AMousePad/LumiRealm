@@ -3687,7 +3687,7 @@ var init_sha256 = __esm(() => {
 // src/core/preset/owned-metadata.ts
 function hasOwnedPresetCapability(host) {
   const cap = host?.capabilities?.[OWNED_PRESET_CAPABILITY];
-  return typeof cap === "number" ? cap >= 1 : cap === true;
+  return typeof cap === "number" && cap >= 2;
 }
 function hashBlockContent(content) {
   return sha256Hex(textEncoder.encode(content));
@@ -4930,7 +4930,7 @@ function extractPromptSettings(raw) {
     out["sendChatAsSystem"] = ps["sendChatAsSystem"];
   if (Array.isArray(raw.promptTemplate) && typeof ps?.["sendName"] === "boolean")
     out["sendName"] = ps["sendName"];
-  const groupRole = raw["groupOtherBotRole"];
+  const groupRole = raw["groupOtherBotRole"] ?? (out["sendName"] ? "user" : undefined);
   if (groupRole === "user" || groupRole === "assistant" || groupRole === "system")
     out["groupOtherBotRole"] = groupRole;
   if (typeof ps?.["utilOverride"] === "boolean")
@@ -31060,6 +31060,9 @@ function createLumiInterceptors(deps) {
       const promptBlock = ctx.env.promptBlock;
       const presetMeta = readLumirealmPresetMeta(envExtra?.["presetMetadata"]);
       const isOwnedPreset = ownedSource && (sourceHint === "prompt_source:preset_block" || sourceHint === "prompt_source:preset_setting" || sourceHint === "prompt_source:preset_history" || promptBlock !== undefined);
+      if (isOwnedPreset && presetMeta?.mode === "owned-verbatim" && !hasOwnedPresetCapability(spindle.host)) {
+        throw new TypeError("Update Lumiverse to evaluate preset history and lore.");
+      }
       const useOwnedPresetToggles = isOwnedPreset || ownedSource && (isOwnedVerbatimPreset(envExtra?.["presetMetadata"]) || !activeBefore && sourceHint?.startsWith("regex_script:") && typeof envExtra?.["presetId"] === "string");
       log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `owned=${ownedSource} ownedPreset=${isOwnedPreset} tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
       if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
@@ -39086,7 +39089,7 @@ async function checkActivePresetCompatibility(userId, presetId) {
     return;
   const capable = hostSupportsOwnedPresets();
   if (!capable && isOwnedVerbatimPreset(preset.metadata)) {
-    log7.error(`active_preset: preset "${preset.name}" (${preset.id}) requires host capability owned-preset-evaluation-v1`);
+    log7.error(`active_preset: preset "${preset.name}" (${preset.id}) requires owned-preset-evaluation-v1 level 2`);
     toastFor(userId, "warning", `Preset "${preset.name}" requires a newer Lumiverse build to evaluate verbatim Risu CBS.`, { title: "lumirealm" });
     send({
       type: "notify_owned_preset_requires_host_update",
@@ -40459,6 +40462,8 @@ var init_backend4 = __esm(() => {
     },
     upgrade_preset_from_upload: async (msg, ctx) => {
       try {
+        if (!hostSupportsOwnedPresets())
+          throw new Error("Update Lumiverse before upgrading this preset.");
         const upload = await getUpload(msg.uploadId, ctx.userId);
         if (!upload) {
           throw new Error("Uploaded preset file was not found");

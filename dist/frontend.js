@@ -43556,7 +43556,7 @@ function setupPresetUpgradeModal(opts) {
     nameEl.className = "lr-alert-card-name";
     nameEl.textContent = msg.presetName;
     context.appendChild(nameEl);
-    context.appendChild(document.createTextNode(" uses LumiRealm owned runtime evaluation, which requires a newer Lumiverse build " + "supporting owned-preset-evaluation-v1. Update Lumiverse before generating with this preset, " + "or re-import the .risup on this host."));
+    context.appendChild(document.createTextNode(" uses LumiRealm owned runtime evaluation, which requires a newer Lumiverse build " + "with preset history and lore support. Update Lumiverse before generating with this preset, " + "or re-import the .risup on this host."));
     root.appendChild(context);
     const actions = document.createElement("div");
     actions.className = "lr-alert-actions";

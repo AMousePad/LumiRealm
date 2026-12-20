@@ -281,6 +281,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         sourceHint === 'prompt_source:preset_history' ||
         promptBlock !== undefined
       );
+      if (isOwnedPreset && presetMeta?.mode === 'owned-verbatim' && !hasOwnedPresetCapability(spindle.host)) {
+        throw new TypeError('Update Lumiverse to evaluate preset history and lore.');
+      }
       const useOwnedPresetToggles = isOwnedPreset || (
         ownedSource && (isOwnedVerbatimPreset(envExtra?.['presetMetadata']) ||
           (!activeBefore && sourceHint?.startsWith('regex_script:') && typeof envExtra?.['presetId'] === 'string'))

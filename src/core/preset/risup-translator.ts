@@ -409,7 +409,7 @@ function extractPromptSettings(raw: RisuPresetRaw): {
   const out: Record<string, unknown> = {};
   if (Array.isArray(raw.promptTemplate) && typeof ps?.['sendChatAsSystem'] === 'boolean') out['sendChatAsSystem'] = ps['sendChatAsSystem'];
   if (Array.isArray(raw.promptTemplate) && typeof ps?.['sendName'] === 'boolean') out['sendName'] = ps['sendName'];
-  const groupRole = raw['groupOtherBotRole'];
+  const groupRole = raw['groupOtherBotRole'] ?? (out['sendName'] ? 'user' : undefined);
   if (groupRole === 'user' || groupRole === 'assistant' || groupRole === 'system') out['groupOtherBotRole'] = groupRole;
   if (typeof ps?.['utilOverride'] === 'boolean') out['utilOverride'] = ps['utilOverride'];
   if (typeof ps?.['customChainOfThought'] === 'boolean') out['customChainOfThought'] = ps['customChainOfThought'];

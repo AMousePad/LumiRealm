@@ -76,8 +76,10 @@ describe('Capability-gated verbatim preset import and storage split', () => {
     expect(hasOwnedPresetCapability({})).toBe(false);
     expect(hasOwnedPresetCapability({ capabilities: {} })).toBe(false);
     expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: 0 } })).toBe(false);
-    expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: 1 } })).toBe(true);
-    expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: true } })).toBe(true);
+    expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: 1 } })).toBe(false);
+    expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: true } })).toBe(false);
+    expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: 2 } })).toBe(true);
+    expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: 3 } })).toBe(true);
   });
 
   test('capable host stores verbatim Risu CBS, keeps structural markers, omits cache, and appends postEverything', () => {
@@ -244,7 +246,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
   test('macroInterceptor supports active === null for non-Risu cards, overrides stale toggle prefs, and throws loudly', async () => {
     let macroHandler: ((ctx: any) => Promise<any>) | null = null;
     (globalThis as { spindle?: unknown }).spindle = {
-      host: { capabilities: { [OWNED_PRESET_CAPABILITY]: 1 } },
+      host: { capabilities: { [OWNED_PRESET_CAPABILITY]: 2 } },
       registerMacroInterceptor(handler: any) { macroHandler = handler; },
       registerMessageContentProcessor() {},
       registerInterceptor() {},
@@ -314,6 +316,10 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
         },
       },
     };
+    const capabilities = (globalThis as any).spindle.host.capabilities;
+    capabilities[OWNED_PRESET_CAPABILITY] = 1;
+    await expect(macroHandler!(context)).rejects.toThrow('Update Lumiverse');
+    capabilities[OWNED_PRESET_CAPABILITY] = 2;
     const res = await macroHandler!(context);
 
     expect(typeof res).toBe('string');
@@ -332,6 +338,9 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       name: 'Speaker', promptTemplate: [{ type: 'chat' }], promptSettings: { sendName: true },
       groupTemplate: '[{{char}}] {{slot}}', groupOtherBotRole: 'user',
     }, 'speaker.risup', { owned: true }).preset;
+    const defaultSpeaker = translateRisuPreset({
+      name: 'Default', promptTemplate: [{ type: 'chat' }], promptSettings: { sendName: true },
+    }, 'default.risup', { owned: true }).preset;
     expect(speaker.prompts).toMatchObject({ promptBehavior: { ownerHistory: 'all' } });
     expect(preset.prompts).toMatchObject({ promptBehavior: { ownerHistory: 'macros' } });
     const renderHistory = (metadata: unknown, turns: unknown[]) => macroHandler!({
@@ -366,6 +375,8 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       { role: 'assistant', content: 'null:Yes' },
       { role: 'user', content: 'null:Ask' },
     ] } });
+    expect(await renderHistory(defaultSpeaker.metadata, [{ role: 'assistant', content: 'Hello' }]))
+      .toMatchObject({ history: { turns: [{ role: 'user', content: "<NonRisuChar's Message>\nHello\n</NonRisuChar's Message>" }] } });
     await expect(renderHistory(preset.metadata, [{ role: 'wrong', content: 'x' }])).rejects.toThrow(TypeError);
 
     const memory = async (enabled: boolean) => macroHandler!({
@@ -431,7 +442,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
   test('worldInfoInterceptor emits outlet_only placement for inline pt_* entries on non-Risu cards when host supports owned presets', async () => {
     let wiHandler: ((ctx: any) => Promise<any>) | null = null;
     (globalThis as { spindle?: unknown }).spindle = {
-      host: { capabilities: { [OWNED_PRESET_CAPABILITY]: 1 } },
+      host: { capabilities: { [OWNED_PRESET_CAPABILITY]: 2 } },
       registerMacroInterceptor() {},
       registerMessageContentProcessor() {},
       registerInterceptor() {},

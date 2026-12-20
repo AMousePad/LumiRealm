@@ -109,7 +109,7 @@ export function setupPresetUpgradeModal(opts: {
     context.appendChild(
       document.createTextNode(
         ' uses LumiRealm owned runtime evaluation, which requires a newer Lumiverse build ' +
-          'supporting owned-preset-evaluation-v1. Update Lumiverse before generating with this preset, ' +
+          'with preset history and lore support. Update Lumiverse before generating with this preset, ' +
           'or re-import the .risup on this host.',
       ),
     );

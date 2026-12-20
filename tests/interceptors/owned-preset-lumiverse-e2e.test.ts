@@ -81,7 +81,7 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     storedTogglePrefs: Record<string, string> | (() => never) = { toggle_mode: '0' },
   ): void {
     (globalThis as { spindle?: unknown }).spindle = {
-      host: { capabilities: { [OWNED_PRESET_CAPABILITY]: 1 } },
+      host: { capabilities: { [OWNED_PRESET_CAPABILITY]: 2 } },
       registerMacroInterceptor(handler: any, priority: number, options: { handlesOwnedSources: boolean }) {
         const unreg = mods.macroIntMod.macroInterceptorChain.register({
           extensionId: 'install-lumirealm',
