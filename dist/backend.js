@@ -30994,7 +30994,8 @@ function createLumiInterceptors(deps) {
       if (isOwnedPreset) {
         const recorder = { touched: new Set, volatile: false };
         const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
-        const memoryContent = typeof envExtra?.["memoryContent"] === "string" ? envExtra["memoryContent"] : "";
+        const memory = envExtra?.["memory"];
+        const memoryContent = memory?.enabled && typeof memory.formatted === "string" ? memory.formatted : "";
         const __ppT0 = perfEnabled() ? Date.now() : 0;
         const worldInfoEntryId = envExtra?.["worldInfoEntryId"];
         const worldInfo = typeof worldInfoEntryId === "string" ? activatedEntries?.find((entry) => entry.id === worldInfoEntryId) : undefined;

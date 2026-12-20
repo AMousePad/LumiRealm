@@ -328,6 +328,22 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       clearDecoratorBuffers('non-risu-chat');
     }
 
+    const memory = async (enabled: boolean) => macroHandler!({
+      ...context, template: '<M>{{slot}}</M>',
+      env: {
+        ...context.env,
+        promptBlock: { ...context.env.promptBlock, id: 'memory' },
+        extra: {
+          ...context.env.extra,
+          presetMetadata: { lumirealm: { mode: 'owned-verbatim', prompt_owner: true,
+            blockMeta: { memory: { itemIndex: 0, type: 'memory', baselineSha256: '' } } } },
+          memory: { enabled, formatted: 'Recall {{user}}' },
+        },
+      },
+    });
+    expect(await memory(true)).toBe('<M>Recall {{user}}</M>');
+    expect(await memory(false)).toBe('');
+
     // Owned preset regex on non-Risu card also resolves cleanly without activeCardByChat.
     const rxRes = await macroHandler!({
       template: '{{getglobalvar::toggle_mode}}:{{char}}',

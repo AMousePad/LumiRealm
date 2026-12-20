@@ -469,7 +469,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       if (isOwnedPreset) {
         const recorder: VarReadRecorder = { touched: new Set<string>(), volatile: false };
         const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
-        const memoryContent = typeof envExtra?.['memoryContent'] === 'string' ? envExtra['memoryContent'] : '';
+        const memory = envExtra?.['memory'] as { enabled?: boolean; formatted?: string } | undefined;
+        const memoryContent = memory?.enabled && typeof memory.formatted === 'string' ? memory.formatted : '';
         const __ppT0 = perfEnabled() ? Date.now() : 0;
         const worldInfoEntryId = envExtra?.['worldInfoEntryId'];
         const worldInfo = typeof worldInfoEntryId === 'string'
