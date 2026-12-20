@@ -155,9 +155,9 @@ export function extractPositionPtFromActivatedEntries(
   return out;
 }
 
-// Callback prevents JS replacement patterns ($&, $$) from corrupting slot content.
+// Risu sendChat uses string replacement, including JavaScript's dollar substitutions.
 export function replaceSlotOnce(template: string, replacement: string): string {
-  return template.replace('{{slot}}', () => replacement);
+  return template.replace('{{slot}}', replacement);
 }
 
 export function toRisuPromptBlockRole(role: string | undefined): 'system' | 'user' | 'bot' {
@@ -363,7 +363,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       const type2 = blockMeta?.type2 ?? 'normal';
       if (type2 === 'globalNote' && input.character.postHistoryInstructions) {
         const override = resolvePositionSlots(input.character.postHistoryInstructions, positionPt, 5);
-        content = override.replaceAll('{{original}}', () => content);
+        content = override.replaceAll('{{original}}', content);
       } else if (
         type2 === 'main' &&
         input.character.mainPrompt &&

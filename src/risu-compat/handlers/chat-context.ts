@@ -118,10 +118,9 @@ register("previoususerchat", (ctx) => {
   return selectedGreeting(ctx);
 }, "Last user message before the current index; index -1 or no index returns empty.");
 
-// cbs.ts.
-register("lastmessage", (ctx) => {
-  const last = ctx.messages.last();
-  return last?.content ?? "";
+// On an empty selected chat Risu's matcher throws and its parser keeps the original payload.
+register("lastmessage", (ctx, _args, raw) => {
+  return ctx.messages.last()?.content ?? `{{${raw || "lastmessage"}}}`;
 }, "Content of the most recent message, regardless of role.");
 
 // Off-by-one vs Lumi's native implementation; this uses Risu's count-1 formula.

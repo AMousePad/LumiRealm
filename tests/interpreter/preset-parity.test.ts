@@ -16,18 +16,6 @@ import {
 
 const golden = goldenJson as PresetParityGoldenFile;
 
-interface KnownFailureInfo {
-  readonly reason: string;
-  readonly knownThrow?: boolean;
-}
-
-const KNOWN_FAILURES: Readonly<Record<string, KnownFailureInfo>> = {
-  comment_double_colon_literal: { reason: 'comment handler currently strips double-colon comment macro' },
-  comment_single_colon_literal: { reason: 'comment handler currently strips single-colon comment macro' },
-  frame_greeting_only_chat: { reason: 'lastmessage returns empty string instead of literal on empty chat' },
-  position_literal_in_pure_cbs: { reason: 'position handler currently strips placeholder in pure CBS pass' },
-};
-
 function evaluateTier1Case(c: Tier1ParityInput): string {
   const messages = (c.messages ?? []).map((m) => ({
     role: m.role,
@@ -74,30 +62,11 @@ function evaluateTier1Case(c: Tier1ParityInput): string {
 }
 
 describe('Preset parity corpus (RisuAI oracle)', () => {
-  const outcomes = new Map<string, { value?: string; threw?: TypeError }>();
-  const divergence = process.env.RISU_PARITY_STRICT === '1' ? test : test.failing;
   let randomSpy: ReturnType<typeof spyOn> | null = null;
 
-  // Execute outside test.failing so unexpected runtime exceptions cannot satisfy parity assertions.
   beforeAll(() => {
     setSystemTime(new Date(FIXED_CLOCK_MS));
     randomSpy = spyOn(Math, 'random').mockReturnValue(FIXED_RANDOM);
-    for (const c of tier1Cases) {
-      const known = KNOWN_FAILURES[c.id];
-      if (known?.knownThrow) {
-        try {
-          outcomes.set(c.id, { value: evaluateTier1Case(c) });
-        } catch (err) {
-          if (err instanceof TypeError) {
-            outcomes.set(c.id, { threw: err });
-          } else {
-            throw err;
-          }
-        }
-      } else {
-        outcomes.set(c.id, { value: evaluateTier1Case(c) });
-      }
-    }
   });
 
   afterAll(() => {
@@ -106,15 +75,10 @@ describe('Preset parity corpus (RisuAI oracle)', () => {
   });
 
   for (const c of tier1Cases) {
-    const known = KNOWN_FAILURES[c.id];
-    const check = known ? divergence : test;
-    check(`[${c.category}] ${c.id} (${c.risuRef})`, () => {
+    test(`[${c.category}] ${c.id} (${c.risuRef})`, () => {
       const expected = golden.tier1[c.id];
       expect(expected).toBeDefined();
-      const outcome = outcomes.get(c.id);
-      expect(outcome).toBeDefined();
-      expect(outcome?.threw).toBeUndefined();
-      expect(outcome?.value).toBe(expected);
+      expect(evaluateTier1Case(c)).toBe(expected!);
     });
   }
 });
@@ -166,9 +130,6 @@ describe('Preset parity golden integrity (Tier 1 & Tier 2)', () => {
     const idSet = new Set(inputIds);
     expect(idSet.size).toBe(inputIds.length);
     expect(Object.keys(golden.tier1).sort()).toEqual([...inputIds].sort());
-    for (const key of Object.keys(KNOWN_FAILURES)) {
-      expect(idSet.has(key)).toBe(true);
-    }
   });
 
   test('every tier2 scenario has a valid non-empty golden prompt sequence with no orphan keys', () => {

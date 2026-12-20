@@ -64,7 +64,6 @@ describe("doc_only display wrappers → '' at prompt stage", () => {
   const names = [
     "asset", "image", "img", "video", "video-img", "audio", "bg", "bgm",
     "emotion", "path", "source",
-    "position",
   ];
   test.each(names)("%s returns ''", (name) => {
     expect(call(name, ["anyName"])).toBe("");
@@ -100,21 +99,8 @@ describe("slot literal preservation", () => {
 });
 
 describe("position CBS staging", () => {
-  test("stays literal during lore tokenization even when a stale buffer exists", () => {
-    const ctx = {
-      ...makeMockContext(),
-      cbsContext: true,
-      positionPt: { ITEMS: "stale giant prior-turn content" },
-    };
-    expect(call("position", ["ITEMS"], ctx)).toBe("{{position::ITEMS}}");
-  });
-
-  test("uses the current buffer outside CBS lore tokenization", () => {
-    const ctx = {
-      ...makeMockContext(),
-      positionPt: { ITEMS: "current content" },
-    };
-    expect(call("position", ["ITEMS"], ctx)).toBe("current content");
+  test("only the separate position parser substitutes slots", () => {
+    expect(registry.get("position")).toBeNull();
   });
 });
 

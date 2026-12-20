@@ -1225,13 +1225,6 @@ var init_misc = __esm(() => {
       return "";
     return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
   }, "Comment macro. Shown only when the parser caller enables visualization.");
-  registry.register({
-    name: "//",
-    handler: () => "",
-    description: "Inline comment. Returns empty string.",
-    category: "Risu / Misc",
-    scoped: false
-  });
   register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
   register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
   register8("codeblock", (_c, a) => {
@@ -1412,9 +1405,8 @@ var init_chat_context = __esm(() => {
     }
     return selectedGreeting(ctx);
   }, "Last user message before the current index; index -1 or no index returns empty.");
-  register9("lastmessage", (ctx) => {
-    const last = ctx.messages.last();
-    return last?.content ?? "";
+  register9("lastmessage", (ctx, _args, raw) => {
+    return ctx.messages.last()?.content ?? `{{${raw || "lastmessage"}}}`;
   }, "Content of the most recent message, regardless of role.");
   register9("lastmessageid", (ctx) => {
     const n = ctx.messages.count();
@@ -1447,19 +1439,6 @@ var init_display = __esm(() => {
     const n = Math.max(1, Number(a[0] ?? "1"));
     return raw.repeat(n);
   }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
-  register10("position", (ctx, args, raw) => {
-    if (ctx.cbsContext) {
-      const source = raw || `position::${args.join("::")}`;
-      return `{{${source}}}`;
-    }
-    const name = args[0];
-    if (typeof name !== "string" || name.length === 0)
-      return "";
-    const map = ctx.positionPt;
-    if (!map)
-      return "";
-    return map[name] ?? "";
-  }, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
   register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
   register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
 });

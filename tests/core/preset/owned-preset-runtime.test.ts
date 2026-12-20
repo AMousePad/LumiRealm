@@ -205,9 +205,9 @@ describe('Capability-gated verbatim preset import and storage split', () => {
 });
 
 describe('Runtime preset evaluation and runtime trap fixes', () => {
-  test('replaceSlotOnce avoids JS dollar-pattern corruption and only replaces first slot', () => {
+  test('replaceSlotOnce matches sendChat string replacement on the first slot', () => {
     expect(replaceSlotOnce('[{{slot}}|{{slot}}]', 'cost $$5 and $& match')).toBe(
-      '[cost $$5 and $& match|{{slot}}]',
+      '[cost $5 and {{slot}} match|{{slot}}]',
     );
   });
 
@@ -229,7 +229,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       template: '{{position::slot1}}|{{slot}}',
       blockMeta: { itemIndex: 0, type: 'memory', baselineSha256: '' },
     });
-    expect(memOut).toBe('|Past summary');
+    expect(memOut).toBe('{{position::slot1}}|Past summary');
 
     const plainOut = evaluateOwnedPresetBlock({
       ...common,
@@ -415,7 +415,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     expect(ptMap).toEqual({ hero: 'Earlier body\nHero body' });
   });
 
-  test('evaluateOwnedPresetBlock preserves $$ and $& when merging {{original}} in globalNote and main', () => {
+  test('sendChat replaces dollar patterns in globalNote and leaves the legacy main wrapper unchanged', () => {
     const out = evaluateOwnedPresetBlock({
       template: 'Price $$50 and $& literal {{original}}',
       blockMeta: { itemIndex: 0, type: 'plain', type2: 'globalNote', baselineSha256: '' },
@@ -434,7 +434,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       variables: {},
       positionPt: {},
     });
-    expect(out).toBe('Wrap[Price $$50 and $& literal {{original}}]');
+    expect(out).toBe('Wrap[Price $50 and {{original}} literal {{original}}]');
 
     const mainOut = evaluateOwnedPresetBlock({
       template: 'Cost $$99 $&',
