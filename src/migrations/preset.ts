@@ -221,8 +221,8 @@ export function mergePresetInPlace(
     const legacyBlock = legacyBlockByItemKey.get(key) ??
       (newBlock.marker === 'chat_history' ? legacyBlockByItemKey.get('-1:chat') : undefined);
     const matched = findMatchingExistingBlock(key, legacyBlock);
-    if (!matched && legacyBlock && existingMeta?.blockMeta &&
-        Object.values(existingMeta.blockMeta).some(m => `${m.itemIndex}:${m.type}` === key)) continue;
+    // A missing legacy slot was deleted. Only genuinely new structural slots may be added.
+    if (!matched && legacyBlock) continue;
     const blockId = matched ? matched.id : newBlock.id;
     usedExistingIds.add(blockId);
 
@@ -297,7 +297,20 @@ export function mergePresetInPlace(
       lastAnchorId = existingBlock.id;
       continue;
     }
-    if (existingMeta?.blockMeta?.[existingBlock.id]?.type === 'cache') continue;
+    const oldMeta = existingMeta?.blockMeta?.[existingBlock.id];
+    if (oldMeta?.type === 'cache') {
+      const baseline = legacyBlockByItemKey.get(`${oldMeta.itemIndex}:cache`);
+      const bucket = rawExistingPromptVars[existingBlock.id];
+      const untouched = baseline
+        ? existingBlock.content === baseline.content && existingBlock.name === baseline.name &&
+          existingBlock.enabled === baseline.enabled && existingBlock.role === baseline.role &&
+          existingBlock.position === baseline.position && existingBlock.depth === baseline.depth
+        : !existingBlock.content && ['Cache', 'Cache Point'].includes(existingBlock.name);
+      if (untouched && !existingBlock.variables?.length && !existingBlock.placementBinding && !hasStash(existingBlock) &&
+          !existingBlock.injectionTrigger?.length && !existingBlock.characterTagTrigger && !existingBlock.color &&
+          !existingBlock.group && !existingBlock.isLocked && !(bucket && Object.keys(bucket).length)) continue;
+      preservedUserEdits.push(existingBlock.name || existingBlock.id);
+    }
     if (
       existingBlock.marker === 'category' &&
       existingBlock.name === '🧩 Prompt Assembly' &&

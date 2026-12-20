@@ -32600,7 +32600,7 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     const key = `${newMeta?.itemIndex}:${newMeta?.type}`;
     const legacyBlock = legacyBlockByItemKey.get(key) ?? (newBlock.marker === "chat_history" ? legacyBlockByItemKey.get("-1:chat") : undefined);
     const matched = findMatchingExistingBlock(key, legacyBlock);
-    if (!matched && legacyBlock && existingMeta?.blockMeta && Object.values(existingMeta.blockMeta).some((m) => `${m.itemIndex}:${m.type}` === key))
+    if (!matched && legacyBlock)
       continue;
     const blockId = matched ? matched.id : newBlock.id;
     usedExistingIds.add(blockId);
@@ -32669,8 +32669,15 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
       lastAnchorId = existingBlock.id;
       continue;
     }
-    if (existingMeta?.blockMeta?.[existingBlock.id]?.type === "cache")
-      continue;
+    const oldMeta = existingMeta?.blockMeta?.[existingBlock.id];
+    if (oldMeta?.type === "cache") {
+      const baseline = legacyBlockByItemKey.get(`${oldMeta.itemIndex}:cache`);
+      const bucket = rawExistingPromptVars[existingBlock.id];
+      const untouched = baseline ? existingBlock.content === baseline.content && existingBlock.name === baseline.name && existingBlock.enabled === baseline.enabled && existingBlock.role === baseline.role && existingBlock.position === baseline.position && existingBlock.depth === baseline.depth : !existingBlock.content && ["Cache", "Cache Point"].includes(existingBlock.name);
+      if (untouched && !existingBlock.variables?.length && !existingBlock.placementBinding && !hasStash(existingBlock) && !existingBlock.injectionTrigger?.length && !existingBlock.characterTagTrigger && !existingBlock.color && !existingBlock.group && !existingBlock.isLocked && !(bucket && Object.keys(bucket).length))
+        continue;
+      preservedUserEdits.push(existingBlock.name || existingBlock.id);
+    }
     if (existingBlock.marker === "category" && existingBlock.name === "\uD83E\uDDE9 Prompt Assembly" && hasAssemblyHeader) {
       continue;
     }

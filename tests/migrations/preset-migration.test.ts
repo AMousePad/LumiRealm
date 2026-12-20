@@ -410,6 +410,40 @@ describe('Two-tier preset migration', () => {
     ]);
   });
 
+  for (const sourceCaptured of [false, true]) {
+    test(`respects missing blocks and adds only new structural slots (captured=${sourceCaptured})`, () => {
+      const raw = { name: 'Rules', promptTemplate: [
+        { type: 'plain', name: 'A', text: 'Removed' }, { type: 'plain', name: 'B', text: 'Kept' }, { type: 'chat' },
+      ] };
+      const legacy = translateRisuPreset(raw, 'rules.risup', { sourceCaptured });
+      const existing = { ...legacy.preset, id: 'rules', cache_revision: 1, created_at: 1, updated_at: 1 } as UserPresetDTO;
+      existing.prompt_order = existing.prompt_order.filter(b => b.name !== 'A');
+      const merged = mergePresetInPlace(existing, raw);
+      expect(merged.prompt_order.filter(b => b.content).map(b => b.content)).toEqual(['Kept']);
+      expect(merged.prompt_order.filter(b => b.name === 'Post Everything')).toHaveLength(1);
+    });
+  }
+
+  test('keeps edits and saved variables on repurposed cache placeholders', () => {
+    const raw = { name: 'Caching', promptTemplate: [
+      { type: 'cache', name: 'One' }, { type: 'cache', name: 'Two' }, { type: 'cache', name: 'Three' }, { type: 'chat' },
+    ] };
+    const legacy = translateRisuPreset(raw, 'cache.risup', { sourceCaptured: true });
+    const existing = { ...legacy.preset, id: 'cache', cache_revision: 1, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const one = existing.prompt_order.find(b => b.name === 'One')!;
+    const two = existing.prompt_order.find(b => b.name === 'Two')!;
+    one.name = 'Instructions';
+    one.content = 'User addition';
+    two.variables = [{ id: 'a', name: 'mood', label: 'Mood', type: 'text', defaultValue: 'plain' }];
+    existing.metadata = { ...existing.metadata, promptVariables: { [two.id]: { mood: 'calm' } } };
+    const merged = mergePresetInPlace(existing, raw);
+    expect(merged.prompt_order.find(b => b.id === one.id)).toMatchObject({ name: 'Instructions', content: 'User addition' });
+    expect(merged.prompt_order.find(b => b.id === two.id)?.variables).toEqual(two.variables);
+    expect(merged.metadata['promptVariables']).toMatchObject({ [two.id]: { mood: 'calm' } });
+    expect(merged.prompt_order.some(b => b.name === 'Three')).toBe(false);
+    expect(merged.preservedUserEdits).toContain('Instructions');
+  });
+
   test('edited implicit slots retain their dynamic values while unedited wrappers stay empty', () => {
     const raw = { name: 'Slots', promptTemplate: [
       { type: 'authornote' }, { type: 'persona' }, { type: 'description' }, { type: 'authornote', name: 'Other' }, { type: 'chat' },
