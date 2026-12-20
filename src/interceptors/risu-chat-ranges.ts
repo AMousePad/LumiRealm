@@ -51,6 +51,7 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
   const squash = slices.some(slice => slice.systemize) && metadata?.promptSettings?.squashSystemMessages !== false;
   const result: HistoryMessage[] = [];
   let index = -1;
+  let previousHasMemo = false;
   for (const original of messages) {
     let message: HistoryMessage = original;
     if (inHistory(message)) {
@@ -60,11 +61,13 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
       if (slice.systemize) message = systemizeChat(message);
     }
     const last = result.at(-1);
-    // pushPrompts keeps NewChat separate even when adjacent turns are both system messages.
-    if (squash && message.role === 'system' && last?.role === 'system' && !message.__isHistoryPrefix && !last.__isHistoryPrefix
+    // pushPrompts retains the memo on NewChat and turns already sent as system.
+    const hasMemo = message.__isHistoryPrefix === true || (original.role === 'system' && original.__isChatHistory === true);
+    if (squash && message.role === 'system' && last?.role === 'system' && !hasMemo && !previousHasMemo
         && last.name === message.name && last.memo === message.memo && typeof last.content === 'string' && typeof message.content === 'string') {
       result[result.length - 1] = { ...last, content: last.content + '\n\n' + message.content };
     } else result.push(message);
+    previousHasMemo = hasMemo;
   }
   return result;
 }

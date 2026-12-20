@@ -54,6 +54,16 @@ test('sendChatAsSystem covers a whole template, examples, named turns, media and
   expect(applyRisuChatRanges(messages, legacy.preset.metadata!['lumirealm'])).toEqual(messages);
 });
 
+test('preformatted system turns retain their individual memos when systemizing a named greeting', () => {
+  const meta = { mode: 'owned-verbatim', promptSettings: { sendChatAsSystem: true } };
+  const rows = [
+    { role: 'assistant', content: 'Guide: Hello', __isChatHistory: true, __historyNameAdded: true },
+    { role: 'system', content: '[Guide] One', __isChatHistory: true, sourceMessageId: 'a' },
+    { role: 'system', content: '[Guide] Two', __isChatHistory: true, sourceMessageId: 'b' },
+  ] as LlmMessageDTO[];
+  expect(applyRisuChatRanges(rows, meta).map(m => m.content)).toEqual(['Guide: Hello', '[Guide] One', '[Guide] Two']);
+});
+
 test('Risu slices include depth lore but exclude unrelated host injections', () => {
   const rows = [
     { role: 'user', content: 'Last turn', __isChatHistory: true },

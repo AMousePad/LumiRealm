@@ -28661,7 +28661,6 @@ function evaluateOwnedPresetBlock(input) {
     ...input.lorebook ? { lorebook: input.lorebook } : {},
     ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
     currentMessageIndexOverride: -1,
-    ...input.historyRole ? { currentMessageRoleOverride: input.historyRole } : {},
     jailbreakToggle: jailbreakEnabled
   };
   const pipelineOpts = input.recorder ? { recorder: input.recorder } : undefined;
@@ -28815,11 +28814,10 @@ function renderRisuHistory(input, turns) {
   if (!Array.isArray(turns))
     throw new TypeError("Missing preset history turns");
   const settings = input.presetMeta?.promptSettings;
-  const render = (template, role) => template.includes("{{") ? evaluateOwnedPresetBlock({
+  const render = (template) => template.includes("{{") ? evaluateOwnedPresetBlock({
     ...input,
     template,
-    blockMeta: { type: "history", itemIndex: -1, baselineSha256: "" },
-    ...role ? { historyRole: role } : {}
+    blockMeta: { type: "history", itemIndex: -1, baselineSha256: "" }
   }) : template;
   const examples = parseExamples(input.template, input.charName);
   for (const example of examples)
@@ -28830,7 +28828,7 @@ function renderRisuHistory(input, turns) {
       if (!isTurn(turn))
         throw new TypeError("Invalid preset history turn");
       let role = turn.role;
-      let content = render(turn.content, turn.greeting ? undefined : role);
+      let content = render(turn.content);
       if (turn.greeting) {
         if (settings?.sendName)
           return { role, content: input.charName + ": " + content, nameAdded: true };
@@ -30323,6 +30321,7 @@ function applyRisuChatRanges(messages, presetMetadata) {
   const squash = slices.some((slice) => slice.systemize) && metadata?.promptSettings?.squashSystemMessages !== false;
   const result = [];
   let index = -1;
+  let previousHasMemo = false;
   for (const original of messages) {
     let message = original;
     if (inHistory(message)) {
@@ -30334,12 +30333,14 @@ function applyRisuChatRanges(messages, presetMetadata) {
         message = systemizeChat(message);
     }
     const last = result.at(-1);
-    if (squash && message.role === "system" && last?.role === "system" && !message.__isHistoryPrefix && !last.__isHistoryPrefix && last.name === message.name && last.memo === message.memo && typeof last.content === "string" && typeof message.content === "string") {
+    const hasMemo = message.__isHistoryPrefix === true || original.role === "system" && original.__isChatHistory === true;
+    if (squash && message.role === "system" && last?.role === "system" && !hasMemo && !previousHasMemo && last.name === message.name && last.memo === message.memo && typeof last.content === "string" && typeof message.content === "string") {
       result[result.length - 1] = { ...last, content: last.content + `
 
 ` + message.content };
     } else
       result.push(message);
+    previousHasMemo = hasMemo;
   }
   return result;
 }

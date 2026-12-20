@@ -363,8 +363,8 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     ])).toMatchObject({ history: { turns: [
       { role: 'user', content: '{{//dragon}}' },
       { role: 'assistant', content: '' },
-      { role: 'assistant', content: 'char:Yes' },
-      { role: 'user', content: 'user:Ask' },
+      { role: 'assistant', content: 'null:Yes' },
+      { role: 'user', content: 'null:Ask' },
     ] } });
     await expect(renderHistory(preset.metadata, [{ role: 'wrong', content: 'x' }])).rejects.toThrow(TypeError);
 

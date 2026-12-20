@@ -36,9 +36,9 @@ function isTurn(value: unknown): value is Turn {
 export function renderRisuHistory(input: OwnedPresetBlockEvalInput, turns: unknown) {
   if (!Array.isArray(turns)) throw new TypeError('Missing preset history turns');
   const settings = input.presetMeta?.promptSettings;
-  const render = (template: string, role?: Role): string => template.includes('{{') ? evaluateOwnedPresetBlock({
+  // runCurrentChatFunction expands stored messages before sendChat assigns roles.
+  const render = (template: string): string => template.includes('{{') ? evaluateOwnedPresetBlock({
     ...input, template, blockMeta: { type: 'history', itemIndex: -1, baselineSha256: '' },
-    ...(role ? { historyRole: role } : {}),
   }) : template;
   const examples = parseExamples(input.template, input.charName);
   for (const example of examples) example.content = render(example.content);
@@ -47,7 +47,7 @@ export function renderRisuHistory(input: OwnedPresetBlockEvalInput, turns: unkno
     turns: turns.map(turn => {
       if (!isTurn(turn)) throw new TypeError('Invalid preset history turn');
       let role = turn.role;
-      let content = render(turn.content, turn.greeting ? undefined : role);
+      let content = render(turn.content);
       if (turn.greeting) {
         if (settings?.sendName) return { role, content: input.charName + ': ' + content, nameAdded: true };
         return { role, content };
