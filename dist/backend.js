@@ -30915,7 +30915,7 @@ function risuScanOptions(entry, messageCount, defaultDepth) {
     excludeGreeting: true,
     ...typeof depth === "number" ? { messageStart: messageCount - depth } : {},
     ...groups.length ? { secondaryGroups: groups } : {},
-    ...entry.use_regex ? { regexLiterals: true } : {}
+    ...entry.use_regex ? { regexLiterals: true } : { literalMode: "risu" }
   };
 }
 function cardDisablesRecursiveWorldInfo(active) {

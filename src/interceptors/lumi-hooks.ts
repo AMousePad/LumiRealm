@@ -13,6 +13,7 @@ type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').Worl
     readonly messageStart?: number;
     readonly secondaryGroups?: readonly (readonly string[])[];
     readonly regexLiterals?: true;
+    readonly literalMode?: 'risu';
   };
 };
 type WorldInfoResult = Omit<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO, 'mutated'> & {
@@ -184,7 +185,7 @@ function risuScanOptions(
     excludeGreeting: true,
     ...(typeof depth === 'number' ? { messageStart: messageCount - depth } : {}),
     ...(groups.length ? { secondaryGroups: groups } : {}),
-    ...(entry.use_regex ? { regexLiterals: true } : {}),
+    ...(entry.use_regex ? { regexLiterals: true } : { literalMode: 'risu' }),
   };
 }
 

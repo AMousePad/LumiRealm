@@ -521,7 +521,7 @@ describe('createLumiInterceptors', () => {
       activationSettings: { globalScanDepth: 5, maxRecursionPasses: 0 },
     });
     expect(result).toMatchObject({ mutated: [
-      { id: 'imported', scan: { messageStart: -1, excludeGreeting: true,
+      { id: 'imported', scan: { messageStart: -1, excludeGreeting: true, literalMode: 'risu',
         secondaryGroups: [['king', 'queen'], ['castle', 'forest'], ['moon']] } },
       { id: 'regex', scan: { messageStart: 2, excludeGreeting: true, regexLiterals: true } },
     ] });
