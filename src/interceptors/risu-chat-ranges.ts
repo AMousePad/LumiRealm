@@ -1,33 +1,64 @@
 import type { LlmMessageDTO } from 'lumiverse-spindle-types';
 import { isFromEnd, type RisuChatRange } from '../core/preset/risup-translator.js';
+import type { LumirealmPresetMetadata } from '../core/preset/owned-metadata.js';
+
+type HistoryMessage = LlmMessageDTO & { __isHistoryPrefix?: boolean; attr?: string[]; memo?: string };
 
 const isChatRange = (range: unknown, owned: boolean): range is RisuChatRange => {
-  const { start, end } = (range ?? {}) as Partial<RisuChatRange>;
-  if (owned) return (start === null || Number.isSafeInteger(start)) && Number.isSafeInteger(end);
+  const { start, end, chatAsOriginalOnSystem } = (range ?? {}) as Partial<RisuChatRange>;
+  if (owned) return (start === null || Number.isSafeInteger(start)) && Number.isSafeInteger(end)
+    && (chatAsOriginalOnSystem === undefined || typeof chatAsOriginalOnSystem === 'boolean');
   return (start === null || isFromEnd(start)) && (end === 0 || isFromEnd(end));
 };
 
-// Keeps the chat-history turns inside any chat slice of the imported Risu preset, indexing the history
-// the way Risu's sendChat 'chat' case indexes its chat list. Hosts without preset metadata send undefined.
+// Risu's systemizeChat removes speaker metadata once it has moved the name into the text.
+function systemizeChat(message: HistoryMessage): HistoryMessage {
+  if (message.role !== 'user' && message.role !== 'assistant') return message;
+  const { name, memo, reasoning_content, thinking_blocks, reasoning_details, partial, ...rest } = message;
+  const prefix = name?.startsWith('example_') ? name + ': ' : message.attr?.includes('nameAdded') ? '' : message.role + ': ';
+  let content = rest.content;
+  if (typeof content === 'string') content = prefix + content;
+  else if (prefix) {
+    const [first, ...parts] = content;
+    content = first?.type === 'text' ? [{ ...first, text: prefix + first.text }, ...parts] : [{ type: 'text', text: prefix }, ...content];
+  }
+  return { ...rest, role: 'system', content };
+}
+
 export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: unknown): LlmMessageDTO[] {
-  const metadata = presetMetadata as { chatRanges?: unknown; mode?: string } | null | undefined;
-  const ranges = metadata?.chatRanges;
-  if (ranges === undefined) return messages;
-  if (!Array.isArray(ranges) || !ranges.every(range => isChatRange(range, metadata?.mode === 'owned-verbatim'))) {
+  const metadata = presetMetadata as LumirealmPresetMetadata | null | undefined;
+  const owned = metadata?.mode === 'owned-verbatim';
+  const systemize = owned && metadata.promptSettings?.sendChatAsSystem === true && !metadata.legacyPrompts;
+  if (metadata?.chatRanges === undefined && !systemize) return messages;
+  const ranges: readonly RisuChatRange[] = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
+  if (!Array.isArray(ranges) || !ranges.every(range => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
   // The prefix participates in sendChat slices without a source turn ID.
-  const inHistory = (message: LlmMessageDTO & { __isHistoryPrefix?: boolean }) =>
-    message.__isChatHistory || (metadata?.mode === 'owned-verbatim' && message.__isHistoryPrefix === true);
+  const inHistory = (message: HistoryMessage) => message.__isChatHistory || (owned && message.__isHistoryPrefix === true);
   const total = messages.filter(inHistory).length;
-  const slices = (ranges as RisuChatRange[]).map(({ start, end }) => ({
+  const slices = ranges.map(({ start, end, chatAsOriginalOnSystem }) => ({
     start: start === null ? 0 : start < 0 ? total + start : start,
     end: end > 0 ? end : total + end,
+    systemize: systemize && !chatAsOriginalOnSystem,
   }));
+  const squash = slices.some(slice => slice.systemize) && metadata?.promptSettings?.squashSystemMessages !== false;
+  const result: HistoryMessage[] = [];
   let index = -1;
-  return messages.filter((message) => {
-    if (!inHistory(message)) return true;
-    index++;
-    return slices.some(range => index >= range.start && index < range.end);
-  });
+  for (const original of messages) {
+    let message: HistoryMessage = original;
+    if (inHistory(message)) {
+      index++;
+      const slice = slices.find(range => index >= range.start && index < range.end);
+      if (!slice) continue;
+      if (slice.systemize) message = systemizeChat(message);
+    }
+    const last = result.at(-1);
+    // pushPrompts keeps NewChat separate even when adjacent turns are both system messages.
+    if (squash && message.role === 'system' && last?.role === 'system' && !message.__isHistoryPrefix && !last.__isHistoryPrefix
+        && last.name === message.name && last.memo === message.memo && typeof last.content === 'string' && typeof message.content === 'string') {
+      result[result.length - 1] = { ...last, content: last.content + '\n\n' + message.content };
+    } else result.push(message);
+  }
+  return result;
 }

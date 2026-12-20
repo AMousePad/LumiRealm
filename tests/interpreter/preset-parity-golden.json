@@ -273,6 +273,24 @@
         "role": "user",
         "content": "Start"
       }
+    ],
+    "systemize_split": [
+      {
+        "role": "system",
+        "content": "Setup"
+      },
+      {
+        "role": "system",
+        "content": "[Start a new chat]"
+      },
+      {
+        "role": "system",
+        "content": "user: Question\n\nassistant: Answer\n\nBetween"
+      },
+      {
+        "role": "user",
+        "content": "Again"
+      }
     ]
   }
 }

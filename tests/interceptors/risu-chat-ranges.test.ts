@@ -5,6 +5,55 @@ import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
 import { applyRisuChatRanges } from '../../src/interceptors/risu-chat-ranges.js';
 
+test('systemizeChat joins formatted turns with compatible blocks but keeps the separator and opt-out slice', () => {
+  const meta = translateRisuPreset({
+    promptSettings: { sendChatAsSystem: true },
+    promptTemplate: [
+      { type: 'chat', rangeStart: 0, rangeEnd: -1 },
+      { type: 'plain', text: 'Between' },
+      { type: 'chat', rangeStart: -1, rangeEnd: 'end', chatAsOriginalOnSystem: true },
+    ],
+  }, 'history.risup', { owned: true }).preset.metadata!['lumirealm'];
+  const messages = [
+    { role: 'system', content: 'Setup' },
+    { role: 'system', content: 'Start', __isHistoryPrefix: true },
+    { role: 'user', content: 'Question', __isChatHistory: true, name: 'User' },
+    { role: 'assistant', content: 'Answer', __isChatHistory: true },
+    { role: 'system', content: 'Between' },
+    { role: 'user', content: 'Again', __isChatHistory: true },
+  ] as LlmMessageDTO[];
+  const original = structuredClone(messages);
+  const out = applyRisuChatRanges(messages, meta);
+  expect(out.map(m => [m.role, m.content])).toEqual([
+    ['system', 'Setup'], ['system', 'Start'], ['system', 'user: Question\n\nassistant: Answer\n\nBetween'], ['user', 'Again'],
+  ]);
+  expect(out[2]?.name).toBeUndefined();
+  expect(messages).toEqual(original);
+});
+
+test('sendChatAsSystem covers a whole template, examples, named turns, media and model-specific grouping', () => {
+  const messages = [
+    { role: 'system', content: 'Prompt' },
+    { role: 'assistant', content: 'Answer', name: 'example_bot', __isChatHistory: true },
+    { role: 'user', content: 'User: turn', attr: ['nameAdded'], __isChatHistory: true },
+    { role: 'assistant', content: [{ type: 'text', text: 'Image' }, { type: 'image', data: 'x', mime_type: 'image/png' }], __isChatHistory: true },
+  ] as LlmMessageDTO[];
+  const settings = { promptSettings: { sendChatAsSystem: true } };
+  const owned = (aiModel: string, original: boolean) => translateRisuPreset({
+    ...settings, aiModel, promptTemplate: [{ type: 'chat', chatAsOriginalOnSystem: original }],
+  }, 'history.risup', { owned: true }).preset.metadata!['lumirealm'];
+  const out = applyRisuChatRanges(messages, owned('gpt4o', false));
+  expect(out[0]).toMatchObject({ role: 'system', content: 'Prompt\n\nexample_bot: Answer\n\nUser: turn' });
+  expect(out[1]).toMatchObject({ role: 'system', content: [
+    { type: 'text', text: 'assistant: Image' }, { type: 'image', data: 'x', mime_type: 'image/png' },
+  ] });
+  expect(applyRisuChatRanges(messages, owned('novelai', false)).map(m => m.role)).toEqual(['system', 'system', 'system', 'system']);
+  expect(applyRisuChatRanges(messages, owned('gpt4o', true))).toEqual(messages);
+  expect(applyRisuChatRanges(messages, { ...settings, mode: 'legacy-translated' })).toEqual(messages);
+  const legacy = translateRisuPreset({ ...settings, mainPrompt: 'Hello' }, 'old.risup', { owned: true });
+  expect(applyRisuChatRanges(messages, legacy.preset.metadata!['lumirealm'])).toEqual(messages);
+});
+
 type RisuChat = { rangeStart: number; rangeEnd: number | 'end' };
 
 // Port of Risu's sendChat 'chat' case over the host history, which has no example or separator prefix.

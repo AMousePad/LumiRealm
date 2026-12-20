@@ -17,6 +17,7 @@ export interface OwnedPresetBlockMeta {
 
 export interface OwnedPresetSettingsMeta {
   readonly sendChatAsSystem?: boolean;
+  readonly squashSystemMessages?: boolean;
   readonly sendName?: boolean;
   readonly utilOverride?: boolean;
   readonly customChainOfThought?: boolean;
@@ -41,6 +42,7 @@ export interface OwnedLegacyPromptsMeta {
 export interface RisuChatRangeMeta {
   readonly start: number | null;
   readonly end: number;
+  readonly chatAsOriginalOnSystem?: boolean;
 }
 
 export interface LumirealmPresetMetadata {

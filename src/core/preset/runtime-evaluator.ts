@@ -432,6 +432,7 @@ export interface RisuPromptAssemblyInput {
   readonly promptTemplate: readonly RisuPromptTemplateItem[];
   readonly messages?: readonly { readonly role: 'user' | 'assistant'; readonly content: string }[];
   readonly trimStartNewChat?: boolean;
+  readonly promptSettings?: { readonly sendChatAsSystem?: boolean };
 }
 
 export interface RisuAssembledMessage {
@@ -757,7 +758,11 @@ export function assembleRisuPromptTemplate(input: RisuPromptAssemblyInput): Risu
         if (start < 0) start = Math.max(0, len + start);
         if (end < 0) end = Math.max(0, len + end);
         if (start < end) {
-          pushPrompts(chatHistoryMessages.slice(start, end));
+          const slice = chatHistoryMessages.slice(start, end);
+          pushPrompts(input.promptSettings?.sendChatAsSystem && !card.chatAsOriginalOnSystem
+            ? slice.map((message): InternalPromptMessage => message.role === 'system' ? message
+              : { role: 'system', content: message.role + ': ' + message.content })
+            : slice);
         }
         break;
       }

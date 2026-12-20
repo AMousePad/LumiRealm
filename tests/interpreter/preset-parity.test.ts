@@ -113,6 +113,7 @@ describe('Preset parity corpus Tier 2 (sendChat multi-block runtime evaluator)',
         ...(c.postEndInnerFormat !== undefined ? { postEndInnerFormat: c.postEndInnerFormat } : {}),
         ...(c.lorebook !== undefined ? { lorebook: c.lorebook } : {}),
         promptTemplate: c.promptTemplate,
+        ...(c.promptSettings ? { promptSettings: c.promptSettings } : {}),
         ...(c.messages !== undefined ? { messages: c.messages } : {}),
       });
       expect(actual).toEqual(expected!.map(({ role, content }) => ({ role: role as 'system' | 'user' | 'assistant', content })));

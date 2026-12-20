@@ -13,6 +13,7 @@ import {
   type OwnedLegacyPromptsMeta,
   type OwnedPresetBlockMeta,
   type OwnedPresetSettingsMeta,
+  type RisuChatRangeMeta,
 } from './owned-metadata.js';
 import { mapRegex, type AtAtAction } from '../mappers/regex.js';
 import { newUuid } from '../mappers/util.js';
@@ -336,10 +337,7 @@ export function transformPresetTemplate(template: string): string {
 }
 
 /** Positive bounds count from the start, negatives from the end. Null starts and zero ends are open. */
-export interface RisuChatRange {
-  readonly start: number | null;
-  readonly end: number;
-}
+export type RisuChatRange = RisuChatRangeMeta;
 
 export const isFromEnd = (bound: unknown): bound is number => Number.isInteger(bound) && (bound as number) < 0;
 
@@ -351,16 +349,17 @@ function risuChatRanges(template: readonly Record<string, unknown>[], owned: boo
     if (item['type'] !== 'chat') continue;
     const { rangeStart = 0, rangeEnd = 'end' } = item;
     const label = `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}]`;
-    let range: RisuChatRange = { start: null, end: 0 };
+    const keep = owned && item['chatAsOriginalOnSystem'] === true ? { chatAsOriginalOnSystem: true } : {};
+    let range: RisuChatRange = { start: null, end: 0, ...keep };
     if (rangeStart !== -1000) {
       if (single && Number.isSafeInteger(rangeStart) && (rangeEnd === 'end' || Number.isSafeInteger(rangeEnd))) {
         if (rangeEnd === 0) return [];
-        return [{ start: rangeStart === 0 ? null : rangeStart as number, end: rangeEnd === 'end' ? 0 : rangeEnd as number }];
+        return [{ ...keep, start: rangeStart === 0 ? null : rangeStart as number, end: rangeEnd === 'end' ? 0 : rangeEnd as number }];
       }
       if (!(rangeStart === 0 || isFromEnd(rangeStart)) || !(rangeEnd === 'end' || isFromEnd(rangeEnd))) {
         throw new TranslationError('risup/unsupported_chat_range', `${label} is not relative to the chat end`);
       }
-      range = { start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === 'end' ? 0 : rangeEnd };
+      range = { ...keep, start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === 'end' ? 0 : rangeEnd };
     }
     const previous = ranges.at(-1);
     if ((range.start !== null && range.start >= range.end) || (previous && (range.start === null || range.start < previous.end))) {
@@ -406,7 +405,7 @@ function extractPromptSettings(raw: RisuPresetRaw): {
     ? ps['postEndInnerFormat']
     : undefined;
   const out: Record<string, unknown> = {};
-  if (typeof ps?.['sendChatAsSystem'] === 'boolean') out['sendChatAsSystem'] = ps['sendChatAsSystem'];
+  if (Array.isArray(raw.promptTemplate) && typeof ps?.['sendChatAsSystem'] === 'boolean') out['sendChatAsSystem'] = ps['sendChatAsSystem'];
   if (typeof ps?.['sendName'] === 'boolean') out['sendName'] = ps['sendName'];
   if (typeof ps?.['utilOverride'] === 'boolean') out['utilOverride'] = ps['utilOverride'];
   if (typeof ps?.['customChainOfThought'] === 'boolean') out['customChainOfThought'] = ps['customChainOfThought'];
@@ -1030,7 +1029,7 @@ export function translateRisuPreset(
     { owned, ...(legacyPrompts ? { legacyPrompts } : {}) },
   );
   const wholeHistory = chatRanges.at(-1)?.end === 0
-    && chatRanges.every((range, i) => range.start === (chatRanges[i - 1]?.end ?? null));
+    && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));
   const sourceSha256 = hashRawPreset(raw);
 
   const regexScripts: RegexScriptCreateDTO[] = [];
@@ -1067,6 +1066,10 @@ export function translateRisuPreset(
     }
   }
 
+  const model = typeof raw.aiModel === 'string' ? raw.aiModel : '';
+  const separator = model.startsWith('novelai') || promptSettings?.trimStartNewChat ? '' : '[Start a new chat]';
+  const squash = !model || model.startsWith('gpt') || model.startsWith('claude') ||
+    model === 'openrouter' || model === 'reverse_proxy';
   let lumirealmMeta: LumirealmPresetMetadata | undefined;
   if (owned) {
     lumirealmMeta = {
@@ -1078,7 +1081,7 @@ export function translateRisuPreset(
       ...(wholeHistory ? {} : { chatRanges }),
       ...(typeof raw.templateDefaultVariables === 'string' ? { defaultVariables: raw.templateDefaultVariables } : {}),
       ...(postEndInnerFormat !== undefined ? { postEndInnerFormat } : {}),
-      ...(promptSettings !== undefined ? { promptSettings } : {}),
+      ...(promptSettings ? { promptSettings: { ...promptSettings, ...(promptSettings.sendChatAsSystem && !squash ? { squashSystemMessages: false } : {}) } } : {}),
       ...(legacyPrompts !== undefined ? { legacyPrompts } : {}),
     };
   } else if (sourceCaptured || !wholeHistory || typeof raw.templateDefaultVariables === 'string') {
@@ -1095,10 +1098,6 @@ export function translateRisuPreset(
     };
   }
 
-  const model = typeof raw.aiModel === 'string' ? raw.aiModel : '';
-  const separator = model.startsWith('novelai') || promptSettings?.trimStartNewChat ? '' : '[Start a new chat]';
-  const squash = !model || model.startsWith('gpt') || model.startsWith('claude') ||
-    model === 'openrouter' || model === 'reverse_proxy';
   const preset: UserPresetCreateDTO = {
     name,
     provider: 'loom',

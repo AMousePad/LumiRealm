@@ -4883,17 +4883,18 @@ function risuChatRanges(template, owned) {
       continue;
     const { rangeStart = 0, rangeEnd = "end" } = item;
     const label = `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}]`;
-    let range = { start: null, end: 0 };
+    const keep = owned && item["chatAsOriginalOnSystem"] === true ? { chatAsOriginalOnSystem: true } : {};
+    let range = { start: null, end: 0, ...keep };
     if (rangeStart !== -1000) {
       if (single && Number.isSafeInteger(rangeStart) && (rangeEnd === "end" || Number.isSafeInteger(rangeEnd))) {
         if (rangeEnd === 0)
           return [];
-        return [{ start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd }];
+        return [{ ...keep, start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd }];
       }
       if (!(rangeStart === 0 || isFromEnd(rangeStart)) || !(rangeEnd === "end" || isFromEnd(rangeEnd))) {
         throw new TranslationError("risup/unsupported_chat_range", `${label} is not relative to the chat end`);
       }
-      range = { start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd };
+      range = { ...keep, start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd };
     }
     const previous = ranges.at(-1);
     if (range.start !== null && range.start >= range.end || previous && (range.start === null || range.start < previous.end)) {
@@ -4907,7 +4908,7 @@ function extractPromptSettings(raw) {
   const ps = raw["promptSettings"] && typeof raw["promptSettings"] === "object" && !Array.isArray(raw["promptSettings"]) ? raw["promptSettings"] : null;
   const postEndInnerFormat = typeof ps?.["postEndInnerFormat"] === "string" && ps["postEndInnerFormat"].length > 0 ? ps["postEndInnerFormat"] : undefined;
   const out = {};
-  if (typeof ps?.["sendChatAsSystem"] === "boolean")
+  if (Array.isArray(raw.promptTemplate) && typeof ps?.["sendChatAsSystem"] === "boolean")
     out["sendChatAsSystem"] = ps["sendChatAsSystem"];
   if (typeof ps?.["sendName"] === "boolean")
     out["sendName"] = ps["sendName"];
@@ -5476,7 +5477,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
   const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
   const legacyPrompts = Array.isArray(raw.promptTemplate) ? undefined : extractLegacyPrompts(raw);
   const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups, { owned, ...legacyPrompts ? { legacyPrompts } : {} });
-  const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => range.start === (chatRanges[i - 1]?.end ?? null));
+  const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));
   const sourceSha256 = hashRawPreset(raw);
   const regexScripts = [];
   let skippedRegex = [];
@@ -5511,6 +5512,9 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
       });
     }
   }
+  const model = typeof raw.aiModel === "string" ? raw.aiModel : "";
+  const separator = model.startsWith("novelai") || promptSettings?.trimStartNewChat ? "" : "[Start a new chat]";
+  const squash = !model || model.startsWith("gpt") || model.startsWith("claude") || model === "openrouter" || model === "reverse_proxy";
   let lumirealmMeta;
   if (owned) {
     lumirealmMeta = {
@@ -5522,7 +5526,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
       ...wholeHistory ? {} : { chatRanges },
       ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {},
       ...postEndInnerFormat !== undefined ? { postEndInnerFormat } : {},
-      ...promptSettings !== undefined ? { promptSettings } : {},
+      ...promptSettings ? { promptSettings: { ...promptSettings, ...promptSettings.sendChatAsSystem && !squash ? { squashSystemMessages: false } : {} } } : {},
       ...legacyPrompts !== undefined ? { legacyPrompts } : {}
     };
   } else if (sourceCaptured || !wholeHistory || typeof raw.templateDefaultVariables === "string") {
@@ -5538,9 +5542,6 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
       ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {}
     };
   }
-  const model = typeof raw.aiModel === "string" ? raw.aiModel : "";
-  const separator = model.startsWith("novelai") || promptSettings?.trimStartNewChat ? "" : "[Start a new chat]";
-  const squash = !model || model.startsWith("gpt") || model.startsWith("claude") || model === "openrouter" || model === "reverse_proxy";
   const preset = {
     name,
     provider: "loom",
@@ -30176,32 +30177,64 @@ var init_prompt_regex_apply = __esm(() => {
 });
 
 // src/interceptors/risu-chat-ranges.ts
+function systemizeChat(message) {
+  if (message.role !== "user" && message.role !== "assistant")
+    return message;
+  const { name, memo, reasoning_content, thinking_blocks, reasoning_details, partial, ...rest } = message;
+  const prefix = name?.startsWith("example_") ? name + ": " : message.attr?.includes("nameAdded") ? "" : message.role + ": ";
+  let content = rest.content;
+  if (typeof content === "string")
+    content = prefix + content;
+  else if (prefix) {
+    const [first, ...parts] = content;
+    content = first?.type === "text" ? [{ ...first, text: prefix + first.text }, ...parts] : [{ type: "text", text: prefix }, ...content];
+  }
+  return { ...rest, role: "system", content };
+}
 function applyRisuChatRanges(messages, presetMetadata) {
   const metadata = presetMetadata;
-  const ranges = metadata?.chatRanges;
-  if (ranges === undefined)
+  const owned = metadata?.mode === "owned-verbatim";
+  const systemize = owned && metadata.promptSettings?.sendChatAsSystem === true && !metadata.legacyPrompts;
+  if (metadata?.chatRanges === undefined && !systemize)
     return messages;
-  if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, metadata?.mode === "owned-verbatim"))) {
+  const ranges = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
+  if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
-  const inHistory = (message) => message.__isChatHistory || metadata?.mode === "owned-verbatim" && message.__isHistoryPrefix === true;
+  const inHistory = (message) => message.__isChatHistory || owned && message.__isHistoryPrefix === true;
   const total = messages.filter(inHistory).length;
-  const slices = ranges.map(({ start, end }) => ({
+  const slices = ranges.map(({ start, end, chatAsOriginalOnSystem }) => ({
     start: start === null ? 0 : start < 0 ? total + start : start,
-    end: end > 0 ? end : total + end
+    end: end > 0 ? end : total + end,
+    systemize: systemize && !chatAsOriginalOnSystem
   }));
+  const squash = slices.some((slice) => slice.systemize) && metadata?.promptSettings?.squashSystemMessages !== false;
+  const result = [];
   let index = -1;
-  return messages.filter((message) => {
-    if (!inHistory(message))
-      return true;
-    index++;
-    return slices.some((range) => index >= range.start && index < range.end);
-  });
+  for (const original of messages) {
+    let message = original;
+    if (inHistory(message)) {
+      index++;
+      const slice = slices.find((range) => index >= range.start && index < range.end);
+      if (!slice)
+        continue;
+      if (slice.systemize)
+        message = systemizeChat(message);
+    }
+    const last = result.at(-1);
+    if (squash && message.role === "system" && last?.role === "system" && !message.__isHistoryPrefix && !last.__isHistoryPrefix && last.name === message.name && last.memo === message.memo && typeof last.content === "string" && typeof message.content === "string") {
+      result[result.length - 1] = { ...last, content: last.content + `
+
+` + message.content };
+    } else
+      result.push(message);
+  }
+  return result;
 }
 var isChatRange = (range, owned) => {
-  const { start, end } = range ?? {};
+  const { start, end, chatAsOriginalOnSystem } = range ?? {};
   if (owned)
-    return (start === null || Number.isSafeInteger(start)) && Number.isSafeInteger(end);
+    return (start === null || Number.isSafeInteger(start)) && Number.isSafeInteger(end) && (chatAsOriginalOnSystem === undefined || typeof chatAsOriginalOnSystem === "boolean");
   return (start === null || isFromEnd(start)) && (end === 0 || isFromEnd(end));
 };
 var init_risu_chat_ranges = __esm(() => {
