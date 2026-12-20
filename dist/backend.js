@@ -31531,7 +31531,8 @@ function createLumiInterceptors(deps) {
         return;
       }
       const activationOverrides = active && cardDisablesRecursiveWorldInfo(active) ? { disableRecursion: true } : undefined;
-      const ownsPreset = ctx.ownsPreset === true;
+      const owner = ctx;
+      const ownsPreset = owner.ownsPreset === true;
       const runtimePlacements = active ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset) : new Map;
       log.info(`[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`);
       const verbose = (() => {
@@ -31579,9 +31580,16 @@ function createLumiInterceptors(deps) {
       }, verboseFn, { deferPositionPtToHost });
       const outcomeContentById = new Map(outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]));
       const selectionMutations = new Map;
-      if (active && ctx.userId && selectionEntries.length > 0) {
+      const preset = ownsPreset ? owner.ownedPreset : undefined;
+      if ((active || preset) && ctx.userId && selectionEntries.length > 0) {
         const sourceContents = selectionEntries.map((entry) => outcomeContentById.get(entry.id) ?? entry.content);
-        const resolvedContents = await deps.resolveReadonlyMany(sourceContents, ctx.chatId, active.card.character_id, ctx.userId, { cbsContext: true });
+        const resolvedContents = await deps.resolveReadonlyMany(sourceContents, ctx.chatId, active?.card.character_id ?? ctx.characterId, ctx.userId, {
+          cbsContext: true,
+          ...preset ? { ownedPreset: {
+            toggles: extractToggleValues(preset.promptVariables) ?? {},
+            defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables)
+          } } : {}
+        });
         for (let i = 0;i < selectionEntries.length; i += 1) {
           const entry = selectionEntries[i];
           const sourceContent = sourceContents[i];
@@ -33276,7 +33284,7 @@ function createReadonlyResolver(deps) {
       return [];
     }
   }
-  async function buildCtxInput(chatId, characterId, userId, messages, cbsContext) {
+  async function buildCtxInput(chatId, characterId, userId, messages, cbsContext, ownedPreset) {
     const [chat, character, persona] = await Promise.all([
       spindle.chats.get(chatId, userId),
       spindle.characters.get(characterId, userId),
@@ -33307,6 +33315,7 @@ function createReadonlyResolver(deps) {
       ...userId !== undefined ? { userId } : {},
       characterId,
       ...cbsContext ? { cbsContext: true, currentMessageIndexOverride: -1 } : {},
+      ...ownedPreset ? { presetDefaultVariables: ownedPreset.defaults, visualize: false } : {},
       ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
       ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
       userName: persona?.name ?? "",
@@ -33339,7 +33348,7 @@ function createReadonlyResolver(deps) {
       },
       variables: {
         ...mv.local ? { local: mv.local } : {},
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId), presetToggleOverrides(chatId, userId)),
+        global: await readEffectiveGlobals(userId, mv.global ?? {}, ownedPreset?.toggles ?? presetToggleValues(chatId, userId), ownedPreset?.toggles ?? presetToggleOverrides(chatId, userId)),
         ...chatVars ? { chat: chatVars } : {}
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -33370,7 +33379,7 @@ function createReadonlyResolver(deps) {
     try {
       const messages = await fetchMessages(chatId);
       const fetched = Date.now();
-      const ctxInput = await buildCtxInput(chatId, characterId, userId, messages, opts?.cbsContext === true);
+      const ctxInput = await buildCtxInput(chatId, characterId, userId, messages, opts?.cbsContext === true, opts?.ownedPreset);
       const built = Date.now();
       const resolved = templates.map((template) => hasCbsSyntax(template) ? runPipeline({
         ...ctxInput,
@@ -33382,7 +33391,7 @@ function createReadonlyResolver(deps) {
       log.debug(`resolveReadonlyMany: DONE chat=${chatId} entries=${templates.length} evaluated=${evaluated} ` + `fetch=${fetched - t0}ms ctx=${built - fetched}ms eval=${done - built}ms elapsed=${done - t0}ms`);
       return resolved;
     } catch (err) {
-      if (err instanceof TogglePreferencesError)
+      if (opts?.ownedPreset || err instanceof TogglePreferencesError)
         throw err;
       log.error(`resolveReadonlyMany: worker-eval threw chat=${chatId}: ${err.message}. ` + `Returning templates verbatim (no Lumi-native fallback).`);
       return [...templates];

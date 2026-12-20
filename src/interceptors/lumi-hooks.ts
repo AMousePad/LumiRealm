@@ -142,7 +142,7 @@ export interface CreateLumiInterceptorsDeps {
     chatId: string,
     characterId: string,
     userId: string | undefined,
-    opts?: { cbsContext?: boolean; rmVar?: boolean },
+    opts?: import('../state/readonly-resolver.js').LoreResolutionOptions,
   ) => Promise<readonly string[]>;
   readonly runMessageVarPass: (chatId: string, characterId: string, userId: string) => Promise<void>;
   readonly runBinding: (
@@ -962,7 +962,11 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const activationOverrides = active && cardDisablesRecursiveWorldInfo(active)
         ? { disableRecursion: true as const }
         : undefined;
-      const ownsPreset = (ctx as typeof ctx & { ownsPreset?: true }).ownsPreset === true;
+      const owner = ctx as typeof ctx & {
+        ownsPreset?: true;
+        ownedPreset?: { metadata?: { defaultVariables?: string }; promptVariables?: Record<string, unknown> };
+      };
+      const ownsPreset = owner.ownsPreset === true;
       const runtimePlacements = active
         ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset)
         : new Map();
@@ -1021,16 +1025,23 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]),
       );
       const selectionMutations = new Map<string, string>();
-      if (active && ctx.userId && selectionEntries.length > 0) {
+      const preset = ownsPreset ? owner.ownedPreset : undefined;
+      if ((active || preset) && ctx.userId && selectionEntries.length > 0) {
         const sourceContents = selectionEntries.map(
           (entry) => outcomeContentById.get(entry.id) ?? entry.content,
         );
         const resolvedContents = await deps.resolveReadonlyMany(
           sourceContents,
           ctx.chatId,
-          active.card.character_id,
+          active?.card.character_id ?? ctx.characterId,
           ctx.userId,
-          { cbsContext: true },
+          {
+            cbsContext: true,
+            ...(preset ? { ownedPreset: {
+              toggles: extractToggleValues(preset.promptVariables) ?? {},
+              defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
+            } } : {}),
+          },
         );
         for (let i = 0; i < selectionEntries.length; i += 1) {
           const entry = selectionEntries[i]!;

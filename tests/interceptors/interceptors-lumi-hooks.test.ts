@@ -546,6 +546,24 @@ describe('createLumiInterceptors', () => {
     ] });
   });
 
+  test('owned selection receives the current toggles and template variable defaults for stamped lore', async () => {
+    setupSpindle(stub, captured);
+    const { deps } = makeMockDeps();
+    deps.activeCardByChat.set('chat-1', makeStubActiveCard());
+    const calls: unknown[] = [];
+    createLumiInterceptors({ ...deps, resolveReadonlyMany: async (templates, _chat, _char, _user, options) => {
+      calls.push(options);
+      return templates;
+    } }).registerAll();
+    await captured.worldInfoInterceptor!({
+      chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true, purpose: 'query',
+      ownedPreset: { metadata: { defaultVariables: 'mood=calm' }, promptVariables: { toggle_show: 1 } },
+      entries: [worldInfoEntry('rule', { content: '{{getvar::mood}}', extensions: { _risu_source_hash: 'stamp' } })],
+      messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    });
+    expect(calls).toEqual([{ cbsContext: true, ownedPreset: { toggles: { toggle_show: '1' }, defaults: { mood: 'calm' } } }]);
+  });
+
   test('owned standalone depth entries retain their Risu direction and role', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();

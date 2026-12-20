@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { recordPresetToggleValues, presetToggleValues } from "../../src/state/preset-toggle-values.js";
 import { createReadonlyResolver } from "../../src/state/readonly-resolver.js";
 import "../../src/risu-compat/handlers/index.js";
 
@@ -84,6 +85,20 @@ function makeResolver() {
 }
 
 describe("readonly resolver Risu chat view", () => {
+  test("lore selection uses the current preset toggle and defaults without changing the chat snapshot", async () => {
+    const resolver = makeResolver();
+    recordPresetToggleValues(CHAT, USER, "previous", { toggle_show: 0 });
+    const select = (value: string) => resolver.resolveMany([
+      "{{#if {{getglobalvar::toggle_show}}}}Shown{{/if}}", "{{getvar::mood}}",
+    ], CHAT, CHARACTER, USER, { cbsContext: true,
+      ownedPreset: { toggles: { toggle_show: value }, defaults: { mood: "calm" } },
+    });
+    expect(await select("1")).toEqual(["Shown", "calm"]);
+    expect(presetToggleValues(CHAT, USER)).toEqual({ toggle_show: "0" });
+    expect(await select("0")).toEqual(["", "calm"]);
+    expect(await select("1")).toEqual(["Shown", "calm"]);
+  });
+
   test("history macros receive the complete greeting-excluded chat", async () => {
     const resolver = makeResolver();
 

@@ -7,6 +7,7 @@ import { loreBookSchema } from '../../src/core/schemas/lorebook.js';
 import { translateRisuPreset } from '../../src/core/preset/risup-translator.js';
 import { OWNED_PRESET_CAPABILITY } from '../../src/core/preset/owned-metadata.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
+import { createReadonlyResolver } from '../../src/state/readonly-resolver.js';
 import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
 import { resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
 
@@ -106,13 +107,18 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       registerMessageContentProcessor() {},
       registerInterceptor() {},
       registerContextHandler() {},
+      chats: { get: async (id: string) => mods.chatMod.getChat(userId, id) },
+      chat: { getMessages: async (id: string) => mods.chatMod.getMessages(userId, id)
+        .map((m: { is_user: boolean }) => ({ ...m, role: m.is_user ? 'user' : 'assistant' })) },
+      characters: { get: async (id: string) => mods.charMod.getCharacter(userId, id) },
+      personas: { getActive: async () => mods.personaMod.getDefaultPersona(userId) },
       userStorage: {
         getJson: async () => (typeof storedTogglePrefs === 'function' ? storedTogglePrefs() : storedTogglePrefs),
         setJson: async () => {},
       },
     };
 
-    createLumiInterceptors({
+    const deps = {
       activeCardByChat: new Map(),
       captureUserId() {},
       ensureActiveCardForChat: async () => null,
@@ -120,7 +126,8 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       modulesByNamespaceFromCard: () => null,
       log: { info() {}, warn() {}, error() {}, trace() {}, debug() {} },
       errMsg: String,
-    } as unknown as CreateLumiInterceptorsDeps).registerAll();
+    } as unknown as CreateLumiInterceptorsDeps;
+    createLumiInterceptors({ ...deps, resolveReadonlyMany: createReadonlyResolver(deps).resolveMany }).registerAll();
   }
 
   test('runs verbatim Risu preset on non-Risu card with pinned WI, #when, dynamic macros, pt_ recursion/budget, opaque output, and squash', async () => {
