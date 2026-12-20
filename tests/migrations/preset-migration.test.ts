@@ -410,6 +410,41 @@ describe('Two-tier preset migration', () => {
     ]);
   });
 
+  test('edited implicit slots retain their dynamic values while unedited wrappers stay empty', () => {
+    const raw = { name: 'Slots', promptTemplate: [
+      { type: 'authornote' }, { type: 'persona' }, { type: 'description' }, { type: 'authornote', name: 'Other' }, { type: 'chat' },
+    ] };
+    const legacy = translateRisuPreset(raw, 'slots.risup', { sourceCaptured: true });
+    const existing = { ...legacy.preset, id: 'slots', cache_revision: 1, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const wrapped = existing.prompt_order.filter(b => b.content && b.name !== 'Other');
+    for (const block of wrapped) block.content = 'Before ' + block.content + ' After';
+    const merged = mergePresetInPlace(existing, raw);
+    expect(wrapped).toHaveLength(3);
+    for (const block of wrapped) {
+      expect(merged.prompt_order.find(b => b.id === block.id)?.content).toBe('Before {{slot}} After');
+    }
+    expect(merged.prompt_order.find(b => b.name === 'Other')?.content).toBe('');
+  });
+
+  test('a renamed and internally edited legacy block never becomes two messages', () => {
+    const raw = { name: 'Rules', promptTemplate: [
+      { type: 'plain', name: 'First', text: 'One word {{getvar::x}}' },
+      { type: 'plain', name: 'Second', text: 'Another {{getvar::y}}' }, { type: 'chat' },
+    ] };
+    const legacy = translateRisuPreset(raw, 'rules.risup');
+    const existing = { ...legacy.preset, id: 'renamed', cache_revision: 1, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const first = existing.prompt_order.find(b => b.name === 'First')!;
+    first.name = 'Changed';
+    first.content = first.content.replace('word', 'phrase');
+    const merged = mergePresetInPlace(existing, raw);
+    expect(merged.prompt_order.filter(b => b.content)).toMatchObject([
+      { name: 'Changed', id: first.id, content: 'One phrase {{getvar::x}}' },
+      { name: 'Second', content: 'Another {{getvar::y}}' },
+    ]);
+    existing.prompt_order.push({ ...first, name: 'Custom', id: 'second-choice' });
+    expect(() => mergePresetInPlace(existing, raw)).toThrow(/ambiguous|identify/i);
+  });
+
   test('expands ChatML after restoring edits and preserves the block placement and first ID', () => {
     const text = '<|im_start|>user Hi {{getvar::x}}<|im_end|><|im_start|>assistant\n<Thoughts>private</Thoughts>Ok<|im_end|>';
     const raw = { name: 'Example', promptTemplate: [{ type: 'chatML', name: 'Few shot', text }, { type: 'chat' }] };

@@ -32460,6 +32460,20 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     if (named.length || renamed.length || extended.length) {
       throw new TranslationError("risup/migration_conflict", `Cannot identify the original block "${legacy.name}" unambiguously.`);
     }
+    if (existingMeta?.blockMeta || !candidates.length)
+      return;
+    const siblings = [...legacyBlockByItemKey.values()].filter((b) => b.marker === legacy.marker);
+    const resembles = (a, b) => a.name === b.name || !!b.content && a.content === b.content;
+    const unmatched = candidates.filter((a) => !siblings.some((b) => resembles(a, b)));
+    const missing = siblings.filter((b) => !existingContentBlocks.some((a) => a.marker === b.marker && resembles(a, b)));
+    if (unmatched.length === 1 && missing.length === 1) {
+      const [only] = unmatched;
+      if (only && only.position === legacy.position && only.depth === legacy.depth && only.role === legacy.role)
+        return only;
+    }
+    if (unmatched.length) {
+      throw new TranslationError("risup/migration_conflict", `Cannot identify the edited block "${legacy.name}" unambiguously.`);
+    }
     return;
   };
   const mergedBlocks = [];
@@ -32509,7 +32523,8 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
         if (!legacyBlock || hashBlockContent(legacyBlock.content) !== expectedBaseline) {
           throw new TranslationError("risup/source_mismatch", `Cannot verify the original block "${matched.name}".`);
         }
-        finalContent = restoreEditedSource(legacyBlock.content, newBlock.content, matched.content, matched.name);
+        const implicitSlot = !newBlock.content.trim() && newMeta && ["description", "persona", "authornote"].includes(newMeta.type) && legacyBlock.content === "{{" + newMeta.type + "}}";
+        finalContent = restoreEditedSource(legacyBlock.content, implicitSlot ? "{{slot}}" : newBlock.content, matched.content, matched.name);
         preservedUserEdits.push(matched.name || blockId);
       } else {
         upgradedBlockCount += 1;
