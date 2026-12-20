@@ -16,14 +16,17 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
   if (!Array.isArray(ranges) || !ranges.every(range => isChatRange(range, metadata?.mode === 'owned-verbatim'))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
-  const total = messages.filter((message) => message.__isChatHistory).length;
+  // The prefix participates in sendChat slices without a source turn ID.
+  const inHistory = (message: LlmMessageDTO & { __isHistoryPrefix?: boolean }) =>
+    message.__isChatHistory || (metadata?.mode === 'owned-verbatim' && message.__isHistoryPrefix === true);
+  const total = messages.filter(inHistory).length;
   const slices = (ranges as RisuChatRange[]).map(({ start, end }) => ({
     start: start === null ? 0 : start < 0 ? total + start : start,
     end: end > 0 ? end : total + end,
   }));
   let index = -1;
   return messages.filter((message) => {
-    if (!message.__isChatHistory) return true;
+    if (!inHistory(message)) return true;
     index++;
     return slices.some(range => index >= range.start && index < range.end);
   });

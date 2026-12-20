@@ -30146,14 +30146,15 @@ function applyRisuChatRanges(messages, presetMetadata) {
   if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, metadata?.mode === "owned-verbatim"))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
-  const total = messages.filter((message) => message.__isChatHistory).length;
+  const inHistory = (message) => message.__isChatHistory || metadata?.mode === "owned-verbatim" && message.__isHistoryPrefix === true;
+  const total = messages.filter(inHistory).length;
   const slices = ranges.map(({ start, end }) => ({
     start: start === null ? 0 : start < 0 ? total + start : start,
     end: end > 0 ? end : total + end
   }));
   let index = -1;
   return messages.filter((message) => {
-    if (!message.__isChatHistory)
+    if (!inHistory(message))
       return true;
     index++;
     return slices.some((range) => index >= range.start && index < range.end);

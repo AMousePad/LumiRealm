@@ -66,6 +66,15 @@ test('owned imports slice the separator and selected messages using absolute or 
   }
 });
 
+test('sendChat counts the standalone prefix without treating it as a persisted turn', () => {
+  const opening = { role: 'system' as const, content: 'Start', __isHistoryPrefix: true };
+  const messages = [opening, ...history(2)];
+  const preset = { mode: 'owned-verbatim', chatRanges: [{ start: 1, end: 0 }] };
+  expect(applyRisuChatRanges(messages, preset)).toEqual(history(2));
+  expect(applyRisuChatRanges(messages, { ...preset, chatRanges: [{ start: null, end: 1 }] }))
+    .toEqual(messages.filter(m => !('__isChatHistory' in m && m.__isChatHistory)));
+});
+
 test('owned history behavior follows sendChat without changing legacy host defaults', () => {
   const raw = { promptTemplate: [{ type: 'chat' }] };
   const settings = (aiModel: string, trimStartNewChat: boolean) =>
