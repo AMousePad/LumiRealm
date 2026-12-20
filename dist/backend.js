@@ -31263,8 +31263,10 @@ function createLumiInterceptors(deps) {
       return userIdAls.run(userId, async () => {
         let out = messages;
         const stage = createStageTimer();
+        const dryRun = ctx.isDryRun === true || "dryRun" in ctx && ctx.dryRun === true;
         try {
-          await deps.runMessageVarPass(chatId, active.card.character_id, userId);
+          if (!dryRun)
+            await deps.runMessageVarPass(chatId, active.card.character_id, userId);
         } catch (err) {
           log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
         }
@@ -31317,7 +31319,7 @@ function createLumiInterceptors(deps) {
         }
         stage.mark("promptRegex");
         out = applyRisuChatRanges(out, ctx.presetMetadata);
-        const buffers = getDecoratorBuffers(chatId);
+        const buffers = dryRun ? undefined : getDecoratorBuffers(chatId);
         if (buffers && buffers.injectAt.length > 0) {
           const character = await spindle.characters.get(active.card.character_id, userId).catch(() => null);
           const persona = await spindle.personas.getActive(userId).catch(() => null);
@@ -31364,7 +31366,7 @@ function createLumiInterceptors(deps) {
           }
         }
         stage.mark("injectAt");
-        if (active.card.risuPayload.triggers.length > 0) {
+        if (!dryRun && active.card.risuPayload.triggers.length > 0) {
           out = await deps.executeFrontend(chatId, active.card.character_id, { kind: "intercept", messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
         }
         stage.mark("frontendLua");
@@ -31417,7 +31419,7 @@ function createLumiInterceptors(deps) {
   function registerWorldInfoInterceptor() {
     log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
     spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
-      const isQuery = ctx.purpose === "query";
+      const readOnly = ctx.purpose === "query" || "dryRun" in ctx && ctx.dryRun === true;
       const active = activeCardByChat.get(ctx.chatId) ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
       if (active && ctx.userId && active.ownerUserId !== ctx.userId)
         return;
@@ -31507,7 +31509,7 @@ function createLumiInterceptors(deps) {
         const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(",");
         log.info(`[decorators] worldInfoInterceptor chat=${ctx.chatId} entries_in=${ctx.entries.length} dec_carriers=stashed:${stashedDecCount}+inline:${inlineDecCount} outcome: disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} stickyWrites=${outcome.stickyWrites.length} positionPt=[${ptNames}] injectAt=[${injAtLocs}]`);
       }
-      if (!isQuery && outcome.stickyWrites.length > 0 && ctx.userId) {
+      if (!readOnly && outcome.stickyWrites.length > 0 && ctx.userId) {
         try {
           const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
           const meta = chat?.metadata ?? {};
@@ -31529,7 +31531,7 @@ function createLumiInterceptors(deps) {
           log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
         }
       }
-      if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
+      if (!readOnly && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
         const positionPt = {};
         for (const p of outcome.positionPt)
           positionPt[p.name] = p.content;
@@ -31538,7 +31540,7 @@ function createLumiInterceptors(deps) {
           positionPt
         });
         log.info(`[decorators] tier3_buffer chat=${ctx.chatId} injectAt=${outcome.injectAt.length} positionPt=${outcome.positionPt.length}`);
-      } else if (!isQuery) {
+      } else if (!readOnly) {
         clearDecoratorBuffers(ctx.chatId);
       }
       if (outcome.disabled.length > 0 || outcome.forced.length > 0 || outcome.mutated.length > 0) {

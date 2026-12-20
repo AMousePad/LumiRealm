@@ -457,6 +457,25 @@ describe('createLumiInterceptors', () => {
     expect(assistantResult).toEqual({ content: 'freshTOKEN' });
   });
 
+  test('dry-run strips setvar only from the request without saving messages or invoking mutating triggers', async () => {
+    setupSpindle(stub, captured);
+    const { deps, state } = makeMockDeps({ executeFrontend: async () => { throw new Error('unexpected trigger'); } });
+    const active = makeStubActiveCard();
+    (active.card.risuPayload.triggers as unknown[]).push({ effect: [] });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const messages = [{ role: 'user' as const, content: 'Hi{{setvar::x::new}}' }];
+    for (const flags of [{ isDryRun: true }, { dryRun: true }]) {
+      const out = await captured.interceptor!(messages, {
+        chatId: 'chat-1', userId: 'user-1', generationType: 'normal', ...flags,
+      });
+      expect(out).toMatchObject([{ content: 'Hi' }]);
+    }
+    expect(messages[0]?.content).toBe('Hi{{setvar::x::new}}');
+    expect(state.messageVarCalls).toEqual([]);
+    expect(stub.chatsUpdateCalls).toEqual([]);
+  });
+
   test('interceptor: passthrough when chatId missing', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();
@@ -571,6 +590,7 @@ describe('createLumiInterceptors', () => {
       dryRun: false,
     };
     await captured.worldInfoInterceptor!({ ...input, purpose: 'query' });
+    await captured.worldInfoInterceptor!({ ...input, dryRun: true, purpose: 'prompt' });
     expect(stub.chatsUpdateCalls).toEqual([]);
     const result = await captured.worldInfoInterceptor!(input);
     expect(result).toBeUndefined();

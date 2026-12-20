@@ -716,8 +716,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         let out: LlmMessage[] = messages;
         const stage = createStageTimer();
 
+        const dryRun = ctx.isDryRun === true || ('dryRun' in ctx && ctx.dryRun === true);
         try {
-          await deps.runMessageVarPass(chatId, active.card.character_id, userId);
+          if (!dryRun) await deps.runMessageVarPass(chatId, active.card.character_id, userId);
         } catch (err) {
           log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
         }
@@ -796,7 +797,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         out = applyRisuChatRanges(out, ctx.presetMetadata);
 
         // Tier 3 inject_at: apply staged plans to system messages by content match. Mirrors Risu's positionParser append/prepend/replace operations on the slot's text.
-        const buffers = readDecoratorBuffers(chatId);
+        const buffers = dryRun ? undefined : readDecoratorBuffers(chatId);
         if (buffers && buffers.injectAt.length > 0) {
           const character = await spindle.characters
             .get(active.card.character_id, userId)
@@ -861,7 +862,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         }
         stage.mark('injectAt');
 
-        if (active.card.risuPayload.triggers.length > 0) {
+        if (!dryRun && active.card.risuPayload.triggers.length > 0) {
           out = await deps.executeFrontend<LlmMessage[]>(chatId, active.card.character_id,
             { kind: 'intercept', messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
         }
@@ -922,7 +923,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
   function registerWorldInfoInterceptor(): void {
     log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
     spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
-      const isQuery = (ctx as typeof ctx & { purpose?: string }).purpose === 'query';
+      const readOnly = ctx.purpose === 'query' || ('dryRun' in ctx && ctx.dryRun === true);
       const active = activeCardByChat.get(ctx.chatId)
         ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
       if (active && ctx.userId && active.ownerUserId !== ctx.userId) return;
@@ -1044,7 +1045,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       }
 
       // Persist sticky var writes via a single chats.update RMW. expectChatChange suppresses the resulting CHAT_CHANGED echo.
-      if (!isQuery && outcome.stickyWrites.length > 0 && ctx.userId) {
+      if (!readOnly && outcome.stickyWrites.length > 0 && ctx.userId) {
         try {
           const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
           const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
@@ -1076,7 +1077,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       }
 
       // Stash Tier 3 cross-hook data for registerInterceptor (injectAt) and the position macro (positionPt). Each generation overwrites with a 60s TTL safety net.
-      if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
+      if (!readOnly && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
         const positionPt: Record<string, string> = {};
         for (const p of outcome.positionPt) positionPt[p.name] = p.content;
         setDecoratorBuffers(ctx.chatId, {
@@ -1088,7 +1089,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             `injectAt=${outcome.injectAt.length} ` +
             `positionPt=${outcome.positionPt.length}`,
         );
-      } else if (!isQuery) {
+      } else if (!readOnly) {
         // No Tier 3 plans this turn. Drop stale buffer so post-assembly doesn't apply ghosts.
         clearDecoratorBuffer(ctx.chatId);
       }
