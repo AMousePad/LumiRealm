@@ -5,6 +5,8 @@ import type {
   UserPresetDTO,
   UserPresetUpdateDTO,
 } from 'lumiverse-spindle-types';
+import { TranslationError } from '../core/errors.js';
+import { restoreEditedSource } from './preset-content.js';
 import { decodeRisuPreset, type RisuPresetRaw } from '../core/preset/risup-decoder.js';
 import { translateRisuPreset } from '../core/preset/risup-translator.js';
 import {
@@ -160,10 +162,15 @@ export function mergePresetInPlace(
   const targetName = fallbackName || existing.name;
   const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true });
   const existingMeta = readLumirealmPresetMeta(existing.metadata);
-  const hasExistingBaselines = Boolean(existingMeta?.blockMeta && Object.keys(existingMeta.blockMeta).length > 0);
-  const legacyBaseline = hasExistingBaselines
-    ? null
-    : translateRisuPreset(raw, targetName, { owned: false });
+  if (!isLegacyRisuPreset(existing.metadata)) {
+    throw new TranslationError('risup/not_legacy', 'Only a legacy Risu preset can be upgraded.');
+  }
+  const originalName = existing.metadata?.['risuPresetName'];
+  if ((existingMeta?.sourceSha256 && existingMeta.sourceSha256 !== owned.sourceSha256) ||
+      (raw.name && originalName && raw.name !== originalName)) {
+    throw new TranslationError('risup/source_mismatch', 'Select the original file for this preset.');
+  }
+  const legacyBaseline = translateRisuPreset(raw, targetName, { owned: false });
 
   const existingVarState = collectExistingVariableState(existing);
   const existingBlocks: readonly PromptBlockSnapshotDTO[] = existing.prompt_order ?? [];
@@ -173,47 +180,45 @@ export function mergePresetInPlace(
   if (existingMeta?.blockMeta) {
     for (const block of existingBlocks) {
       const meta = existingMeta.blockMeta[block.id];
-      if (meta && meta.itemIndex >= 0) {
+      if (meta) {
         existingByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
       }
     }
   }
 
   const legacyBlockByItemKey = new Map<string, PromptBlockDTO>();
-  if (legacyBaseline) {
-    for (const block of legacyBaseline.preset.prompt_order ?? []) {
-      const meta = legacyBaseline.blockMeta[block.id];
-      if (meta && meta.itemIndex >= 0) {
-        legacyBlockByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
-      }
+  for (const block of legacyBaseline.preset.prompt_order ?? []) {
+    const meta = legacyBaseline.blockMeta[block.id];
+    if (meta) {
+      legacyBlockByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
     }
   }
 
-  const existingContentBlocks = existingBlocks.filter((b) => b.marker !== 'category');
+  const existingContentBlocks = existingBlocks.filter(b => b.marker !== 'category');
   const findMatchingExistingBlock = (
-    newBlock: PromptBlockDTO,
-    newMeta: OwnedPresetBlockMeta | undefined,
-  ): PromptBlockSnapshotDTO | null => {
-    if (newMeta && newMeta.itemIndex >= 0) {
-      const byMeta = existingByItemKey.get(`${newMeta.itemIndex}:${newMeta.type}`);
-      if (byMeta && !usedExistingIds.has(byMeta.id)) return byMeta;
-    }
-    const byIdentity = existingContentBlocks.find(
-      (b) =>
-        !usedExistingIds.has(b.id) &&
-        b.name === newBlock.name &&
-        b.position === newBlock.position &&
-        b.depth === newBlock.depth &&
-        b.role === newBlock.role,
+    key: string, legacy: PromptBlockDTO | undefined,
+  ): PromptBlockSnapshotDTO | undefined => {
+    const byMeta = existingByItemKey.get(key);
+    if (byMeta && !usedExistingIds.has(byMeta.id)) return byMeta;
+    if (!legacy) return;
+    const candidates = existingContentBlocks.filter(b =>
+      !usedExistingIds.has(b.id) && !existingMeta?.blockMeta?.[b.id] &&
+      b.position === legacy.position && b.depth === legacy.depth && b.role === legacy.role &&
+      b.marker === legacy.marker,
     );
-    if (byIdentity) return byIdentity;
-    if (newBlock.marker) {
-      const byMarker = existingContentBlocks.find(
-        (b) => !usedExistingIds.has(b.id) && b.marker === newBlock.marker,
-      );
-      if (byMarker) return byMarker;
+    const named = candidates.filter(b => b.name === legacy.name);
+    const exact = named.find(b => b.content === legacy.content);
+    if (exact) return exact;
+    const renamed = candidates.filter(b => b.content === legacy.content);
+    if (renamed.length === 1 && (!named.length || legacy.content)) return renamed[0];
+    if (named.length === 1) return named[0];
+    if (legacy.marker && candidates.length === 1) return candidates[0];
+    const extended = candidates.filter(b => legacy.content && b.content.includes(legacy.content));
+    if (!named.length && !renamed.length && extended.length === 1) return extended[0];
+    if (named.length || renamed.length || extended.length) {
+      throw new TranslationError('risup/migration_conflict', `Cannot identify the original block "${legacy.name}" unambiguously.`);
     }
-    return null;
+    return undefined;
   };
 
   const mergedBlocks: PromptBlockDTO[] = [];
@@ -277,7 +282,10 @@ export function mergePresetInPlace(
     }
 
     const newMeta = owned.blockMeta[newBlock.id];
-    const matched = findMatchingExistingBlock(newBlock, newMeta);
+    const key = `${newMeta?.itemIndex}:${newMeta?.type}`;
+    const legacyBlock = legacyBlockByItemKey.get(key) ??
+      (newBlock.marker === 'chat_history' ? legacyBlockByItemKey.get('-1:chat') : undefined);
+    const matched = findMatchingExistingBlock(key, legacyBlock);
     const blockId = matched ? matched.id : newBlock.id;
     usedExistingIds.add(blockId);
 
@@ -287,15 +295,15 @@ export function mergePresetInPlace(
     if (matched) {
       finalEnabled = matched.enabled;
       const recordedBaseline = existingMeta?.blockMeta?.[matched.id]?.baselineSha256 ?? null;
-      const legacyBlock = newMeta && newMeta.itemIndex >= 0
-        ? legacyBlockByItemKey.get(`${newMeta.itemIndex}:${newMeta.type}`)
-        : undefined;
       const expectedBaseline = recordedBaseline
         ?? (legacyBlock ? hashBlockContent(legacyBlock.content) : null);
       const currentHash = hashBlockContent(matched.content);
       const userEdited = expectedBaseline !== null && currentHash !== expectedBaseline && matched.content !== newBlock.content;
       if (userEdited && !opts?.overwriteUserEdits) {
-        finalContent = matched.content;
+        if (!legacyBlock || hashBlockContent(legacyBlock.content) !== expectedBaseline) {
+          throw new TranslationError('risup/source_mismatch', `Cannot verify the original block "${matched.name}".`);
+        }
+        finalContent = restoreEditedSource(legacyBlock.content, newBlock.content, matched.content, matched.name);
         preservedUserEdits.push(matched.name || blockId);
       } else {
         upgradedBlockCount += 1;

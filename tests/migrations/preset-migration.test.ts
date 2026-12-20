@@ -337,6 +337,86 @@ describe('Two-tier preset migration', () => {
     expect(after.prompt_order.find((b) => b.id === 'legacy-cache-block')).toBeUndefined();
   });
 
+  for (const captured of [true, false]) {
+    test(`restores the source of edited and renamed translated blocks (archived=${captured})`, async () => {
+      const raw = {
+        name: 'Variables',
+        promptTemplate: [
+          { type: 'plain', role: 'system', name: 'Rule', text: 'Value={{getvar::x}}' },
+          { type: 'plain', role: 'system', name: 'Other', text: 'A {{getvar::x}} B {{getvar::y}} C' },
+          { type: 'description', role2: 'user', name: 'Desc', innerFormat: '[{{slot}}]' },
+          { type: 'chat' },
+        ],
+      };
+      const legacy = translateRisuPreset(raw, 'test.risup', { owned: false, sourceCaptured: captured });
+      const blocks = legacy.preset.prompt_order!;
+      const rule = blocks.find(b => b.name === 'Rule')!;
+      const other = blocks.find(b => b.name === 'Other')!;
+      const desc = blocks.find(b => b.name === 'Desc')!;
+      expect(rule.content).toBe('Value={{risuChatVar::x}}');
+      rule.name = 'New title';
+      rule.enabled = false;
+      other.content = 'First {{risuChatVar::x}} or {{risuChatVar::z}} (edited)';
+      desc.content += ' (edited)';
+      const existing = {
+        id: 'preset-edits', cache_revision: 1, created_at: 1, updated_at: 1, ...legacy.preset,
+      } as UserPresetDTO;
+      const { api, getById } = makePresetStore([existing]);
+      const storage = makeStorage();
+      if (captured) {
+        await writePresetSource(storage, 'u1', {
+          schema_version: PRESET_SOURCE_SCHEMA_VERSION, preset_id: existing.id,
+          filename: 'test.risup', imported_at: 1, source_sha256: legacy.sourceSha256, raw,
+        });
+        const result = await autoMigrateSourceCapturedPresets({ presetsApi: api, storage }, 'u1');
+        expect(result.failed).toEqual([]);
+        expect(result.upgraded).toEqual([existing.id]);
+        expect((await autoMigrateSourceCapturedPresets({ presetsApi: api, storage }, 'u1')).upgraded).toEqual([]);
+      } else {
+        await upgradePresetFromBytes({ presetsApi: api, storage }, 'u1', existing.id,
+          new TextEncoder().encode(JSON.stringify(raw)), 'test.risup');
+      }
+      const after = getById(existing.id);
+      expect(after.prompt_order.filter(b => b.name === 'Rule' || b.name === 'New title')).toMatchObject([
+        { id: rule.id, name: 'New title', enabled: false, content: 'Value={{getvar::x}}' },
+      ]);
+      expect(after.prompt_order.find(b => b.id === other.id)?.content).toBe('First {{getvar::x}} or {{getvar::z}} (edited)');
+      expect(after.prompt_order.find(b => b.id === desc.id)?.content).toBe('[{{slot}}] (edited)');
+      expect(after.cache_revision).toBe(2);
+    });
+  }
+
+  test('keeps one synthetic history and the same ID after a title and text edit without metadata', async () => {
+    const raw = { name: 'Rule', promptTemplate: [{ type: 'plain', name: 'Rule', text: 'Value={{getvar::x}}' }] };
+    const legacy = translateRisuPreset(raw, 'rule.risup');
+    const rule = legacy.preset.prompt_order!.find(b => b.name === 'Rule')!;
+    rule.name = 'Revised';
+    rule.content += ' (edited)';
+    const existing = { id: 'preset-no-chat', cache_revision: 1, created_at: 1, updated_at: 1, ...legacy.preset } as UserPresetDTO;
+    const { api, getById } = makePresetStore([existing]);
+    await upgradePresetFromBytes({ presetsApi: api, storage: makeStorage() }, 'u1', existing.id,
+      new TextEncoder().encode(JSON.stringify(raw)), 'test.risup');
+    const result = getById(existing.id).prompt_order;
+    expect(result.filter(b => b.marker === 'chat_history')).toHaveLength(1);
+    expect(result.filter(b => b.content)).toMatchObject([
+      { name: 'Revised', id: rule.id, content: 'Value={{getvar::x}} (edited)' },
+    ]);
+  });
+
+  test('rejects ambiguous translated edits before modifying the preset or source archive', async () => {
+    const raw = { name: 'Rule', promptTemplate: [{ type: 'plain', name: 'Rule', text: '{{getvar::x}}' }] };
+    const legacy = translateRisuPreset(raw, 'rule.risup');
+    const rule = legacy.preset.prompt_order!.find(b => b.name === 'Rule')!;
+    rule.content = '{{myReader::x}}';
+    const existing = { id: 'preset-overlap', cache_revision: 1, created_at: 1, updated_at: 1, ...legacy.preset } as UserPresetDTO;
+    const { api, getById } = makePresetStore([existing]);
+    const storage = makeStorage();
+    await expect(upgradePresetFromBytes({ presetsApi: api, storage }, 'u1', existing.id,
+      new TextEncoder().encode(JSON.stringify(raw)), 'test.risup')).rejects.toThrow(/Rule/);
+    expect(getById(existing.id)).toEqual(existing);
+    expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
+  });
+
   test('legacy preset warning tracks one-time notices per preset ID', async () => {
     const storage = makeStorage();
     expect((await readLegacyPresetWarned(storage, 'u1')).size).toBe(0);

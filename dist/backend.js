@@ -31648,6 +31648,534 @@ async function markLegacyPresetWarned(storage, userId, presetId) {
 }
 var LEGACY_PRESET_WARNED_PATH = "lumirealm/legacy-preset-warned.json";
 
+// node_modules/diff/libesm/diff/base.js
+class Diff {
+  diff(oldStr, newStr, options = {}) {
+    let callback;
+    if (typeof options === "function") {
+      callback = options;
+      options = {};
+    } else if ("callback" in options) {
+      callback = options.callback;
+    }
+    const oldString = this.castInput(oldStr, options);
+    const newString = this.castInput(newStr, options);
+    const oldTokens = this.removeEmpty(this.tokenize(oldString, options));
+    const newTokens = this.removeEmpty(this.tokenize(newString, options));
+    return this.diffWithOptionsObj(oldTokens, newTokens, options, callback);
+  }
+  diffWithOptionsObj(oldTokens, newTokens, options, callback) {
+    var _a;
+    const done = (value) => {
+      value = this.postProcess(value, options);
+      if (callback) {
+        setTimeout(function() {
+          callback(value);
+        }, 0);
+        return;
+      } else {
+        return value;
+      }
+    };
+    const newLen = newTokens.length, oldLen = oldTokens.length;
+    let editLength = 1;
+    let maxEditLength = newLen + oldLen;
+    if (options.maxEditLength != null) {
+      maxEditLength = Math.min(maxEditLength, options.maxEditLength);
+    }
+    const maxExecutionTime = (_a = options.timeout) !== null && _a !== undefined ? _a : Infinity;
+    const abortAfterTimestamp = Date.now() + maxExecutionTime;
+    const bestPath = [{ oldPos: -1, lastComponent: undefined }];
+    let newPos = this.extractCommon(bestPath[0], newTokens, oldTokens, 0, options);
+    if (bestPath[0].oldPos + 1 >= oldLen && newPos + 1 >= newLen) {
+      return done(this.buildValues(bestPath[0].lastComponent, newTokens, oldTokens));
+    }
+    let minDiagonalToConsider = -Infinity, maxDiagonalToConsider = Infinity;
+    const execEditLength = () => {
+      for (let diagonalPath = Math.max(minDiagonalToConsider, -editLength);diagonalPath <= Math.min(maxDiagonalToConsider, editLength); diagonalPath += 2) {
+        let basePath;
+        const removePath = bestPath[diagonalPath - 1], addPath = bestPath[diagonalPath + 1];
+        if (removePath) {
+          bestPath[diagonalPath - 1] = undefined;
+        }
+        let canAdd = false;
+        if (addPath) {
+          const addPathNewPos = addPath.oldPos - diagonalPath;
+          canAdd = addPath && 0 <= addPathNewPos && addPathNewPos < newLen;
+        }
+        const canRemove = removePath && removePath.oldPos + 1 < oldLen;
+        if (!canAdd && !canRemove) {
+          bestPath[diagonalPath] = undefined;
+          continue;
+        }
+        if (!canRemove || canAdd && removePath.oldPos < addPath.oldPos) {
+          basePath = this.addToPath(addPath, true, false, 0, options);
+        } else {
+          basePath = this.addToPath(removePath, false, true, 1, options);
+        }
+        newPos = this.extractCommon(basePath, newTokens, oldTokens, diagonalPath, options);
+        if (basePath.oldPos + 1 >= oldLen && newPos + 1 >= newLen) {
+          return done(this.buildValues(basePath.lastComponent, newTokens, oldTokens)) || true;
+        } else {
+          bestPath[diagonalPath] = basePath;
+          if (basePath.oldPos + 1 >= oldLen) {
+            maxDiagonalToConsider = Math.min(maxDiagonalToConsider, diagonalPath - 1);
+          }
+          if (newPos + 1 >= newLen) {
+            minDiagonalToConsider = Math.max(minDiagonalToConsider, diagonalPath + 1);
+          }
+        }
+      }
+      editLength++;
+    };
+    if (callback) {
+      (function exec() {
+        setTimeout(function() {
+          if (editLength > maxEditLength || Date.now() > abortAfterTimestamp) {
+            return callback(undefined);
+          }
+          if (!execEditLength()) {
+            exec();
+          }
+        }, 0);
+      })();
+    } else {
+      while (editLength <= maxEditLength && Date.now() <= abortAfterTimestamp) {
+        const ret = execEditLength();
+        if (ret) {
+          return ret;
+        }
+      }
+    }
+  }
+  addToPath(path, added, removed, oldPosInc, options) {
+    const last = path.lastComponent;
+    if (last && !options.oneChangePerToken && last.added === added && last.removed === removed) {
+      return {
+        oldPos: path.oldPos + oldPosInc,
+        lastComponent: { count: last.count + 1, added, removed, previousComponent: last.previousComponent }
+      };
+    } else {
+      return {
+        oldPos: path.oldPos + oldPosInc,
+        lastComponent: { count: 1, added, removed, previousComponent: last }
+      };
+    }
+  }
+  extractCommon(basePath, newTokens, oldTokens, diagonalPath, options) {
+    const newLen = newTokens.length, oldLen = oldTokens.length;
+    let oldPos = basePath.oldPos, newPos = oldPos - diagonalPath, commonCount = 0;
+    while (newPos + 1 < newLen && oldPos + 1 < oldLen && this.equals(oldTokens[oldPos + 1], newTokens[newPos + 1], options)) {
+      newPos++;
+      oldPos++;
+      commonCount++;
+      if (options.oneChangePerToken) {
+        basePath.lastComponent = { count: 1, previousComponent: basePath.lastComponent, added: false, removed: false };
+      }
+    }
+    if (commonCount && !options.oneChangePerToken) {
+      basePath.lastComponent = { count: commonCount, previousComponent: basePath.lastComponent, added: false, removed: false };
+    }
+    basePath.oldPos = oldPos;
+    return newPos;
+  }
+  equals(left, right, options) {
+    if (options.comparator) {
+      return options.comparator(left, right);
+    } else {
+      return left === right || !!options.ignoreCase && left.toLowerCase() === right.toLowerCase();
+    }
+  }
+  removeEmpty(array) {
+    const ret = [];
+    for (let i = 0;i < array.length; i++) {
+      if (array[i]) {
+        ret.push(array[i]);
+      }
+    }
+    return ret;
+  }
+  castInput(value, options) {
+    return value;
+  }
+  tokenize(value, options) {
+    return Array.from(value);
+  }
+  join(chars) {
+    return chars.join("");
+  }
+  postProcess(changeObjects, options) {
+    return changeObjects;
+  }
+  get useLongestToken() {
+    return false;
+  }
+  buildValues(lastComponent, newTokens, oldTokens) {
+    const components = [];
+    let nextComponent;
+    while (lastComponent) {
+      components.push(lastComponent);
+      nextComponent = lastComponent.previousComponent;
+      delete lastComponent.previousComponent;
+      lastComponent = nextComponent;
+    }
+    components.reverse();
+    const componentLen = components.length;
+    let componentPos = 0, newPos = 0, oldPos = 0;
+    for (;componentPos < componentLen; componentPos++) {
+      const component = components[componentPos];
+      if (!component.removed) {
+        if (!component.added && this.useLongestToken) {
+          let value = newTokens.slice(newPos, newPos + component.count);
+          value = value.map(function(value, i) {
+            const oldValue = oldTokens[oldPos + i];
+            return oldValue.length > value.length ? oldValue : value;
+          });
+          component.value = this.join(value);
+        } else {
+          component.value = this.join(newTokens.slice(newPos, newPos + component.count));
+        }
+        newPos += component.count;
+        if (!component.added) {
+          oldPos += component.count;
+        }
+      } else {
+        component.value = this.join(oldTokens.slice(oldPos, oldPos + component.count));
+        oldPos += component.count;
+      }
+    }
+    return components;
+  }
+}
+
+// node_modules/diff/libesm/util/string.js
+function longestCommonPrefix(str1, str2) {
+  let i;
+  for (i = 0;i < str1.length && i < str2.length; i++) {
+    if (str1[i] != str2[i]) {
+      return str1.slice(0, i);
+    }
+  }
+  return str1.slice(0, i);
+}
+function longestCommonSuffix(str1, str2) {
+  let i;
+  if (!str1 || !str2 || str1[str1.length - 1] != str2[str2.length - 1]) {
+    return "";
+  }
+  for (i = 0;i < str1.length && i < str2.length; i++) {
+    if (str1[str1.length - (i + 1)] != str2[str2.length - (i + 1)]) {
+      return str1.slice(-i);
+    }
+  }
+  return str1.slice(-i);
+}
+function replacePrefix(string, oldPrefix, newPrefix) {
+  if (string.slice(0, oldPrefix.length) != oldPrefix) {
+    throw Error(`string ${JSON.stringify(string)} doesn't start with prefix ${JSON.stringify(oldPrefix)}; this is a bug`);
+  }
+  return newPrefix + string.slice(oldPrefix.length);
+}
+function replaceSuffix(string, oldSuffix, newSuffix) {
+  if (!oldSuffix) {
+    return string + newSuffix;
+  }
+  if (string.slice(-oldSuffix.length) != oldSuffix) {
+    throw Error(`string ${JSON.stringify(string)} doesn't end with suffix ${JSON.stringify(oldSuffix)}; this is a bug`);
+  }
+  return string.slice(0, -oldSuffix.length) + newSuffix;
+}
+function removePrefix(string, oldPrefix) {
+  return replacePrefix(string, oldPrefix, "");
+}
+function removeSuffix(string, oldSuffix) {
+  return replaceSuffix(string, oldSuffix, "");
+}
+function maximumOverlap(string1, string2) {
+  return string2.slice(0, overlapCount(string1, string2));
+}
+function overlapCount(a, b) {
+  let startA = 0;
+  if (a.length > b.length) {
+    startA = a.length - b.length;
+  }
+  let endB = b.length;
+  if (a.length < b.length) {
+    endB = a.length;
+  }
+  const map = Array(endB);
+  let k = 0;
+  map[0] = 0;
+  for (let j = 1;j < endB; j++) {
+    if (b[j] == b[k]) {
+      map[j] = map[k];
+    } else {
+      map[j] = k;
+    }
+    while (k > 0 && b[j] != b[k]) {
+      k = map[k];
+    }
+    if (b[j] == b[k]) {
+      k++;
+    }
+  }
+  k = 0;
+  for (let i = startA;i < a.length; i++) {
+    while (k > 0 && a[i] != b[k]) {
+      k = map[k];
+    }
+    if (a[i] == b[k]) {
+      k++;
+    }
+  }
+  return k;
+}
+function segment(string, segmenter) {
+  const parts = [];
+  for (const segmentObj of Array.from(segmenter.segment(string))) {
+    const segment = segmentObj.segment;
+    if (parts.length && /\s/.test(parts[parts.length - 1]) && /\s/.test(segment)) {
+      parts[parts.length - 1] += segment;
+    } else {
+      parts.push(segment);
+    }
+  }
+  return parts;
+}
+function trailingWs(string, segmenter) {
+  if (segmenter) {
+    return leadingAndTrailingWs(string, segmenter)[1];
+  }
+  let i;
+  for (i = string.length - 1;i >= 0; i--) {
+    if (!string[i].match(/\s/)) {
+      break;
+    }
+  }
+  return string.substring(i + 1);
+}
+function leadingWs(string, segmenter) {
+  if (segmenter) {
+    return leadingAndTrailingWs(string, segmenter)[0];
+  }
+  const match = string.match(/^\s*/);
+  return match ? match[0] : "";
+}
+function leadingAndTrailingWs(string, segmenter) {
+  if (!segmenter) {
+    return [leadingWs(string), trailingWs(string)];
+  }
+  if (segmenter.resolvedOptions().granularity != "word") {
+    throw new Error('The segmenter passed must have a granularity of "word"');
+  }
+  const segments = segment(string, segmenter);
+  const firstSeg = segments[0];
+  const lastSeg = segments[segments.length - 1];
+  const head = /\s/.test(firstSeg) ? firstSeg : "";
+  const tail = /\s/.test(lastSeg) ? lastSeg : "";
+  return [head, tail];
+}
+
+// node_modules/diff/libesm/diff/word.js
+function dedupeWhitespaceInChangeObjects(startKeep, deletion, insertion, endKeep, segmenter) {
+  if (deletion && insertion) {
+    const [oldWsPrefix, oldWsSuffix] = leadingAndTrailingWs(deletion.value, segmenter);
+    const [newWsPrefix, newWsSuffix] = leadingAndTrailingWs(insertion.value, segmenter);
+    if (startKeep) {
+      const commonWsPrefix = longestCommonPrefix(oldWsPrefix, newWsPrefix);
+      startKeep.value = replaceSuffix(startKeep.value, newWsPrefix, commonWsPrefix);
+      deletion.value = removePrefix(deletion.value, commonWsPrefix);
+      insertion.value = removePrefix(insertion.value, commonWsPrefix);
+    }
+    if (endKeep) {
+      const commonWsSuffix = longestCommonSuffix(oldWsSuffix, newWsSuffix);
+      endKeep.value = replacePrefix(endKeep.value, newWsSuffix, commonWsSuffix);
+      deletion.value = removeSuffix(deletion.value, commonWsSuffix);
+      insertion.value = removeSuffix(insertion.value, commonWsSuffix);
+    }
+  } else if (insertion) {
+    if (startKeep) {
+      const ws = leadingWs(insertion.value, segmenter);
+      insertion.value = insertion.value.substring(ws.length);
+    }
+    if (endKeep) {
+      const ws = leadingWs(endKeep.value, segmenter);
+      endKeep.value = endKeep.value.substring(ws.length);
+    }
+  } else if (startKeep && endKeep) {
+    const newWsFull = leadingWs(endKeep.value, segmenter), [delWsStart, delWsEnd] = leadingAndTrailingWs(deletion.value, segmenter);
+    const newWsStart = longestCommonPrefix(newWsFull, delWsStart);
+    deletion.value = removePrefix(deletion.value, newWsStart);
+    const newWsEnd = longestCommonSuffix(removePrefix(newWsFull, newWsStart), delWsEnd);
+    deletion.value = removeSuffix(deletion.value, newWsEnd);
+    endKeep.value = replacePrefix(endKeep.value, newWsFull, newWsEnd);
+    startKeep.value = replaceSuffix(startKeep.value, newWsFull, newWsFull.slice(0, newWsFull.length - newWsEnd.length));
+  } else if (endKeep) {
+    const endKeepWsPrefix = leadingWs(endKeep.value, segmenter);
+    const deletionWsSuffix = trailingWs(deletion.value, segmenter);
+    const overlap = maximumOverlap(deletionWsSuffix, endKeepWsPrefix);
+    deletion.value = removeSuffix(deletion.value, overlap);
+  } else if (startKeep) {
+    const startKeepWsSuffix = trailingWs(startKeep.value, segmenter);
+    const deletionWsPrefix = leadingWs(deletion.value, segmenter);
+    const overlap = maximumOverlap(startKeepWsSuffix, deletionWsPrefix);
+    deletion.value = removePrefix(deletion.value, overlap);
+  }
+}
+function diffWordsWithSpace(oldStr, newStr, options) {
+  return wordsWithSpaceDiff.diff(oldStr, newStr, options);
+}
+var extendedWordChars = "a-zA-Z0-9_\\u{AD}\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2C6}\\u{2C8}-\\u{2D7}\\u{2DE}-\\u{2FF}\\u{1E00}-\\u{1EFF}", tokenizeIncludingWhitespace, WordDiff, wordDiff, WordsWithSpaceDiff, wordsWithSpaceDiff;
+var init_word = __esm(() => {
+  tokenizeIncludingWhitespace = new RegExp(`[${extendedWordChars}]+|\\s+|[^${extendedWordChars}]`, "ug");
+  WordDiff = class WordDiff extends Diff {
+    equals(left, right, options) {
+      if (options.ignoreCase) {
+        left = left.toLowerCase();
+        right = right.toLowerCase();
+      }
+      return left.trim() === right.trim();
+    }
+    tokenize(value, options = {}) {
+      let parts;
+      if (options.intlSegmenter) {
+        const segmenter = options.intlSegmenter;
+        if (segmenter.resolvedOptions().granularity != "word") {
+          throw new Error('The segmenter passed must have a granularity of "word"');
+        }
+        parts = segment(value, segmenter);
+      } else {
+        parts = value.match(tokenizeIncludingWhitespace) || [];
+      }
+      const tokens = [];
+      let prevPart = null;
+      parts.forEach((part) => {
+        if (/\s/.test(part)) {
+          if (prevPart == null) {
+            tokens.push(part);
+          } else {
+            tokens.push(tokens.pop() + part);
+          }
+        } else if (prevPart != null && /\s/.test(prevPart)) {
+          if (tokens[tokens.length - 1] == prevPart) {
+            tokens.push(tokens.pop() + part);
+          } else {
+            tokens.push(prevPart + part);
+          }
+        } else {
+          tokens.push(part);
+        }
+        prevPart = part;
+      });
+      return tokens;
+    }
+    join(tokens) {
+      return tokens.map((token, i) => {
+        if (i == 0) {
+          return token;
+        } else {
+          return token.replace(/^\s+/, "");
+        }
+      }).join("");
+    }
+    postProcess(changes, options) {
+      if (!changes || options.oneChangePerToken) {
+        return changes;
+      }
+      let lastKeep = null;
+      let insertion = null;
+      let deletion = null;
+      changes.forEach((change) => {
+        if (change.added) {
+          insertion = change;
+        } else if (change.removed) {
+          deletion = change;
+        } else {
+          if (insertion || deletion) {
+            dedupeWhitespaceInChangeObjects(lastKeep, deletion, insertion, change, options.intlSegmenter);
+          }
+          lastKeep = change;
+          insertion = null;
+          deletion = null;
+        }
+      });
+      if (insertion || deletion) {
+        dedupeWhitespaceInChangeObjects(lastKeep, deletion, insertion, null, options.intlSegmenter);
+      }
+      return changes;
+    }
+  };
+  wordDiff = new WordDiff;
+  WordsWithSpaceDiff = class WordsWithSpaceDiff extends Diff {
+    tokenize(value) {
+      const regex = new RegExp(`(\\r?\\n)|[${extendedWordChars}]+|[^\\S\\n\\r]+|[^${extendedWordChars}]`, "ug");
+      return value.match(regex) || [];
+    }
+  };
+  wordsWithSpaceDiff = new WordsWithSpaceDiff;
+});
+
+// node_modules/diff/libesm/index.js
+var init_libesm = __esm(() => {
+  init_word();
+});
+
+// src/migrations/preset-content.ts
+function changes(base, value, conflict) {
+  const parts = diffWordsWithSpace(base, value, { maxEditLength: 2048, timeout: 500 });
+  if (!parts)
+    throw conflict;
+  const edits = [];
+  let offset = 0;
+  for (const part of parts) {
+    if (part.added || part.removed) {
+      let change = edits.at(-1);
+      if (!change || change.end !== offset) {
+        change = { start: offset, end: offset, text: "" };
+        edits.push(change);
+      }
+      if (part.added)
+        change.text += part.value;
+      else
+        change.end += part.value.length;
+    }
+    if (!part.added)
+      offset += part.value.length;
+  }
+  return edits;
+}
+function restoreEditedSource(base, source, edited, name) {
+  if (base === source || edited === source)
+    return edited;
+  if (base === edited)
+    return source;
+  if (base.includes("{{") && !edited.includes("{{") && !base.includes("\xA7"))
+    return edited;
+  const offset = base ? edited.indexOf(base) : -1;
+  if (offset >= 0 && edited.lastIndexOf(base) === offset) {
+    return edited.slice(0, offset) + source + edited.slice(offset + base.length);
+  }
+  const conflict = new TranslationError("risup/migration_conflict", `Cannot safely restore the edited block "${name}". Save your edits and restore the original block before upgrading.`);
+  const edits = [...changes(base, source, conflict), ...changes(base, edited, conflict)].sort((a, b) => a.start - b.start || a.end - b.end);
+  let result = "";
+  let cursor = 0;
+  let previous;
+  for (const edit of edits) {
+    if (previous && edit.start === previous.start && edit.end === previous.end && edit.text === previous.text)
+      continue;
+    if (edit.start < cursor || edit.start === edit.end && previous?.start === edit.start)
+      throw conflict;
+    result += base.slice(cursor, edit.start) + edit.text;
+    cursor = edit.end;
+    previous = edit;
+  }
+  return result + base.slice(cursor);
+}
+var init_preset_content = __esm(() => {
+  init_libesm();
+  init_errors();
+});
+
 // src/migrations/preset.ts
 function collectExistingVariableState(existing) {
   const valuesByVarName = new Map;
@@ -31731,8 +32259,14 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
   const targetName = fallbackName || existing.name;
   const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true });
   const existingMeta = readLumirealmPresetMeta(existing.metadata);
-  const hasExistingBaselines = Boolean(existingMeta?.blockMeta && Object.keys(existingMeta.blockMeta).length > 0);
-  const legacyBaseline = hasExistingBaselines ? null : translateRisuPreset(raw, targetName, { owned: false });
+  if (!isLegacyRisuPreset(existing.metadata)) {
+    throw new TranslationError("risup/not_legacy", "Only a legacy Risu preset can be upgraded.");
+  }
+  const originalName = existing.metadata?.["risuPresetName"];
+  if (existingMeta?.sourceSha256 && existingMeta.sourceSha256 !== owned.sourceSha256 || raw.name && originalName && raw.name !== originalName) {
+    throw new TranslationError("risup/source_mismatch", "Select the original file for this preset.");
+  }
+  const legacyBaseline = translateRisuPreset(raw, targetName, { owned: false });
   const existingVarState = collectExistingVariableState(existing);
   const existingBlocks = existing.prompt_order ?? [];
   const usedExistingIds = new Set;
@@ -31740,36 +32274,44 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
   if (existingMeta?.blockMeta) {
     for (const block of existingBlocks) {
       const meta = existingMeta.blockMeta[block.id];
-      if (meta && meta.itemIndex >= 0) {
+      if (meta) {
         existingByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
       }
     }
   }
   const legacyBlockByItemKey = new Map;
-  if (legacyBaseline) {
-    for (const block of legacyBaseline.preset.prompt_order ?? []) {
-      const meta = legacyBaseline.blockMeta[block.id];
-      if (meta && meta.itemIndex >= 0) {
-        legacyBlockByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
-      }
+  for (const block of legacyBaseline.preset.prompt_order ?? []) {
+    const meta = legacyBaseline.blockMeta[block.id];
+    if (meta) {
+      legacyBlockByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
     }
   }
   const existingContentBlocks = existingBlocks.filter((b) => b.marker !== "category");
-  const findMatchingExistingBlock = (newBlock, newMeta) => {
-    if (newMeta && newMeta.itemIndex >= 0) {
-      const byMeta = existingByItemKey.get(`${newMeta.itemIndex}:${newMeta.type}`);
-      if (byMeta && !usedExistingIds.has(byMeta.id))
-        return byMeta;
+  const findMatchingExistingBlock = (key, legacy) => {
+    const byMeta = existingByItemKey.get(key);
+    if (byMeta && !usedExistingIds.has(byMeta.id))
+      return byMeta;
+    if (!legacy)
+      return;
+    const candidates = existingContentBlocks.filter((b) => !usedExistingIds.has(b.id) && !existingMeta?.blockMeta?.[b.id] && b.position === legacy.position && b.depth === legacy.depth && b.role === legacy.role && b.marker === legacy.marker);
+    const named = candidates.filter((b) => b.name === legacy.name);
+    const exact = named.find((b) => b.content === legacy.content);
+    if (exact)
+      return exact;
+    const renamed = candidates.filter((b) => b.content === legacy.content);
+    if (renamed.length === 1 && (!named.length || legacy.content))
+      return renamed[0];
+    if (named.length === 1)
+      return named[0];
+    if (legacy.marker && candidates.length === 1)
+      return candidates[0];
+    const extended = candidates.filter((b) => legacy.content && b.content.includes(legacy.content));
+    if (!named.length && !renamed.length && extended.length === 1)
+      return extended[0];
+    if (named.length || renamed.length || extended.length) {
+      throw new TranslationError("risup/migration_conflict", `Cannot identify the original block "${legacy.name}" unambiguously.`);
     }
-    const byIdentity = existingContentBlocks.find((b) => !usedExistingIds.has(b.id) && b.name === newBlock.name && b.position === newBlock.position && b.depth === newBlock.depth && b.role === newBlock.role);
-    if (byIdentity)
-      return byIdentity;
-    if (newBlock.marker) {
-      const byMarker = existingContentBlocks.find((b) => !usedExistingIds.has(b.id) && b.marker === newBlock.marker);
-      if (byMarker)
-        return byMarker;
-    }
-    return null;
+    return;
   };
   const mergedBlocks = [];
   const mergedPromptVariables = {};
@@ -31823,7 +32365,9 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
       continue;
     }
     const newMeta = owned.blockMeta[newBlock.id];
-    const matched = findMatchingExistingBlock(newBlock, newMeta);
+    const key = `${newMeta?.itemIndex}:${newMeta?.type}`;
+    const legacyBlock = legacyBlockByItemKey.get(key) ?? (newBlock.marker === "chat_history" ? legacyBlockByItemKey.get("-1:chat") : undefined);
+    const matched = findMatchingExistingBlock(key, legacyBlock);
     const blockId = matched ? matched.id : newBlock.id;
     usedExistingIds.add(blockId);
     let finalContent = newBlock.content;
@@ -31831,12 +32375,14 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     if (matched) {
       finalEnabled = matched.enabled;
       const recordedBaseline = existingMeta?.blockMeta?.[matched.id]?.baselineSha256 ?? null;
-      const legacyBlock = newMeta && newMeta.itemIndex >= 0 ? legacyBlockByItemKey.get(`${newMeta.itemIndex}:${newMeta.type}`) : undefined;
       const expectedBaseline = recordedBaseline ?? (legacyBlock ? hashBlockContent(legacyBlock.content) : null);
       const currentHash = hashBlockContent(matched.content);
       const userEdited = expectedBaseline !== null && currentHash !== expectedBaseline && matched.content !== newBlock.content;
       if (userEdited && !opts?.overwriteUserEdits) {
-        finalContent = matched.content;
+        if (!legacyBlock || hashBlockContent(legacyBlock.content) !== expectedBaseline) {
+          throw new TranslationError("risup/source_mismatch", `Cannot verify the original block "${matched.name}".`);
+        }
+        finalContent = restoreEditedSource(legacyBlock.content, newBlock.content, matched.content, matched.name);
         preservedUserEdits.push(matched.name || blockId);
       } else {
         upgradedBlockCount += 1;
@@ -31986,6 +32532,8 @@ async function upgradePresetFromBytes(deps, userId, presetId, bytes, fileName, o
   };
 }
 var init_preset = __esm(() => {
+  init_errors();
+  init_preset_content();
   init_risup_decoder();
   init_risup_translator();
   init_owned_metadata();
