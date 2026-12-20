@@ -163,6 +163,25 @@ describe('Risu world-info depth placement', () => {
     expect(buildRisuWorldInfoChatPlacements(active, [unrelated]).size).toBe(0);
   });
 
+  test('recovers description placement from archived source for unedited legacy rows only on owned presets', () => {
+    const lore = loreBookSchema.parse({
+      key: '', secondkey: '', insertorder: 1, comment: 'Title', content: '@@position before_desc\nIntro',
+      mode: 'normal', alwaysActive: true, selective: false,
+    });
+    const active = {
+      lumirealm: { source: { module: { lorebook: [lore] } }, user_overrides: {} },
+      card: { risuPayload: { extra: {} } },
+    } as unknown as ActiveCard;
+    const mapped = mapLoreBookEntry(lore, 'book', new Map(), 0, () => 'id');
+    const extensions = { ...mapped.extensions };
+    delete extensions['_risu_description_side'];
+    const entry = { ...mapped, extensions, book_source: 'character' } as unknown as WorldInfoInterceptorEntryDTO;
+    expect(buildRisuWorldInfoChatPlacements(active, [entry]).size).toBe(0);
+    expect(buildRisuWorldInfoChatPlacements(active, [entry], [], true).get('id'))
+      .toEqual({ type: 'preset_block', marker: 'char_description', side: 'before', prepend: true });
+    expect(buildRisuWorldInfoChatPlacements(active, [{ ...entry, content: 'Edited' }], [], true).size).toBe(0);
+  });
+
   test('uses the imported CharacterBook depth fields', () => {
     const rawEntry = {
       keys: ['key'],

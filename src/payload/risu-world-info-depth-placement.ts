@@ -23,8 +23,21 @@ interface RuntimeModuleIdentity {
   readonly aliases: ReadonlySet<string>;
 }
 
+export type RisuPresetPlacement = {
+  readonly type: 'preset_block';
+  readonly marker: 'char_description' | 'world_info_before';
+  readonly side: 'before' | 'after';
+  readonly prepend?: true;
+};
+
+export function descriptionPlacement(side: 'before' | 'after'): RisuPresetPlacement {
+  return { type: 'preset_block', marker: 'char_description', side, ...(side === 'before' ? { prepend: true } : {}) };
+}
+
+type Placement = WorldInfoInterceptorPlacementDTO | RisuPresetPlacement;
+
 interface RuntimeSourceRow {
-  readonly placement: WorldInfoInterceptorPlacementDTO;
+  readonly placement: Placement;
   readonly sourceHashes: ReadonlySet<string>;
 }
 
@@ -136,7 +149,8 @@ function parseRisuDecorators(data: string, hook: DecoratorHook): void {
  */
 export function resolveRisuChatDepthPlacement(
   content: string,
-): WorldInfoInterceptorPlacementDTO | null {
+  includeDescription = false,
+): Placement | null {
   let position = '';
   let depth = 0;
   let role: WorldInfoInterceptorRoleDTO = 'system';
@@ -222,6 +236,10 @@ export function resolveRisuChatDepthPlacement(
     }
   });
 
+  if (includeDescription) {
+    if (position === 'before_desc') return descriptionPlacement('before');
+    if (position === 'after_desc' || position === 'personality' || position === 'scenario') return descriptionPlacement('after');
+  }
   if (position === 'depth' && depth > 0 && Number.isFinite(depth)) {
     return {
       type: 'chat_depth',
@@ -269,7 +287,7 @@ function buildModuleRows(
   }
 
   const placements = loreRows.map((lore) =>
-    resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore))
+    resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
   if (!placements.some((placement) => placement !== null)) return new Map();
 
@@ -426,9 +444,10 @@ export function buildRisuWorldInfoChatPlacements(
   active: ActiveCard,
   entries: readonly WorldInfoInterceptorEntryDTO[],
   localLore: readonly unknown[] = [],
-): ReadonlyMap<string, WorldInfoInterceptorPlacementDTO> {
+  ownsPreset = false,
+): ReadonlyMap<string, Placement> {
   const plan = sourcePlan(active);
-  const placements = new Map<string, WorldInfoInterceptorPlacementDTO>();
+  const placements = new Map<string, Placement>();
   const localRows = buildModuleRows(localLore, false);
 
   for (const entry of entries) {
@@ -449,7 +468,7 @@ export function buildRisuWorldInfoChatPlacements(
     } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
       sourceRow = plan.baseRows.get(index);
     }
-    if (sourceRow && matchesRuntimeSource(entry, sourceRow)) {
+    if (sourceRow && (ownsPreset || sourceRow.placement.type === 'chat_depth') && matchesRuntimeSource(entry, sourceRow)) {
       placements.set(entry.id, sourceRow.placement);
     }
   }

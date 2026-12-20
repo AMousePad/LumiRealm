@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { mapLoreBookEntry } from '../../src/core/mappers/lorebook.js';
+import { loreBookSchema } from '../../src/core/schemas/lorebook.js';
 import { translateRisuPreset } from '../../src/core/preset/risup-translator.js';
 import { OWNED_PRESET_CAPABILITY } from '../../src/core/preset/owned-metadata.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
@@ -93,7 +95,8 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       },
       registerWorldInfoInterceptor(handler: any, priority: number) {
         const unreg = mods.wiIntMod.worldInfoInterceptorChain.register({
-          extensionId: 'lumirealm',
+          extensionId: 'install-lumirealm',
+          extensionIdentifier: 'lumirealm',
           userId,
           priority,
           handler,
@@ -282,6 +285,57 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     expect(fullJoined).not.toContain('Host auto system prompt must be suppressed');
     expect(fullJoined).not.toContain('Host auto PHI must be suppressed');
   }, 45_000);
+
+  test('sendChat formats each description entry independently and joins owned lore with the preceding system message', async () => {
+    const mods = await loadLumiverseModules();
+    const userId = 'section-user';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+    wireLumiRealmIntoLumiverse(mods, userId);
+    const book = mods.wbMod.createWorldBook(userId, { name: 'Sections' });
+    for (const [i, content] of [
+      '@@position before_desc\nFirst',
+      '@@position before_desc\nSecond {{char}}',
+      '@@position after_desc\n@@role assistant\nEnd',
+      'Lore {{char}}',
+      '@@position pt_title\nTitle',
+    ].entries()) {
+      const row = mapLoreBookEntry(loreBookSchema.parse({
+        key: '', secondkey: '', comment: 'Lore ' + i, insertorder: i + 1, mode: 'normal',
+        content, alwaysActive: true, selective: false,
+      }), book.id, new Map(), 0, () => crypto.randomUUID(), i);
+      mods.wbMod.createEntry(userId, book.id, row);
+    }
+    const character = mods.charMod.createCharacter(userId, {
+      name: 'Aria', description: 'Base', extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    const chat = mods.chatMod.createChat(userId, { character_id: character.id });
+    mods.chatMod.createMessage(chat.id, { is_user: true, name: 'Kai', content: 'Hi' }, userId);
+    const { preset } = translateRisuPreset({
+      promptTemplate: [
+        { type: 'description', role2: 'user', innerFormat: '[{{position::title}}]{{slot}}' },
+        { type: 'plain', role: 'system', text: 'Head' },
+        { type: 'lorebook' },
+        { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+      ],
+      promptSettings: { trimStartNewChat: true },
+    }, 'sections.risup', { owned: true });
+    const saved = mods.presetMod.createPreset(userId, { ...preset, provider: 'openai' });
+    const { messages } = await mods.assemblyMod.assemblePrompt({
+      userId, chatId: chat.id, generationType: 'normal', presetOverride: saved, macroCommit: false,
+    });
+    expect(messages.map((m: { role: string; content: string }) => [m.role, m.content])).toEqual([
+      ['system', '[Title]Second Aria\n\n[Title]First'],
+      ['user', '[Title]Base'],
+      ['assistant', '[Title]End'],
+      ['system', 'Head\n\nLore Aria'],
+      ['user', 'Hi'],
+    ]);
+  });
 
   test('preserves squash opacity boundaries and evaluates owned preset regex on non-Risu cards', async () => {
     const mods = await loadLumiverseModules();

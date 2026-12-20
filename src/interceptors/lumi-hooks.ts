@@ -4,6 +4,7 @@ type MacroHandler = Parameters<HostApi['registerMacroInterceptor']>[0];
 type InterceptHandler = import('lumiverse-spindle-types').InterceptorHandler;
 type WorldInfoPlacement =
   | import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO
+  | RisuPresetPlacement
   | { readonly type: 'outlet_only' };
 type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
   readonly placement?: WorldInfoPlacement;
@@ -98,7 +99,7 @@ import { makeSpindleHost } from '../interpreter/spindle-host.js';
 import type { FrontendLuaOperation } from '../frontend-lua/protocol.js';
 import type { RisuCompatSettings } from '../state/settings-store.js';
 import type { InjectAtPlan } from '../payload/lorebook-decorator-runtime.js';
-import { buildRisuWorldInfoChatPlacements } from '../payload/risu-world-info-depth-placement.js';
+import { buildRisuWorldInfoChatPlacements, descriptionPlacement, type RisuPresetPlacement } from '../payload/risu-world-info-depth-placement.js';
 import {
   buildBackendPipelineInput,
   listLivePromptRegexScripts,
@@ -470,7 +471,15 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
         const memoryContent = typeof envExtra?.['memoryContent'] === 'string' ? envExtra['memoryContent'] : '';
         const __ppT0 = perfEnabled() ? Date.now() : 0;
+        const worldInfoEntryId = envExtra?.['worldInfoEntryId'];
+        const worldInfo = typeof worldInfoEntryId === 'string'
+          ? activatedEntries?.find(entry => entry.id === worldInfoEntryId)
+          : undefined;
+        if (worldInfoEntryId !== undefined && !worldInfo) {
+          throw new TypeError('Owned preset requested an entry outside the activated World Info snapshot');
+        }
         const resolved = evaluateOwnedPresetBlock({
+          ...(worldInfo ? { worldInfoContent: worldInfo.content } : {}),
           template: ctx.template,
           ...(promptBlock ? { promptBlock } : {}),
           ...(blockMeta ? { blockMeta } : {}),
@@ -939,8 +948,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const activationOverrides = active && cardDisablesRecursiveWorldInfo(active)
         ? { disableRecursion: true as const }
         : undefined;
+      const ownsPreset = (ctx as typeof ctx & { ownsPreset?: true }).ownsPreset === true;
       const runtimePlacements = active
-        ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata))
+        ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset)
         : new Map();
       log.info(
         `[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`,
@@ -1151,8 +1161,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         }
         const messageCount = ctx.messages.filter(m => !m.is_greeting).length;
         for (const entry of selectionEntries) {
+          const current = mutations.get(entry.id);
+          let placement = current?.placement;
+          if (ownsPreset && !placement) {
+            const side = entry.extensions['_risu_description_side'];
+            if (entry.position === 0 && side === 'before') placement = descriptionPlacement('before');
+            else if (entry.position === 1 && side === 'after') placement = descriptionPlacement('after');
+            else if (entry.position === 0) placement = { type: 'preset_block', marker: 'world_info_before', side: 'before' };
+          }
           mutations.set(entry.id, {
-            ...mutations.get(entry.id),
+            ...current,
+            ...(placement ? { placement } : {}),
             id: entry.id,
             outputOrder: 'insertion',
             ...(!entry.constant && entry.key.length > 0

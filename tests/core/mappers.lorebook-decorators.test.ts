@@ -125,6 +125,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@position before_desc → Lumi position=0 (before)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@position before_desc\nbody").decorators);
     expect(r.patch.position).toBe(0);
+    expect(r.patch.extensions?._risu_description_side).toBe("before");
     expect(r.applied).toHaveLength(1);
     expect(r.dropped).toHaveLength(0);
     expect(r.stashed).toHaveLength(0);
@@ -133,6 +134,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@position after_desc → Lumi position=1 (after)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@position after_desc\nbody").decorators);
     expect(r.patch.position).toBe(1);
+    expect(r.patch.extensions?._risu_description_side).toBe("after");
     expect(r.applied).toHaveLength(1);
   });
 

@@ -187,6 +187,11 @@ export function applyDecoratorsToEntry(
     return extOut;
   };
 
+  // Position 0 alone cannot distinguish before_desc from ordinary lore.
+  if (state.position === 0 || state.position === 1) {
+    ensureExt()["_risu_description_side"] = state.position === 0 ? "before" : "after";
+  }
+
   // Risu ANDs each additional_keys group with primary keys, never ORs into key[].
   if (state.additionalKeyGroups.length > 0) {
     const existingSecondary = entry.keysecondary ?? [];

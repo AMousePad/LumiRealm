@@ -10372,6 +10372,9 @@ function applyDecoratorsToEntry(entry, decorators) {
       extOut = { ...entry.extensions };
     return extOut;
   };
+  if (state.position === 0 || state.position === 1) {
+    ensureExt()["_risu_description_side"] = state.position === 0 ? "before" : "after";
+  }
   if (state.additionalKeyGroups.length > 0) {
     const existingSecondary = entry.keysecondary ?? [];
     if (existingSecondary.length === 0) {
@@ -10642,6 +10645,7 @@ var init_lorebook_hash = __esm(() => {
     "_risu_source_hash",
     "_risu_module_id",
     "_risu_array_index",
+    "_risu_description_side",
     "_risu_chat_local",
     "_risu_state_id"
   ];
@@ -28603,6 +28607,10 @@ function evaluateOwnedPresetBlock(input) {
       template: prepared
     }, pipelineOpts);
   };
+  if (input.worldInfoContent !== undefined) {
+    const body = evalCbs(input.worldInfoContent, { withPos: true });
+    return blockType === "description" && template.trim() ? replaceSlotOnce(evalCbs(template, { withPos: true }), body) : body;
+  }
   switch (blockType) {
     case "description": {
       const rawDesc = input.character.description ?? "";
@@ -29641,6 +29649,9 @@ var init_module4 = __esm(() => {
 });
 
 // src/payload/risu-world-info-depth-placement.ts
+function descriptionPlacement(side) {
+  return { type: "preset_block", marker: "char_description", side, ...side === "before" ? { prepend: true } : {} };
+}
 function record3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
@@ -29695,7 +29706,7 @@ function parseRisuDecorators(data, hook) {
     suspended = name !== "" ? hook(name, args) === false : false;
   }
 }
-function resolveRisuChatDepthPlacement(content) {
+function resolveRisuChatDepthPlacement(content, includeDescription = false) {
   let position = "";
   let depth = 0;
   let role = "system";
@@ -29764,6 +29775,12 @@ function resolveRisuChatDepthPlacement(content) {
         return false;
     }
   });
+  if (includeDescription) {
+    if (position === "before_desc")
+      return descriptionPlacement("before");
+    if (position === "after_desc" || position === "personality" || position === "scenario")
+      return descriptionPlacement("after");
+  }
   if (position === "depth" && depth > 0 && Number.isFinite(depth)) {
     return {
       type: "chat_depth",
@@ -29802,7 +29819,7 @@ function buildModuleRows(rawRows, dropEmpty) {
     }
     loreRows.push(lore);
   }
-  const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore)));
+  const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true));
   if (!placements.some((placement) => placement !== null))
     return new Map;
   const projected = mapLoreBook(loreRows, {
@@ -29914,7 +29931,7 @@ function resolveModuleRows(plan, moduleId, worldBookId) {
     return null;
   return plan.moduleRows.get(matches[0].resolvedId) ?? null;
 }
-function buildRisuWorldInfoChatPlacements(active, entries, localLore = []) {
+function buildRisuWorldInfoChatPlacements(active, entries, localLore = [], ownsPreset = false) {
   const plan = sourcePlan(active);
   const placements = new Map;
   const localRows = buildModuleRows(localLore, false);
@@ -29934,7 +29951,7 @@ function buildRisuWorldInfoChatPlacements(active, entries, localLore = []) {
     } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
       sourceRow = plan.baseRows.get(index);
     }
-    if (sourceRow && matchesRuntimeSource(entry, sourceRow)) {
+    if (sourceRow && (ownsPreset || sourceRow.placement.type === "chat_depth") && matchesRuntimeSource(entry, sourceRow)) {
       placements.set(entry.id, sourceRow.placement);
     }
   }
@@ -30976,7 +30993,13 @@ function createLumiInterceptors(deps) {
         const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
         const memoryContent = typeof envExtra?.["memoryContent"] === "string" ? envExtra["memoryContent"] : "";
         const __ppT0 = perfEnabled() ? Date.now() : 0;
+        const worldInfoEntryId = envExtra?.["worldInfoEntryId"];
+        const worldInfo = typeof worldInfoEntryId === "string" ? activatedEntries?.find((entry) => entry.id === worldInfoEntryId) : undefined;
+        if (worldInfoEntryId !== undefined && !worldInfo) {
+          throw new TypeError("Owned preset requested an entry outside the activated World Info snapshot");
+        }
         const resolved = evaluateOwnedPresetBlock({
+          ...worldInfo ? { worldInfoContent: worldInfo.content } : {},
           template: ctx.template,
           ...promptBlock ? { promptBlock } : {},
           ...blockMeta ? { blockMeta } : {},
@@ -31330,7 +31353,8 @@ function createLumiInterceptors(deps) {
         return;
       }
       const activationOverrides = active && cardDisablesRecursiveWorldInfo(active) ? { disableRecursion: true } : undefined;
-      const runtimePlacements = active ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata)) : new Map;
+      const ownsPreset = ctx.ownsPreset === true;
+      const runtimePlacements = active ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset) : new Map;
       log.info(`[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`);
       const verbose = (() => {
         try {
@@ -31472,8 +31496,20 @@ function createLumiInterceptors(deps) {
         }
         const messageCount = ctx.messages.filter((m) => !m.is_greeting).length;
         for (const entry of selectionEntries) {
+          const current = mutations.get(entry.id);
+          let placement = current?.placement;
+          if (ownsPreset && !placement) {
+            const side = entry.extensions["_risu_description_side"];
+            if (entry.position === 0 && side === "before")
+              placement = descriptionPlacement("before");
+            else if (entry.position === 1 && side === "after")
+              placement = descriptionPlacement("after");
+            else if (entry.position === 0)
+              placement = { type: "preset_block", marker: "world_info_before", side: "before" };
+          }
           mutations.set(entry.id, {
-            ...mutations.get(entry.id),
+            ...current,
+            ...placement ? { placement } : {},
             id: entry.id,
             outputOrder: "insertion",
             ...!entry.constant && entry.key.length > 0 ? { scan: risuScanOptions(entry, messageCount, ctx.activationSettings.globalScanDepth) } : {}

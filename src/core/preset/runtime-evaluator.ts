@@ -174,6 +174,7 @@ export function toOpenAiRole(role: string | undefined): 'system' | 'user' | 'ass
 }
 
 export interface OwnedPresetBlockEvalInput {
+  readonly worldInfoContent?: string;
   readonly template: string;
   readonly promptBlock?: PromptBlockSnapshotView;
   readonly blockMeta?: OwnedPresetBlockMeta;
@@ -276,6 +277,13 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       pipelineOpts,
     );
   };
+
+  if (input.worldInfoContent !== undefined) {
+    const body = evalCbs(input.worldInfoContent, { withPos: true });
+    return blockType === 'description' && template.trim()
+      ? replaceSlotOnce(evalCbs(template, { withPos: true }), body)
+      : body;
+  }
 
   switch (blockType) {
     case 'description': {
