@@ -341,8 +341,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       }
       const prepareFrame = isOwnedPreset && sourceHint === 'prompt_source:preset_history' && envExtra?.['presetHistoryFrame'] === true;
       let rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
-      // On a cold preview runCurrentChatFunction precedes the world info hook that normally loads the card.
-      if (!rawActive && prepareFrame && chatId && ctx.userId) {
+      // A world book change can evict the card between the history frame and any later preset block.
+      if (!rawActive && isOwnedPreset && chatId && ctx.userId && (prepareFrame || envExtra?.['preserveMessageSource'] !== false)) {
         const characterId = typeof envExtra?.['characterId'] === 'string' ? envExtra['characterId'] : null;
         rawActive = await deps.ensureActiveCardForChat(chatId, characterId, ctx.userId) ?? undefined;
       }

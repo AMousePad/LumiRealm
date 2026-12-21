@@ -336,6 +336,37 @@ describe('createLumiInterceptors', () => {
     expect(stub.chatsUpdateCalls).toEqual([]);
   });
 
+  test('getChatVar keeps character defaults when world book invalidation evicts the card between blocks', async () => {
+    setupSpindle(stub, captured, true);
+    const active = makeStubActiveCard();
+    Object.assign(active.card.risuPayload.scriptstate_defaults, { who: 'Aria' });
+    const calls: unknown[] = [];
+    const { deps } = makeMockDeps({ ensureActiveCardForChat: async (...args) => {
+      calls.push(args);
+      deps.activeCardByChat.set('chat-1', active);
+      return active;
+    } });
+    createLumiInterceptors(deps).registerAll();
+    const read = (commit: boolean, preserveMessageSource: boolean) => captured.macroInterceptor!({
+      template: '{{getvar::who}}/{{getvar::only}}', commit, phase: 'prompt', userId: 'user-1',
+      sourceHint: 'prompt_source:preset_block', sourceOwner: { extensionIdentifier: 'lumirealm' },
+      env: { ...macroEnv(), extra: { characterId: 'char-1', preserveMessageSource,
+        presetMetadata: { lumirealm: { mode: 'owned-verbatim', prompt_owner: true,
+          defaultVariables: 'who=Preset\nonly=Default' } } } },
+    });
+    expect(await read(false, false)).toBe('Preset/Default');
+    expect(calls).toEqual([]);
+    deps.activeCardByChat.set('chat-1', active);
+    expect(await read(false, true)).toBe('Aria/Default');
+    for (const commit of [false, true]) {
+      deps.activeCardByChat.delete('chat-1');
+      expect(await read(commit, true)).toBe('Aria/Default');
+      expect(await read(commit, true)).toBe('Aria/Default');
+    }
+    expect(calls).toEqual([['chat-1', 'char-1', 'user-1'], ['chat-1', 'char-1', 'user-1']]);
+    expect(stub.chatsUpdateCalls).toEqual([]);
+  });
+
   test('macroInterceptor: accepts plain character prompt sources', async () => {
     setupSpindle(stub, captured);
     const { deps, state } = makeMockDeps();

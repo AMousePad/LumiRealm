@@ -31217,7 +31217,7 @@ function createLumiInterceptors(deps) {
       }
       const prepareFrame = isOwnedPreset && sourceHint === "prompt_source:preset_history" && envExtra?.["presetHistoryFrame"] === true;
       let rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
-      if (!rawActive && prepareFrame && chatId && ctx.userId) {
+      if (!rawActive && isOwnedPreset && chatId && ctx.userId && (prepareFrame || envExtra?.["preserveMessageSource"] !== false)) {
         const characterId = typeof envExtra?.["characterId"] === "string" ? envExtra["characterId"] : null;
         rawActive = await deps.ensureActiveCardForChat(chatId, characterId, ctx.userId) ?? undefined;
       }
