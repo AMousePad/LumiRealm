@@ -10442,6 +10442,8 @@ function applyDecoratorsToEntry(entry, decorators) {
       extOut = { ...entry.extensions };
     return extOut;
   };
+  if (state.constant === true && state.probability !== undefined)
+    ensureExt()["_risu_force_activate"] = true;
   if (state.position === 0 || state.position === 1) {
     ensureExt()["_risu_description_side"] = state.position === 0 ? "before" : "after";
   }
@@ -28560,6 +28562,8 @@ function extractRisuMessageFrame(rawMessages) {
 function readPtSlotFromEntry(entry) {
   const ext = entry.extensions;
   const content = typeof entry.content === "string" ? entry.content : "";
+  if (entry.slotName)
+    return { name: entry.slotName, body: content };
   const hasInlineDecorators = content.trimStart().startsWith("@@");
   const parsedInline = hasInlineDecorators ? parseDecorators(content) : null;
   const body = parsedInline ? parsedInline.remainingContent : content;
@@ -28595,6 +28599,7 @@ function readPtSlotFromEntry(entry) {
 }
 function extractPositionPtFromActivatedEntries(entries) {
   const buckets = new Map;
+  const books = new Map;
   for (const entry of entries) {
     const pt = readPtSlotFromEntry(entry);
     if (!pt)
@@ -28602,12 +28607,23 @@ function extractPositionPtFromActivatedEntries(entries) {
     const order = typeof entry.order_value === "number" && Number.isFinite(entry.order_value) ? entry.order_value : typeof entry.priority === "number" && Number.isFinite(entry.priority) ? entry.priority : 0;
     const list = buckets.get(pt.name) ?? [];
     const index = entry.extensions?.["_risu_array_index"];
-    list.push({ order, priority: entry.priority ?? order, index: typeof index === "number" ? index : list.length, body: pt.body });
+    const source = entry.extensions?.["_risu_module_id"] ? 2 : entry.extensions?.["_risu_chat_local"] === true || entry.book_source === "chat" ? 1 : 0;
+    const bookId = entry.world_book_id ?? "";
+    const book = books.get(bookId) ?? books.size;
+    books.set(bookId, book);
+    list.push({
+      order,
+      priority: entry.priority ?? order,
+      source,
+      book,
+      index: typeof index === "number" ? index : list.length,
+      body: pt.body
+    });
     buckets.set(pt.name, list);
   }
   const out = {};
   for (const [name, list] of buckets) {
-    const ordered = list.sort((a, b) => a.order - b.order || a.priority - b.priority || b.index - a.index);
+    const ordered = list.sort((a, b) => a.order - b.order || a.priority - b.priority || b.source - a.source || a.book - b.book || b.index - a.index);
     out[name] = ordered.map((item) => item.body).join(`
 `);
   }
@@ -30761,7 +30777,7 @@ function readPositionPtName(decorators) {
   return null;
 }
 function computeInjectAndPositionPlans(entries, disabledIds, opts) {
-  const deferPt = opts?.deferPositionPtToHost === true;
+  const deferPt = !!opts?.deferPositionPtToHost;
   const mutated = [];
   const injectAt = [];
   const positionPtByName = new Map;
@@ -30841,7 +30857,9 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
         continue;
       const final = targetContent.get(c.entry.id);
       const originalStripped = getStrippedContent(c.entry);
-      if (final !== undefined && final !== originalStripped) {
+      if (opts?.deferPositionPtToHost === "named") {
+        mutated.push({ entryId: c.entry.id, content: final ?? originalStripped, slotName: c.posPt });
+      } else if (final !== undefined && final !== originalStripped) {
         const hasStash = Array.isArray(c.entry.extensions?.["_risu_decorators"]) && (c.entry.extensions?.["_risu_decorators"]).length > 0;
         const content = hasStash ? final : `@@position pt_${c.posPt}
 ${final}`;
@@ -30873,6 +30891,13 @@ function runWorldInfoInterceptor(ctx, verbose, opts) {
       continue;
     }
     const result = evaluatePreActivationGates(entry, ctx, verbose);
+    const chance = entry.constantProbability;
+    if (result.keep && !result.force && chance !== undefined && chance < 100 && (chance <= 0 || Math.random() * 100 > chance)) {
+      disabled.push(entry.id);
+      perEntry.push({ entryId: entry.id, keep: false, reason: "probability" });
+      reasonCounts["probability"] = (reasonCounts["probability"] ?? 0) + 1;
+      continue;
+    }
     perEntry.push({
       entryId: entry.id,
       keep: result.keep,
@@ -31591,6 +31616,7 @@ function createLumiInterceptors(deps) {
         entries: ctx.entries.map((e) => ({
           id: e.id,
           disabled: e.disabled,
+          ...ownsPreset && e.constant && e.use_probability && typeof e.extensions?.["_risu_source_hash"] === "string" && e.extensions["_risu_force_activate"] !== true ? { constantProbability: e.probability } : {},
           comment: typeof e.comment === "string" ? e.comment : "",
           key: Array.isArray(e.key) ? e.key : [],
           keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
@@ -31608,7 +31634,7 @@ function createLumiInterceptors(deps) {
         chatTurn: ctx.chatTurn,
         chatMetadata: ctx.chatMetadata,
         defaultScanDepth: ctx.activationSettings.globalScanDepth
-      }, verboseFn, { deferPositionPtToHost });
+      }, verboseFn, { deferPositionPtToHost: ownsPreset && deferPositionPtToHost ? "named" : deferPositionPtToHost });
       const outcomeContentById = new Map(outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]));
       const selectionMutations = new Map;
       const preset = ownsPreset ? owner.ownedPreset : undefined;
@@ -31689,10 +31715,13 @@ function createLumiInterceptors(deps) {
         for (const mutation of outcome.mutated) {
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
-            content: mutation.content
+            content: mutation.content,
+            ...mutation.slotName ? { placement: { type: "outlet_only", slotName: mutation.slotName } } : {}
           });
         }
         for (const id of outcome.outletOnlyIds) {
+          if (mutations.get(id)?.placement)
+            continue;
           mutations.set(id, {
             ...mutations.get(id),
             id,

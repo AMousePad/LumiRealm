@@ -5,7 +5,7 @@ type InterceptHandler = import('lumiverse-spindle-types').InterceptorHandler;
 type WorldInfoPlacement =
   | import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO
   | RisuPresetPlacement
-  | { readonly type: 'outlet_only' };
+  | { readonly type: 'outlet_only'; readonly slotName?: string };
 type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
   readonly placement?: WorldInfoPlacement;
   readonly scan?: {
@@ -1006,6 +1006,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           entries: ctx.entries.map((e) => ({
             id: e.id,
             disabled: e.disabled,
+            ...(ownsPreset && e.constant && e.use_probability && typeof e.extensions?.['_risu_source_hash'] === 'string'
+              && e.extensions['_risu_force_activate'] !== true ? { constantProbability: e.probability } : {}),
             comment: typeof e.comment === 'string' ? e.comment : '',
             key: Array.isArray(e.key) ? e.key : [],
             keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
@@ -1025,7 +1027,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           defaultScanDepth: ctx.activationSettings.globalScanDepth,
         },
         verboseFn,
-        { deferPositionPtToHost },
+        { deferPositionPtToHost: ownsPreset && deferPositionPtToHost ? 'named' : deferPositionPtToHost },
       );
       const outcomeContentById = new Map(
         outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]),
@@ -1172,9 +1174,11 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content,
+            ...(mutation.slotName ? { placement: { type: 'outlet_only', slotName: mutation.slotName } as const } : {}),
           });
         }
         for (const id of outcome.outletOnlyIds) {
+          if (mutations.get(id)?.placement) continue;
           mutations.set(id, {
             ...mutations.get(id),
             id,

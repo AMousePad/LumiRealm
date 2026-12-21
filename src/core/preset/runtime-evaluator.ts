@@ -18,6 +18,7 @@ export interface ActivatedWorldInfoEntryView {
   readonly uid?: string;
   readonly world_book_id?: string;
   readonly book_source?: string | null;
+  readonly slotName?: string;
   readonly comment?: string;
   readonly content: string;
   readonly position?: number;
@@ -94,6 +95,7 @@ export function extractRisuMessageFrame(rawMessages: unknown): ExtractedMessageF
 function readPtSlotFromEntry(entry: ActivatedWorldInfoEntryView): { readonly name: string; readonly body: string } | null {
   const ext = entry.extensions;
   const content = typeof entry.content === 'string' ? entry.content : '';
+  if (entry.slotName) return { name: entry.slotName, body: content };
   const hasInlineDecorators = content.trimStart().startsWith('@@');
   const parsedInline = hasInlineDecorators ? parseDecorators(content) : null;
   const body = parsedInline ? parsedInline.remainingContent : content;
@@ -133,7 +135,10 @@ function readPtSlotFromEntry(entry: ActivatedWorldInfoEntryView): { readonly nam
 export function extractPositionPtFromActivatedEntries(
   entries: readonly ActivatedWorldInfoEntryView[],
 ): Record<string, string> {
-  const buckets = new Map<string, Array<{ order: number; priority: number; index: number; body: string }>>();
+  const buckets = new Map<string, Array<{
+    order: number; priority: number; source: number; book: number; index: number; body: string;
+  }>>();
+  const books = new Map<string, number>();
   for (const entry of entries) {
     const pt = readPtSlotFromEntry(entry);
     if (!pt) continue;
@@ -144,12 +149,20 @@ export function extractPositionPtFromActivatedEntries(
       : 0;
     const list = buckets.get(pt.name) ?? [];
     const index = entry.extensions?.['_risu_array_index'];
-    list.push({ order, priority: entry.priority ?? order, index: typeof index === 'number' ? index : list.length, body: pt.body });
+    // Risu appends chat lore and then modules. Array indices are local to a single book.
+    const source = entry.extensions?.['_risu_module_id'] ? 2
+      : entry.extensions?.['_risu_chat_local'] === true || entry.book_source === 'chat' ? 1 : 0;
+    const bookId = entry.world_book_id ?? '';
+    const book = books.get(bookId) ?? books.size;
+    books.set(bookId, book);
+    list.push({ order, priority: entry.priority ?? order, source, book,
+      index: typeof index === 'number' ? index : list.length, body: pt.body });
     buckets.set(pt.name, list);
   }
   const out: Record<string, string> = {};
   for (const [name, list] of buckets) {
-    const ordered = list.sort((a, b) => a.order - b.order || a.priority - b.priority || b.index - a.index);
+    const ordered = list.sort((a, b) => a.order - b.order || a.priority - b.priority
+      || b.source - a.source || a.book - b.book || b.index - a.index);
     out[name] = ordered.map((item) => item.body).join('\n');
   }
   return out;

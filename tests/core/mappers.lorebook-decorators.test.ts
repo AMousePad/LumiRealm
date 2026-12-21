@@ -242,6 +242,14 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
 
   // ─── @@probability ──────────────────────────────────────────────────
 
+  test("@@activate overrides @@probability in either order", () => {
+    for (const source of ["@@probability 0\n@@activate", "@@activate\n@@probability 0"]) {
+      const r = applyDecoratorsToEntry(draftEntry(), parseDecorators(source + "\nbody").decorators);
+      expect(r.patch.extensions?.["_risu_force_activate"]).toBe(true);
+      expect(r.patch.constant).toBe(true);
+    }
+  });
+
   test("@@probability 50 → probability=50, use_probability=true", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@probability 50\nbody").decorators);
     expect(r.patch.probability).toBe(50);

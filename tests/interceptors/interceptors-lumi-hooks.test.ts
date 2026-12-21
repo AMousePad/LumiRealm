@@ -527,6 +527,29 @@ describe('createLumiInterceptors', () => {
     expect(stub.chatsUpdateCalls.length).toBe(0);
   });
 
+  test('loadLoreBookV3Prompt applies probability to imported constants except explicit activation', async () => {
+    setupSpindle(stub, captured);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const stamped = { _risu_source_hash: 'stamp' };
+    const entry = { id: 'zero', content: 'FIRST', constant: true, key: [], keysecondary: [],
+      probability: 0, use_probability: true, extensions: stamped };
+    const ctx = {
+      chatId: 'chat-1', messages: [], chatTurn: 0, chatMetadata: {},
+      activationSettings: { globalScanDepth: null, maxRecursionPasses: 0 },
+      entries: [
+        entry,
+        { ...entry, id: 'full', probability: 100 },
+        { ...entry, id: 'forced', extensions: { ...stamped, _risu_force_activate: true } },
+        { ...entry, id: 'native', extensions: {}, content: 'Native' },
+        { ...entry, id: 'inactive-setting', use_probability: false },
+      ],
+    };
+    const result = await captured.worldInfoInterceptor!({ ...ctx, ownsPreset: true });
+    expect(result).toMatchObject({ disabled: ['zero'] });
+    expect(await captured.worldInfoInterceptor!(ctx)).not.toHaveProperty('disabled');
+  });
+
   test('worldInfoInterceptor: requests insertion output order only for imported lore', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();

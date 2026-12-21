@@ -535,7 +535,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
 
     expect(result.disabled).toBeUndefined();
     expect(result.mutated).toEqual([
-      { id: 'e-pt', placement: { type: 'outlet_only' } },
+      { id: 'e-pt', content: 'Hero body', placement: { type: 'outlet_only', slotName: 'hero' } },
     ]);
 
     const ptMap = extractPositionPtFromActivatedEntries([
@@ -543,6 +543,16 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       { id: 'e-pt-2', content: '@@position pt_hero\nEarlier body', order_value: 10, position: 8, outlet_name: null, extensions: {} },
     ]);
     expect(ptMap).toEqual({ hero: 'Earlier body\nHero body' });
+  });
+
+  test('loadLoreBookV3Prompt concatenates books before reversing ties between positions', () => {
+    const base = { order_value: 10, priority: 10, slotName: 'hero' };
+    const card = { ...base, content: 'Card', world_book_id: 'card', extensions: { _risu_array_index: 8 } };
+    const chat = { ...base, content: 'Chat', world_book_id: 'local', extensions: { _risu_array_index: 0, _risu_chat_local: true } };
+    const module = { ...base, content: 'Module', world_book_id: 'extra', extensions: { _risu_array_index: 2, _risu_module_id: 'm' } };
+    for (const rows of [[card, chat, module], [chat, module, card], [module, chat, card]]) {
+      expect(extractPositionPtFromActivatedEntries(rows)).toEqual({ hero: 'Module\nChat\nCard' });
+    }
   });
 
   test('reverses loadLoreBookV3Prompt priority and source-index ties independent of row order', () => {

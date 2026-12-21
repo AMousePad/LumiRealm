@@ -9,6 +9,7 @@ import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
 export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
+  readonly constantProbability?: number;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
   readonly key: readonly string[];
@@ -64,6 +65,7 @@ export interface InjectPlan {
 /** Mutated-content vote, forwarded as WorldInfoInterceptorResult.mutated. */
 export interface MutatedEntry {
   readonly entryId: string;
+  readonly slotName?: string;
   readonly content: string;
 }
 
@@ -560,7 +562,7 @@ export function computeInjectAndPositionPlans(
   entries: readonly WorldInfoEntryView[],
   /** Disabled entry ids, not eligible as inject_lore targets. */
   disabledIds: ReadonlySet<string>,
-  opts?: { readonly deferPositionPtToHost?: boolean },
+  opts?: { readonly deferPositionPtToHost?: boolean | 'named' },
 ): {
   readonly mutated: readonly MutatedEntry[];
   readonly injectAt: readonly InjectAtPlan[];
@@ -569,7 +571,7 @@ export function computeInjectAndPositionPlans(
   readonly addDisabled: readonly string[];
   readonly outletOnlyIds: readonly string[];
 } {
-  const deferPt = opts?.deferPositionPtToHost === true;
+  const deferPt = !!opts?.deferPositionPtToHost;
   const mutated: MutatedEntry[] = [];
   const injectAt: InjectAtPlan[] = [];
   const positionPtByName: Map<string, string[]> = new Map();
@@ -677,7 +679,10 @@ export function computeInjectAndPositionPlans(
       if (!deferPt) continue;
       const final = targetContent.get(c.entry.id);
       const originalStripped = getStrippedContent(c.entry);
-      if (final !== undefined && final !== originalStripped) {
+      if (opts?.deferPositionPtToHost === 'named') {
+        // loadLoreBookV3Prompt scans and budgets only the body, never the position directive.
+        mutated.push({ entryId: c.entry.id, content: final ?? originalStripped, slotName: c.posPt });
+      } else if (final !== undefined && final !== originalStripped) {
         const hasStash = Array.isArray(c.entry.extensions?.['_risu_decorators'])
           && (c.entry.extensions?.['_risu_decorators'] as unknown[]).length > 0;
         const content = hasStash ? final : `@@position pt_${c.posPt}\n${final}`;
@@ -703,7 +708,7 @@ export function computeInjectAndPositionPlans(
 export function runWorldInfoInterceptor(
   ctx: WorldInfoCtx,
   verbose?: (msg: string) => void,
-  opts?: { readonly deferPositionPtToHost?: boolean },
+  opts?: { readonly deferPositionPtToHost?: boolean | 'named' },
 ): InterceptorOutcome {
   const disabled: string[] = [];
   const forced: string[] = [];
@@ -718,6 +723,14 @@ export function runWorldInfoInterceptor(
       continue;
     }
     const result = evaluatePreActivationGates(entry, ctx, verbose);
+    // The host skips probability on constants. Risu only exempts explicit and sticky activation.
+    const chance = entry.constantProbability;
+    if (result.keep && !result.force && chance !== undefined && chance < 100 && (chance <= 0 || Math.random() * 100 > chance)) {
+      disabled.push(entry.id);
+      perEntry.push({ entryId: entry.id, keep: false, reason: 'probability' });
+      reasonCounts['probability'] = (reasonCounts['probability'] ?? 0) + 1;
+      continue;
+    }
     perEntry.push({
       entryId: entry.id,
       keep: result.keep,

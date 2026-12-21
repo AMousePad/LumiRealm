@@ -187,6 +187,8 @@ export function applyDecoratorsToEntry(
     return extOut;
   };
 
+  if (state.constant === true && state.probability !== undefined) ensureExt()["_risu_force_activate"] = true;
+
   // Position 0 alone cannot distinguish before_desc from ordinary lore.
   if (state.position === 0 || state.position === 1) {
     ensureExt()["_risu_description_side"] = state.position === 0 ? "before" : "after";
