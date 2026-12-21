@@ -32,7 +32,7 @@ export interface DecoratorParseResult {
  * content. Caller filters @@@ fallbacks based on which decorators suspended.
  */
 export function parseDecorators(content: string): DecoratorParseResult {
-  const lines = content.split("\n");
+  const lines = content.trim().split("\n");
   const decorators: ParsedDecorator[] = [];
   // Keep every @@@ line at parse time, marked isFallback. Caller decides
   // which fired based on which prior decorators suspended.
@@ -116,8 +116,7 @@ interface MutableState {
   role?: string;
   scan_depth?: number | null;
   priority?: number;
-  probability?: number;
-  use_probability?: boolean;
+  probabilities: number[];
   match_whole_words?: boolean;
   /** prevent_recursion: this entry's content does not feed subsequent recursion passes. */
   prevent_recursion?: boolean;
@@ -244,7 +243,7 @@ export function readLoreDecorators(content: string, stash?: unknown) {
     return { ...resolveLoreDecorators(lines), remainingContent: content };
   }
   const { decorators, remainingContent } = content.trimStart().startsWith("@@")
-    ? parseDecorators(content.trimStart())
+    ? parseDecorators(content)
     : { decorators: [], remainingContent: content };
   return { ...resolveLoreDecorators(decorators), remainingContent };
 }
@@ -275,6 +274,7 @@ export function applyDecoratorsToEntry(
 ): ApplyDecoratorsResult {
   const state: MutableState = {
     additionalKeyGroups: [],
+    probabilities: [],
     reverse_depth_seen: false,
   };
   const applied: ParsedDecorator[] = [];
@@ -298,8 +298,8 @@ export function applyDecoratorsToEntry(
   if (state.role !== undefined) patch.role = state.role;
   if (state.scan_depth !== undefined) patch.scan_depth = state.scan_depth;
   if (state.priority !== undefined) patch.priority = state.priority;
-  if (state.probability !== undefined) {
-    patch.probability = state.probability;
+  if (state.probabilities.length) {
+    patch.probability = state.probabilities[state.probabilities.length - 1]!;
     patch.use_probability = true;
   }
   if (state.match_whole_words !== undefined) patch.match_whole_words = state.match_whole_words;
@@ -314,6 +314,7 @@ export function applyDecoratorsToEntry(
     return extOut;
   };
 
+  if (state.probabilities.length > 1) ensureExt()["_risu_prior_probabilities"] = state.probabilities.slice(0, -1);
   // A stored false alone cannot distinguish an explicit override from the card default.
   if (state.match_whole_words === false) ensureExt()["_risu_match_partial_word"] = true;
   if (state.prevent_recursion === false) ensureExt()["_risu_recursive"] = true;
@@ -428,10 +429,9 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
       // Risu always rolls when @@probability is present, so set the flag.
       const intArg = args[0];
       if (intArg === undefined) return { kind: "dropped", reason: "missing probability arg" };
-      const n = parseInt(intArg, 10);
+      const n = parseInt(intArg);
       if (Number.isNaN(n)) return { kind: "dropped", reason: `probability NaN: ${intArg}` };
-      state.probability = n;
-      state.use_probability = true;
+      state.probabilities.push(Math.max(0, Math.min(100, n)));
       return { kind: "applied" };
     }
     case "additional_keys": {

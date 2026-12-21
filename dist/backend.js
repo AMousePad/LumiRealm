@@ -6011,6 +6011,310 @@ var init_backend2 = __esm(() => {
   };
 });
 
+// src/core/charx/module.ts
+function record(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function string(value) {
+  return typeof value === "string" ? value : "";
+}
+function array(value) {
+  return Array.isArray(value) ? value : [];
+}
+function decodeDataUri(uri) {
+  const comma = uri.indexOf(",");
+  if (comma < 0)
+    return null;
+  const header = uri.slice(0, comma);
+  const body = uri.slice(comma + 1);
+  try {
+    return header.includes(";base64") ? base64ToBytes(body) : new TextEncoder().encode(decodeURIComponent(body));
+  } catch {
+    return null;
+  }
+}
+function resolveEmbeddedAsset(uri, assets) {
+  let path = null;
+  if (uri.startsWith("embeded://")) {
+    path = uri.slice("embeded://".length);
+  } else if (uri.startsWith("__asset:")) {
+    path = uri.slice("__asset:".length);
+  }
+  if (path !== null) {
+    const found = assets.get(path);
+    if (!found) {
+      throw new TranslationError("module_charx/missing_asset", `referenced CharX asset "${path}" is missing`);
+    }
+    return new Uint8Array(found);
+  }
+  if (uri.startsWith("data:")) {
+    const decoded = decodeDataUri(uri);
+    return decoded && decoded.byteLength < 50 * 1024 * 1024 ? decoded : null;
+  }
+  return null;
+}
+function convertCharacterBook(raw) {
+  const charbook = record(raw);
+  const entries = charbook ? array(charbook["entries"]) : [];
+  const lorebook = [];
+  for (const rawEntry of entries) {
+    const source = structuredClone(record(rawEntry) ?? {});
+    const keys = array(source["keys"]);
+    const secondaryKeys = array(source["secondary_keys"]);
+    let content = string(source["content"]);
+    let useRegex = source["use_regex"] ?? false;
+    let selective = source["selective"] ?? false;
+    if (useRegex && !(typeof keys[0] === "string" && keys[0].startsWith("/"))) {
+      useRegex = false;
+    }
+    const extensions = structuredClone(record(source["extensions"]) ?? {});
+    if (extensions["useProbability"] && extensions["probability"] !== undefined && extensions["probability"] !== 100) {
+      content = `@@probability ${String(extensions["probability"])}
+${content}`;
+      delete extensions["useProbability"];
+      delete extensions["probability"];
+    }
+    if (extensions["position"] === 4 && typeof extensions["depth"] === "number" && typeof extensions["role"] === "number") {
+      const role = ["system", "user", "assistant"][extensions["role"]];
+      content = `@@depth ${extensions["depth"]}
+@@role ${String(role)}
+${content}`;
+      delete extensions["position"];
+      delete extensions["depth"];
+      delete extensions["role"];
+    }
+    if (typeof extensions["selectiveLogic"] === "number" && secondaryKeys.length > 0) {
+      switch (extensions["selectiveLogic"]) {
+        case 0:
+          if (secondaryKeys.length === 0)
+            selective = false;
+          break;
+        case 1:
+          selective = false;
+          content = `@@exclude_keys_all ${secondaryKeys.join(",")}
+${content}`;
+          break;
+        case 2:
+          selective = false;
+          for (const key of secondaryKeys) {
+            content = `@@exclude_keys ${key}
+${content}`;
+          }
+          break;
+        case 3:
+          selective = false;
+          for (const key of secondaryKeys) {
+            content = `@@additional_keys ${key}
+${content}`;
+          }
+          break;
+      }
+    }
+    if (typeof extensions["delay"] === "number" && extensions["delay"] > 0) {
+      content = `@@activate_only_after ${extensions["delay"]}
+${content}`;
+      delete extensions["delay"];
+    }
+    if (extensions["match_whole_words"] === true) {
+      content = `@@match_full_word
+${content}`;
+      delete extensions["match_whole_words"];
+    }
+    if (extensions["match_whole_words"] === false) {
+      content = `@@match_partial_word
+${content}`;
+      delete extensions["match_whole_words"];
+    }
+    if (typeof source["case_sensitive"] === "boolean")
+      extensions["risu_case_sensitive"] = source["case_sensitive"];
+    lorebook.push({
+      ...typeof source["id"] === "string" ? { id: source["id"] } : {},
+      key: keys.join(", "),
+      secondkey: secondaryKeys.join(", "),
+      insertorder: typeof source["insertion_order"] === "number" ? source["insertion_order"] : 0,
+      comment: typeof source["name"] === "string" ? source["name"] : source["name"] ?? source["comment"] ?? "",
+      content,
+      mode: source["mode"] ?? "normal",
+      alwaysActive: source["constant"] ?? false,
+      selective,
+      ...Object.keys(extensions).length ? { extentions: extensions } : {},
+      activationPercent: extensions["risu_activationPercent"],
+      loreCache: extensions["risu_loreCache"] ?? null,
+      useRegex,
+      folder: source["folder"]
+    });
+  }
+  return lorebook;
+}
+function indicatorLore(data) {
+  const out = [];
+  const description = string(data["description"]);
+  if (description) {
+    out.push({
+      key: "",
+      secondkey: "",
+      insertorder: 0,
+      comment: "From Character Description",
+      content: `@@indicator character_desc
+
+${description}`,
+      mode: "constant",
+      alwaysActive: true,
+      selective: false
+    });
+  }
+  const firstMessage = string(data["first_mes"]);
+  const alternateGreetings = array(data["alternate_greetings"]).filter((v) => typeof v === "string");
+  if (firstMessage || alternateGreetings.length > 0) {
+    let firstMessages = `<FM>
+${firstMessage}
+</FM>`;
+    for (const greeting of alternateGreetings) {
+      firstMessages += `
+<FM_alt>
+${greeting}
+</FM_alt>`;
+    }
+    out.push({
+      key: "",
+      secondkey: "",
+      insertorder: 0,
+      comment: "From First Messages",
+      content: `@@indicator character_first_message
+
+${firstMessages}`,
+      mode: "constant",
+      alwaysActive: false,
+      selective: false
+    });
+  }
+  return out;
+}
+function restoreModuleFromSidecar(bundle) {
+  const sidecar = bundle.sidecar;
+  if (!sidecar || sidecar.kind !== "module" || !sidecar.module)
+    return null;
+  const payload = sidecar.module;
+  const module = record(payload.module);
+  if (!module) {
+    throw new TranslationError("module_charx/bad_sidecar", "lumirealm.json module payload is not an object");
+  }
+  const assetBytes = [];
+  const kept = [];
+  for (const ref of payload.assets ?? []) {
+    const bytes = bundle.assets.get(ref.path);
+    if (!bytes) {
+      throw new TranslationError("module_charx/missing_asset", `sidecar references "${ref.path}" but the archive has no such entry`);
+    }
+    kept.push([ref.name, "", ref.ext ?? ""]);
+    assetBytes.push(new Uint8Array(bytes));
+  }
+  let icon;
+  const iconRef = payload.icon;
+  if (iconRef) {
+    const bytes = bundle.assets.get(iconRef.path);
+    if (bytes)
+      icon = { data: new Uint8Array(bytes), ext: iconRef.ext ?? "png" };
+  }
+  return {
+    module: structuredClone({ ...module, assets: kept, icon: "" }),
+    assets: assetBytes,
+    ...icon ? { icon } : {}
+  };
+}
+function convertModuleCharxBundle(bundle) {
+  const restored = restoreModuleFromSidecar(bundle);
+  if (restored)
+    return restored;
+  const card = record(bundle.card);
+  if (!card) {
+    throw new TranslationError("module_charx/missing_card", "module CharX does not contain a readable card.json");
+  }
+  if (card["spec"] !== "chara_card_v3") {
+    throw new TranslationError("module_charx/bad_spec", `module CharX must contain a chara_card_v3 card, got ${String(card["spec"])}`);
+  }
+  const data = record(card["data"]);
+  if (!data) {
+    throw new TranslationError("module_charx/missing_data", "module CharX card.json is missing its data object");
+  }
+  if (bundle.moduleBytes && !bundle.moduleEnvelope) {
+    throw new TranslationError("module_charx/bad_embedded_module", "module CharX contains module.risum but it could not be decoded");
+  }
+  const extensions = record(data["extensions"]) ?? {};
+  const risu = record(extensions["risuai"]) ?? {};
+  const embedded = bundle.moduleEnvelope ? record(bundle.moduleEnvelope.module) : null;
+  if (bundle.moduleEnvelope && !embedded) {
+    throw new TranslationError("module_charx/bad_embedded_module", "module CharX module.risum payload is not an object");
+  }
+  let lorebook = convertCharacterBook(data["character_book"]);
+  let regex = risu["customScripts"] ?? [];
+  let trigger = risu["triggerscript"] ?? [];
+  if (embedded) {
+    regex = embedded["regex"] ?? [];
+    trigger = embedded["trigger"] ?? [];
+    if (embedded["lorebook"]) {
+      lorebook = structuredClone(embedded["lorebook"]);
+    }
+  }
+  if (!Array.isArray(lorebook)) {
+    throw new TranslationError("module_charx/bad_lorebook", "module CharX lorebook is not an array");
+  }
+  lorebook.push(...indicatorLore(data));
+  const moduleAssets = [];
+  const assetBytes = [];
+  let icon;
+  for (const rawAsset of array(data["assets"])) {
+    const asset = record(rawAsset);
+    if (!asset)
+      continue;
+    const type = string(asset["type"]);
+    const name = string(asset["name"]);
+    const uri = string(asset["uri"]);
+    const ext = typeof asset["ext"] === "string" ? asset["ext"] : "unknown";
+    if (type !== "x-risu-asset" && !(type === "icon" && name === "main")) {
+      continue;
+    }
+    const bytes = resolveEmbeddedAsset(uri, bundle.assets);
+    if (!bytes)
+      continue;
+    if (type === "x-risu-asset") {
+      moduleAssets.push([name, "", ext]);
+      assetBytes.push(bytes);
+    } else {
+      icon = { data: bytes, ext };
+    }
+  }
+  const sourceId = embedded && typeof embedded["id"] === "string" && embedded["id"].length > 0 ? embedded["id"] : "charx-import";
+  const toggles = typeof risu["toggles"] === "string" ? risu["toggles"] : "";
+  const module = structuredClone({
+    name: string(data["name"]),
+    description: string(data["creator_notes"]),
+    lorebook,
+    regex,
+    trigger,
+    lowLevelAccess: risu["lowLevelAccess"] ?? false,
+    hideIcon: undefined,
+    backgroundEmbedding: risu["backgroundHTML"] ?? "",
+    assets: moduleAssets,
+    customModuleToggle: toggles,
+    id: sourceId,
+    icon: ""
+  });
+  return {
+    module,
+    assets: assetBytes,
+    ...icon ? { icon } : {}
+  };
+}
+function decodeModuleCharx(bytes) {
+  return convertModuleCharxBundle(readCharx(bytes));
+}
+var init_module = __esm(() => {
+  init_base64();
+  init_errors();
+  init_reader();
+});
+
 // node_modules/zod/v3/helpers/util.js
 var util, objectUtil, ZodParsedType, getParsedType = (data) => {
   const t = typeof data;
@@ -10073,7 +10377,7 @@ var init_triggerscript = __esm(() => {
 
 // src/core/schemas/module.ts
 var mcpModuleSchema, moduleAssetSchema, nullish = (s) => s.nullish().transform((v) => v ?? undefined), risuModuleSchema;
-var init_module = __esm(() => {
+var init_module2 = __esm(() => {
   init_zod();
   init_customscript();
   init_lorebook();
@@ -10174,7 +10478,7 @@ function parseRisuModule(raw) {
 }
 var init_parse = __esm(() => {
   init_errors();
-  init_module();
+  init_module2();
   init_lorebook();
   init_customscript();
   init_triggerscript();
@@ -10356,7 +10660,7 @@ var init_character = __esm(() => {
 
 // src/core/mappers/lorebook-decorators.ts
 function parseDecorators(content) {
-  const lines = content.split(`
+  const lines = content.trim().split(`
 `);
   const decorators = [];
   for (let i = 0;i < lines.length; i++) {
@@ -10478,7 +10782,7 @@ function readLoreDecorators(content, stash) {
     }
     return { ...resolveLoreDecorators(lines), remainingContent: content };
   }
-  const { decorators, remainingContent } = content.trimStart().startsWith("@@") ? parseDecorators(content.trimStart()) : { decorators: [], remainingContent: content };
+  const { decorators, remainingContent } = content.trimStart().startsWith("@@") ? parseDecorators(content) : { decorators: [], remainingContent: content };
   return { ...resolveLoreDecorators(decorators), remainingContent };
 }
 function applyInjectMerge(targetContent, injectorContent, operation, param) {
@@ -10494,6 +10798,7 @@ function applyInjectMerge(targetContent, injectorContent, operation, param) {
 function applyDecoratorsToEntry(entry, decorators) {
   const state = {
     additionalKeyGroups: [],
+    probabilities: [],
     reverse_depth_seen: false
   };
   const applied = [];
@@ -10520,8 +10825,8 @@ function applyDecoratorsToEntry(entry, decorators) {
     patch.scan_depth = state.scan_depth;
   if (state.priority !== undefined)
     patch.priority = state.priority;
-  if (state.probability !== undefined) {
-    patch.probability = state.probability;
+  if (state.probabilities.length) {
+    patch.probability = state.probabilities[state.probabilities.length - 1];
     patch.use_probability = true;
   }
   if (state.match_whole_words !== undefined)
@@ -10540,6 +10845,8 @@ function applyDecoratorsToEntry(entry, decorators) {
       extOut = { ...entry.extensions };
     return extOut;
   };
+  if (state.probabilities.length > 1)
+    ensureExt()["_risu_prior_probabilities"] = state.probabilities.slice(0, -1);
   if (state.match_whole_words === false)
     ensureExt()["_risu_match_partial_word"] = true;
   if (state.prevent_recursion === false)
@@ -10650,11 +10957,10 @@ function applyOne(dec, state) {
       const intArg = args[0];
       if (intArg === undefined)
         return { kind: "dropped", reason: "missing probability arg" };
-      const n = parseInt(intArg, 10);
+      const n = parseInt(intArg);
       if (Number.isNaN(n))
         return { kind: "dropped", reason: `probability NaN: ${intArg}` };
-      state.probability = n;
-      state.use_probability = true;
+      state.probabilities.push(Math.max(0, Math.min(100, n)));
       return { kind: "applied" };
     }
     case "additional_keys": {
@@ -10873,36 +11179,27 @@ function buildExtensions2(e, idx) {
   ext["_risu_array_index"] = idx;
   return ext;
 }
-function rebuildContentWithStashedDecorators(rawContent, decorators, applied) {
+function rebuildContentWithStashedDecorators(rawContent, { decorators, remainingContent }, applied) {
   if (decorators.length === 0)
     return rawContent;
   const hasFallback = decorators.some((d) => d.isFallback);
   const lastPlacement = [...applied].reverse().find((d) => ["position", "depth", "reverse_depth", "end"].includes(d.name));
-  if (hasFallback || lastPlacement && decorators.some((d) => d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))
-    return rawContent;
+  if (hasFallback || remainingContent.startsWith("@@") || lastPlacement && decorators.some((d) => d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))
+    return rawContent.trimStart();
   const appliedSet = new Set(applied);
   const hasSticky = decorators.some((d) => d.name === "dont_activate_after_match" || d.name === "keep_activate_after_match");
   const kept = decorators.filter((d) => !appliedSet.has(d) || hasSticky && d.name === "activate");
-  const lines = rawContent.split(`
-`);
-  let cutoff = 0;
-  for (let i = 0;i < lines.length; i++) {
-    const line = (lines[i] ?? "").trim();
-    if (!line.startsWith("@@")) {
-      cutoff = i;
-      break;
-    }
-    cutoff = i + 1;
-  }
-  const remaining = lines.slice(cutoff).join(`
-`).trim();
   if (kept.length === 0)
-    return remaining;
+    return remainingContent;
   const keptLines = kept.map(serializeDecorator);
-  return remaining.length === 0 ? keptLines.join(`
+  return remainingContent.length === 0 ? keptLines.join(`
 `) : keptLines.join(`
 `) + `
-` + remaining;
+` + remainingContent;
+}
+function withLegacyProbability(entry) {
+  return (entry.bookVersion ?? 1) < 2 && entry.activationPercent ? `@@probability ${String(entry.activationPercent)}
+${entry.content}` : entry.content;
 }
 function mapLoreBookEntry(entry, worldBookId, folders, now, uuid, idx = 0) {
   return mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx).entry;
@@ -10910,9 +11207,9 @@ function mapLoreBookEntry(entry, worldBookId, folders, now, uuid, idx = 0) {
 function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx = 0) {
   const { constant, disabled, position } = mapMode(entry);
   const groupName = resolveFolderName(entry, folders);
-  const probability = entry.activationPercent !== undefined && entry.activationPercent !== null ? entry.activationPercent : 100;
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
-  const parsed = parseDecorators(entry.content);
+  const content = withLegacyProbability(entry);
+  const parsed = parseDecorators(content);
   const draftKey = splitKeywords(entry.key);
   const draftSecondary = splitKeywords(entry.secondkey);
   const draftExt = buildExtensions2(entry, idx);
@@ -10923,7 +11220,7 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
   if (finalExtensions["_risu_force_activate"] && !entry.key && !entry.alwaysActive) {
     finalExtensions["_risu_force_activate"] = false;
   }
-  const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
+  const finalContent = rebuildContentWithStashedDecorators(content, parsed, applied.applied);
   const stats = {
     decoratorsSeen: parsed.decorators.length,
     mapped: applied.applied.length,
@@ -10948,7 +11245,7 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     group_name: groupName,
     group_override: false,
     group_weight: 1,
-    probability: applied.patch.probability ?? probability,
+    probability: applied.patch.probability ?? 100,
     scan_depth: applied.patch.scan_depth ?? null,
     exclude_greeting: true,
     case_sensitive: caseSensitive,
@@ -10963,7 +11260,7 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     cooldown: 0,
     delay: 0,
     selective_logic: applied.patch.selective_logic ?? 0,
-    use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
+    use_probability: applied.patch.use_probability ?? false,
     vectorized: false,
     vector_index_status: "not_enabled",
     vector_indexed_at: null,
@@ -12556,35 +12853,13 @@ function extractCharacterBookEntries(raw, issues) {
   const entries = raw["entries"];
   if (!Array.isArray(entries))
     return [];
-  const out = [];
-  entries.forEach((e, i) => {
-    if (!e || typeof e !== "object") {
-      issues.push({ path: `character_book.entries[${i}]`, message: "entry is not an object" });
-      return;
-    }
-    const obj = e;
-    const keysField = obj["keys"];
-    const keySecField = obj["secondary_keys"];
-    const key = Array.isArray(keysField) ? keysField.filter((k) => typeof k === "string").join(",") : "";
-    const secondkey = Array.isArray(keySecField) ? keySecField.filter((k) => typeof k === "string").join(",") : "";
-    const mapped = {
-      key,
-      secondkey,
-      insertorder: typeof obj["insertion_order"] === "number" ? obj["insertion_order"] : 0,
-      comment: typeof obj["comment"] === "string" ? obj["comment"] : typeof obj["name"] === "string" ? obj["name"] : "",
-      content: typeof obj["content"] === "string" ? obj["content"] : "",
-      mode: obj["constant"] === true ? "constant" : "normal",
-      alwaysActive: obj["constant"] === true,
-      selective: obj["selective"] === true
-    };
-    if (typeof obj["id"] === "string")
-      mapped["id"] = obj["id"];
-    if (typeof obj["case_sensitive"] === "boolean") {
-      mapped["extentions"] = { risu_case_sensitive: obj["case_sensitive"] };
-    }
-    out.push(mapped);
+  const valid = entries.filter((entry, i) => {
+    if (entry && typeof entry === "object" && !Array.isArray(entry))
+      return true;
+    issues.push({ path: `character_book.entries[${i}]`, message: "entry is not an object" });
+    return false;
   });
-  return out;
+  return convertCharacterBook({ entries: valid }).map((entry) => loreBookSchema.parse(entry));
 }
 function isNonEmpty(s) {
   return typeof s === "string" && s.length > 0;
@@ -12616,6 +12891,7 @@ function detectMacrosInText(c) {
 }
 var TRANSLATOR_VERSION = "0.1.0", RISU_SPEC_VERSION = "risu-1", SYNTHETIC_DATA_URI_PREFIX = "__data_uri_";
 var init_translate = __esm(() => {
+  init_module();
   init_reader();
   init_base64();
   init_parse();
@@ -12625,6 +12901,7 @@ var init_translate = __esm(() => {
   init_triggers();
   init_customscript();
   init_triggerscript();
+  init_lorebook();
   init_errors();
   init_risu_payload();
   init_background_html();
@@ -15253,7 +15530,7 @@ async function migrateModuleIfNeeded(env, deps) {
   return { kind: "migrated", moduleId: env.id, from: stored, to: target, stepsApplied };
 }
 var MODULE_MIGRATIONS, CURRENT_MODULE_SCHEMA_VERSION;
-var init_module2 = __esm(() => {
+var init_module3 = __esm(() => {
   init_rewriter();
   init_regex();
   init_world_book_ops();
@@ -25866,7 +26143,7 @@ function createModuleHandlers(deps) {
     }
   };
 }
-var init_module3 = __esm(() => {
+var init_module4 = __esm(() => {
   init_orphan_detect();
   init_install_coordinator();
 });
@@ -26583,19 +26860,19 @@ function resolveFromIndex(index, name) {
     return null;
   return entry?.ext !== undefined ? { imageId: id, ext: entry.ext } : { imageId: id };
 }
-function record(v) {
+function record2(v) {
   return v && typeof v === "object" && !Array.isArray(v) ? v : null;
 }
 function sourceRisuai(card) {
-  const data = record(record(card)?.["data"]);
-  const ext = record(data?.["extensions"]);
-  return { ...record(ext?.["risuai"]) ?? {} };
+  const data = record2(record2(card)?.["data"]);
+  const ext = record2(data?.["extensions"]);
+  return { ...record2(ext?.["risuai"]) ?? {} };
 }
 function baseExtensions(input) {
-  const fromSource = record(record(record(input.data.source?.card)?.["data"])?.["extensions"]);
+  const fromSource = record2(record2(record2(input.data.source?.card)?.["data"])?.["extensions"]);
   if (fromSource)
     return { ...fromSource };
-  const live = record(input.character.extensions);
+  const live = record2(input.character.extensions);
   if (!live)
     return {};
   const out = { ...live };
@@ -26604,7 +26881,7 @@ function baseExtensions(input) {
   return out;
 }
 function sourceCustomScripts(input) {
-  const mod = record(input.data.source?.module);
+  const mod = record2(input.data.source?.module);
   const fromModule = mod?.["regex"];
   if (Array.isArray(fromModule))
     return fromModule;
@@ -26641,9 +26918,9 @@ function buildCharacterArchivePlan(input) {
   const now = (input.now ?? Date.now)();
   const uuid = input.uuid ?? (() => "00000000-0000-4000-8000-000000000000");
   const char = input.character;
-  const sourceData = record(record(input.data.source?.card)?.["data"]);
-  const sourceBook = record(sourceData?.["character_book"]);
-  const liveExt = record(input.character.extensions);
+  const sourceData = record2(record2(input.data.source?.card)?.["data"]);
+  const sourceBook = record2(sourceData?.["character_book"]);
+  const liveExt = record2(input.character.extensions);
   const pick = (k) => liveExt?.[k] ?? sourceData?.[k];
   const divergences = [];
   const sourceLore = resolveSourceLore(input);
@@ -26681,7 +26958,7 @@ function buildCharacterArchivePlan(input) {
   };
   const pathToImageId = input.data.source?.path_to_image_id ?? {};
   for (const raw of Array.isArray(sourceData?.["assets"]) ? sourceData["assets"] : []) {
-    const a = record(raw);
+    const a = record2(raw);
     if (!a)
       continue;
     const type = typeof a["type"] === "string" ? a["type"] : "";
@@ -26722,7 +26999,7 @@ function buildCharacterArchivePlan(input) {
     avatar = pushAsset("main", "png", "icon", input.avatarImageId);
   }
   const risuai = baseExtensions(input);
-  const risuaiInner = { ...record(risuai["risuai"]) ?? {} };
+  const risuaiInner = { ...record2(risuai["risuai"]) ?? {} };
   const bgHtml = input.data.payload.background_html_source ?? input.data.payload.background_html ?? "";
   risuaiInner["backgroundHTML"] = bgHtml;
   risuaiInner["utilityBot"] = input.data.payload.utility_bot === true;
@@ -26815,17 +27092,17 @@ function buildCharacterArchivePlan(input) {
   };
 }
 function resolveSourceLore(input) {
-  const mod = record(input.data.source?.module);
+  const mod = record2(input.data.source?.module);
   const fromModule = mod?.["lorebook"];
   if (Array.isArray(fromModule) && fromModule.length > 0) {
     return fromModule;
   }
-  const book = record(record(record(input.data.source?.card)?.["data"])?.["character_book"]);
+  const book = record2(record2(record2(input.data.source?.card)?.["data"])?.["character_book"]);
   const raw = book?.["entries"];
   if (!Array.isArray(raw))
     return [];
   return raw.map((e) => {
-    const o = record(e) ?? {};
+    const o = record2(e) ?? {};
     const keys = Array.isArray(o["keys"]) ? o["keys"].filter((k) => typeof k === "string") : [];
     const sec = Array.isArray(o["secondary_keys"]) ? o["secondary_keys"].filter((k) => typeof k === "string") : [];
     return {
@@ -28674,6 +28951,8 @@ function readPtSlotFromEntry(entry) {
   const content = typeof entry.content === "string" ? entry.content : "";
   if (entry.slotName)
     return { name: entry.slotName, body: content };
+  if (entry.sourceOrder !== undefined)
+    return null;
   const { position, remainingContent: body } = readLoreDecorators(content, ext?.["_risu_decorators"]);
   const directPt = ext?.["_risu_position_pt"];
   if (typeof directPt === "string" && directPt.length > 0)
@@ -29664,310 +29943,6 @@ var init_spindle_host = __esm(() => {
   log5 = makeSafeLogger("spindle-host.llm.generate");
 });
 
-// src/core/charx/module.ts
-function record2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-}
-function string(value) {
-  return typeof value === "string" ? value : "";
-}
-function array(value) {
-  return Array.isArray(value) ? value : [];
-}
-function decodeDataUri(uri) {
-  const comma = uri.indexOf(",");
-  if (comma < 0)
-    return null;
-  const header = uri.slice(0, comma);
-  const body = uri.slice(comma + 1);
-  try {
-    return header.includes(";base64") ? base64ToBytes(body) : new TextEncoder().encode(decodeURIComponent(body));
-  } catch {
-    return null;
-  }
-}
-function resolveEmbeddedAsset(uri, assets) {
-  let path = null;
-  if (uri.startsWith("embeded://")) {
-    path = uri.slice("embeded://".length);
-  } else if (uri.startsWith("__asset:")) {
-    path = uri.slice("__asset:".length);
-  }
-  if (path !== null) {
-    const found = assets.get(path);
-    if (!found) {
-      throw new TranslationError("module_charx/missing_asset", `referenced CharX asset "${path}" is missing`);
-    }
-    return new Uint8Array(found);
-  }
-  if (uri.startsWith("data:")) {
-    const decoded = decodeDataUri(uri);
-    return decoded && decoded.byteLength < 50 * 1024 * 1024 ? decoded : null;
-  }
-  return null;
-}
-function convertCharacterBook(raw) {
-  const charbook = record2(raw);
-  const entries = charbook ? array(charbook["entries"]) : [];
-  const lorebook = [];
-  for (const rawEntry of entries) {
-    const source = structuredClone(record2(rawEntry) ?? {});
-    const keys = array(source["keys"]);
-    const secondaryKeys = array(source["secondary_keys"]);
-    let content = string(source["content"]);
-    let useRegex = source["use_regex"] ?? false;
-    let selective = source["selective"] ?? false;
-    if (useRegex && !(typeof keys[0] === "string" && keys[0].startsWith("/"))) {
-      useRegex = false;
-    }
-    const extensions = structuredClone(record2(source["extensions"]) ?? {});
-    if (extensions["useProbability"] && extensions["probability"] !== undefined && extensions["probability"] !== 100) {
-      content = `@@probability ${String(extensions["probability"])}
-${content}`;
-      delete extensions["useProbability"];
-      delete extensions["probability"];
-    }
-    if (extensions["position"] === 4 && typeof extensions["depth"] === "number" && typeof extensions["role"] === "number") {
-      const role = ["system", "user", "assistant"][extensions["role"]];
-      content = `@@depth ${extensions["depth"]}
-@@role ${String(role)}
-${content}`;
-      delete extensions["position"];
-      delete extensions["depth"];
-      delete extensions["role"];
-    }
-    if (typeof extensions["selectiveLogic"] === "number" && secondaryKeys.length > 0) {
-      switch (extensions["selectiveLogic"]) {
-        case 0:
-          if (secondaryKeys.length === 0)
-            selective = false;
-          break;
-        case 1:
-          selective = false;
-          content = `@@exclude_keys_all ${secondaryKeys.join(",")}
-${content}`;
-          break;
-        case 2:
-          selective = false;
-          for (const key of secondaryKeys) {
-            content = `@@exclude_keys ${key}
-${content}`;
-          }
-          break;
-        case 3:
-          selective = false;
-          for (const key of secondaryKeys) {
-            content = `@@additional_keys ${key}
-${content}`;
-          }
-          break;
-      }
-    }
-    if (typeof extensions["delay"] === "number" && extensions["delay"] > 0) {
-      content = `@@activate_only_after ${extensions["delay"]}
-${content}`;
-      delete extensions["delay"];
-    }
-    if (extensions["match_whole_words"] === true) {
-      content = `@@match_full_word
-${content}`;
-      delete extensions["match_whole_words"];
-    }
-    if (extensions["match_whole_words"] === false) {
-      content = `@@match_partial_word
-${content}`;
-      delete extensions["match_whole_words"];
-    }
-    lorebook.push({
-      key: keys.join(", "),
-      secondkey: secondaryKeys.join(", "),
-      insertorder: typeof source["insertion_order"] === "number" ? source["insertion_order"] : 0,
-      comment: typeof source["name"] === "string" ? source["name"] : source["name"] ?? source["comment"] ?? "",
-      content,
-      mode: source["mode"] ?? "normal",
-      alwaysActive: source["constant"] ?? false,
-      selective,
-      extentions: {
-        ...extensions,
-        risu_case_sensitive: source["case_sensitive"]
-      },
-      activationPercent: extensions["risu_activationPercent"],
-      loreCache: extensions["risu_loreCache"] ?? null,
-      useRegex,
-      folder: source["folder"]
-    });
-  }
-  return lorebook;
-}
-function indicatorLore(data) {
-  const out = [];
-  const description = string(data["description"]);
-  if (description) {
-    out.push({
-      key: "",
-      secondkey: "",
-      insertorder: 0,
-      comment: "From Character Description",
-      content: `@@indicator character_desc
-
-${description}`,
-      mode: "constant",
-      alwaysActive: true,
-      selective: false
-    });
-  }
-  const firstMessage = string(data["first_mes"]);
-  const alternateGreetings = array(data["alternate_greetings"]).filter((v) => typeof v === "string");
-  if (firstMessage || alternateGreetings.length > 0) {
-    let firstMessages = `<FM>
-${firstMessage}
-</FM>`;
-    for (const greeting of alternateGreetings) {
-      firstMessages += `
-<FM_alt>
-${greeting}
-</FM_alt>`;
-    }
-    out.push({
-      key: "",
-      secondkey: "",
-      insertorder: 0,
-      comment: "From First Messages",
-      content: `@@indicator character_first_message
-
-${firstMessages}`,
-      mode: "constant",
-      alwaysActive: false,
-      selective: false
-    });
-  }
-  return out;
-}
-function restoreModuleFromSidecar(bundle) {
-  const sidecar = bundle.sidecar;
-  if (!sidecar || sidecar.kind !== "module" || !sidecar.module)
-    return null;
-  const payload = sidecar.module;
-  const module = record2(payload.module);
-  if (!module) {
-    throw new TranslationError("module_charx/bad_sidecar", "lumirealm.json module payload is not an object");
-  }
-  const assetBytes = [];
-  const kept = [];
-  for (const ref of payload.assets ?? []) {
-    const bytes = bundle.assets.get(ref.path);
-    if (!bytes) {
-      throw new TranslationError("module_charx/missing_asset", `sidecar references "${ref.path}" but the archive has no such entry`);
-    }
-    kept.push([ref.name, "", ref.ext ?? ""]);
-    assetBytes.push(new Uint8Array(bytes));
-  }
-  let icon;
-  const iconRef = payload.icon;
-  if (iconRef) {
-    const bytes = bundle.assets.get(iconRef.path);
-    if (bytes)
-      icon = { data: new Uint8Array(bytes), ext: iconRef.ext ?? "png" };
-  }
-  return {
-    module: structuredClone({ ...module, assets: kept, icon: "" }),
-    assets: assetBytes,
-    ...icon ? { icon } : {}
-  };
-}
-function convertModuleCharxBundle(bundle) {
-  const restored = restoreModuleFromSidecar(bundle);
-  if (restored)
-    return restored;
-  const card = record2(bundle.card);
-  if (!card) {
-    throw new TranslationError("module_charx/missing_card", "module CharX does not contain a readable card.json");
-  }
-  if (card["spec"] !== "chara_card_v3") {
-    throw new TranslationError("module_charx/bad_spec", `module CharX must contain a chara_card_v3 card, got ${String(card["spec"])}`);
-  }
-  const data = record2(card["data"]);
-  if (!data) {
-    throw new TranslationError("module_charx/missing_data", "module CharX card.json is missing its data object");
-  }
-  if (bundle.moduleBytes && !bundle.moduleEnvelope) {
-    throw new TranslationError("module_charx/bad_embedded_module", "module CharX contains module.risum but it could not be decoded");
-  }
-  const extensions = record2(data["extensions"]) ?? {};
-  const risu = record2(extensions["risuai"]) ?? {};
-  const embedded = bundle.moduleEnvelope ? record2(bundle.moduleEnvelope.module) : null;
-  if (bundle.moduleEnvelope && !embedded) {
-    throw new TranslationError("module_charx/bad_embedded_module", "module CharX module.risum payload is not an object");
-  }
-  let lorebook = convertCharacterBook(data["character_book"]);
-  let regex = risu["customScripts"] ?? [];
-  let trigger = risu["triggerscript"] ?? [];
-  if (embedded) {
-    regex = embedded["regex"] ?? [];
-    trigger = embedded["trigger"] ?? [];
-    if (embedded["lorebook"]) {
-      lorebook = structuredClone(embedded["lorebook"]);
-    }
-  }
-  if (!Array.isArray(lorebook)) {
-    throw new TranslationError("module_charx/bad_lorebook", "module CharX lorebook is not an array");
-  }
-  lorebook.push(...indicatorLore(data));
-  const moduleAssets = [];
-  const assetBytes = [];
-  let icon;
-  for (const rawAsset of array(data["assets"])) {
-    const asset = record2(rawAsset);
-    if (!asset)
-      continue;
-    const type = string(asset["type"]);
-    const name = string(asset["name"]);
-    const uri = string(asset["uri"]);
-    const ext = typeof asset["ext"] === "string" ? asset["ext"] : "unknown";
-    if (type !== "x-risu-asset" && !(type === "icon" && name === "main")) {
-      continue;
-    }
-    const bytes = resolveEmbeddedAsset(uri, bundle.assets);
-    if (!bytes)
-      continue;
-    if (type === "x-risu-asset") {
-      moduleAssets.push([name, "", ext]);
-      assetBytes.push(bytes);
-    } else {
-      icon = { data: bytes, ext };
-    }
-  }
-  const sourceId = embedded && typeof embedded["id"] === "string" && embedded["id"].length > 0 ? embedded["id"] : "charx-import";
-  const toggles = typeof risu["toggles"] === "string" ? risu["toggles"] : "";
-  const module = structuredClone({
-    name: string(data["name"]),
-    description: string(data["creator_notes"]),
-    lorebook,
-    regex,
-    trigger,
-    lowLevelAccess: risu["lowLevelAccess"] ?? false,
-    hideIcon: undefined,
-    backgroundEmbedding: risu["backgroundHTML"] ?? "",
-    assets: moduleAssets,
-    customModuleToggle: toggles,
-    id: sourceId,
-    icon: ""
-  });
-  return {
-    module,
-    assets: assetBytes,
-    ...icon ? { icon } : {}
-  };
-}
-function decodeModuleCharx(bytes) {
-  return convertModuleCharxBundle(readCharx(bytes));
-}
-var init_module4 = __esm(() => {
-  init_base64();
-  init_errors();
-  init_reader();
-});
-
 // src/payload/risu-world-info-depth-placement.ts
 function descriptionPlacement(side) {
   return { type: "preset_block", marker: "char_description", side, ...side === "before" ? { prepend: true } : {} };
@@ -30010,12 +29985,7 @@ function migrateLegacyLoreContent(lore) {
   const version = lore.bookVersion ?? 1;
   if (version >= 2)
     return lore.content;
-  let content = lore.content;
-  if (lore.activationPercent) {
-    content = `@@probability ${String(lore.activationPercent)}
-${content}`;
-  }
-  return content.replace(/@@@?end/g, "@@depth 0").replace(/\<(char|bot)\>/g, "{{char}}").replace(/\<(user)\>/g, "{{user}}");
+  return withLegacyProbability(lore).replace(/@@@?end/g, "@@depth 0").replace(/\<(char|bot)\>/g, "{{char}}").replace(/\<(user)\>/g, "{{user}}");
 }
 function resolveRisuChatDepthPlacement(content, includePresetBlocks = false) {
   const { position, depth, role } = readLoreDecorators(content);
@@ -30059,11 +30029,27 @@ function rowHashes(row) {
     computeEntrySourceHashWithFields(row, LEGACY_ENTRY_HASH_FIELDS_V1)
   ];
 }
-function legacyActivationHashes(lore, row) {
+function legacyActivationHashes(lore, row, original) {
   const extensions = { ...row.extensions };
   const hashes = [];
-  for (const key of ["_risu_recursive", "_risu_match_partial_word"]) {
-    if (extensions[key] !== true)
+  const options = record3(original?.["extensions"]);
+  if (original && (options?.["useProbability"] || options?.["risu_activationPercent"])) {
+    const old = mapLoreBookEntry({
+      ...lore,
+      content: typeof original["content"] === "string" ? original["content"] : "",
+      mode: lore.alwaysActive ? "constant" : "normal",
+      activationPercent: undefined,
+      extentions: typeof original["case_sensitive"] === "boolean" ? { risu_case_sensitive: original["case_sensitive"] } : undefined
+    }, row.world_book_id, new Map, 0, () => row.id);
+    delete old.extensions["_risu_prior_probabilities"];
+    hashes.push(...rowHashes({ ...old }));
+  }
+  if (/^[^\n\S]*\n\s*@@/.test(lore.content)) {
+    const plain = mapLoreBookEntry({ ...lore, content: "" }, row.world_book_id, new Map, 0, () => row.id);
+    hashes.push(...rowHashes({ ...plain, content: lore.content, group_name: row.group_name }));
+  }
+  for (const key of ["_risu_prior_probabilities", "_risu_recursive", "_risu_match_partial_word"]) {
+    if (extensions[key] === undefined)
       continue;
     delete extensions[key];
     hashes.push(...rowHashes({ ...row, extensions }));
@@ -30089,9 +30075,10 @@ function legacyActivationHashes(lore, row) {
     selective_logic: 0
   })];
 }
-function buildModuleRows(rawRows, dropEmpty) {
+function buildModuleRows(rawRows, dropEmpty, originalEntries) {
   const loreRows = [];
-  for (const raw of rawRows) {
+  const originals = [];
+  for (const [index, raw] of rawRows.entries()) {
     const parsed = loreBookSchema.safeParse(raw);
     if (!parsed.success)
       continue;
@@ -30100,9 +30087,11 @@ function buildModuleRows(rawRows, dropEmpty) {
       continue;
     }
     loreRows.push(lore);
+    if (originalEntries)
+      originals.push(record3(originalEntries[index]) ?? undefined);
   }
   const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true));
-  if (!placements.some(Boolean) && !loreRows.some((lore) => /@@(?:additional_keys|activate|match_partial_word|recursive)\b/.test(lore.content)))
+  if (!placements.some(Boolean) && !loreRows.some((lore) => /@@(?:additional_keys|activate|match_partial_word|recursive|probability)\b/.test(lore.content)))
     return new Map;
   const projected = mapLoreBook(loreRows, {
     worldBookId: "runtime-source",
@@ -30113,7 +30102,7 @@ function buildModuleRows(rawRows, dropEmpty) {
   for (let index = 0;index < loreRows.length; index++) {
     const placement = placements[index] ?? null;
     const row = projected[index];
-    const legacy = legacyActivationHashes(loreRows[index], row);
+    const legacy = legacyActivationHashes(loreRows[index], row, originals[index]);
     if (!placement && !legacy.length)
       continue;
     rows.set(index, {
@@ -30129,7 +30118,7 @@ function buildCharacterBookRows(characterBook) {
   if (!Array.isArray(rawEntries))
     return new Map;
   const validEntries = rawEntries.filter((entry) => record3(entry) !== null);
-  return buildModuleRows(convertCharacterBook({ entries: validEntries }), false);
+  return buildModuleRows(convertCharacterBook({ entries: validEntries }), false, validEntries);
 }
 function buildModuleIdentities(active, moduleRows) {
   const identities = [];
@@ -30247,7 +30236,7 @@ function buildRisuWorldInfoOverrides(active, entries, localLore = [], ownsPreset
 }
 var planByActiveCard;
 var init_risu_world_info_depth_placement = __esm(() => {
-  init_module4();
+  init_module();
   init_lorebook_decorators();
   init_lorebook2();
   init_lorebook_hash();
@@ -31857,7 +31846,10 @@ function createLumiInterceptors(deps) {
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
           const projection = recovered.get(entry.id);
-          const preventRecursion = settings?.disableRecursion && (projection ?? entry).extensions["_risu_recursive"] !== true;
+          const effective = projection ?? entry;
+          const preventRecursion = settings?.disableRecursion && effective.extensions["_risu_recursive"] !== true;
+          const prior = effective.extensions["_risu_prior_probabilities"];
+          const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite) ? [...prior, effective.probability] : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
           const scan = ownsPreset && !entry.constant && entry.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
@@ -31889,7 +31881,8 @@ function createLumiInterceptors(deps) {
             ...ownsPreset ? { scan: {
               ...scan,
               sourceOrder,
-              ...preventRecursion ? { preventRecursion: true } : {}
+              ...preventRecursion ? { preventRecursion: true } : {},
+              ...probabilities ? { probabilities } : {}
             } } : {}
           });
         }
@@ -35049,7 +35042,7 @@ function createMigrationsRunner(deps) {
 var init_runner = __esm(() => {
   init_codec();
   init_character2();
-  init_module2();
+  init_module3();
   init_module_artifact_project();
   init_lumirealm_character();
   init_character_regex_install();
@@ -38195,7 +38188,7 @@ function readRuntimeVersionInfo(source) {
 var init_charx = __esm(() => {
   init_polyglot();
   init_reader();
-  init_module4();
+  init_module();
 });
 
 // src/core/risum/index.ts
@@ -39515,7 +39508,7 @@ var init_backend4 = __esm(() => {
   init_message_time();
   init_backend2();
   init_character2();
-  init_module2();
+  init_module3();
   init_codec();
   init_lumirealm_character();
   init_image_journal();
@@ -39547,7 +39540,7 @@ var init_backend4 = __esm(() => {
   init_display_writeback();
   init_assets2();
   init_viewer();
-  init_module3();
+  init_module4();
   init_export();
   init_staged_archive();
   init_import2();
@@ -39598,7 +39591,7 @@ var init_backend4 = __esm(() => {
   init_charx();
   init_risum();
   init_upload_reader();
-  init_module();
+  init_module2();
   init_import();
   init_modules_store();
   init_lumiagent_phoneline();

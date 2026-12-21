@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
 import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
 import { computeEntrySourceHash, mapLoreBookEntry } from '../../src/core/mappers/lorebook.js';
+import { convertCharacterBook } from '../../src/core/charx/module.js';
 import { loreBookSchema } from '../../src/core/schemas/lorebook.js';
 import { invalidateLocalLore } from '../../src/state/local-lore.js';
 
@@ -838,6 +839,76 @@ describe('createLumiInterceptors', () => {
     expect(await run(false)).toBeUndefined();
     delete book.scan_depth;
     expect(await run(true)).toBeUndefined();
+  });
+
+  test('convertCharbook retains card and text probabilities across import, edits and archive recovery', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const card = { entries: [{ keys: ['dragon'], content: '@@position pt_secret\n@@probability 100\nFound',
+      name: 'Event', extensions: { useProbability: true, probability: 20 } }] };
+    const lore = loreBookSchema.parse(convertCharacterBook(card)[0]);
+    const row = { ...mapLoreBookEntry(lore, 'book', new Map(), 0, () => 'card'), book_source: 'character' };
+    const saved = { ...row, id: 'saved', extensions: { ...row.extensions } };
+    delete saved.extensions['_risu_prior_probabilities'];
+    saved.extensions['_risu_source_hash'] = computeEntrySourceHash(saved);
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { card: { data: { character_book: card } } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const entries = [row, saved, { ...saved, id: 'edited', content: 'Changed' },
+      { ...row, id: 'disabled', use_probability: false }, { ...row, id: 'adjusted', probability: 40 }];
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries, ownsPreset: true, messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: { probabilities?: number[] } }[] };
+    expect(Object.fromEntries(result.mutated.map(m => [m.id, m.scan.probabilities]))).toEqual({
+      card: [20, 100], saved: [20, 100], edited: undefined, disabled: undefined, adjusted: [20, 40],
+    });
+    expect(saved.extensions).not.toHaveProperty('_risu_prior_probabilities');
+  });
+
+  test('recovers the original card percentage on an unedited older direct import', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const content = '@@position pt_secret\n@@probability 100\nFound';
+    const source = { entries: [{ keys: [], constant: true, case_sensitive: false, content,
+      extensions: { useProbability: true, probability: 20 } }] };
+    const lore = loreBookSchema.parse({ mode: 'constant', alwaysActive: true, content, insertorder: 0,
+      extentions: { risu_case_sensitive: false } });
+    const row = { ...mapLoreBookEntry(lore, 'book', new Map(), 0, () => 'old'), book_source: 'character' };
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { card: { data: { character_book: source } } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries: [row, { ...row, id: 'edited', probability: 40 }], ownsPreset: true, messages: [],
+      chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: { probabilities?: number[] } }[] };
+    expect(Object.fromEntries(result.mutated.map(m => [m.id, m.scan.probabilities]))).toEqual({
+      old: [20, 100], edited: undefined,
+    });
+  });
+
+  test('archived entries that once skipped commands after leading whitespace recover only before edits', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const content = '\n@@position pt_secret\n@@additional_keys moon\n@@probability 20\nFound';
+    const lore = loreBookSchema.parse({ key: 'dragon', content });
+    const row = { ...mapLoreBookEntry({ ...lore, content: '' }, 'book', new Map(), 0, () => 'old'),
+      content, book_source: 'character' };
+    row.extensions['_risu_source_hash'] = computeEntrySourceHash(row);
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { module: { lorebook: [lore] } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries: [row, { ...row, id: 'edited', content: 'Changed' }], ownsPreset: true, messages: [],
+      chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: object }[] };
+    const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
+    expect(scans.old).toMatchObject({ secondaryGroups: [['moon']], probabilities: [20] });
+    expect(scans.edited).not.toHaveProperty('probabilities');
+    expect(scans.edited).not.toHaveProperty('secondaryGroups');
+    expect(row.use_probability).toBe(false);
   });
 
   test('loadLoreBookV3Prompt lets individual entries opt in when the card disables propagation', async () => {

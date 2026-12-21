@@ -7,7 +7,7 @@ import { convertCharacterBook } from '../core/charx/module.js';
 import type { LumiWorldBookEntry } from '../core/lumiverse/types.js';
 import { splitKeywords } from '../core/mappers/util.js';
 import { readLoreDecorators } from '../core/mappers/lorebook-decorators.js';
-import { mapLoreBook } from '../core/mappers/lorebook.js';
+import { mapLoreBook, mapLoreBookEntry, withLegacyProbability } from '../core/mappers/lorebook.js';
 import {
   LEGACY_ENTRY_HASH_FIELDS_V1,
   computeEntrySourceHash,
@@ -115,11 +115,7 @@ function matchesRuntimeSource(
 function migrateLegacyLoreContent(lore: LoreBook): string {
   const version = lore.bookVersion ?? 1;
   if (version >= 2) return lore.content;
-  let content = lore.content;
-  if (lore.activationPercent) {
-    content = `@@probability ${String(lore.activationPercent)}\n${content}`;
-  }
-  return content
+  return withLegacyProbability(lore)
     .replace(/@@@?end/g, '@@depth 0')
     .replace(/\<(char|bot)\>/g, '{{char}}')
     .replace(/\<(user)\>/g, '{{user}}');
@@ -176,11 +172,26 @@ function rowHashes(row: Record<string, unknown>): string[] {
 
 // Earlier projections collapsed required key groups into the primary alternatives.
 // Reconstruct the old stamp from the archive so a live edit never inherits its gates.
-function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string[] {
+function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry, original?: Record<string, unknown>): string[] {
   const extensions = { ...row.extensions };
   const hashes: string[] = [];
-  for (const key of ['_risu_recursive', '_risu_match_partial_word']) {
-    if (extensions[key] !== true) continue;
+  const options = record(original?.['extensions']);
+  if (original && (options?.['useProbability'] || options?.['risu_activationPercent'])) {
+    // Direct card imports used to skip the extension options and mark constants as a separate mode.
+    const old = mapLoreBookEntry({
+      ...lore, content: typeof original['content'] === 'string' ? original['content'] : '',
+      mode: lore.alwaysActive ? 'constant' : 'normal', activationPercent: undefined,
+      extentions: typeof original['case_sensitive'] === 'boolean' ? { risu_case_sensitive: original['case_sensitive'] } : undefined,
+    }, row.world_book_id, new Map(), 0, () => row.id);
+    delete old.extensions['_risu_prior_probabilities'];
+    hashes.push(...rowHashes({ ...old }));
+  }
+  if (/^[^\n\S]*\n\s*@@/.test(lore.content)) {
+    const plain = mapLoreBookEntry({ ...lore, content: '' }, row.world_book_id, new Map(), 0, () => row.id);
+    hashes.push(...rowHashes({ ...plain, content: lore.content, group_name: row.group_name }));
+  }
+  for (const key of ['_risu_prior_probabilities', '_risu_recursive', '_risu_match_partial_word']) {
+    if (extensions[key] === undefined) continue;
     delete extensions[key];
     hashes.push(...rowHashes({ ...row, extensions }));
   }
@@ -204,9 +215,11 @@ function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string
 function buildModuleRows(
   rawRows: readonly unknown[],
   dropEmpty: boolean,
+  originalEntries?: readonly unknown[],
 ): ReadonlyMap<number, RuntimeSourceRow> {
   const loreRows: LoreBook[] = [];
-  for (const raw of rawRows) {
+  const originals: (Record<string, unknown> | undefined)[] = [];
+  for (const [index, raw] of rawRows.entries()) {
     const parsed = loreBookSchema.safeParse(raw);
     if (!parsed.success) continue;
     const lore = parsed.data;
@@ -214,12 +227,13 @@ function buildModuleRows(
       continue;
     }
     loreRows.push(lore);
+    if (originalEntries) originals.push(record(originalEntries[index]) ?? undefined);
   }
 
   const placements = loreRows.map((lore) =>
     resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
-  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate|match_partial_word|recursive)\b/.test(lore.content))) return new Map();
+  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate|match_partial_word|recursive|probability)\b/.test(lore.content))) return new Map();
 
   const projected = mapLoreBook(loreRows, {
     worldBookId: 'runtime-source',
@@ -230,7 +244,7 @@ function buildModuleRows(
   for (let index = 0; index < loreRows.length; index++) {
     const placement = placements[index] ?? null;
     const row = projected[index]!;
-    const legacy = legacyActivationHashes(loreRows[index]!, row);
+    const legacy = legacyActivationHashes(loreRows[index]!, row, originals[index]);
     if (!placement && !legacy.length) continue;
     rows.set(index, {
       placement,
@@ -249,7 +263,7 @@ function buildCharacterBookRows(
   const validEntries = rawEntries.filter((entry) => record(entry) !== null);
   return buildModuleRows(
     convertCharacterBook({ entries: validEntries }),
-    false,
+    false, validEntries,
   );
 }
 

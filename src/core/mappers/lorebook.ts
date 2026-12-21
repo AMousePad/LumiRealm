@@ -6,6 +6,7 @@ import {
   applyDecoratorsToEntry,
   serializeDecorator,
   type ParsedDecorator,
+  type DecoratorParseResult,
 } from "./lorebook-decorators.js";
 export {
   ENTRY_HASH_FIELDS,
@@ -82,32 +83,31 @@ function buildExtensions(e: LoreBook, idx: number): Record<string, unknown> {
 // suspend semantics).
 function rebuildContentWithStashedDecorators(
   rawContent: string,
-  decorators: readonly ParsedDecorator[],
+  { decorators, remainingContent }: DecoratorParseResult,
   applied: readonly ParsedDecorator[],
 ): string {
   if (decorators.length === 0) return rawContent;
   const hasFallback = decorators.some((d) => d.isFallback);
   // Stripping the final depth or description position can reactivate an earlier slot.
   const lastPlacement = [...applied].reverse().find((d) => ["position", "depth", "reverse_depth", "end"].includes(d.name));
-  if (hasFallback || (lastPlacement && decorators.some((d) =>
-    d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))) return rawContent;
+  if (hasFallback || remainingContent.startsWith("@@") || (lastPlacement && decorators.some((d) =>
+    d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))) return rawContent.trimStart();
   const appliedSet = new Set(applied);
   // An explicit activation can supersede a sticky vote declared before it.
   const hasSticky = decorators.some((d) => d.name === "dont_activate_after_match" || d.name === "keep_activate_after_match");
   const kept = decorators.filter((d) => !appliedSet.has(d) || (hasSticky && d.name === "activate"));
-  const lines = rawContent.split("\n");
-  let cutoff = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = (lines[i] ?? "").trim();
-    if (!line.startsWith("@@")) { cutoff = i; break; }
-    cutoff = i + 1;
-  }
-  const remaining = lines.slice(cutoff).join("\n").trim();
-  if (kept.length === 0) return remaining;
+  if (kept.length === 0) return remainingContent;
   const keptLines = kept.map(serializeDecorator);
-  return remaining.length === 0
+  return remainingContent.length === 0
     ? keptLines.join("\n")
-    : keptLines.join("\n") + "\n" + remaining;
+    : keptLines.join("\n") + "\n" + remainingContent;
+}
+
+// updateLorebooks adds the pre-v2 percentage before any authored commands.
+export function withLegacyProbability(entry: LoreBook): string {
+  return (entry.bookVersion ?? 1) < 2 && entry.activationPercent
+    ? `@@probability ${String(entry.activationPercent)}\n${entry.content}`
+    : entry.content;
 }
 
 export interface MappedLoreBookEntry {
@@ -146,14 +146,10 @@ export function mapLoreBookEntryWithStats(
   const { constant, disabled, position } = mapMode(entry);
   const groupName = resolveFolderName(entry, folders);
 
-  const probability =
-    entry.activationPercent !== undefined && entry.activationPercent !== null
-      ? entry.activationPercent
-      : 100;
-
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
 
-  const parsed = parseDecorators(entry.content);
+  const content = withLegacyProbability(entry);
+  const parsed = parseDecorators(content);
   const draftKey = splitKeywords(entry.key);
   const draftSecondary = splitKeywords(entry.secondkey);
   const draftExt = buildExtensions(entry, idx);
@@ -170,7 +166,7 @@ export function mapLoreBookEntryWithStats(
   if (finalExtensions["_risu_force_activate"] && !entry.key && !entry.alwaysActive) {
     finalExtensions["_risu_force_activate"] = false;
   }
-  const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
+  const finalContent = rebuildContentWithStashedDecorators(content, parsed, applied.applied);
 
   const stats = {
     decoratorsSeen: parsed.decorators.length,
@@ -202,7 +198,7 @@ export function mapLoreBookEntryWithStats(
     group_override: false,
     group_weight: 1,
 
-    probability: applied.patch.probability ?? probability,
+    probability: applied.patch.probability ?? 100,
     scan_depth: applied.patch.scan_depth ?? null,
     // Risu's chat array does not contain the first-message greeting. Mark the
     // projected entry so Lumiverse scans the equivalent message set.
@@ -221,7 +217,7 @@ export function mapLoreBookEntryWithStats(
     cooldown: 0,
     delay: 0,
     selective_logic: applied.patch.selective_logic ?? 0,
-    use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
+    use_probability: applied.patch.use_probability ?? false,
 
     vectorized: false,
     vector_index_status: "not_enabled",

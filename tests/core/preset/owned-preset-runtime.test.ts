@@ -602,6 +602,14 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     ])).toEqual([plain, { ...namedByIndex, content: "Extra Numbered" }]);
   });
 
+  test('a source snapshot carries literal text after the first blank line', () => {
+    const content = '@@position pt_literal\nFound';
+    expect(extractPositionPtFromActivatedEntries([{ content, sourceOrder: 0 }])).toEqual({});
+    expect(extractPositionPtFromActivatedEntries([{ content, sourceOrder: 0, slotName: 'actual' }]))
+      .toEqual({ actual: content });
+    expect(extractPositionPtFromActivatedEntries([{ content }])).toEqual({ literal: 'Found' });
+  });
+
   test('fallback snapshot positions follow loadLoreBookV3Prompt suspension and precedence', () => {
     expect(extractPositionPtFromActivatedEntries([
       { content: '@@role user\n@@@position pt_skip\nPlain' },

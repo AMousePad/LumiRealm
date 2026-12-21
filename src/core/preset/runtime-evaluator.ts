@@ -99,6 +99,8 @@ function readPtSlotFromEntry(entry: ActivatedWorldInfoEntryView): { readonly nam
   const ext = entry.extensions;
   const content = typeof entry.content === 'string' ? entry.content : '';
   if (entry.slotName) return { name: entry.slotName, body: content };
+  // Source rows already carry the interceptor's decision. Their body can begin with literal commands.
+  if (entry.sourceOrder !== undefined) return null;
   const { position, remainingContent: body } = readLoreDecorators(content, ext?.['_risu_decorators']);
   const directPt = ext?.['_risu_position_pt'];
   if (typeof directPt === 'string' && directPt.length > 0) return { name: directPt, body };

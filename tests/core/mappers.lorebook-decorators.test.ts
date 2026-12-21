@@ -8,6 +8,7 @@ import {
 } from "../../src/core/mappers/lorebook-decorators.js";
 import { mapLoreBookEntryWithStats, mapLoreBook } from "../../src/core/mappers/lorebook.js";
 import { loreBookSchema } from "../../src/core/schemas/lorebook.js";
+import { extractCharacterBookEntries } from "../../src/core/pipeline/translate.js";
 import type { LumiWorldBookEntry } from "../../src/core/lumiverse/types.js";
 
 // Risu source under test: ccardlib's decorator parser (function `Ce`) and
@@ -606,6 +607,53 @@ describe("mapLoreBookEntryWithStats — Tier 2/3 stays inline in content", () =>
     let n = 0;
     return () => `id-${++n}`;
   })();
+
+  test("CCardLib ignores initial whitespace but ends the command block on an internal blank line", () => {
+    const input = " \r\n\n @@position pt_secret\n@@additional_keys moon\n@@probability 0\nFound";
+    const { entry } = mapLoreBookEntryWithStats(rb(input), "wb", folders, now, uuid);
+    expect(entry).toMatchObject({
+      key: ["x"], keysecondary: ["moon"], selective: true, use_probability: true, probability: 0,
+      content: "@@position pt_secret\nFound",
+    });
+    const split = "@@probability 100\n\n@@position pt_secret\nFound";
+    expect(mapLoreBookEntryWithStats(rb(split), "wb", folders, now, uuid).entry.content).toBe(split);
+    const plain = " \r\n\n Plain";
+    expect(mapLoreBookEntryWithStats(rb(plain), "wb", folders, now, uuid).entry.content).toBe(plain);
+  });
+
+  test("loadLoreBookV3Prompt retains each active probability gate before the editable last one", () => {
+    const map = (content: string) => mapLoreBookEntryWithStats(rb(content), "wb", folders, now, uuid).entry;
+    const row = map("@@probability 20\n@@@probability 0\n@@probability 60\n@@probability 100\nFound");
+    expect(row.extensions["_risu_prior_probabilities"]).toEqual([20, 60]);
+    expect(row.probability).toBe(100);
+    expect(map("@@probability 20\nFound").extensions).not.toHaveProperty("_risu_prior_probabilities");
+    expect(map("@@unknown\n@@@probability 20\n@@probability 50\nFound")
+      .extensions["_risu_prior_probabilities"]).toEqual([20]);
+    const old = { ...rb("@@probability 100\nFound"), activationPercent: 15 };
+    expect(mapLoreBookEntryWithStats(old, "wb", folders, now, uuid).entry.extensions["_risu_prior_probabilities"])
+      .toEqual([15]);
+  });
+
+  test("updateLorebooks prepends a legacy percentage only to older entries with a nonzero value", () => {
+    const map = (activationPercent: number, bookVersion: number) => mapLoreBookEntryWithStats(
+      { ...rb("Found"), activationPercent, bookVersion }, "wb", folders, now, uuid).entry;
+    expect(map(15, 1)).toMatchObject({ probability: 15, use_probability: true });
+    expect(map(0, 1).use_probability).toBe(false);
+    expect(map(15, 2).use_probability).toBe(false);
+  });
+
+  test("direct card imports run convertCharbook before projecting commands", () => {
+    const source = { id: "card-row", keys: [], constant: true, name: "Event", case_sensitive: false,
+      extensions: { useProbability: true, probability: 20 },
+      content: "@@position pt_secret\n@@probability 100\nFound" };
+    const issues: { path: string; message: string }[] = [];
+    const rows = extractCharacterBookEntries({ entries: [null, source] }, issues);
+    expect(issues).toHaveLength(1);
+    const [row] = mapLoreBook(rows, { worldBookId: "wb", uuid });
+    expect(row).toMatchObject({ uid: "card-row", constant: true, comment: "Event", probability: 100,
+      extensions: { _risu_prior_probabilities: [20] } });
+    expect(source.extensions.useProbability).toBe(true);
+  });
 
   test("keeps the final depth together with any earlier slot position", () => {
     const lore = rb("@@position pt_earlier\n@@depth 2\nBody");

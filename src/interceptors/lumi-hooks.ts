@@ -13,6 +13,7 @@ type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').Worl
     readonly excludeGreeting?: true;
     readonly sourceOrder?: number;
     readonly preventRecursion?: true;
+    readonly probabilities?: readonly number[];
     readonly messageStart?: number;
     readonly primaryKeys?: readonly string[];
     readonly secondaryGroups?: readonly (readonly string[])[];
@@ -1271,7 +1272,12 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
           const projection = recovered.get(entry.id);
-          const preventRecursion = settings?.disableRecursion && (projection ?? entry).extensions['_risu_recursive'] !== true;
+          const effective = projection ?? entry;
+          const preventRecursion = settings?.disableRecursion && effective.extensions['_risu_recursive'] !== true;
+          const prior = effective.extensions['_risu_prior_probabilities'];
+          const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite)
+            ? [...prior, effective.probability]
+            : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
           const scan = ownsPreset && !entry.constant && entry.key.length > 0
             ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
           let placement = current?.placement;
@@ -1299,7 +1305,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             id: entry.id,
             outputOrder: 'insertion',
             ...(ownsPreset ? { scan: {
-              ...scan, sourceOrder, ...(preventRecursion ? { preventRecursion: true as const } : {}),
+              ...scan, sourceOrder,
+              ...(preventRecursion ? { preventRecursion: true as const } : {}),
+              ...(probabilities ? { probabilities } : {}),
             } } : {}),
           });
         }
