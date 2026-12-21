@@ -29976,14 +29976,16 @@ function moduleIdOf(entry) {
   const value = entry.extensions["_risu_module_id"];
   return typeof value === "string" && value.length > 0 ? value : null;
 }
-function matchesRuntimeSource(entry, sourceRow) {
+function matchesRuntimeSource(entry, sourceRow, ownsPreset) {
   const stored = entry.extensions["_risu_source_hash"];
   if (typeof stored !== "string")
     return false;
   if (!sourceRow.sourceHashes.has(stored))
     return false;
   const source = entry;
-  return stored === computeEntrySourceHash(source) || stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1);
+  if (stored === computeEntrySourceHash(source) || stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1))
+    return true;
+  return ownsPreset && source["exclude_greeting"] === false && stored === computeEntrySourceHash({ ...source, exclude_greeting: true });
 }
 function migrateLegacyLoreContent(lore) {
   const version = lore.bookVersion ?? 1;
@@ -30202,7 +30204,7 @@ function buildRisuWorldInfoOverrides(active, entries, localLore = [], ownsPreset
     } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
       sourceRow = plan.baseRows.get(index);
     }
-    if (!sourceRow || !matchesRuntimeSource(entry, sourceRow))
+    if (!sourceRow || !matchesRuntimeSource(entry, sourceRow, ownsPreset))
       continue;
     if (sourceRow.placement && (ownsPreset || sourceRow.placement.type === "chat_depth")) {
       placements.set(entry.id, sourceRow.placement);

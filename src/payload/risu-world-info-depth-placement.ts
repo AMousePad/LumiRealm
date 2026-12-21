@@ -96,16 +96,17 @@ function moduleIdOf(entry: WorldInfoInterceptorEntryDTO): string | null {
 function matchesRuntimeSource(
   entry: WorldInfoInterceptorEntryDTO,
   sourceRow: RuntimeSourceRow,
+  ownsPreset: boolean,
 ): boolean {
   const stored = entry.extensions['_risu_source_hash'];
   if (typeof stored !== 'string') return false;
   if (!sourceRow.sourceHashes.has(stored)) return false;
   const source = entry as unknown as Record<string, unknown>;
-  return stored === computeEntrySourceHash(source) ||
-    stored === computeEntrySourceHashWithFields(
-      source,
-      LEGACY_ENTRY_HASH_FIELDS_V1,
-    );
+  if (stored === computeEntrySourceHash(source) ||
+      stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1)) return true;
+  // Older hosts omitted exclude_greeting on insert, after the importer stamped it as true.
+  return ownsPreset && source['exclude_greeting'] === false &&
+    stored === computeEntrySourceHash({ ...source, exclude_greeting: true });
 }
 
 /**
@@ -382,7 +383,7 @@ export function buildRisuWorldInfoOverrides(
     } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
       sourceRow = plan.baseRows.get(index);
     }
-    if (!sourceRow || !matchesRuntimeSource(entry, sourceRow)) continue;
+    if (!sourceRow || !matchesRuntimeSource(entry, sourceRow, ownsPreset)) continue;
     if (sourceRow.placement && (ownsPreset || sourceRow.placement.type === 'chat_depth')) {
       placements.set(entry.id, sourceRow.placement);
     }

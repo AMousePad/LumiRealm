@@ -190,6 +190,11 @@ describe('Risu world-info depth placement', () => {
     expect(buildRisuWorldInfoChatPlacements(active, [entry], [], true).get('id'))
       .toEqual({ type: 'preset_block', marker: 'char_description', side: 'before', prepend: true });
     expect(buildRisuWorldInfoChatPlacements(active, [{ ...entry, content: 'Edited' }], [], true).size).toBe(0);
+    const persisted = { ...entry, exclude_greeting: false };
+    expect(buildRisuWorldInfoChatPlacements(active, [persisted], [], true).get('id'))
+      .toEqual({ type: 'preset_block', marker: 'char_description', side: 'before', prepend: true });
+    expect(buildRisuWorldInfoChatPlacements(active, [{ ...persisted, key: ['user-key'] }], [], true).size).toBe(0);
+    expect(buildRisuWorldInfoChatPlacements(active, [persisted]).size).toBe(0);
   });
 
   test('uses the imported CharacterBook depth fields', () => {

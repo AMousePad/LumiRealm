@@ -633,9 +633,12 @@ describe('createLumiInterceptors', () => {
       extensions: { _risu_array_index: 0, risu_mode: 'normal' } as Record<string, unknown>,
     };
     entry.extensions['_risu_source_hash'] = computeEntrySourceHash(entry);
+    const persisted = { ...entry, id: 'persisted', exclude_greeting: false };
     const ctx = { chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
       messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
-      entries: [entry, { ...entry, id: 'edited', content: 'Updated' }, { ...entry, id: 'moved', book_source: 'chat' }],
+      entries: [entry, persisted, { ...entry, id: 'edited', content: 'Updated' },
+        { ...persisted, id: 'new-key', key: ['dragon'] }, { ...persisted, id: 'new-body', content: 'Edited' },
+        { ...entry, id: 'moved', book_source: 'chat' }],
     };
     const run = async (ownsPreset: boolean) => {
       const result = await captured.worldInfoInterceptor!({ ...ctx, ownsPreset }) as { mutated: { id: string; scan: unknown }[] };
@@ -644,6 +647,11 @@ describe('createLumiInterceptors', () => {
     const scans = await run(true);
     expect(scans.old).toMatchObject({ primaryKeys: ['dragon'],
       secondaryGroups: [['queen', 'king'], ['castle', 'forest'], ['moon']] });
+    expect(scans.persisted).toMatchObject({ primaryKeys: ['dragon'],
+      secondaryGroups: [['queen', 'king'], ['castle', 'forest'], ['moon']] });
+    expect(scans['new-key']).not.toHaveProperty('primaryKeys');
+    expect(scans['new-body']).not.toHaveProperty('primaryKeys');
+    expect(persisted.exclude_greeting).toBe(false);
     expect(scans.edited).not.toHaveProperty('primaryKeys');
     expect(scans.moved).not.toHaveProperty('primaryKeys');
     expect((await run(false)).old).not.toHaveProperty('primaryKeys');
@@ -666,7 +674,9 @@ describe('createLumiInterceptors', () => {
     old.extensions['_risu_source_hash'] = computeEntrySourceHash(old);
     expect(await captured.worldInfoInterceptor!({
       chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true, messages: [], chatTurn: 0,
-      chatMetadata: {}, activationSettings: { globalScanDepth: 5 }, entries: [old, { ...old, id: 'edited', content: 'Edited' }],
+      chatMetadata: {}, activationSettings: { globalScanDepth: 5 }, entries: [
+        old, { ...old, id: 'persisted', exclude_greeting: false }, { ...old, id: 'edited', content: 'Edited' },
+      ],
     })).toMatchObject({ disabled: ['edited'] });
   });
 
