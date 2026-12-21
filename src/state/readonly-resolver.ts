@@ -54,6 +54,10 @@ export interface LoreResolutionOptions {
     overrides: Readonly<Record<string, string>>;
     defaults: Readonly<Record<string, string>>;
     jailbreakToggle?: boolean;
+    userName?: string;
+    charName?: string;
+    personaText?: string;
+    authorsNote?: string;
     frame?: { messages: readonly Message[]; variables: Readonly<Record<string, string>> };
   };
 }
@@ -183,9 +187,9 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
         ? { scriptstateDefaults }
         : {}),
       ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
-      userName: persona?.name ?? '',
-      charName: character?.name ?? '',
-      ...(persona?.description ? { personaText: persona.description } : {}),
+      userName: ownedPreset?.userName ?? persona?.name ?? '',
+      charName: ownedPreset?.charName ?? character?.name ?? '',
+      personaText: ownedPreset?.personaText ?? persona?.description ?? '',
       ...(personaImageUrl ? { personaImage: personaImageUrl } : {}),
       character: {
         description: character?.description ?? '',
@@ -195,6 +199,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
         mainPrompt: character?.system_prompt ?? '',
         postHistoryInstructions: character?.post_history_instructions ?? '',
         creatorNotes: character?.creator_notes ?? '',
+        ...(ownedPreset ? { authorsNote: ownedPreset.authorsNote ?? '' } : {}),
         firstMessage: character?.first_mes ?? '',
         alternateGreetings: character?.alternate_greetings ?? [],
         selectedAlternateGreetingIndex: toRisuFirstMessageIndex(

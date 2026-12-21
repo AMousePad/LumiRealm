@@ -74,6 +74,7 @@ import {
 import {
   evaluateOwnedPresetBlock,
   extractAuthorsNoteText,
+  resolveAuthorNoteMacro,
   extractPositionPtFromActivatedEntries,
   mergeActivatedLore,
   orderRisuLore,
@@ -1024,6 +1025,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           metadata?: LumirealmPresetMetadata;
           promptVariables: Record<string, unknown>;
           promptVariableDefaults: Record<string, unknown>;
+          userName: string;
+          charName: string;
+          personaText: string;
           frameVariables?: Readonly<Record<string, string>>;
         };
       };
@@ -1136,6 +1140,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
               overrides: snapshot?.overrides ?? {},
               defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
               jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
+              userName: preset.userName,
+              charName: preset.charName,
+              personaText: preset.personaText,
+              authorsNote: resolveAuthorNoteMacro(extractAuthorsNoteText(ctx.chatMetadata?.['authors_note']), preset.metadata),
               frame: {
                 messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables ?? {},
               },

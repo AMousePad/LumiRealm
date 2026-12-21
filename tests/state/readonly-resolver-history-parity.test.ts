@@ -99,6 +99,18 @@ describe("readonly resolver Risu chat view", () => {
     expect(await select("1")).toEqual(["Shown", "calm"]);
   });
 
+  test("loadLoreBookV3Prompt uses the selected persona and author note when pricing lore", async () => {
+    const resolver = makeResolver();
+    const select = (personaText: string) => resolver.resolveMany([
+      "{{persona}}", "{{user}}", "{{char}}", "{{authornote}}",
+    ], CHAT, CHARACTER, USER, { cbsContext: true, ownedPreset: {
+      toggles: {}, overrides: {}, defaults: {}, personaText, userName: "Kai", charName: "Guide",
+      authorsNote: "{{user}} sees {{char}}",
+    } });
+    expect(await select("Reader {{user}}")).toEqual(["Reader Kai", "Kai", "Guide", "Kai sees Guide"]);
+    expect(await select("")).toEqual(["", "Kai", "Guide", "Kai sees Guide"]);
+  });
+
   test("loadLoreBookV3Prompt budgets the selected jbtoggled branch on each request", async () => {
     const resolver = makeResolver();
     const long = "long ".repeat(60).trim();

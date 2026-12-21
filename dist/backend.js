@@ -28913,6 +28913,16 @@ function extractAuthorsNoteText(raw) {
   }
   return "";
 }
+function resolveAuthorNoteMacro(note, preset) {
+  if (note)
+    return note;
+  let first;
+  for (const item of Object.values(preset?.blockMeta ?? {})) {
+    if (item.type === "authornote" && item.defaultText && (!first || item.itemIndex < first.itemIndex))
+      first = item;
+  }
+  return first?.defaultText ?? "";
+}
 function extractRisuMessageFrame(rawMessages) {
   if (!Array.isArray(rawMessages))
     return { messages: [] };
@@ -29073,7 +29083,7 @@ function evaluateOwnedPresetBlock(input) {
     ...input.personaImage ? { personaImage: input.personaImage } : {},
     character: {
       ...input.character,
-      ...input.authorsNote ? { authorsNote: input.authorsNote } : {}
+      authorsNote: resolveAuthorNoteMacro(input.authorsNote || input.character.authorsNote || "", presetMeta)
     },
     chat: input.chat,
     variables: input.variables,
@@ -31760,6 +31770,10 @@ function createLumiInterceptors(deps) {
             overrides: snapshot?.overrides ?? {},
             defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
             jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
+            userName: preset.userName,
+            charName: preset.charName,
+            personaText: preset.personaText,
+            authorsNote: resolveAuthorNoteMacro(extractAuthorsNoteText(ctx.chatMetadata?.["authors_note"]), preset.metadata),
             frame: {
               messages: extractRisuMessageFrame(ctx.messages).messages,
               variables: preset.frameVariables ?? {}
@@ -33595,9 +33609,9 @@ function createReadonlyResolver(deps) {
       } : {},
       ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
       ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
-      userName: persona?.name ?? "",
-      charName: character?.name ?? "",
-      ...persona?.description ? { personaText: persona.description } : {},
+      userName: ownedPreset?.userName ?? persona?.name ?? "",
+      charName: ownedPreset?.charName ?? character?.name ?? "",
+      personaText: ownedPreset?.personaText ?? persona?.description ?? "",
       ...personaImageUrl ? { personaImage: personaImageUrl } : {},
       character: {
         description: character?.description ?? "",
@@ -33607,6 +33621,7 @@ function createReadonlyResolver(deps) {
         mainPrompt: character?.system_prompt ?? "",
         postHistoryInstructions: character?.post_history_instructions ?? "",
         creatorNotes: character?.creator_notes ?? "",
+        ...ownedPreset ? { authorsNote: ownedPreset.authorsNote ?? "" } : {},
         firstMessage: character?.first_mes ?? "",
         alternateGreetings: character?.alternate_greetings ?? [],
         selectedAlternateGreetingIndex: toRisuFirstMessageIndex(metadata.activeGreetingIndex ?? view.greetingIndex),

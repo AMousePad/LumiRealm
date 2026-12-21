@@ -675,6 +675,23 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     expect(() => prepareRisuMessageFrame(input, [null])).toThrow();
   });
 
+  test('authornote uses the first non-empty template default for CBS reads, including nested calls', () => {
+    const { preset } = translateRisuPreset({ promptTemplate: [
+      { type: 'plain', text: '{{authornote}}' },
+      { type: 'authornote', defaultText: '' },
+      { type: 'authornote', defaultText: 'Dear {{user}}' },
+      { type: 'authornote', defaultText: 'Other' },
+      { type: 'chat' },
+    ] }, 'notes.risup', { owned: true });
+    const render = (authorsNote: string) => evaluateOwnedPresetBlock({
+      template: '{{authornote}}|{{author_note}}', presetMeta: readLumirealmPresetMeta(preset.metadata),
+      chatId: 'chat', userName: 'Kai', charName: 'Aria', personaText: '', authorsNote,
+      character: {}, chat: { messages: [] }, variables: {}, positionPt: {},
+    });
+    expect(render('')).toBe('Dear Kai|Dear Kai');
+    expect(render('Live {{char}}')).toBe('Live Aria|Live Aria');
+  });
+
   test('getAuthorNoteDefaultText shares the first default even if empty, then falls back per wrapper', () => {
     const render = (first: string, authorsNote = '') => {
       const { preset, blockMeta } = translateRisuPreset({ promptTemplate: [

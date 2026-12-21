@@ -58,6 +58,16 @@ export function extractAuthorsNoteText(raw: unknown): string {
   return '';
 }
 
+export function resolveAuthorNoteMacro(note: string, preset?: LumirealmPresetMetadata | null): string {
+  if (note) return note;
+  // The authornote macro skips empty defaults, unlike getAuthorNoteDefaultText for a note block.
+  let first: OwnedPresetBlockMeta | undefined;
+  for (const item of Object.values(preset?.blockMeta ?? {})) {
+    if (item.type === 'authornote' && item.defaultText && (!first || item.itemIndex < first.itemIndex)) first = item;
+  }
+  return first?.defaultText ?? '';
+}
+
 export function extractRisuMessageFrame(rawMessages: unknown): ExtractedMessageFrame {
   if (!Array.isArray(rawMessages)) return { messages: [] };
   const messages: Message[] = [];
@@ -273,7 +283,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     ...(input.personaImage ? { personaImage: input.personaImage } : {}),
     character: {
       ...input.character,
-      ...(input.authorsNote ? { authorsNote: input.authorsNote } : {}),
+      authorsNote: resolveAuthorNoteMacro(input.authorsNote || input.character.authorsNote || '', presetMeta),
     },
     chat: input.chat,
     variables: input.variables,
