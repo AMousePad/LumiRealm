@@ -31760,10 +31760,10 @@ function createLumiInterceptors(deps) {
             overrides: snapshot?.overrides ?? {},
             defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
             jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
-            ...preset.frameVariables ? { frame: {
+            frame: {
               messages: extractRisuMessageFrame(ctx.messages).messages,
-              variables: preset.frameVariables
-            } } : {}
+              variables: preset.frameVariables ?? {}
+            }
           } } : {}
         });
         for (let i = 0;i < selectionEntries.length; i += 1) {

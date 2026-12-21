@@ -1020,11 +1020,18 @@ describe('createLumiInterceptors', () => {
       chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true, purpose: 'query',
       ownedPreset: { id: 'preset', metadata: { defaultVariables: 'mood=calm', promptSettings: { jailbreakToggle: true } },
         promptVariables: { toggle_show: 1, toggle_default: 0 }, promptVariableDefaults: { toggle_show: 0, toggle_default: 0 } },
-      entries: [worldInfoEntry('rule', { content: '{{getvar::mood}}', extensions: { _risu_source_hash: 'stamp' } })],
-      messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+      entries: [worldInfoEntry('rule', { content: '{{getvar::mood}} {{previous_chat_log::0}}', extensions: { _risu_source_hash: 'stamp' } })],
+      messages: [
+        { role: 'assistant', is_user: false, is_greeting: false, content: 'X' },
+        { role: 'user', is_user: true, is_greeting: false, content: 'dragon' },
+      ], chatTurn: 2, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
     });
     expect(calls).toEqual([{ cbsContext: true, ownedPreset: {
       jailbreakToggle: true, toggles: { toggle_show: '1', toggle_default: '0' }, overrides: { toggle_show: '1' }, defaults: { mood: 'calm' },
+      frame: { variables: {}, messages: [
+        { role: 'assistant', content: 'X', createdAt: 0 },
+        { role: 'user', content: 'dragon', createdAt: 0 },
+      ] },
     } }]);
   });
 

@@ -1136,9 +1136,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
               overrides: snapshot?.overrides ?? {},
               defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
               jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
-              ...(preset.frameVariables ? { frame: {
-                messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables,
-              } } : {}),
+              frame: {
+                messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables ?? {},
+              },
             } } : {}),
           },
         );
