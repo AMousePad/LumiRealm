@@ -651,6 +651,19 @@ describe("mapLoreBookEntryWithStats — Tier 2/3 stays inline in content", () =>
     expect(literal).toMatchObject({ key: ["one;two", "three"], use_regex: false });
   });
 
+  test("loadLoreBookV3Prompt uses the card constant flag even when the editor mode is stale", () => {
+    const source = { keys: ["dragon"], mode: "constant", constant: false, content: "@@position pt_secret\nFound" };
+    const rows = extractCharacterBookEntries({ entries: [
+      source, { ...source, keys: [] }, { ...source, constant: undefined },
+      { ...source, mode: "normal", constant: true }, { ...source, content: "@@activate\n" + source.content },
+    ] }, []);
+    const entries = mapLoreBook(rows, { worldBookId: "wb", uuid });
+    expect(entries.map(e => e.constant)).toEqual([false, false, false, true, true]);
+    expect(entries[0]?.key).toEqual(["dragon"]);
+    expect(entries[4]?.extensions["_risu_force_activate"]).toBe(true);
+    expect(source.mode).toBe("constant");
+  });
+
   test("direct card imports run convertCharbook before projecting commands", () => {
     const source = { id: "card-row", keys: [], constant: true, name: "Event", case_sensitive: false,
       extensions: { useProbability: true, probability: 20 },

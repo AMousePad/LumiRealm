@@ -163,7 +163,8 @@ export function convertCharacterBook(raw: unknown): unknown[] {
         ? source["name"]
         : source["name"] ?? source["comment"] ?? "",
       content,
-      mode: source["mode"] ?? "normal",
+      // loadLoreBookV3Prompt checks the constant flag even if the editor kept an earlier mode.
+      mode: source["mode"] === "constant" && !source["constant"] ? "normal" : source["mode"] ?? "normal",
       alwaysActive: source["constant"] ?? false,
       selective,
       ...(Object.keys(extensions).length ? { extentions: extensions } : {}),

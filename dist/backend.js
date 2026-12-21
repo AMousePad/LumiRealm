@@ -6134,7 +6134,7 @@ ${content}`;
       insertorder: typeof source["insertion_order"] === "number" ? source["insertion_order"] : 0,
       comment: typeof source["name"] === "string" ? source["name"] : source["name"] ?? source["comment"] ?? "",
       content,
-      mode: source["mode"] ?? "normal",
+      mode: source["mode"] === "constant" && !source["constant"] ? "normal" : source["mode"] ?? "normal",
       alwaysActive: source["constant"] ?? false,
       selective,
       ...Object.keys(extensions).length ? { extentions: extensions } : {},
