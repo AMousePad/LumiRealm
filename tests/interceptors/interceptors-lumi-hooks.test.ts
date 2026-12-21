@@ -1031,7 +1031,8 @@ describe('createLumiInterceptors', () => {
     });
   });
 
-  test.each(['ordinary lore', 'slot', '@@additional_keys castle', '@@activate', '@@dont_activate', '@@unrecursive'])(
+  test.each(['ordinary lore', 'slot', '@@additional_keys castle', '@@activate', '@@dont_activate', '@@unrecursive',
+    '@@no_recursive_search', '@@priority 30'])(
     'loadLoreBookV3Prompt restores a skipped scan limit until an edit (%s)', async (extra) => {
       setupSpindle(stub, captured, true);
       const { deps } = makeMockDeps();
@@ -1056,6 +1057,12 @@ describe('createLumiInterceptors', () => {
       expect(scans.old).toMatchObject({ messageStart: 1 });
       if (extra.includes('additional_keys')) expect(scans.old).toMatchObject({ secondaryGroups: [['castle']] });
       if (extra.includes('unrecursive')) expect(scans.old).toMatchObject({ preventRecursion: true });
+      if (extra.includes('no_recursive_search')) expect(scans.old).toMatchObject({ excludeRecursion: true });
+      if (extra.includes('priority')) expect(scans.old).toMatchObject({ priority: 30 });
+      for (const edit of [scans.wide, scans.edited]) {
+        expect(edit).not.toHaveProperty('excludeRecursion');
+        expect(edit).not.toHaveProperty('priority');
+      }
       expect(result.forced?.includes('old') ?? false).toBe(extra.startsWith('@@activate'));
       expect(result.disabled?.includes('old') ?? false).toBe(extra.startsWith('@@dont_activate'));
       expect(scans.wide).toMatchObject({ messageStart: 0 });

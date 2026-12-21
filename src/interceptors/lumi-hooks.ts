@@ -13,6 +13,8 @@ type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').Worl
     readonly excludeGreeting?: true;
     readonly sourceOrder?: number;
     readonly preventRecursion?: true;
+    readonly excludeRecursion?: true;
+    readonly priority?: number;
     readonly probabilities?: readonly number[];
     readonly messageStart?: number;
     readonly primaryKeys?: readonly string[];
@@ -1322,6 +1324,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             ...(ownsPreset ? { scan: {
               ...scan, sourceOrder,
               ...(preventRecursion ? { preventRecursion: true as const } : {}),
+              ...(effective.exclude_recursion && !entry.exclude_recursion ? { excludeRecursion: true as const } : {}),
+              ...(effective.priority !== entry.priority ? { priority: effective.priority } : {}),
               ...(probabilities ? { probabilities } : {}),
             } } : {}),
           });

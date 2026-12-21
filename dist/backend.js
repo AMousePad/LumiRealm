@@ -31926,6 +31926,8 @@ function createLumiInterceptors(deps) {
               ...scan,
               sourceOrder,
               ...preventRecursion ? { preventRecursion: true } : {},
+              ...effective.exclude_recursion && !entry.exclude_recursion ? { excludeRecursion: true } : {},
+              ...effective.priority !== entry.priority ? { priority: effective.priority } : {},
               ...probabilities ? { probabilities } : {}
             } } : {}
           });
