@@ -313,6 +313,8 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       '@@position personality\nTraits',
       '@@position scenario\nScene',
       '@@reverse_depth 0\nDepth {{position::title}}',
+      '@@end\n@@role assistant\nLast {{position::title}}',
+      '@@depth 0\n@@role user\nClosing {{position::title}}',
     ].entries()) {
       const row = mapLoreBookEntry(loreBookSchema.parse({
         key: '', secondkey: '', comment: 'Lore ' + i, insertorder: i + 1, mode: 'normal',
@@ -331,8 +333,11 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
         { type: 'plain', role: 'system', text: 'Head' },
         { type: 'lorebook' },
         { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+        { type: 'postEverything' },
+        { type: 'plain', role: 'user', text: 'Tail' },
       ],
-      promptSettings: { trimStartNewChat: true },
+      chainOfThought: true,
+      promptSettings: { trimStartNewChat: true, postEndInnerFormat: 'Final {{user}}' },
     }, 'sections.risup', { owned: true });
     const saved = mods.presetMod.createPreset(userId, { ...preset, provider: 'openai' });
     const { messages } = await mods.assemblyMod.assemblePrompt({
@@ -345,6 +350,11 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       ['system', '[Title]Traits\n\n[Title]Scene\n\nHead\n\nLore Aria'],
       ['user', 'Hi'],
       ['system', 'Depth Title'],
+      ['system', expect.stringContaining('<instruction>')],
+      ['user', 'Closing Title'],
+      ['assistant', 'Last Title'],
+      ['system', 'Final {{user}}'],
+      ['user', 'Tail'],
     ]);
   });
 

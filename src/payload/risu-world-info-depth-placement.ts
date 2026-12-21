@@ -25,13 +25,22 @@ interface RuntimeModuleIdentity {
 
 export type RisuPresetPlacement = {
   readonly type: 'preset_block';
-  readonly marker: 'char_description' | 'world_info_before';
+  readonly marker: 'char_description' | 'world_info_before' | 'postEverything';
   readonly side: 'before' | 'after';
   readonly prepend?: true;
+  readonly last?: true;
+  readonly shared?: true;
 };
 
 export function descriptionPlacement(side: 'before' | 'after'): RisuPresetPlacement {
   return { type: 'preset_block', marker: 'char_description', side, ...(side === 'before' ? { prepend: true } : {}) };
+}
+
+export function postEverythingPlacement(role: unknown): RisuPresetPlacement {
+  return {
+    type: 'preset_block', marker: 'postEverything', side: 'before', shared: true,
+    ...(role === 'assistant' ? { last: true } : {}),
+  };
 }
 
 type Placement = WorldInfoInterceptorPlacementDTO | RisuPresetPlacement;
@@ -149,7 +158,7 @@ function parseRisuDecorators(data: string, hook: DecoratorHook): void {
  */
 export function resolveRisuChatDepthPlacement(
   content: string,
-  includeDescription = false,
+  includePresetBlocks = false,
 ): Placement | null {
   let position = '';
   let depth = 0;
@@ -236,7 +245,8 @@ export function resolveRisuChatDepthPlacement(
     }
   });
 
-  if (includeDescription) {
+  if (includePresetBlocks) {
+    if (position === 'depth' && depth === 0) return postEverythingPlacement(role);
     if (position === 'before_desc') return descriptionPlacement('before');
     if (position === 'after_desc' || position === 'personality' || position === 'scenario') return descriptionPlacement('after');
   }

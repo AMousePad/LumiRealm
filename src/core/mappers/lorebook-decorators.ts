@@ -340,10 +340,10 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
       return { kind: "applied" };
     }
     case "end": {
-      // @@end sets position=4 depth=0 (latest message). @@@end is rewritten
-      // to @@end before the suspend check so it always applies.
+      // Risu sends forward depth zero to postEverything, even after @@reverse_depth.
       state.position = 4;
       state.depth = 0;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     default: {

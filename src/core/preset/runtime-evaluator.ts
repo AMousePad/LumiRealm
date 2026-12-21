@@ -3,6 +3,7 @@ import { parseDecorators } from '../mappers/lorebook-decorators.js';
 import { runPipeline, type RunPipelineInput } from '../../interpreter/evaluator/pipeline.js';
 import type { VarReadRecorder } from '../../interpreter/evaluator/context.js';
 import {
+  DEFAULT_COT_INSTRUCTION,
   parseRisuDefaultVariables,
   type LumirealmPresetMetadata,
   type OwnedPresetBlockMeta,
@@ -11,9 +12,6 @@ import { parseChatML } from './chat-ml.js';
 import { resolvePositionSlots } from './position-slots.js';
 
 export { resolvePositionSlots };
-
-const DEFAULT_COT_INSTRUCTION =
-  '<instruction> - before respond everything, Think step by step as a ai assistant how would you respond inside <Thoughts> xml tag. this must be less than 5 paragraphs.</instruction>';
 
 export interface ActivatedWorldInfoEntryView {
   readonly id?: string;
@@ -340,7 +338,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
 
     case 'postEverything': {
       const parts: string[] = [];
-      if (promptSettings?.chainOfThought === true && !promptSettings.customChainOfThought) {
+      if (blockMeta?.type2 !== 'separateInstruction' && cotEnabled && !promptSettings?.customChainOfThought) {
         parts.push(DEFAULT_COT_INSTRUCTION);
       }
       if (template.trim().length > 0) {

@@ -3734,7 +3734,7 @@ function parseRisuDefaultVariables(raw) {
   }
   return out;
 }
-var OWNED_PRESET_CAPABILITY = "owned-preset-evaluation-v1", PRESET_METADATA_SCHEMA_VERSION = 1, textEncoder;
+var OWNED_PRESET_CAPABILITY = "owned-preset-evaluation-v1", PRESET_METADATA_SCHEMA_VERSION = 1, DEFAULT_COT_INSTRUCTION = "<instruction> - before respond everything, Think step by step as a ai assistant how would you respond inside <Thoughts> xml tag. this must be less than 5 paragraphs.</instruction>", textEncoder;
 var init_owned_metadata = __esm(() => {
   init_sha256();
   textEncoder = new TextEncoder;
@@ -5514,6 +5514,18 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
   const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
   const legacyPrompts = Array.isArray(raw.promptTemplate) ? undefined : extractLegacyPrompts(raw);
   const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups, { owned, deferChatML: opts?.deferChatML === true, ...legacyPrompts ? { legacyPrompts } : {} });
+  if (owned && promptSettings?.chainOfThought && !promptSettings.customChainOfThought) {
+    for (let i = blocks.length - 1;i >= 0; i--) {
+      const post = blocks[i];
+      const meta = blockMeta[post.id];
+      if (meta?.type !== "postEverything")
+        continue;
+      const lead = { ...post, id: newUuid(), name: "Default instruction", content: DEFAULT_COT_INSTRUCTION };
+      blocks.splice(i, 0, lead);
+      blockMeta[lead.id] = { itemIndex: meta.itemIndex, type: "cot", baselineSha256: hashBlockContent(lead.content) };
+      blockMeta[post.id] = { ...meta, type2: "separateInstruction" };
+    }
+  }
   const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));
   const sourceSha256 = hashRawPreset(raw);
   const regexScripts = [];
@@ -10578,6 +10590,7 @@ function applyOne(dec, state) {
     case "end": {
       state.position = 4;
       state.depth = 0;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     default: {
@@ -28730,7 +28743,7 @@ Circumstances and context of the dialogue: ` + rawScenario);
     }
     case "postEverything": {
       const parts = [];
-      if (promptSettings?.chainOfThought === true && !promptSettings.customChainOfThought) {
+      if (blockMeta?.type2 !== "separateInstruction" && cotEnabled && !promptSettings?.customChainOfThought) {
         parts.push(DEFAULT_COT_INSTRUCTION);
       }
       if (template.trim().length > 0) {
@@ -28773,7 +28786,6 @@ Circumstances and context of the dialogue: ` + rawScenario);
     }
   }
 }
-var DEFAULT_COT_INSTRUCTION = "<instruction> - before respond everything, Think step by step as a ai assistant how would you respond inside <Thoughts> xml tag. this must be less than 5 paragraphs.</instruction>";
 var init_runtime_evaluator = __esm(() => {
   init_lorebook_decorators();
   init_pipeline2();
@@ -29784,6 +29796,15 @@ var init_module4 = __esm(() => {
 function descriptionPlacement(side) {
   return { type: "preset_block", marker: "char_description", side, ...side === "before" ? { prepend: true } : {} };
 }
+function postEverythingPlacement(role) {
+  return {
+    type: "preset_block",
+    marker: "postEverything",
+    side: "before",
+    shared: true,
+    ...role === "assistant" ? { last: true } : {}
+  };
+}
 function record3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
@@ -29838,7 +29859,7 @@ function parseRisuDecorators(data, hook) {
     suspended = name !== "" ? hook(name, args) === false : false;
   }
 }
-function resolveRisuChatDepthPlacement(content, includeDescription = false) {
+function resolveRisuChatDepthPlacement(content, includePresetBlocks = false) {
   let position = "";
   let depth = 0;
   let role = "system";
@@ -29907,7 +29928,9 @@ function resolveRisuChatDepthPlacement(content, includeDescription = false) {
         return false;
     }
   });
-  if (includeDescription) {
+  if (includePresetBlocks) {
+    if (position === "depth" && depth === 0)
+      return postEverythingPlacement(role);
     if (position === "before_desc")
       return descriptionPlacement("before");
     if (position === "after_desc" || position === "personality" || position === "scenario")
@@ -31711,6 +31734,8 @@ function createLumiInterceptors(deps) {
                   direction: direction === "from_end" ? "from_end" : "from_start",
                   role: entry.role === "assistant" || entry.role === "user" ? entry.role : "system"
                 };
+              else if (entry.depth === 0)
+                placement = postEverythingPlacement(entry.role);
             }
           }
           mutations.set(entry.id, {

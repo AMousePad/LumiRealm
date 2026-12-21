@@ -30,6 +30,12 @@ describe('Risu world-info depth placement', () => {
       direction: 'from_start',
     });
     expect(resolveRisuChatDepthPlacement('@@depth 0\nbody')).toBeNull();
+    expect(resolveRisuChatDepthPlacement('@@depth 0\nbody', true)).toMatchObject({
+      type: 'preset_block', marker: 'postEverything', side: 'before',
+    });
+    expect(resolveRisuChatDepthPlacement('@@reverse_depth 3\n@@end\n@@role assistant\nbody', true)).toMatchObject({
+      type: 'preset_block', marker: 'postEverything', side: 'before', last: true,
+    });
     expect(resolveRisuChatDepthPlacement(
       '@@reverse_depth -4\nbody',
     )).toEqual({

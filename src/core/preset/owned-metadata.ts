@@ -4,6 +4,9 @@ import type { RisuPresetRaw } from './risup-decoder.js';
 export const OWNED_PRESET_CAPABILITY = 'owned-preset-evaluation-v1' as const;
 export const PRESET_METADATA_SCHEMA_VERSION = 1 as const;
 
+export const DEFAULT_COT_INSTRUCTION =
+  '<instruction> - before respond everything, Think step by step as a ai assistant how would you respond inside <Thoughts> xml tag. this must be less than 5 paragraphs.</instruction>';
+
 export type PresetEvaluationMode = 'owned-verbatim' | 'legacy-translated';
 
 export interface OwnedPresetBlockMeta {

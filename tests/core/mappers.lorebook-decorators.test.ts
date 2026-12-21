@@ -374,6 +374,12 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.applied).toHaveLength(1);
   });
 
+  test("@@end overrides reverse depth for standalone entries", () => {
+    const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@reverse_depth 1\n@@end\nbody").decorators);
+    expect(r.patch.depth).toBe(0);
+    expect(r.patch.extensions?._risu_depth_direction).toBe("from_start");
+  });
+
   test("@@@end is rewritten to @@end by parser → same effect", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@@end\nbody").decorators);
     expect(r.patch.position).toBe(4);

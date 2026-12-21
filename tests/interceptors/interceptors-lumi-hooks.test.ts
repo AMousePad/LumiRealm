@@ -593,11 +593,13 @@ describe('createLumiInterceptors', () => {
     const out = await captured.worldInfoInterceptor!({
       chatId: 'chat-1', ownsPreset: true, entries: [
         { ...base, id: 'one', depth: 1 },
+        { ...base, id: 'end', depth: 0 },
         { ...base, id: 'two', depth: 0, extensions: { ...base.extensions, _risu_reverse_depth_note: 'previous import' } },
       ], messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
     });
     expect(out).toMatchObject({ mutated: [
       { id: 'one', placement: { type: 'chat_depth', depth: 1, direction: 'from_start', role: 'assistant' } },
+      { id: 'end', placement: { type: 'preset_block', marker: 'postEverything', side: 'before', last: true } },
       { id: 'two', placement: { type: 'chat_depth', depth: 0, direction: 'from_end', role: 'assistant' } },
     ] });
   });

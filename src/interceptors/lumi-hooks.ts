@@ -99,7 +99,7 @@ import { makeSpindleHost } from '../interpreter/spindle-host.js';
 import type { FrontendLuaOperation } from '../frontend-lua/protocol.js';
 import type { RisuCompatSettings } from '../state/settings-store.js';
 import type { InjectAtPlan } from '../payload/lorebook-decorator-runtime.js';
-import { buildRisuWorldInfoChatPlacements, descriptionPlacement, type RisuPresetPlacement } from '../payload/risu-world-info-depth-placement.js';
+import { buildRisuWorldInfoChatPlacements, descriptionPlacement, postEverythingPlacement, type RisuPresetPlacement } from '../payload/risu-world-info-depth-placement.js';
 import {
   buildBackendPipelineInput,
   listLivePromptRegexScripts,
@@ -1214,6 +1214,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
                 direction: direction === 'from_end' ? 'from_end' : 'from_start',
                 role: entry.role === 'assistant' || entry.role === 'user' ? entry.role : 'system',
               };
+              else if (entry.depth === 0) placement = postEverythingPlacement(entry.role);
             }
           }
           mutations.set(entry.id, {

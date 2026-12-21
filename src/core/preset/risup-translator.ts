@@ -7,6 +7,7 @@ import type {
 import { parseChatML } from './chat-ml.js';
 import type { RisuPresetRaw } from './risup-decoder.js';
 import {
+  DEFAULT_COT_INSTRUCTION,
   PRESET_METADATA_SCHEMA_VERSION,
   hashBlockContent,
   hashRawPreset,
@@ -1049,6 +1050,18 @@ export function translateRisuPreset(
     toggleGroups,
     { owned, deferChatML: opts?.deferChatML === true, ...(legacyPrompts ? { legacyPrompts } : {}) },
   );
+  // Risu places depth-zero lore between the default instruction and the closing format.
+  if (owned && promptSettings?.chainOfThought && !promptSettings.customChainOfThought) {
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const post = blocks[i]!;
+      const meta = blockMeta[post.id];
+      if (meta?.type !== 'postEverything') continue;
+      const lead = { ...post, id: newUuid(), name: 'Default instruction', content: DEFAULT_COT_INSTRUCTION };
+      blocks.splice(i, 0, lead);
+      blockMeta[lead.id] = { itemIndex: meta.itemIndex, type: 'cot', baselineSha256: hashBlockContent(lead.content) };
+      blockMeta[post.id] = { ...meta, type2: 'separateInstruction' };
+    }
+  }
   const wholeHistory = chatRanges.at(-1)?.end === 0
     && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));
   const sourceSha256 = hashRawPreset(raw);
