@@ -64,29 +64,43 @@ describe("doc_only display wrappers → '' at prompt stage", () => {
   const names = [
     "asset", "image", "img", "video", "video-img", "audio", "bg", "bgm",
     "emotion", "path", "source",
-    "position", "slot",
   ];
   test.each(names)("%s returns ''", (name) => {
     expect(call(name, ["anyName"])).toBe("");
   });
 });
 
-describe("position CBS staging", () => {
-  test("stays literal during lore tokenization even when a stale buffer exists", () => {
-    const ctx = {
-      ...makeMockContext(),
-      cbsContext: true,
-      positionPt: { ITEMS: "stale giant prior-turn content" },
-    };
-    expect(call("position", ["ITEMS"], ctx)).toBe("{{position::ITEMS}}");
+describe("slot literal preservation", () => {
+  const evalSlot = (template: string): string => runPipeline({
+    template,
+    phase: "display",
+    chatId: "slot-literal",
+    userName: "User",
+    charName: "Character",
+    character: {},
+    chat: {},
+    variables: {},
+    suppressVarPersist: true,
   });
 
-  test("uses the current buffer outside CBS lore tokenization", () => {
-    const ctx = {
-      ...makeMockContext(),
-      positionPt: { ITEMS: "current content" },
-    };
-    expect(call("position", ["ITEMS"], ctx)).toBe("current content");
+  test("slot is not registered as an active handler", () => {
+    expect(registry.get("slot")).toBeNull();
+  });
+
+  test.each([
+    ["A{{slot}}B{{slot}}C", "A{{slot}}B{{slot}}C"],
+    ["{{#when::1}}A {{slot}} B{{/}}", "A {{slot}} B"],
+    ["A{{SLOT}}B{{ slot }}C", "A{{SLOT}}B{{ slot }}C"],
+    ["before {{slot::name}} after", "before {{slot::name}} after"],
+    ['{{#each ["a","b"] as v}}[{{slot::v}}]{{/each}}', "[a][b]"],
+  ])("%s", (template, expected) => {
+    expect(evalSlot(template)).toBe(expected);
+  });
+});
+
+describe("position CBS staging", () => {
+  test("only the separate position parser substitutes slots", () => {
+    expect(registry.get("position")).toBeNull();
   });
 });
 

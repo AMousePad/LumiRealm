@@ -1,11 +1,12 @@
 import type { LoreBook } from "../schemas/lorebook.js";
 import type { LumiWorldBookEntry } from "../lumiverse/types.js";
-import { newUuid, nowMs, splitKeywords } from "./util.js";
+import { newUuid, nowMs } from "./util.js";
 import {
   parseDecorators,
   applyDecoratorsToEntry,
   serializeDecorator,
   type ParsedDecorator,
+  type DecoratorParseResult,
 } from "./lorebook-decorators.js";
 export {
   ENTRY_HASH_FIELDS,
@@ -33,6 +34,11 @@ export interface DecoratorStats {
   readonly stashed: number;
   /** Decorators that Risu would have suspended on (bad args, unknown name). */
   readonly dropped: number;
+}
+
+// loadLoreBookV3Prompt uses commas even when a regex or a literal contains semicolons.
+function splitRisuKeys(value: string): string[] {
+  return value.split(",").map(key => key.trim()).filter(Boolean);
 }
 
 function buildFolderIndex(entries: readonly LoreBook[]): Map<string, string> {
@@ -82,27 +88,31 @@ function buildExtensions(e: LoreBook, idx: number): Record<string, unknown> {
 // suspend semantics).
 function rebuildContentWithStashedDecorators(
   rawContent: string,
-  decorators: readonly ParsedDecorator[],
+  { decorators, remainingContent }: DecoratorParseResult,
   applied: readonly ParsedDecorator[],
 ): string {
   if (decorators.length === 0) return rawContent;
   const hasFallback = decorators.some((d) => d.isFallback);
-  if (hasFallback) return rawContent;
+  // Stripping the final depth or description position can reactivate an earlier slot.
+  const lastPlacement = [...applied].reverse().find((d) => ["position", "depth", "reverse_depth", "end"].includes(d.name));
+  if (hasFallback || remainingContent.startsWith("@@") || (lastPlacement && decorators.some((d) =>
+    d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))) return rawContent.trimStart();
   const appliedSet = new Set(applied);
-  const kept = decorators.filter((d) => !appliedSet.has(d));
-  const lines = rawContent.split("\n");
-  let cutoff = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = (lines[i] ?? "").trim();
-    if (!line.startsWith("@@")) { cutoff = i; break; }
-    cutoff = i + 1;
-  }
-  const remaining = lines.slice(cutoff).join("\n").trim();
-  if (kept.length === 0) return remaining;
+  // An explicit activation can supersede a sticky vote declared before it.
+  const hasSticky = decorators.some((d) => d.name === "dont_activate_after_match" || d.name === "keep_activate_after_match");
+  const kept = decorators.filter((d) => !appliedSet.has(d) || (hasSticky && d.name === "activate"));
+  if (kept.length === 0) return remainingContent;
   const keptLines = kept.map(serializeDecorator);
-  return remaining.length === 0
+  return remainingContent.length === 0
     ? keptLines.join("\n")
-    : keptLines.join("\n") + "\n" + remaining;
+    : keptLines.join("\n") + "\n" + remainingContent;
+}
+
+// updateLorebooks adds the pre-v2 percentage before any authored commands.
+export function withLegacyProbability(entry: LoreBook): string {
+  return (entry.bookVersion ?? 1) < 2 && entry.activationPercent
+    ? `@@probability ${String(entry.activationPercent)}\n${entry.content}`
+    : entry.content;
 }
 
 export interface MappedLoreBookEntry {
@@ -141,23 +151,27 @@ export function mapLoreBookEntryWithStats(
   const { constant, disabled, position } = mapMode(entry);
   const groupName = resolveFolderName(entry, folders);
 
-  const probability =
-    entry.activationPercent !== undefined && entry.activationPercent !== null
-      ? entry.activationPercent
-      : 100;
-
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
 
-  // Decorators live at the top of content. First non-@@ line ends the block.
-  const parsed = parseDecorators(entry.content);
-  const draftKey = splitKeywords(entry.key);
+  const content = withLegacyProbability(entry);
+  const parsed = parseDecorators(content);
+  const draftKey = splitRisuKeys(entry.key);
+  const draftSecondary = splitRisuKeys(entry.secondkey);
   const draftExt = buildExtensions(entry, idx);
-  const applied = applyDecoratorsToEntry({ key: draftKey, extensions: draftExt }, parsed.decorators);
+  const applied = applyDecoratorsToEntry(
+    { key: draftKey, keysecondary: draftSecondary, extensions: draftExt },
+    parsed.decorators,
+  );
 
   // Decorator patch wins over Risu mode/extension defaults for Tier 1 fields.
   const finalKey = applied.patch.key ?? draftKey;
+  const finalSecondary = applied.patch.keysecondary ?? draftSecondary;
   const finalExtensions = applied.patch.extensions ?? draftExt;
-  const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
+  // loadLoreBookV3Prompt skips keyless non-constants before reading any decorators.
+  if (finalExtensions["_risu_force_activate"] && !entry.key && !entry.alwaysActive) {
+    finalExtensions["_risu_force_activate"] = false;
+  }
+  const finalContent = rebuildContentWithStashedDecorators(content, parsed, applied.applied);
 
   const stats = {
     decoratorsSeen: parsed.decorators.length,
@@ -171,7 +185,7 @@ export function mapLoreBookEntryWithStats(
     world_book_id: worldBookId,
     uid: entry.id ?? uuid(),
     key: finalKey,
-    keysecondary: splitKeywords(entry.secondkey),
+    keysecondary: finalSecondary,
 
     content: finalContent,
     comment: entry.comment,
@@ -181,7 +195,7 @@ export function mapLoreBookEntryWithStats(
     role: applied.patch.role ?? null,
     order_value: entry.insertorder,
 
-    selective: entry.selective,
+    selective: applied.patch.selective ?? entry.selective,
     constant: applied.patch.constant ?? constant,
     disabled: applied.patch.disabled ?? disabled,
 
@@ -189,7 +203,7 @@ export function mapLoreBookEntryWithStats(
     group_override: false,
     group_weight: 1,
 
-    probability: applied.patch.probability ?? probability,
+    probability: applied.patch.probability ?? 100,
     scan_depth: applied.patch.scan_depth ?? null,
     // Risu's chat array does not contain the first-message greeting. Mark the
     // projected entry so Lumiverse scans the equivalent message set.
@@ -207,8 +221,8 @@ export function mapLoreBookEntryWithStats(
     sticky: 0,
     cooldown: 0,
     delay: 0,
-    selective_logic: 0,
-    use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
+    selective_logic: applied.patch.selective_logic ?? 0,
+    use_probability: applied.patch.use_probability ?? false,
 
     vectorized: false,
     vector_index_status: "not_enabled",

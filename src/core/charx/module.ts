@@ -151,7 +151,9 @@ export function convertCharacterBook(raw: unknown): unknown[] {
       delete extensions["match_whole_words"];
     }
 
+    if (typeof source["case_sensitive"] === "boolean") extensions["risu_case_sensitive"] = source["case_sensitive"];
     lorebook.push({
+      ...(typeof source["id"] === "string" ? { id: source["id"] } : {}),
       key: keys.join(", "),
       secondkey: secondaryKeys.join(", "),
       insertorder: typeof source["insertion_order"] === "number"
@@ -161,13 +163,11 @@ export function convertCharacterBook(raw: unknown): unknown[] {
         ? source["name"]
         : source["name"] ?? source["comment"] ?? "",
       content,
-      mode: source["mode"] ?? "normal",
+      // loadLoreBookV3Prompt checks the constant flag even if the editor kept an earlier mode.
+      mode: source["mode"] === "constant" && !source["constant"] ? "normal" : source["mode"] ?? "normal",
       alwaysActive: source["constant"] ?? false,
       selective,
-      extentions: {
-        ...extensions,
-        risu_case_sensitive: source["case_sensitive"],
-      },
+      ...(Object.keys(extensions).length ? { extentions: extensions } : {}),
       activationPercent: extensions["risu_activationPercent"],
       loreCache: extensions["risu_loreCache"] ?? null,
       useRegex,

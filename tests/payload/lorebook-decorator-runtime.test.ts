@@ -364,6 +364,21 @@ describe("evaluatePreActivationGates — multi-decorator entries", () => {
     expect(r.reason).toContain("activate_only_after");
   });
 
+  test("owned sticky switches override timing gates in declaration order", () => {
+    const chat = ctx({ risuChatLength: 3, chatMetadata: { chat_variables: {
+      __internal_ka_e1: "true", __internal_da_e1: "true",
+    } } });
+    const keep = "@@keep_activate_after_match\n";
+    const stop = "@@dont_activate_after_match\n";
+    const gate = "@@activate_only_every 2\n";
+    const evaluate = (content: string) => evaluatePreActivationGates(entry({ hostKeyScan: true, key: ["dragon"], content }), chat);
+    for (const source of [gate + keep, keep + gate, stop + keep + gate]) {
+      expect(evaluate(source)).toMatchObject({ keep: true, force: true });
+    }
+    expect(evaluate(keep + stop + gate).keep).toBe(false);
+    expect(evaluate(gate).keep).toBe(false);
+  });
+
   test("force vote propagates when no other gate fails", () => {
     const e = entry({
       id: "abc",
@@ -679,12 +694,35 @@ describe("readPositionPtName", () => {
     expect(readPositionPtName([{ name: "is_greeting", args: ["0"] }])).toBeNull();
   });
 
-  test("multiple decorators — first pt_* wins", () => {
+  test("loadLoreBookV3Prompt uses the last valid position", () => {
     expect(readPositionPtName([
       { name: "depth", args: ["3"] },
       { name: "position", args: ["pt_FIRST"] },
       { name: "position", args: ["pt_SECOND"] },
-    ])).toBe("FIRST");
+    ])).toBe("SECOND");
+  });
+
+  test("a later depth clears pt while an invalid depth leaves it intact", () => {
+    const slot = { name: "position", args: ["pt_here"] };
+    expect(readPositionPtName([slot, { name: "depth", args: ["2"] }])).toBeNull();
+    expect(readPositionPtName([slot, { name: "depth", args: ["bad"] }])).toBe("here");
+  });
+
+  test("only suspended decorators enable fallback positions and gates", () => {
+    const r = runWorldInfoInterceptor(ctx({
+      entries: [
+        entry({ id: "normal", content: "@@role system\n@@@position pt_skip\nPlain" }),
+        entry({ id: "future", content: "@@unknown\n@@@position pt_alt\n@@@position pt_skip\nAlt" }),
+        entry({ id: "role", content: "@@role invalid\n@@@position pt_role\nRole" }),
+        entry({ id: "gate", content: "@@position pt_gate\n@@role user\n@@@exclude_keys dragon\nGate" }),
+      ],
+      messages: [{ role: "user", content: "dragon" }],
+    }), undefined, { deferPositionPtToHost: true });
+    expect(r.disabled).toEqual([]);
+    expect(r.mutated).toContainEqual({ entryId: "normal", content: "Plain" });
+    expect(r.mutated).toContainEqual({ entryId: "future", slotName: "alt", content: "Alt" });
+    expect(r.mutated).toContainEqual({ entryId: "role", slotName: "role", content: "Role" });
+    expect(r.mutated).toContainEqual({ entryId: "gate", slotName: "gate", content: "Gate" });
   });
 });
 
@@ -967,6 +1005,31 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
 });
 
 describe("runWorldInfoInterceptor — Tier 3 integration", () => {
+  test("owned inject_at stays in selection without queuing a post-assembly rewrite", () => {
+    const r = runWorldInfoInterceptor(ctx({ entries: [
+      entry({ id: "editor", key: ["dragon"], content: "@@position pt_dual\n@@inject_at main\n@@inject_replace OLD\nNEW" }),
+    ] }), undefined, { deferPositionPtToHost: true });
+    expect(r.disabled).toEqual([]);
+    expect(r.injectAt).toEqual([]);
+    expect(r.mutated).toEqual([{
+      entryId: "editor", slotName: "dual", content: "NEW",
+      ownerData: { injectAt: "main", operation: "replace", param: "OLD" },
+    }]);
+  });
+
+  test("owned inject_lore waits for the host to select and budget both entries", () => {
+    const r = runWorldInfoInterceptor(ctx({ entries: [
+      entry({ id: "slot", comment: "A", content: "@@position pt_hero\nBase" }),
+      entry({ id: "edit", key: ["dragon"], content: "@@position pt_hidden\n@@inject_lore A\n@@inject_prepend\nExtra" }),
+    ] }), undefined, { deferPositionPtToHost: true });
+    expect(r.disabled).toEqual([]);
+    expect(r.positionPt).toEqual([]);
+    expect(r.mutated).toContainEqual({ entryId: "slot", slotName: "hero", content: "Base" });
+    expect(r.mutated).toContainEqual({
+      entryId: "edit", content: "Extra", ownerData: { injectLore: "A", operation: "prepend", param: "" },
+    });
+  });
+
   test("inject_lore mutation + injector disabled propagate through to outcome", () => {
     const r = runWorldInfoInterceptor(ctx({
       entries: [

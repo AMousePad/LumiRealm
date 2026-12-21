@@ -134,15 +134,16 @@ test('account handlers isolate failures, recovery and request identity', async (
     registerLumiagentPhoneline(spindle, user, () => { throw new Error('Unexpected storage read'); },
       () => {}, undefined, {}, status => notices.push(user + '/' + status.offline));
   }
+  expect(handlers).toHaveLength(2);
   failure = inherited('characters');
-  await expect(Promise.resolve().then(() => handlers[1](context))).rejects.toThrow('characters');
+  await expect(Promise.resolve().then(() => handlers[1]!(context))).rejects.toThrow('characters');
   failure = null;
-  await handlers[0](context);
+  await handlers[0]!(context);
   expect(notices).toEqual(['guest/true']);
-  await handlers[1](context);
+  await handlers[1]!(context);
   expect(notices).toEqual(['guest/true', 'guest/false']);
   envelope = { op: 'check_read', userId: 'owner', extPath: 'test' };
-  await expect(Promise.resolve().then(() => handlers[1](context))).rejects.toThrow('account');
+  await expect(Promise.resolve().then(() => handlers[1]!(context))).rejects.toThrow('account');
 });
 
 test('a delayed mutation runs under the registered account for log attribution', async () => {
@@ -152,14 +153,14 @@ test('a delayed mutation runs under the registered account for log attribution',
     handle(_: string, fn: typeof handler) { invocation = fn; },
     async read() { return { op: 'set_chat_variable', userId: 'guest', chatId: 'chat', key: 'test', value: 'v' }; },
   } } as unknown as SpindleAPI;
-  let loggedAs: string | null = null;
+  const loggedAs: Array<string | null> = [];
   registerLumiagentPhoneline(spindle, 'guest', () => { throw new Error('Unexpected storage read'); },
     undefined, undefined, { async writeLocalVariable() {
       await Promise.resolve();
-      loggedAs = currentUserId();
+      loggedAs.push(currentUserId());
       return { ok: true };
     } });
   await invocation!(context);
-  expect(loggedAs).toBe('guest');
+  expect(loggedAs).toEqual(['guest']);
   expect(currentUserId()).toBeNull();
 });

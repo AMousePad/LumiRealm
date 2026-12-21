@@ -77,15 +77,6 @@ register("comment", (ctx, a) => {
   return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
 }, "Comment macro. Shown only when the parser caller enables visualization.");
 
-// `//` inline comment.
-registry.register({
-  name: "//",
-  handler: () => "",
-  description: "Inline comment. Returns empty string.",
-  category: "Risu / Misc",
-  scoped: false,
-});
-
 // Display-only HTML wrappers.
 register("tex", (_c, a) => `$$${a[0] ?? ""}$$`,
   "LaTeX/math block.");

@@ -1,8 +1,36 @@
 import type { RegexScriptCreateDTO, RegexScriptDTO, SpindleAPI } from 'lumiverse-spindle-types';
 
 /** Set on a preset rule this extension disabled because its preset is not the active one. */
-const SUSPENDED_KEY = 'lumirealm_preset_inactive';
+export const PRESET_REGEX_SUSPENDED_KEY = 'lumirealm_preset_inactive';
+const SUSPENDED_KEY = PRESET_REGEX_SUSPENDED_KEY;
 const PAGE_SIZE = 200;
+
+export interface PresetScopedRegexRow {
+  readonly id?: string;
+  readonly disabled?: unknown;
+  readonly preset_id?: string | null;
+  readonly metadata?: Readonly<Record<string, unknown>> | null;
+}
+
+// Filters regex rows against the active preset for a specific chat so per-chat preset overrides
+// run their own rules without fighting another chat's global active preset toggle.
+export function selectPresetScopedRegexRows<T extends PresetScopedRegexRow>(
+  rows: readonly T[],
+  activePresetId: string | null,
+): T[] {
+  const out: T[] = [];
+  for (const row of rows) {
+    if (typeof row.preset_id === 'string' && row.preset_id.length > 0) {
+      if (row.preset_id !== activePresetId) continue;
+      const suspended = row.metadata?.[SUSPENDED_KEY] === true;
+      if (row.disabled === true && !suspended) continue;
+      out.push(row);
+    } else if (row.disabled !== true) {
+      out.push(row);
+    }
+  }
+  return out;
+}
 
 type RegexApi = Pick<SpindleAPI['regex_scripts'], 'list' | 'update'>;
 

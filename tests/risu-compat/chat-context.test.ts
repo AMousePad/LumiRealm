@@ -165,7 +165,8 @@ describe("lastmessage / lastmessageid (cbs.ts:722, 737)", () => {
     expect(call("lastmessageid", [], ctx)).toBe("1");
   });
   test("empty chat", () => {
-    expect(call("lastmessage")).toBe("");
+    expect(call("lastmessage")).toBe("{{lastmessage}}");
+    expect(registry.get("lastmessage")!.handler(makeMockContext(), [], "Last_Message")).toBe("{{Last_Message}}");
     // Risu cbs.ts:746 returns `(chat.message.length - 1).toString()`
     // unconditionally when a character is selected; empty chat → "-1".
     // (The `""` fallback at :742-744 is only the no-character case, which

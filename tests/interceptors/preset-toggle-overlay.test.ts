@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
-import { resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
+import { presetToggleOverrides, presetToggleValues, resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
 
@@ -42,11 +42,11 @@ function install(userId = 'user'): void {
   } as unknown as CreateLumiInterceptorsDeps).registerAll();
 }
 
-function resolve(template: string, extra: Record<string, unknown>, userId = 'user', sourceHint?: string) {
+function resolve(template: string, extra: Record<string, unknown>, userId = 'user', sourceHint?: string, commit = true) {
   return macroInterceptor!({
     template,
     env: {
-      commit: false,
+      commit,
       names: { user: 'User', char: 'Char' },
       character: { name: 'Char', firstMessage: '', alternateGreetings: [] },
       chat: { id: 'chat', greetingIndex: 0, messageCount: 1, lastMessageId: 0 },
@@ -55,7 +55,7 @@ function resolve(template: string, extra: Record<string, unknown>, userId = 'use
       dynamicMacros: {},
       extra,
     },
-    commit: false,
+    commit,
     phase: 'prompt',
     ...(sourceHint ? { sourceHint } : {}),
     userId,
@@ -81,6 +81,20 @@ test('prompt variables resolved by the host for the chat preset reach later read
   // A display-phase env carries no preset snapshot and must not clear the record.
   const display = await resolve(`{{? {{getglobalvar::${TOGGLE}}}=0}}`, {});
   expect(display.text).toBe('0');
+});
+
+test('preview resolves its own toggles without publishing them to the active chat', async () => {
+  install();
+  const template = `{{getglobalvar::${TOGGLE}}}`;
+  const settings = (presetId: string, value: number) => ({
+    presetId, promptVariables: { [TOGGLE]: value }, promptVariableDefaults: { [TOGGLE]: 0 },
+  });
+  await resolve(template, settings('live', 1));
+  expect((await resolve(template, settings('preview', 2), 'user', undefined, false)).text).toBe('2');
+  expect(presetToggleValues('chat', 'user')).toEqual({ [TOGGLE]: '1' });
+  expect(presetToggleOverrides('chat', 'user')).toEqual({ [TOGGLE]: '1' });
+  expect((await resolve(template, settings('live', 0), 'user', undefined, false)).text).toBe('0');
+  expect((await resolve(template, {}, 'user', undefined, false)).text).toBe('1');
 });
 
 test('a preset without the toggle leaves the key missing and drops the previous preset values', async () => {

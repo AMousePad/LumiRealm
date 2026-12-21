@@ -9,6 +9,12 @@ import type { RegexScriptCreateDTO, RegexScriptDTO, SpindleAPI, UserPresetCreate
 import { isRisuPresetBytes, decodeRisuPreset } from '../core/preset/risup-decoder.js';
 import { translateRisuPreset } from '../core/preset/risup-translator.js';
 import { runPresetRegexExclusive, suspendedPresetRule } from '../state/preset-regex-activation.js';
+import {
+  PRESET_SOURCE_SCHEMA_VERSION,
+  deletePresetSource,
+  writePresetSource,
+  type PresetSourceStorageLike,
+} from '../state/preset-source-store.js';
 
 export interface RealmBackendLog {
   info(msg: string): void;
@@ -31,6 +37,8 @@ export interface RealmBackendDeps {
   ) => Promise<UserPresetCreateDTO>;
   /** Global regex surface the imported preset's rules are created through. */
   readonly regexApi: Pick<SpindleAPI['regex_scripts'], 'create' | 'delete'>;
+  readonly supportsOwnedPresets?: () => boolean;
+  readonly presetSourceStorage?: PresetSourceStorageLike;
   readonly notifyImportProgress?: (progress: { type: 'import_progress'; phase: string; message: string; fraction: number | null; error?: string | null }, userId?: string) => void;
   readonly toast?: (msg: string, kind?: 'info' | 'error' | 'warning' | 'success') => void;
 }
@@ -162,7 +170,13 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
     deps.notifyImportProgress?.({ type: 'import_progress', phase: 'decoding', message: `Decoding preset ${fileName}`, fraction: 0.2, error: null }, userId);
     const raw = await decodeRisuPreset(bytes, fileName);
     deps.notifyImportProgress?.({ type: 'import_progress', phase: 'translating', message: `Translating preset ${raw.name || fileName}`, fraction: 0.5, error: null }, userId);
-    const { preset: translatedPreset, regexScripts, skippedRegex } = translateRisuPreset(raw, fileName);
+    const owned = deps.supportsOwnedPresets?.() === true;
+    const captureSource = deps.presetSourceStorage !== undefined;
+    const { preset: translatedPreset, regexScripts, skippedRegex, sourceSha256 } = translateRisuPreset(
+      raw,
+      fileName,
+      { owned, sourceCaptured: captureSource },
+    );
     if (skippedRegex.length > 0) {
       // Risu's processScriptFull runs @@emo and @@inject against the open character, which a preset row cannot reach.
       failPresetRegexImport(translatedPreset.name, skippedRegex.map((s) =>
@@ -178,7 +192,22 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
 
     deps.notifyImportProgress?.({ type: 'import_progress', phase: 'saving_payload', message: `Saving preset to Lumiverse`, fraction: 0.8, error: null }, userId);
     const created = await deps.createPreset(presetInput, userId);
-    log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}"`);
+    log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}" mode=${owned ? 'owned-verbatim' : 'legacy-translated'}`);
+
+    if (deps.presetSourceStorage) {
+      try {
+        await writePresetSource(deps.presetSourceStorage, userId, {
+          schema_version: PRESET_SOURCE_SCHEMA_VERSION,
+          preset_id: created.id,
+          filename: fileName,
+          imported_at: Date.now(),
+          source_sha256: sourceSha256,
+          raw,
+        });
+      } catch (err) {
+        return rollbackPreset(created, userId, [`saving the preset source failed: ${errMessage(err)}`]);
+      }
+    }
 
     await runPresetRegexExclusive(userId, () => installPresetRegex(created, regexScripts, userId));
 
@@ -208,10 +237,23 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
       }
     }
     if (failures.length === 0) return;
-    // Deleting the preset deletes its bound rows; a row the host left unbound needs its own delete.
+    return rollbackPreset(preset, userId, failures, unboundIds);
+  }
+
+  async function rollbackPreset(
+    preset: UserPresetDTO, userId: string, failures: string[], unboundIds: readonly string[] = [],
+  ): Promise<never> {
+    // The host cascades only bound rules, so a failed unbound delete must not block the others.
+    for (const id of unboundIds) {
+      try {
+        if (!await deps.regexApi.delete(id, userId)) failures.push(`could not remove unbound rule ${id}`);
+      } catch (err) {
+        failures.push(`removing unbound rule ${id} failed: ${errMessage(err)}`);
+      }
+    }
     try {
-      for (const id of unboundIds) await deps.regexApi.delete(id, userId);
-      await deps.deletePreset(preset.id, userId);
+      if (!await deps.deletePreset(preset.id, userId)) failures.push('could not remove the partial preset');
+      else if (deps.presetSourceStorage) await deletePresetSource(deps.presetSourceStorage, userId, preset.id);
     } catch (err) {
       failures.push(`removing the partial import failed: ${errMessage(err)}`);
     }

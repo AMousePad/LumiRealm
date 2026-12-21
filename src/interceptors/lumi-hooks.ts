@@ -2,10 +2,46 @@ import type { GenerationContextShape, LlmMessage } from '../adapters/spindle-ext
 type HostApi = import('lumiverse-spindle-types').SpindleAPI;
 type MacroHandler = Parameters<HostApi['registerMacroInterceptor']>[0];
 type InterceptHandler = import('lumiverse-spindle-types').InterceptorHandler;
+type WorldInfoPlacement = (
+  | import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO
+  | RisuPresetPlacement
+  | { readonly type: 'outlet_only'; readonly slotName?: string }
+) & { readonly ownerData?: Readonly<Record<string, string>> };
+type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
+  readonly placement?: WorldInfoPlacement;
+  readonly scan?: {
+    readonly excludeGreeting?: true;
+    readonly sourceOrder?: number;
+    readonly preventRecursion?: true;
+    readonly excludeRecursion?: true;
+    readonly priority?: number;
+    readonly probabilities?: readonly number[];
+    readonly messageStart?: number;
+    readonly primaryKeys?: readonly string[];
+    readonly secondaryGroups?: readonly (readonly string[])[];
+    readonly excludedGroups?: readonly { readonly keys: readonly string[]; readonly all?: true }[];
+    readonly matchWholeWords?: boolean;
+    readonly regexLiterals?: true;
+    readonly literalMode?: 'risu';
+  };
+};
+type MatchRequest = { readonly id: string; readonly tag: string };
+type WorldInfoResult = Omit<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO, 'mutated'> & {
+  readonly additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[];
+  readonly mutated?: readonly WorldInfoMutation[];
+  readonly notifyOnMatch?: readonly MatchRequest[];
+};
 declare const spindle: Omit<HostApi, 'registerInterceptor' | 'registerContextHandler' | 'registerMacroInterceptor' | 'registerWorldInfoInterceptor'> & {
-  registerWorldInfoInterceptor(handler: (ctx: import('lumiverse-spindle-types').WorldInfoInterceptorCtxDTO) => Promise<(import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO & { additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[] }) | void>, priority: number): void;
-  registerMacroInterceptor(handler: (ctx: Parameters<MacroHandler>[0] & { sourceOwner?: { extensionIdentifier: string } }) => ReturnType<MacroHandler>, priority: number, options: { handlesOwnedSources: boolean }): void;
-  registerInterceptor(handler: (messages: Parameters<InterceptHandler>[0], context: Parameters<InterceptHandler>[1] & { frontendSessionId?: string }, signal?: AbortSignal) => ReturnType<InterceptHandler>, priority: number, options: { required: boolean }): unknown;
+  registerWorldInfoInterceptor(handler: (ctx: import('lumiverse-spindle-types').WorldInfoInterceptorCtxDTO) => Promise<WorldInfoResult | void>, priority: number): void;
+  registerMacroInterceptor(
+    handler: (ctx: Parameters<MacroHandler>[0] & {
+      readonly sourceOwner?: { readonly extensionIdentifier: string };
+      readonly assemblyId?: string;
+    }) => ReturnType<MacroHandler> | Promise<string | void>,
+    priority: number,
+    options: { handlesOwnedSources: boolean },
+  ): void;
+  registerInterceptor(handler: (messages: Parameters<InterceptHandler>[0], context: Parameters<InterceptHandler>[1] & { frontendSessionId?: string; presetId?: string | null }, signal?: AbortSignal) => ReturnType<InterceptHandler>, priority: number, options: { required: boolean }): unknown;
   registerContextHandler(handler: (context: unknown, signal?: AbortSignal) => Promise<unknown>, priority: number, options: { timeoutMs: number; required: boolean }): void;
 };
 
@@ -24,9 +60,32 @@ import {
   lookupMacroInterceptor,
   cacheMacroInterceptor,
   macroInterceptorCacheStats,
+  fnv1a,
 } from '../state/macro-interceptor-cache.js';
 import { collectLegacyGlobals, readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { presetToggleValues, recordPresetToggleValues } from '../state/preset-toggle-values.js';
+import {
+  recordPresetToggleValues,
+} from '../state/preset-toggle-values.js';
+import {
+  hasOwnedPresetCapability,
+  isOwnedVerbatimPreset,
+  parseRisuDefaultVariables,
+  readLumirealmPresetMeta,
+  type LumirealmPresetMetadata,
+} from '../core/preset/owned-metadata.js';
+import {
+  evaluateOwnedPresetBlock,
+  extractAuthorsNoteText,
+  resolveAuthorNoteMacro,
+  extractPositionPtFromActivatedEntries,
+  mergeActivatedLore,
+  orderRisuLore,
+  extractRisuMessageFrame,
+  type ActivatedWorldInfoEntryView,
+  type OwnedPresetBlockEvalInput,
+  type PromptBlockSnapshotView,
+} from '../core/preset/runtime-evaluator.js';
+import { prepareRisuMessageFrame, renderRisuHistory } from '../core/preset/risu-history.js';
 import { rememberOurWrite } from '../state/recent-writes.js';
 import { expectChatChange } from '../state/own-chat-change.js';
 import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
@@ -37,6 +96,7 @@ import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
 import { readLocalLore } from '../interpreter/runtime/local-lore.js';
 import { loreBookSchema } from '../core/schemas/lorebook.js';
 import { pickHashRand } from '../risu-compat/risu-helpers.js';
+import { readLoreDecorators } from '../core/mappers/lorebook-decorators.js';
 import { mapLoreBookEntry } from '../core/mappers/lorebook.js';
 import { getScreenDims } from '../interpreter/screen-dims-cache.js';
 import { getCachedMessages } from '../interpreter/messages-cache.js';
@@ -55,7 +115,7 @@ import { makeSpindleHost } from '../interpreter/spindle-host.js';
 import type { FrontendLuaOperation } from '../frontend-lua/protocol.js';
 import type { RisuCompatSettings } from '../state/settings-store.js';
 import type { InjectAtPlan } from '../payload/lorebook-decorator-runtime.js';
-import { buildRisuWorldInfoChatPlacements } from '../payload/risu-world-info-depth-placement.js';
+import { buildRisuWorldInfoOverrides, descriptionPlacement, postEverythingPlacement, type RisuPresetPlacement } from '../payload/risu-world-info-depth-placement.js';
 import {
   buildBackendPipelineInput,
   listLivePromptRegexScripts,
@@ -97,7 +157,7 @@ export interface CreateLumiInterceptorsDeps {
     chatId: string,
     characterId: string,
     userId: string | undefined,
-    opts?: { cbsContext?: boolean; rmVar?: boolean },
+    opts?: import('../state/readonly-resolver.js').LoreResolutionOptions,
   ) => Promise<readonly string[]>;
   readonly runMessageVarPass: (chatId: string, characterId: string, userId: string) => Promise<void>;
   readonly runBinding: (
@@ -122,19 +182,62 @@ export interface LumiInterceptors {
   readonly registerAll: () => void;
 }
 
-function cardDisablesRecursiveWorldInfo(active: ActiveCard): boolean {
-  const source = active.lumirealm.source?.card;
-  if (!source || typeof source !== 'object' || Array.isArray(source)) return false;
-  const root = source as Record<string, unknown>;
-  const data =
-    root['data'] && typeof root['data'] === 'object' && !Array.isArray(root['data'])
-      ? root['data'] as Record<string, unknown>
-      : root;
-  const characterBook = data['character_book'];
-  if (!characterBook || typeof characterBook !== 'object' || Array.isArray(characterBook)) {
-    return false;
+function risuScanOptions(
+  entry: import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO,
+  messageCount: number,
+  defaultDepth: number | null,
+  fullWordMatching: boolean,
+  recovered?: import('../core/lumiverse/types.js').LumiWorldBookEntry,
+): NonNullable<WorldInfoMutation['scan']> {
+  const keys = recovered ?? entry;
+  const groups: Array<readonly string[]> = [];
+  if (keys.selective && keys.keysecondary.length) groups.push(keys.keysecondary);
+  const additional = keys.extensions['_risu_additional_keys'];
+  if (Array.isArray(additional)) {
+    for (const group of additional) {
+      if (!Array.isArray(group) || !group.length || !group.every(key => typeof key === 'string' && key)) continue;
+      // Legacy imports also copied the first additional group into the secondary keys.
+      if (!groups.some(g => g.length === group.length && g.every((key, i) => key === group[i]))) groups.push(group);
+    }
   }
-  return (characterBook as Record<string, unknown>)['recursive_scanning'] === false;
+  const excludedGroups: { keys: readonly string[]; all?: true }[] = [];
+  let matchWholeWords = keys.match_whole_words === true ||
+    (fullWordMatching && keys.extensions['_risu_match_partial_word'] !== true);
+  const { active } = readLoreDecorators(keys.content, keys.extensions['_risu_decorators']);
+  for (const { name, args } of active) {
+    if (name === 'match_full_word' || name === 'match_partial_word') matchWholeWords = name === 'match_full_word';
+    if (name === 'exclude_keys' && args.length) excludedGroups.push({ keys: args });
+    if (name === 'exclude_keys_all') excludedGroups.push({ keys: args, all: true });
+  }
+  const depth = keys.scan_depth ?? defaultDepth;
+  return {
+    excludeGreeting: true,
+    ...(typeof depth === 'number' ? { messageStart: messageCount - depth } : {}),
+    ...(recovered ? { primaryKeys: recovered.key } : {}),
+    ...(groups.length || (recovered && entry.selective) ? { secondaryGroups: groups } : {}),
+    ...(excludedGroups.length ? { excludedGroups } : {}),
+    ...(keys.use_regex ? { regexLiterals: true } : { literalMode: 'risu', matchWholeWords }),
+  };
+}
+
+function cardWorldInfoSettings(active: ActiveCard, ownsPreset: boolean) {
+  const source = active.lumirealm.source?.card;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return;
+  const root = source as Record<string, unknown>;
+  const data = root['data'] && typeof root['data'] === 'object' && !Array.isArray(root['data'])
+    ? root['data'] as Record<string, unknown> : root;
+  const raw = data['character_book'];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const { scan_depth, recursive_scanning, token_budget, extensions } = raw as Record<string, unknown>;
+  // convertCharbook only installs loreSettings when all three fields are present.
+  if (ownsPreset && (recursive_scanning == null || token_budget == null || scan_depth == null)) return;
+  return {
+    disableRecursion: recursive_scanning === false,
+    sourceTokenBudget: ownsPreset && typeof token_budget === 'number' && Number.isSafeInteger(token_budget)
+      ? Math.max(0, token_budget) : undefined,
+    fullWordMatching: (extensions as Record<string, unknown> | undefined)?.['risu_fullWordMatching'] === true,
+    scanDepth: ownsPreset && typeof scan_depth === 'number' && Number.isSafeInteger(scan_depth) ? scan_depth : null,
+  };
 }
 
 // The host aborts a whole interceptor once its wall-clock budget passes
@@ -203,10 +306,26 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const sourceHint = (ctx as { sourceHint?: string }).sourceHint;
       const characterPromptSource = sourceHint?.startsWith('prompt_source:character.') === true;
       const ownedSource = ctx.sourceOwner?.extensionIdentifier === 'lumirealm';
+      const envExtra = (ctx.env as { extra?: Record<string, unknown> }).extra;
+      const promptBlock = (ctx.env as { promptBlock?: PromptBlockSnapshotView }).promptBlock;
+      const presetMeta = readLumirealmPresetMeta(envExtra?.['presetMetadata']);
+      const isOwnedPreset = ownedSource && (
+        sourceHint === 'prompt_source:preset_block' ||
+        sourceHint === 'prompt_source:preset_setting' ||
+        sourceHint === 'prompt_source:preset_history' ||
+        promptBlock !== undefined
+      );
+      if (isOwnedPreset && presetMeta?.mode === 'owned-verbatim' && !hasOwnedPresetCapability(spindle.host)) {
+        throw new TypeError('Update Lumiverse to evaluate preset history and lore.');
+      }
+      const useOwnedPresetToggles = isOwnedPreset || (
+        ownedSource && (isOwnedVerbatimPreset(envExtra?.['presetMetadata']) ||
+          (!activeBefore && sourceHint?.startsWith('regex_script:') && typeof envExtra?.['presetId'] === 'string'))
+      );
       log.trace(
         `macroInterceptor.enter #${callId} chat=${chatId ?? '<none>'} active_present=${activeBefore} ` +
           `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? '<none>'} userId=${ctx.userId ?? '<none>'} ` +
-          `tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` +
+          `owned=${ownedSource} ownedPreset=${isOwnedPreset} tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` +
           `lumi_messageCount=${chatEnv?.messageCount ?? '?'} lumi_lastMessageId=${chatEnv?.lastMessageId ?? '?'} ` +
           `tmpl_head=${JSON.stringify(templateHead)}`,
       );
@@ -218,12 +337,18 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
 
       deps.captureUserId(ctx.userId, 'macroInterceptor');
 
-      if (!chatId) {
+      if (!chatId && !ownedSource) {
         log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
         return;
       }
-      const active = activeCardByChat.get(chatId);
-      if (!active) {
+      const prepareFrame = isOwnedPreset && sourceHint === 'prompt_source:preset_history' && envExtra?.['presetHistoryFrame'] === true;
+      let rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
+      // A world book change can evict the card between the history frame and any later preset block.
+      if (!rawActive && isOwnedPreset && chatId && ctx.userId && (prepareFrame || envExtra?.['preserveMessageSource'] !== false)) {
+        const characterId = typeof envExtra?.['characterId'] === 'string' ? envExtra['characterId'] : null;
+        rawActive = await deps.ensureActiveCardForChat(chatId, characterId, ctx.userId) ?? undefined;
+      }
+      if (!rawActive && !ownedSource) {
         log.warn(
           `macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` +
             `elapsed=${Date.now() - t0}ms ⚠ falling back to Lumi native eval. ` +
@@ -231,38 +356,72 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         );
         return;
       }
-      if (ctx.userId && active.ownerUserId !== ctx.userId) {
+      if (rawActive && ctx.userId && rawActive.ownerUserId !== ctx.userId && !ownedSource) {
         log.warn(
           `macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` +
-            `cached=${active.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`,
+            `cached=${rawActive.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`,
         );
         return;
       }
 
-      const ownerUserId = ctx.userId ?? active.ownerUserId;
-      const envExtra = (ctx.env as { extra?: { presetId?: unknown; promptVariables?: unknown } }).extra;
-      recordPresetToggleValues(chatId, ownerUserId, envExtra?.presetId, envExtra?.promptVariables);
+      const active = rawActive && (!ctx.userId || rawActive.ownerUserId === ctx.userId)
+        ? rawActive
+        : undefined;
+      const effectiveChatId = chatId ?? (typeof envExtra?.['characterId'] === 'string' ? `preview:${envExtra['characterId']}` : 'owned-preset');
+      const ownerUserId = ctx.userId ?? active?.ownerUserId ?? '';
+      const toggleSnapshot = recordPresetToggleValues(
+        effectiveChatId,
+        ownerUserId,
+        envExtra?.['presetId'],
+        envExtra?.['promptVariables'],
+        envExtra?.['promptVariableDefaults'],
+        !!chatId && ctx.commit !== false,
+      );
       const legacyGlobals = collectLegacyGlobals({
         global: ctx.env.variables.global,
         local: ctx.env.variables.local,
-        promptVariables: envExtra?.promptVariables,
+        promptVariables: envExtra?.['promptVariables'],
       });
-      const effectiveGlobals = await readEffectiveGlobals(
-        ownerUserId,
-        legacyGlobals,
-        presetToggleValues(chatId, ownerUserId),
-      );
+      // A standalone regex request can supply explicit values without a defaults table.
+      const effectivePresetOverrides = useOwnedPresetToggles && !envExtra?.['promptVariableDefaults'] && envExtra?.['promptVariables']
+        ? (toggleSnapshot?.values ?? {})
+        : (toggleSnapshot?.overrides ?? {});
+      const effectiveGlobals = ownerUserId && typeof spindle !== 'undefined' && spindle.userStorage
+        ? await readEffectiveGlobals(
+            ownerUserId,
+            legacyGlobals,
+            toggleSnapshot?.values ?? {},
+            effectivePresetOverrides,
+          )
+        : { ...legacyGlobals, ...effectivePresetOverrides };
+
+      const snapshot = Array.isArray(envExtra?.['activatedWorldInfoEntries'])
+        ? envExtra['activatedWorldInfoEntries'] as readonly ActivatedWorldInfoEntryView[]
+        : null;
+      const activatedEntries = isOwnedPreset && snapshot ? mergeActivatedLore(snapshot) : snapshot;
+      const resolvedPositionPt = activatedEntries !== null
+        ? extractPositionPtFromActivatedEntries(activatedEntries)
+        : isOwnedPreset ? undefined : readDecoratorBuffers(effectiveChatId)?.positionPt;
+      const authorsNoteText = extractAuthorsNoteText(envExtra?.['authorsNote']);
+      const presetDefaultVariables = parseRisuDefaultVariables(presetMeta?.defaultVariables);
 
       const micDynForKey = (ctx.env as { dynamicMacros?: Record<string, string> }).dynamicMacros;
-      const micCtxKey = `${micDynForKey?.chat_index ?? ''}|${micDynForKey?.role ?? ''}|${ownedSource}|${JSON.stringify(effectiveGlobals)}`;
-      const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
-      if (hit !== null) {
-        maybeEmitMicCacheStats();
-        log.trace(
-          `macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` +
-            `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`,
-        );
-        return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
+      const micCtxKey = !ownedSource
+        ? `${micDynForKey?.chat_index ?? ''}|${micDynForKey?.role ?? ''}|${chatEnv?.messageCount ?? ''}|${chatEnv?.lastMessageId ?? ''}|` +
+          `${fnv1a(JSON.stringify(effectiveGlobals))}|${fnv1a(JSON.stringify(ctx.env.variables.chat))}|` +
+          `${fnv1a(JSON.stringify(ctx.env.variables.local))}|${fnv1a(JSON.stringify(resolvedPositionPt ?? null))}|` +
+          `${fnv1a(authorsNoteText)}|${fnv1a(presetMeta?.defaultVariables ?? '')}`
+        : '';
+      if (!ownedSource) {
+        const hit = lookupMacroInterceptor(effectiveChatId, ctx.template, ctx.commit !== false, micCtxKey);
+        if (hit !== null) {
+          maybeEmitMicCacheStats();
+          log.trace(
+            `macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` +
+              `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`,
+          );
+          return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
+        }
       }
 
       const charCard = ctx.env.character as {
@@ -294,11 +453,13 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       };
       const namesEnv = ctx.env.names as { user?: string; char?: string };
 
-      const assetIndexes = getActiveAssetIndexes(chatId);
-      const scriptstateDefaults = active.card.risuPayload.scriptstate_defaults;
+      const assetIndexes = chatId ? getActiveAssetIndexes(chatId) : undefined;
+      const scriptstateDefaults = active?.card.risuPayload.scriptstate_defaults;
       const screenDims = getScreenDims(ctx.userId);
-      const charImage = getActiveCharacterImage(chatId);
+      const charImage = chatId ? getActiveCharacterImage(chatId) : undefined;
       const personaImage = getActivePersonaImage(ctx.userId);
+      const envCharacterId = active?.card.character_id
+        ?? (typeof envExtra?.['characterId'] === 'string' ? envExtra['characterId'] : '');
 
       const dynamicMacros = (ctx.env as { dynamicMacros?: Record<string, string> }).dynamicMacros;
       const dynChatIndex = dynamicMacros?.chat_index;
@@ -306,10 +467,116 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         ? parseInt(dynChatIndex, 10) - 1
         : undefined;
       const dynRole = typeof dynamicMacros?.role === 'string' ? dynamicMacros.role : undefined;
-      const cachedMessages = getCachedMessages(chatId);
-      const activeLore = getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore));
+      const envMessageFrame = Array.isArray(envExtra?.['messages'])
+        ? extractRisuMessageFrame(envExtra['messages'])
+        : null;
+      const cachedMessages = chatId ? getCachedMessages(chatId) : null;
+      const effectiveMessages = isOwnedPreset
+        ? (envMessageFrame?.messages ?? cachedMessages ?? undefined)
+        : (cachedMessages ?? envMessageFrame?.messages ?? undefined);
+      const activeLore = active && chatId
+        ? getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore))
+        : [];
       if (ctx.template.includes('lorebook') || ctx.template.includes('{{#each')) {
-        log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${chatId} (tmpl mentions lorebook/each)`);
+        log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${effectiveChatId} (tmpl mentions lorebook/each)`);
+      }
+
+      const selectedFirstMessage = charCard.firstMessage || envMessageFrame?.greetingContent || '';
+      const characterInput = {
+        description: charCard.description ?? '',
+        personality: charCard.personality ?? '',
+        scenario: charCard.scenario ?? '',
+        exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? '',
+        mainPrompt: charCard.systemPrompt ?? '',
+        postHistoryInstructions: charCard.postHistoryInstructions ?? '',
+        creatorNotes: charCard.creatorNotes ?? '',
+        ...(authorsNoteText ? { authorsNote: authorsNoteText } : {}),
+        firstMessage: selectedFirstMessage,
+        alternateGreetings: charCard.alternateGreetings ?? [],
+        selectedAlternateGreetingIndex: toRisuFirstMessageIndex(
+          envChat.greetingIndex ?? envMessageFrame?.greetingIndex,
+        ),
+        selectedGreeting: selectedFirstMessage,
+        ...(assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {}),
+        ...(assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {}),
+        ...(charImage ? { image: charImage } : {}),
+      };
+      const chatInput = {
+        ...(typeof envChat.messageCount === 'number' ? { messageCount: envChat.messageCount } : {}),
+        ...(typeof envChat.lastMessage === 'string' ? { lastMessage: envChat.lastMessage } : {}),
+        ...(typeof envChat.lastUserMessage === 'string' ? { lastUserMessage: envChat.lastUserMessage } : {}),
+        ...(typeof envChat.lastCharMessage === 'string' ? { lastCharMessage: envChat.lastCharMessage } : {}),
+        ...(typeof envChat.lastMessageId === 'number' ? { lastMessageId: envChat.lastMessageId } : {}),
+        ...(effectiveMessages ? { messages: effectiveMessages } : {}),
+      };
+      const modulesByNs = active ? deps.modulesByNamespaceFromCard(active.card) : null;
+
+      // Owned preset blocks evaluate via the dedicated runtime evaluator and return a bare string
+      // so the host treats the output as opaque without second-pass macro reparsing.
+      if (isOwnedPreset) {
+        const recorder: VarReadRecorder = { touched: new Set<string>(), volatile: false };
+        const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
+        const memory = envExtra?.['memory'] as { enabled?: boolean; formatted?: string } | undefined;
+        const memoryContent = memory?.enabled && typeof memory.formatted === 'string' ? memory.formatted : '';
+        const __ppT0 = perfEnabled() ? Date.now() : 0;
+        const worldInfoEntryId = envExtra?.['worldInfoEntryId'];
+        const worldInfo = typeof worldInfoEntryId === 'string'
+          ? activatedEntries?.find(entry => entry.id === worldInfoEntryId)
+          : undefined;
+        if (worldInfoEntryId !== undefined && !worldInfo) {
+          throw new TypeError('Owned preset requested an entry outside the activated World Info snapshot');
+        }
+        const input: OwnedPresetBlockEvalInput = {
+          ...(worldInfo ? { worldInfoContent: worldInfo.content } : {}),
+          template: ctx.template,
+          ...(promptBlock ? { promptBlock } : {}),
+          ...(blockMeta ? { blockMeta } : {}),
+          presetMeta,
+          chatId: effectiveChatId,
+          ...(ctx.userId !== undefined ? { userId: ctx.userId } : {}),
+          ...(envCharacterId ? { characterId: envCharacterId } : {}),
+          userName: namesEnv.user ?? '',
+          charName: namesEnv.char ?? charCard.name ?? '',
+          personaText: charCard.persona ?? '',
+          ...(personaImage ? { personaImage } : {}),
+          authorsNote: authorsNoteText,
+          ...(memoryContent ? { memoryContent } : {}),
+          character: characterInput,
+          chat: chatInput,
+          variables: {
+            local: ctx.env.variables.local,
+            global: effectiveGlobals,
+            chat: ctx.env.variables.chat,
+          },
+          ...(scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0
+            ? { scriptstateDefaults }
+            : {}),
+          system: {
+            ...(typeof envSystem.model === 'string' ? { model: envSystem.model } : {}),
+            ...(typeof envSystem.maxContext === 'number'
+              ? { maxContext: envSystem.maxContext }
+              : {}),
+          },
+          ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
+          legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
+          lorebook: activeLore,
+          ...(modulesByNs ? { modulesByNamespace: modulesByNs } : {}),
+          ...(activatedEntries ? { activatedEntries } : {}),
+          positionPt: resolvedPositionPt ?? {},
+          recorder,
+        };
+        if (sourceHint === 'prompt_source:preset_history') {
+          const render = prepareFrame ? prepareRisuMessageFrame : renderRisuHistory;
+          const history = render(input, envExtra?.['presetHistoryTurns']);
+          return { text: '', history, volatile: true };
+        }
+        const resolved = evaluateOwnedPresetBlock(input);
+        if (__ppT0) perfRecord('cbs.runPipeline', Date.now() - __ppT0);
+        log.trace(
+          `macroInterceptor.exit #${callId} path=owned_preset elapsed=${Date.now() - t0}ms ` +
+            `block=${promptBlock?.id ?? '<none>'} in_len=${ctx.template.length} out_len=${resolved.length}`,
+        );
+        return resolved;
       }
 
       let resolved: string;
@@ -320,41 +587,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           template: ctx.template,
           reparseMacroResults: !ownedSource,
           phase: ctx.commit ? 'commit' : 'display',
-          chatId,
+          chatId: effectiveChatId,
           ...(ctx.userId !== undefined ? { userId: ctx.userId } : {}),
           ...(dynChatIndexNum !== undefined ? { currentMessageIndexOverride: dynChatIndexNum } : {}),
           ...(dynRole !== undefined ? { currentMessageRoleOverride: dynRole } : {}),
-          characterId: active.card.character_id,
+          ...(envCharacterId ? { characterId: envCharacterId } : {}),
           userName: namesEnv.user ?? '',
           charName: namesEnv.char ?? charCard.name ?? '',
           ...(charCard.persona ? { personaText: charCard.persona } : {}),
           ...(personaImage ? { personaImage } : {}),
-          character: {
-            description: charCard.description ?? '',
-            personality: charCard.personality ?? '',
-            scenario: charCard.scenario ?? '',
-            exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? '',
-            mainPrompt: charCard.systemPrompt ?? '',
-            postHistoryInstructions: charCard.postHistoryInstructions ?? '',
-            creatorNotes: charCard.creatorNotes ?? '',
-            firstMessage: charCard.firstMessage ?? '',
-            alternateGreetings: charCard.alternateGreetings ?? [],
-            selectedAlternateGreetingIndex: toRisuFirstMessageIndex(
-              envChat.greetingIndex,
-            ),
-            selectedGreeting: charCard.firstMessage ?? '',
-            ...(assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {}),
-            ...(assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {}),
-            ...(charImage ? { image: charImage } : {}),
-          },
-          chat: {
-            ...(typeof envChat.messageCount === 'number' ? { messageCount: envChat.messageCount } : {}),
-            ...(typeof envChat.lastMessage === 'string' ? { lastMessage: envChat.lastMessage } : {}),
-            ...(typeof envChat.lastUserMessage === 'string' ? { lastUserMessage: envChat.lastUserMessage } : {}),
-            ...(typeof envChat.lastCharMessage === 'string' ? { lastCharMessage: envChat.lastCharMessage } : {}),
-            ...(typeof envChat.lastMessageId === 'number' ? { lastMessageId: envChat.lastMessageId } : {}),
-            ...(cachedMessages ? { messages: cachedMessages } : {}),
-          },
+          character: characterInput,
+          chat: chatInput,
           variables: {
             local: ctx.env.variables.local,
             global: effectiveGlobals,
@@ -369,16 +612,20 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           ...(scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0
             ? { scriptstateDefaults }
             : {}),
+          ...(Object.keys(presetDefaultVariables).length > 0
+            ? { presetDefaultVariables }
+            : {}),
           ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
           legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
           lorebook: activeLore,
-          ...(deps.modulesByNamespaceFromCard(active.card) ? { modulesByNamespace: deps.modulesByNamespaceFromCard(active.card)! } : {}),
-          ...(readDecoratorBuffers(chatId)?.positionPt
-            ? { positionPt: readDecoratorBuffers(chatId)!.positionPt }
-            : {}),
+          ...(modulesByNs ? { modulesByNamespace: modulesByNs } : {}),
+          ...(resolvedPositionPt ? { positionPt: resolvedPositionPt } : {}),
         }, { recorder });
       } catch (err) {
-        log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
+        if (ownedSource) {
+          throw err;
+        }
+        log.warn(`macroInterceptor: runPipeline threw chat=${effectiveChatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
         return;
       }
       if (__ppT0) perfRecord("cbs.runPipeline", Date.now() - __ppT0);
@@ -387,17 +634,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const stillHasRaw = resolved.includes('{{');
 
       const touchedVars = [...recorder.touched];
-      if (resolved === ctx.template) {
-        cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
+      if (!ownedSource) {
+        cacheMacroInterceptor(effectiveChatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
         maybeEmitMicCacheStats();
+      }
+      if (resolved === ctx.template) {
         log.trace(
           `macroInterceptor.exit #${callId} path=unchanged_passthrough elapsed=${Date.now() - t0}ms ` +
             `tmpl_len=${ctx.template.length} marker=${resolvedMarker ?? 'none'}`,
         );
         return { text: resolved, touchedVars, volatile: recorder.volatile };
       }
-      cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
-      maybeEmitMicCacheStats();
       // Doc-boundary normalize is NOT applied here. macroInterceptor fires for both replace_string and find_regex, and wrapping a find_regex would break compilation.
       log.trace(
         `macroInterceptor.exit #${callId} path=resolved elapsed=${Date.now() - t0}ms ` +
@@ -522,13 +769,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         let out: LlmMessage[] = messages;
         const stage = createStageTimer();
 
+        const dryRun = ctx.isDryRun === true || ('dryRun' in ctx && ctx.dryRun === true);
         try {
-          await deps.runMessageVarPass(chatId, active.card.character_id, userId);
+          if (!dryRun) await deps.runMessageVarPass(chatId, active.card.character_id, userId);
         } catch (err) {
           log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
         }
         stage.mark('messageVarPass');
+        const owned = isOwnedVerbatimPreset({ lumirealm: ctx.presetMetadata });
         out = out.map((m) => {
+          // Risu runs variable writes on chat.message, excluding the separate firstMessage and prompt blocks.
+          if (owned && (!m.__isChatHistory || ('__isHistoryGreeting' in m && m.__isHistoryGreeting === true))) return m;
           if (typeof m.content === 'string') {
             if (!hasSetvarFamily(m.content)) return m;
             return { ...m, content: stripSetvarSpans(m.content, () => '').text };
@@ -546,7 +797,17 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         if (deps.isPromptRegexAuthoritative(chatId)) {
           try {
             const regexStart = Date.now();
-            const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId);
+            const activePresetId = typeof ctx.presetId === 'string'
+              ? ctx.presetId
+              : ctx.presetId === null
+              ? null
+              : undefined;
+            const scripts = await listLivePromptRegexScripts(
+              active.card.character_id,
+              chatId,
+              userId,
+              activePresetId,
+            );
             if (scripts.length > 0) {
               const listed = Date.now();
               const prebuilt = await buildBackendPipelineInput(
@@ -591,8 +852,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         // Risu slices its chat list after prompt regex and before editRequest triggers see the request.
         out = applyRisuChatRanges(out, ctx.presetMetadata);
 
-        // Tier 3 inject_at: apply staged plans to system messages by content match. Mirrors Risu's positionParser append/prepend/replace operations on the slot's text.
-        const buffers = readDecoratorBuffers(chatId);
+        // An owned block already applied its selected inject_at entries before CBS.
+        const buffers = dryRun || owned ? undefined : readDecoratorBuffers(chatId);
         if (buffers && buffers.injectAt.length > 0) {
           const character = await spindle.characters
             .get(active.card.character_id, userId)
@@ -657,7 +918,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         }
         stage.mark('injectAt');
 
-        if (active.card.risuPayload.triggers.length > 0) {
+        if (!dryRun && active.card.risuPayload.triggers.length > 0) {
           out = await deps.executeFrontend<LlmMessage[]>(chatId, active.card.character_id,
             { kind: 'intercept', messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
         }
@@ -715,10 +976,38 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
     log.info('contextHandler: registered (input + start, pre-assembly, 30s budget)');
   }
 
+  async function persistSticky(chatId: string, userId: string, names: readonly string[], value: '1' | 'true') {
+    const chat = await spindle.chats.get(chatId, userId);
+    const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
+    const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
+      ? { ...(meta['chat_variables'] as Record<string, unknown>) }
+      : {}) as Record<string, unknown>;
+    let changed = 0;
+    for (const name of names) {
+      if (cv[name] === value) continue;
+      cv[name] = value;
+      changed++;
+    }
+    if (!changed) return;
+    expectChatChange(chatId);
+    await spindle.chats.update(chatId, { metadata: { ...meta, chat_variables: cv } as never }, userId);
+    invalidateRecentFlush(chatId);
+    log.info(`[decorators] sticky_writes chat=${chatId} count=${changed}/${names.length}`);
+  }
+
   function registerWorldInfoInterceptor(): void {
     log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
     spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
-      const isQuery = (ctx as typeof ctx & { purpose?: string }).purpose === 'query';
+      const readOnly = ctx.purpose === 'query' || ('dryRun' in ctx && ctx.dryRun === true);
+      const receipt = ctx as typeof ctx & { ownsPreset?: true; matchedTags?: readonly string[] };
+      if (receipt.ownsPreset && receipt.matchedTags) {
+        if (readOnly) return;
+        if (!ctx.userId || !receipt.matchedTags.every(tag => /^__internal_(ka|da)_/.test(tag))) {
+          throw new Error('Invalid world info activation receipt');
+        }
+        await persistSticky(ctx.chatId, ctx.userId, receipt.matchedTags, 'true');
+        return;
+      }
       const active = activeCardByChat.get(ctx.chatId)
         ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
       if (active && ctx.userId && active.ownerUserId !== ctx.userId) return;
@@ -731,9 +1020,25 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             extensions: { ...mapped.extensions, _risu_chat_local: true, _risu_state_id: stateId } };
         }) : [];
       ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
+      const owner = ctx as typeof ctx & {
+        ownsPreset?: true;
+        ownedPreset?: {
+          id: string;
+          metadata?: LumirealmPresetMetadata;
+          promptVariables: Record<string, unknown>;
+          promptVariableDefaults: Record<string, unknown>;
+          userName: string;
+          charName: string;
+          personaText: string;
+          model: string;
+          frameVariables?: Readonly<Record<string, string>>;
+        };
+      };
+      const ownsPreset = owner.ownsPreset === true;
       const hasDecoratorEntries = ctx.entries.some((e) => {
         const stash = e.extensions?.['_risu_decorators'];
-        return Array.isArray(stash) && stash.length > 0;
+        return (Array.isArray(stash) && stash.length > 0)
+          || (ownsPreset && typeof e.content === 'string' && e.content.trimStart().startsWith('@@'));
       });
       const selectionEntries = ctx.entries.filter(
         (e) => typeof e.extensions?.['_risu_source_hash'] === 'string',
@@ -742,12 +1047,16 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         log.trace(`[decorators] worldInfoInterceptor skip chat=${ctx.chatId}: not a Risu chat, no stamped entries`);
         return;
       }
-      const activationOverrides = active && cardDisablesRecursiveWorldInfo(active)
-        ? { disableRecursion: true as const }
-        : undefined;
-      const runtimePlacements = active
-        ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata))
-        : new Map();
+      const settings = active && cardWorldInfoSettings(active, ownsPreset);
+      const defaultScanDepth = settings?.scanDepth ?? ctx.activationSettings.globalScanDepth;
+      const disableRecursion = !ownsPreset && settings?.disableRecursion;
+      const activationOverrides = disableRecursion || settings?.sourceTokenBudget !== undefined ? {
+        ...(disableRecursion ? { disableRecursion: true as const } : {}),
+        ...(settings?.sourceTokenBudget !== undefined ? { sourceTokenBudget: settings.sourceTokenBudget } : {}),
+      } : undefined;
+      const { placements: runtimePlacements, recovered } = active
+        ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset)
+        : { placements: new Map(), recovered: new Map() };
       log.info(
         `[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`,
       );
@@ -757,7 +1066,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           return env?.RISU_COMPAT_VERBOSE === '1';
         } catch { return false; }
       })();
-      const { runWorldInfoInterceptor } = await import('../payload/lorebook-decorator-runtime.js');
+      const { runWorldInfoInterceptor, hasAfterDescriptionPosition } = await import('../payload/lorebook-decorator-runtime.js');
       const verboseFn = verbose ? (m: string) => log.info(`[decorators] ${m}`) : undefined;
       // Pre-pass diagnostics: count entries that look like decorator carriers so we always emit a single line when any are present.
       let stashedDecCount = 0;
@@ -770,18 +1079,33 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           inlineDecCount += 1;
         }
       }
+      const messageCount = ownsPreset ? ctx.messages.filter(m => !m.is_greeting).length : 0;
+      const deferPositionPtToHost = ownsPreset && hasOwnedPresetCapability(
+        typeof spindle !== 'undefined' ? (spindle as { host?: { capabilities?: Record<string, unknown> } }).host : undefined,
+      );
       const outcome = runWorldInfoInterceptor(
         {
-          entries: ctx.entries.map((e) => ({
-            id: e.id,
-            disabled: e.disabled,
-            comment: typeof e.comment === 'string' ? e.comment : '',
-            key: Array.isArray(e.key) ? e.key : [],
-            keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
-            content: typeof e.content === 'string' ? e.content : '',
-            priority: typeof e.priority === 'number' ? e.priority : 0,
-            extensions: e.extensions,
-          })),
+          entries: ctx.entries.map((e) => {
+            const hostKeyScan = ownsPreset && typeof e.extensions?.['_risu_source_hash'] === 'string';
+            const source = recovered.get(e.id) ?? e;
+            const force = source.disabled && !e.disabled ? false
+              : hostKeyScan && source.constant ? source.extensions['_risu_force_activate'] : undefined;
+            return {
+              id: e.id,
+              disabled: e.disabled,
+              hostKeyScan,
+              ...(typeof force === 'boolean' ? { forceActivation: force } : {}),
+              ...(hostKeyScan && e.constant && e.use_probability && e.probability <= 0 ? { zeroProbability: true } : {}),
+              ...(ownsPreset && source.scan_depth != null ? { scanDepth: source.scan_depth } : {}),
+              comment: typeof e.comment === 'string' ? e.comment : '',
+              key: Array.isArray(e.key) ? e.key : [],
+              keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
+              content: typeof source.content === 'string' ? source.content : '',
+              storedContent: e.content,
+              priority: typeof e.priority === 'number' ? e.priority : 0,
+              extensions: e.extensions,
+            };
+          }),
           messages: ctx.messages.map((m) => ({
             role: m.role,
             content: m.content,
@@ -790,25 +1114,48 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             ...(m.greeting_index !== undefined ? { greeting_index: m.greeting_index } : {}),
           })),
           chatTurn: ctx.chatTurn,
+          ...(ownsPreset ? { risuChatLength: messageCount + 1 } : {}),
           chatMetadata: ctx.chatMetadata,
-          defaultScanDepth: ctx.activationSettings.globalScanDepth,
+          defaultScanDepth,
         },
         verboseFn,
+        { deferPositionPtToHost },
       );
       const outcomeContentById = new Map(
         outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]),
       );
       const selectionMutations = new Map<string, string>();
-      if (active && ctx.userId && selectionEntries.length > 0) {
+      const preset = ownsPreset ? owner.ownedPreset : undefined;
+      if ((active || preset) && ctx.userId && selectionEntries.length > 0) {
         const sourceContents = selectionEntries.map(
           (entry) => outcomeContentById.get(entry.id) ?? entry.content,
+        );
+        // Selection precedes the first block and must not commit preview values to the chat.
+        const snapshot = preset && recordPresetToggleValues(
+          ctx.chatId, ctx.userId, preset.id, preset.promptVariables, preset.promptVariableDefaults, false,
         );
         const resolvedContents = await deps.resolveReadonlyMany(
           sourceContents,
           ctx.chatId,
-          active.card.character_id,
+          active?.card.character_id ?? ctx.characterId,
           ctx.userId,
-          { cbsContext: true },
+          {
+            cbsContext: true,
+            ...(preset ? { ownedPreset: {
+              toggles: snapshot?.values ?? {},
+              overrides: snapshot?.overrides ?? {},
+              defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
+              jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
+              userName: preset.userName,
+              charName: preset.charName,
+              personaText: preset.personaText,
+              model: preset.model,
+              authorsNote: resolveAuthorNoteMacro(extractAuthorsNoteText(ctx.chatMetadata?.['authors_note']), preset.metadata),
+              frame: {
+                messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables ?? {},
+              },
+            } } : {}),
+          },
         );
         for (let i = 0; i < selectionEntries.length; i += 1) {
           const entry = selectionEntries[i]!;
@@ -833,40 +1180,25 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         );
       }
 
-      // Persist sticky var writes via a single chats.update RMW. expectChatChange suppresses the resulting CHAT_CHANGED echo.
-      if (outcome.stickyWrites.length > 0 && ctx.userId) {
-        try {
-          const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
-          const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-          const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
-            ? { ...(meta['chat_variables'] as Record<string, unknown>) }
-            : {}) as Record<string, unknown>;
-          let changed = 0;
-          for (const w of outcome.stickyWrites) {
-            if (cv[w.varName] === w.value) continue;
-            cv[w.varName] = w.value;
-            changed += 1;
+      const notifyOnMatch: MatchRequest[] = [];
+      if (!readOnly && ctx.userId && outcome.stickyWrites.length) {
+        const owned = new Set(ownsPreset ? selectionEntries.map(e => e.id) : []);
+        const legacy: string[] = [];
+        for (const write of outcome.stickyWrites) {
+          if (owned.has(write.entryId)) notifyOnMatch.push({ id: write.entryId, tag: write.varName });
+          else legacy.push(write.varName);
+        }
+        if (legacy.length) {
+          try {
+            await persistSticky(ctx.chatId, ctx.userId, legacy, '1');
+          } catch (err) {
+            log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
           }
-          if (changed > 0) {
-            expectChatChange(ctx.chatId);
-            await spindle.chats.update(
-              ctx.chatId,
-              { metadata: { ...meta, chat_variables: cv } as never },
-              ctx.userId,
-            );
-            invalidateRecentFlush(ctx.chatId);
-            log.info(
-              `[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} ` +
-                `keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(',')}${outcome.stickyWrites.length > 3 ? ',…' : ''}]`,
-            );
-          }
-        } catch (err) {
-          log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
         }
       }
 
       // Stash Tier 3 cross-hook data for registerInterceptor (injectAt) and the position macro (positionPt). Each generation overwrites with a 60s TTL safety net.
-      if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
+      if (!readOnly && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
         const positionPt: Record<string, string> = {};
         for (const p of outcome.positionPt) positionPt[p.name] = p.content;
         setDecoratorBuffers(ctx.chatId, {
@@ -878,7 +1210,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             `injectAt=${outcome.injectAt.length} ` +
             `positionPt=${outcome.positionPt.length}`,
         );
-      } else if (!isQuery) {
+      } else if (!readOnly) {
         // No Tier 3 plans this turn. Drop stale buffer so post-assembly doesn't apply ghosts.
         clearDecoratorBuffer(ctx.chatId);
       }
@@ -907,17 +1239,14 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[];
         disabled?: readonly string[];
         forced?: readonly string[];
-        mutated?: readonly {
-          id: string;
-          content?: string;
-          selectionContent?: string;
-          placement?: import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO;
-          outputOrder?: 'insertion';
-        }[];
+        mutated?: readonly WorldInfoMutation[];
+        notifyOnMatch?: readonly MatchRequest[];
         activationOverrides?: {
           disableRecursion?: true;
+          sourceTokenBudget?: number;
         };
       } = {};
+      if (notifyOnMatch.length) result.notifyOnMatch = notifyOnMatch;
       if (additionalEntries.length) result.additionalEntries = additionalEntries;
       if (outcome.disabled.length > 0) result.disabled = outcome.disabled;
       if (outcome.forced.length > 0) result.forced = outcome.forced;
@@ -927,17 +1256,16 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         runtimePlacements.size > 0 ||
         selectionEntries.length > 0
       ) {
-        const mutations = new Map<string, {
-          id: string;
-          content?: string;
-          selectionContent?: string;
-          placement?: import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO;
-          outputOrder?: 'insertion';
-        }>();
+        const mutations = new Map<string, WorldInfoMutation>();
         for (const mutation of outcome.mutated) {
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content,
+            ...(mutation.slotName || mutation.ownerData?.injectLore !== undefined ? { placement: {
+              type: 'outlet_only',
+              ...(mutation.slotName ? { slotName: mutation.slotName } : {}),
+              ...(mutation.ownerData?.injectLore !== undefined ? { ownerData: mutation.ownerData } : {}),
+            } as const } : {}),
           });
         }
         for (const [id, selectionContent] of selectionMutations) {
@@ -948,18 +1276,68 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           });
         }
         for (const [id, placement] of runtimePlacements) {
+          if (mutations.get(id)?.placement?.type === 'outlet_only') continue;
           mutations.set(id, {
             ...mutations.get(id),
             id,
             placement,
           });
         }
-        for (const entry of selectionEntries) {
+        const rows = ownsPreset ? orderRisuLore(selectionEntries, 'source') : selectionEntries;
+        for (const [sourceOrder, entry] of rows.entries()) {
+          const current = mutations.get(entry.id);
+          const projection = recovered.get(entry.id);
+          const effective = projection ?? entry;
+          const preventRecursion = (effective.prevent_recursion && !entry.prevent_recursion) ||
+            (settings?.disableRecursion && effective.extensions['_risu_recursive'] !== true);
+          const prior = effective.extensions['_risu_prior_probabilities'];
+          const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite)
+            ? [...prior, effective.probability]
+            : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
+          // An empty projection clears legacy primary keys that came from additional_keys.
+          const scan = ownsPreset && !entry.constant && (projection !== undefined || entry.key.length > 0)
+            ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
+          let placement = current?.placement;
+          if (ownsPreset && !placement) {
+            const side = entry.extensions['_risu_description_side'];
+            if (entry.position === 0 && side === 'before') placement = descriptionPlacement('before');
+            else if ((entry.position === 1 && side === 'after') ||
+                (entry.position === 0 && !side && hasAfterDescriptionPosition(entry))) placement = descriptionPlacement('after');
+            else if (entry.position === 0) placement = { type: 'preset_block', marker: 'world_info_before', side: 'before', shared: true };
+            else if (entry.position === 4) {
+              const direction = entry.extensions['_risu_depth_direction']
+                ?? (entry.extensions['_risu_reverse_depth_note'] ? 'from_end' : 'from_start');
+              if (direction === 'from_end' || entry.depth > 0) placement = {
+                type: 'chat_depth',
+                depth: Math.max(0, entry.depth),
+                direction: direction === 'from_end' ? 'from_end' : 'from_start',
+                role: entry.role === 'assistant' || entry.role === 'user' ? entry.role : 'system',
+              };
+              else if (entry.depth === 0) placement = postEverythingPlacement(entry.role);
+            }
+          }
           mutations.set(entry.id, {
-            ...mutations.get(entry.id),
+            ...current,
+            ...(placement ? { placement } : {}),
             id: entry.id,
             outputOrder: 'insertion',
+            ...(ownsPreset ? { scan: {
+              ...scan, sourceOrder,
+              ...(preventRecursion ? { preventRecursion: true as const } : {}),
+              ...(effective.exclude_recursion && !entry.exclude_recursion ? { excludeRecursion: true as const } : {}),
+              ...(effective.priority !== entry.priority ? { priority: effective.priority } : {}),
+              ...(probabilities ? { probabilities } : {}),
+            } } : {}),
           });
+        }
+        // sendChat excludes injectors from ordinary lore but still honors an explicit second position.
+        for (const { entryId, ownerData } of outcome.mutated) {
+          if (ownerData?.injectAt === undefined) continue;
+          const mutation = mutations.get(entryId)!;
+          const target = mutation.placement;
+          const placement = !target || (target.type === 'preset_block' && target.marker === 'world_info_before')
+            ? { type: 'outlet_only' as const } : target;
+          mutations.set(entryId, { ...mutation, placement: { ...placement, ownerData } });
         }
         result.mutated = [...mutations.values()];
       }

@@ -1,4 +1,7 @@
+import { applyInjectMerge, readLoreDecorators, resolveLoreDecorators, type DecoratorRecord } from '../core/mappers/lorebook-decorators.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
+
+export { applyInjectMerge, type DecoratorRecord };
 
 // Tier 2 + Tier 3 lorebook decorator runtime. Tier 2 are pre-activation gates
 // (is_greeting, activate_only_after/every, keep/dont_activate_after_match,
@@ -9,6 +12,11 @@ import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
 export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
+  readonly zeroProbability?: boolean;
+  readonly forceActivation?: boolean;
+  readonly hostKeyScan?: boolean;
+  readonly storedContent?: string;
+  readonly scanDepth?: number;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
   readonly key: readonly string[];
@@ -34,18 +42,14 @@ export interface WorldInfoCtx {
   readonly entries: readonly WorldInfoEntryView[];
   readonly messages: readonly WorldInfoMessageView[];
   readonly chatTurn: number;
+  // loadLoreBookV3Prompt counts the greeting even when it has no text.
+  readonly risuChatLength?: number;
   readonly chatMetadata: Readonly<Record<string, unknown>>;
   /** Default scan window for predicate scans. Null scans all messages. */
   readonly defaultScanDepth?: number | null;
 }
 
 const RISU_FALLBACK_SCAN_DEPTH = 4;
-
-export interface DecoratorRecord {
-  readonly name: string;
-  readonly args: readonly string[];
-  readonly fallback?: boolean;
-}
 
 export interface DecoratorEvalResult {
   readonly keep: boolean;
@@ -64,6 +68,8 @@ export interface InjectPlan {
 /** Mutated-content vote, forwarded as WorldInfoInterceptorResult.mutated. */
 export interface MutatedEntry {
   readonly entryId: string;
+  readonly slotName?: string;
+  readonly ownerData?: Readonly<Record<string, string>>;
   readonly content: string;
 }
 
@@ -130,85 +136,13 @@ const INJECT_DECORATOR_NAMES = new Set<string>([
   'inject_prepend',
 ]);
 
-function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
-  const raw = entry.extensions['_risu_decorators'];
-  if (Array.isArray(raw) && raw.length > 0) {
-    const out: DecoratorRecord[] = [];
-    for (const d of raw) {
-      if (!d || typeof d !== 'object') continue;
-      const obj = d as { name?: unknown; args?: unknown; fallback?: unknown };
-      if (typeof obj.name !== 'string') continue;
-      const args = Array.isArray(obj.args)
-        ? obj.args.filter((a): a is string => typeof a === 'string')
-        : [];
-      out.push({
-        name: obj.name,
-        args,
-        ...(obj.fallback === true ? { fallback: true } : {}),
-      });
-    }
-    return out;
-  }
-  // Fallback: parse decorators inline from content. Translate-time stash isn't
-  // populated for entries authored manually in Lumi's UI or for entries imported
-  // before the decorator-aware pipeline shipped. Risu re-parses on every
-  // activation (lorebook.svelte.ts:299) so this matches its semantic.
-  return parseInlineDecorators(entry.content).decorators;
+function entryDecorators(entry: WorldInfoEntryView) {
+  return readLoreDecorators(entry.content, entry.extensions['_risu_decorators']);
 }
 
-/** Parse a `@@…` decorator block off the top of a content string. Returns the
- *  decorators plus the post-strip body so callers can use the stripped form
- *  (positionPt aggregation, mutated emit) and Lumi's prompt assembly never
- *  sees the raw decorator text. */
-function parseInlineDecorators(content: string): {
-  readonly decorators: readonly DecoratorRecord[];
-  readonly remainingContent: string;
-} {
-  if (typeof content !== 'string' || content.length === 0 || !content.startsWith('@@')) {
-    return { decorators: [], remainingContent: content };
-  }
-  const lines = content.split('\n');
-  const decorators: DecoratorRecord[] = [];
-  let cutoffIdx = 0;
-  for (let i = 0; i < lines.length; i++) {
-    let line = (lines[i] ?? '').trim();
-    if (line === '@@@end') line = '@@end';
-    if (!line.startsWith('@@')) {
-      cutoffIdx = i;
-      break;
-    }
-    cutoffIdx = i + 1;
-    const isFallback = line.startsWith('@@@');
-    const prefixLen = isFallback ? 3 : 2;
-    let spaceIdx = line.indexOf(' ');
-    if (spaceIdx === -1) spaceIdx = line.length;
-    const name = line.slice(prefixLen, spaceIdx);
-    if (name === '') continue;
-    const argString = line.slice(spaceIdx);
-    const args = argString
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s !== '');
-    decorators.push({
-      name,
-      args,
-      ...(isFallback ? { fallback: true } : {}),
-    });
-  }
-  const remainingContent = lines.slice(cutoffIdx).join('\n').trim();
-  return { decorators, remainingContent };
-}
-
-/** Returns the entry's content with any inline decorator block stripped. Used
- *  for positionPt aggregation + mutated emits so Lumi never sees the raw `@@`
- *  text in the prompt. Idempotent on entries whose translate-time strip
- *  already ran. */
-function getStrippedContent(entry: WorldInfoEntryView): string {
-  // If the translate-time pipeline already stripped (the stash is populated
-  // and content lacks a leading `@@`), return as-is.
-  const stash = entry.extensions['_risu_decorators'];
-  if (Array.isArray(stash) && stash.length > 0) return entry.content;
-  return parseInlineDecorators(entry.content).remainingContent;
+export function hasAfterDescriptionPosition(entry: WorldInfoEntryView): boolean {
+  const { position } = entryDecorators(entry);
+  return position === 'personality' || position === 'scenario';
 }
 
 function getStickyState(
@@ -230,16 +164,9 @@ function buildScanWindow(
   const effectiveDepth = scanDepth === undefined
     ? RISU_FALLBACK_SCAN_DEPTH
     : scanDepth;
-  const start = effectiveDepth === null
-    ? 0
-    : Math.max(0, messages.length - Math.max(0, effectiveDepth));
-  const out: string[] = [];
-  for (let i = start; i < messages.length; i++) {
-    const m = messages[i];
-    if (!m || m.is_greeting === true) continue;
-    out.push(m.content);
-  }
-  return out;
+  const turns = messages.filter(m => !m.is_greeting);
+  const start = effectiveDepth === null ? 0 : turns.length - effectiveDepth;
+  return turns.slice(start).map(m => m.content);
 }
 
 function scanKeysMatch(
@@ -287,7 +214,7 @@ export function isGreetingPredicate(
   const want = parseInt(wantRaw, 10);
   if (!Number.isFinite(want)) return { keep: true };
   const greeting = ctx.messages.find((m) => m.is_greeting === true);
-  if (!greeting) {
+  if (!greeting && ctx.risuChatLength === undefined) {
     const first = ctx.messages[0];
     const fallbackIsGreetingTurn =
       ctx.messages.length === 1 && first !== undefined && first.role !== 'user';
@@ -295,7 +222,7 @@ export function isGreetingPredicate(
     if (want === 0) return { keep: true };
     return { keep: false, reason: `is_greeting:swipe_unknown(want=${want})` };
   }
-  const idx = greeting.greeting_index ?? 0;
+  const idx = greeting?.greeting_index ?? (ctx.risuChatLength !== undefined ? ctx.chatMetadata.activeGreetingIndex : undefined) ?? 0;
   if (idx === want) return { keep: true };
   return { keep: false, reason: `is_greeting:greeting_index=${idx}!=${want}` };
 }
@@ -308,7 +235,7 @@ export function activateOnlyAfterPredicate(
   if (minRaw === undefined) return { keep: true };
   const min = parseInt(minRaw, 10);
   if (!Number.isFinite(min)) return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  const len = ctx.risuChatLength ?? chatLengthRisuFrame(ctx.messages);
   if (len >= min) return { keep: true };
   return { keep: false, reason: `activate_only_after:${len}<${min}` };
 }
@@ -320,8 +247,8 @@ export function activateOnlyEveryPredicate(
   const everyRaw = args[0];
   if (everyRaw === undefined) return { keep: true };
   const every = parseInt(everyRaw, 10);
-  if (!Number.isFinite(every) || every <= 0) return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  if (!Number.isFinite(every) || (ctx.risuChatLength === undefined && every <= 0)) return { keep: true };
+  const len = ctx.risuChatLength ?? chatLengthRisuFrame(ctx.messages);
   if (len % every === 0) return { keep: true };
   return { keep: false, reason: `activate_only_every:${len}%${every}!=0` };
 }
@@ -390,12 +317,18 @@ export function evaluatePreActivationGates(
   ctx: WorldInfoCtx,
   verbose?: (msg: string) => void,
 ): DecoratorEvalResult {
-  const decorators = readDecorators(entry);
-  if (decorators.length === 0) return { keep: true };
-
-  let force = false;
+  const { active: decorators } = entryDecorators(entry);
+  if (entry.forceActivation === false) return { keep: false, reason: 'activate:missing_key' };
+  let forced: DecoratorEvalResult | undefined = entry.forceActivation === true
+    ? { keep: true, force: true, reason: 'activate' } : undefined;
+  let blocked: DecoratorEvalResult | undefined;
   for (const dec of decorators) {
+    if (entry.hostKeyScan && (dec.name === 'activate' || dec.name === 'dont_activate')) {
+      forced = dec.name === 'activate' ? { keep: true, force: true, reason: dec.name } : { keep: false, reason: dec.name };
+      continue;
+    }
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name)) continue;
+    if (entry.hostKeyScan && (dec.name === 'exclude_keys' || dec.name === 'exclude_keys_all')) continue;
     let result: DecoratorEvalResult;
     switch (dec.name) {
       case 'is_greeting':
@@ -429,18 +362,23 @@ export function evaluatePreActivationGates(
           (result.reason ? ` reason=${result.reason}` : ''),
       );
     }
-    if (!result.keep) return result;
-    if (result.force) force = true;
+    // loadLoreBookV3Prompt applies the last force state after all ordinary gates.
+    if (result.force || (entry.hostKeyScan && !result.keep && dec.name === 'dont_activate_after_match')) {
+      forced = result;
+    } else if (!result.keep) {
+      if (!entry.hostKeyScan) return result;
+      blocked ??= result;
+    }
   }
 
-  return force ? { keep: true, force: true, reason: 'keep_activate_after_match:sticky' } : { keep: true };
+  return forced ?? blocked ?? { keep: true };
 }
 
 function computeStickyWrites(
   entry: WorldInfoEntryView,
   ctx: WorldInfoCtx,
 ): readonly StickyWrite[] {
-  const decorators = readDecorators(entry);
+  const { active: decorators } = entryDecorators(entry);
   if (decorators.length === 0) return [];
   const wantsKa = decorators.some((d) => d.name === 'keep_activate_after_match');
   const wantsDa = decorators.some((d) => d.name === 'dont_activate_after_match');
@@ -451,8 +389,8 @@ function computeStickyWrites(
   const daSet = wantsDa ? getStickyState(ctx.chatMetadata, 'da', stateId) : true;
   if (kaSet && daSet) return [];
 
-  const matched = entryMatchedScanWindow(entry, ctx);
-  if (!matched) return [];
+  // The host decides owned matches after recursive, probability and exclusion checks.
+  if (!entry.hostKeyScan && !entryMatchedScanWindow(entry, ctx)) return [];
 
   const out: StickyWrite[] = [];
   if (wantsKa && !kaSet) {
@@ -511,37 +449,10 @@ export function parseInjectPlan(decorators: readonly DecoratorRecord[]): InjectP
   return { operation, location, param, lore };
 }
 
-/**
- * Apply a single inject_lore mutation. append/prepend join with space,
- * replace uses JS String.replace (first occurrence only).
- */
-export function applyInjectMerge(
-  targetContent: string,
-  injectorContent: string,
-  operation: 'append' | 'prepend' | 'replace',
-  param: string,
-): string {
-  switch (operation) {
-    case 'append':
-      return `${targetContent} ${injectorContent}`;
-    case 'prepend':
-      return `${injectorContent} ${targetContent}`;
-    case 'replace':
-      // First-occurrence replace (string arg semantics).
-      return targetContent.replace(param, injectorContent);
-  }
-}
-
 /** Read the `position pt_<NAME>` decorator. Returns NAME (no prefix) or null. */
 export function readPositionPtName(decorators: readonly DecoratorRecord[]): string | null {
-  for (const dec of decorators) {
-    if (dec.name !== 'position') continue;
-    const v = dec.args[0];
-    if (typeof v === 'string' && v.startsWith('pt_')) {
-      return v.slice('pt_'.length);
-    }
-  }
-  return null;
+  const { position } = resolveLoreDecorators(decorators);
+  return position.startsWith('pt_') ? position.slice(3) : null;
 }
 
 /**
@@ -554,6 +465,7 @@ export function computeInjectAndPositionPlans(
   entries: readonly WorldInfoEntryView[],
   /** Disabled entry ids, not eligible as inject_lore targets. */
   disabledIds: ReadonlySet<string>,
+  opts?: { readonly deferPositionPtToHost?: boolean },
 ): {
   readonly mutated: readonly MutatedEntry[];
   readonly injectAt: readonly InjectAtPlan[];
@@ -561,6 +473,7 @@ export function computeInjectAndPositionPlans(
   /** Entry IDs to add to the disabled vote (injectors of either kind). */
   readonly addDisabled: readonly string[];
 } {
+  const deferPt = !!opts?.deferPositionPtToHost;
   const mutated: MutatedEntry[] = [];
   const injectAt: InjectAtPlan[] = [];
   const positionPtByName: Map<string, string[]> = new Map();
@@ -579,10 +492,12 @@ export function computeInjectAndPositionPlans(
     entry: WorldInfoEntryView;
     plan: InjectPlan | null;
     posPt: string | null;
+    body: string;
   };
   const classified: Classified[] = sorted.map((entry) => {
-    const decorators = readDecorators(entry);
+    const { active: decorators, remainingContent: body } = entryDecorators(entry);
     return {
+      body,
       entry,
       plan: parseInjectPlan(decorators),
       posPt: readPositionPtName(decorators),
@@ -590,79 +505,60 @@ export function computeInjectAndPositionPlans(
   });
 
   // Targets pool: non-injector entries. Working content map so injectors stack.
-  // getStrippedContent returns the post-decorator body for entries with empty
-  // stash; pass-through for properly-stashed entries.
   const targetContent: Map<string, string> = new Map();
   for (const c of classified) {
     if (c.plan === null) {
-      targetContent.set(c.entry.id, getStrippedContent(c.entry));
+      targetContent.set(c.entry.id, c.body);
     }
   }
 
-  // Process inject_lore in priority desc, BEFORE pt_* aggregation. A pt_X
-  // entry that's also an inject_lore target must surface mutated content.
-  for (const c of classified) {
-    if (c.plan === null) continue;
-    if (!c.plan.lore) continue;
+  // Owned slots and injectors must survive selection and budgeting independently.
+  if (!deferPt) {
+    for (const { plan, body } of classified) {
+      if (!plan?.lore) continue;
+      const target = classified.find((t) => !t.plan && t.entry.comment === plan.location);
+      if (!target) continue;
+      const current = targetContent.get(target.entry.id) ?? target.body;
+      targetContent.set(target.entry.id, applyInjectMerge(current, body, plan.operation, plan.param));
+    }
 
-    // Find target by comment match.
-    const target = classified.find(
-      (t) => t.plan === null && t.entry.comment === c.plan!.location,
-    );
-    if (!target) continue;
-
-    const current = targetContent.get(target.entry.id) ?? getStrippedContent(target.entry);
-    const merged = applyInjectMerge(
-      current,
-      getStrippedContent(c.entry),
-      c.plan.operation,
-      c.plan.param,
-    );
-    targetContent.set(target.entry.id, merged);
+    for (const c of classified) {
+      if (c.posPt === null) continue;
+      const list = positionPtByName.get(c.posPt) ?? [];
+      list.push(targetContent.get(c.entry.id) ?? c.body);
+      positionPtByName.set(c.posPt, list);
+    }
   }
 
-  // pt_*: each pt_<NAME> contributes under NAME. Reads from targetContent
-  // so post-merge content surfaces. Injectors carry stripped content.
   for (const c of classified) {
-    if (c.posPt === null) continue;
-    const content = c.plan === null
-      ? (targetContent.get(c.entry.id) ?? getStrippedContent(c.entry))
-      : getStrippedContent(c.entry);
-    const list = positionPtByName.get(c.posPt) ?? [];
-    list.push(content);
-    positionPtByName.set(c.posPt, list);
-  }
-
-  // inject_at plans, consumed post-assembly by registerInterceptor.
-  for (const c of classified) {
-    if (c.plan === null) continue;
-    if (c.plan.lore) continue;
-    injectAt.push({
-      entryId: c.entry.id,
-      loc: c.plan.location,
-      operation: c.plan.operation,
-      content: c.entry.content,
-      param: c.plan.param,
-    });
-  }
-
-  // Single-pass disabled-voting: each entry contributes at most one disable
-  // vote regardless of how many decorator roles it carries.
-  for (const c of classified) {
-    const isInjector = c.plan !== null;
-    const isSlotFiller = c.posPt !== null;
-    if (isInjector || isSlotFiller) {
+    if (deferPt && c.plan) {
+      const { location, operation, param, lore } = c.plan;
+      mutated.push({
+        entryId: c.entry.id, content: c.body,
+        ...(!lore && c.posPt !== null ? { slotName: c.posPt } : {}),
+        ownerData: lore ? { injectLore: location, operation, param } : { injectAt: location, operation, param },
+      });
+      continue;
+    }
+    if (c.plan && !c.plan.lore) {
+      injectAt.push({
+        entryId: c.entry.id, loc: c.plan.location, operation: c.plan.operation,
+        content: c.entry.content, param: c.plan.param,
+      });
+    }
+    if (c.plan !== null || (c.posPt !== null && !deferPt)) {
       addDisabled.push(c.entry.id);
+      continue;
     }
-  }
-
-  // Emit mutated entries: non-injector, non-slot-filler whose content changed
-  // (typically inject_lore targets).
-  for (const c of classified) {
-    if (c.plan !== null) continue;
-    if (c.posPt !== null) continue;
+    if (c.posPt !== null) {
+      // Only an owned preset budgets slot bodies through loadLoreBookV3Prompt.
+      const content = targetContent.get(c.entry.id) ?? c.body;
+      mutated.push({ entryId: c.entry.id, content, slotName: c.posPt });
+      continue;
+    }
     const final = targetContent.get(c.entry.id);
-    if (final !== undefined && final !== c.entry.content) {
+    // An archived rule may already be stripped from the recovered text but still be present on the host.
+    if (final !== undefined && final !== (c.entry.storedContent ?? c.entry.content)) {
       mutated.push({ entryId: c.entry.id, content: final });
     }
   }
@@ -679,6 +575,7 @@ export function computeInjectAndPositionPlans(
 export function runWorldInfoInterceptor(
   ctx: WorldInfoCtx,
   verbose?: (msg: string) => void,
+  opts?: { readonly deferPositionPtToHost?: boolean },
 ): InterceptorOutcome {
   const disabled: string[] = [];
   const forced: string[] = [];
@@ -692,7 +589,15 @@ export function runWorldInfoInterceptor(
       perEntry.push({ entryId: entry.id, keep: false, reason: 'already_disabled' });
       continue;
     }
-    const result = evaluatePreActivationGates(entry, ctx, verbose);
+    const entryCtx = entry.scanDepth === undefined ? ctx : { ...ctx, defaultScanDepth: entry.scanDepth };
+    const result = evaluatePreActivationGates(entry, entryCtx, verbose);
+    // The host retries positive probabilities on each eligible pass in source order.
+    if (result.keep && !result.force && entry.zeroProbability) {
+      disabled.push(entry.id);
+      perEntry.push({ entryId: entry.id, keep: false, reason: 'probability' });
+      reasonCounts['probability'] = (reasonCounts['probability'] ?? 0) + 1;
+      continue;
+    }
     perEntry.push({
       entryId: entry.id,
       keep: result.keep,
@@ -706,13 +611,13 @@ export function runWorldInfoInterceptor(
     } else if (result.force) {
       forced.push(entry.id);
     }
-    const writes = computeStickyWrites(entry, ctx);
+    const writes = computeStickyWrites(entry, entryCtx);
     if (writes.length > 0) stickyWrites.push(...writes);
   }
 
   // Pass 2: Tier 3 inject + position over Tier-2 survivors only.
   const disabledSet = new Set<string>(disabled);
-  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet);
+  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, opts);
   for (const id of t3.addDisabled) {
     if (!disabledSet.has(id)) {
       disabled.push(id);

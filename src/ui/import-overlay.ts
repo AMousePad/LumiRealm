@@ -14,6 +14,7 @@ export interface ImportOverlayHandle {
     onCancel?: () => boolean | void,
     totalBytes?: number,
   ): boolean;
+  notifyPresetUpgradeStart(uploadId: string): void;
   notifyImportError(message: string): void;
   setUploadProgress(sent: number, total: number): void;
   destroy(): void;
@@ -123,6 +124,7 @@ export function setupImportOverlay(
   let pendingConsentRequestId: string | null = null;
   let pendingCancel: (() => boolean | void) | null = null;
   let importing = false;
+  let pendingUpgrade: string | null = null;
   const queuedOperations = new Map<string, Extract<BackendToFrontend, { type: 'operation_progress' }>>();
 
   function setIndeterminate(): void {
@@ -206,6 +208,7 @@ export function setupImportOverlay(
     phaseEl.textContent = PHASE_LABEL[phase] ?? phase;
     messageEl.textContent = message || '';
     lastPhase = phase;
+    if (phase === 'done' || phase === 'error') pendingUpgrade = null;
     if (phase === 'done' || phase === 'error' || phase === 'saving_payload') lockCancel();
     if (phase === 'done') {
       pendingConsentRequestId = null;
@@ -340,6 +343,12 @@ export function setupImportOverlay(
     return true;
   }
 
+  function notifyPresetUpgradeStart(uploadId: string): void {
+    if (!importing) return;
+    pendingUpgrade = uploadId;
+    applyProgress('saving_payload', 'Upgrading preset…', null);
+  }
+
   function setUploadProgress(sent: number, total: number): void {
     if (!importing) return;
     if (!visible) showOverlay(label || 'character');
@@ -366,7 +375,14 @@ export function setupImportOverlay(
         }
         break;
       }
+      case 'preset_upgrade_result': {
+        if (pendingUpgrade !== msg.uploadId) break;
+        if (msg.ok) applyProgress('done', `Upgraded "${msg.presetName ?? msg.presetId}"`, 1);
+        else applyProgress('error', msg.error || 'Preset upgrade failed', null);
+        break;
+      }
       case 'import_progress': {
+        if (pendingUpgrade !== null) break;
         if (!visible && msg.phase !== 'done' && msg.phase !== 'error') {
           showOverlay(label || 'character');
         }
@@ -410,7 +426,7 @@ export function setupImportOverlay(
     overlay.remove();
   }
 
-  return { handleBackendMessage, notifyImportStart, setUploadProgress, notifyImportError: message => { if (importing) applyProgress('error', message, null); }, destroy };
+  return { handleBackendMessage, notifyImportStart, notifyPresetUpgradeStart, setUploadProgress, notifyImportError: message => { if (importing) applyProgress('error', message, null); }, destroy };
 }
 
 function formatBytes(n: number): string {
