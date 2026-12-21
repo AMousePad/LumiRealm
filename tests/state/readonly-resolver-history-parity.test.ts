@@ -99,6 +99,20 @@ describe("readonly resolver Risu chat view", () => {
     expect(await select("1")).toEqual(["Shown", "calm"]);
   });
 
+  test("loadLoreBookV3Prompt budgets the selected jbtoggled branch on each request", async () => {
+    const resolver = makeResolver();
+    const long = "long ".repeat(60).trim();
+    const select = (jailbreakToggle: boolean) => resolver.resolveMany([
+      "{{#when::{{jbtoggled}}}}" + long + "{{:else}}X{{/}}",
+      "{{#when::{{jbtoggled}}}}Y{{:else}}" + long + "{{/}}",
+    ], CHAT, CHARACTER, USER, { cbsContext: true,
+      ownedPreset: { toggles: {}, overrides: {}, defaults: {}, jailbreakToggle },
+    });
+    expect(await select(false)).toEqual(["X", long]);
+    expect(await select(true)).toEqual([long, "Y"]);
+    expect(await select(false)).toEqual(["X", long]);
+  });
+
   test("lore uses saved preferences until the preset supplies an override", async () => {
     const resolver = makeResolver();
     (globalThis as any).spindle.userStorage.getJson = async () => ({ toggle_show: "1" });

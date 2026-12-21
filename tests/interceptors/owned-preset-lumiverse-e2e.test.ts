@@ -304,6 +304,23 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     expect(fullJoined).not.toContain('Oversized');
     expect(fullJoined).not.toContain('Host auto system prompt must be suppressed');
     expect(fullJoined).not.toContain('Host auto PHI must be suppressed');
+
+    const gated = mapLoreBookEntry(loreBookSchema.parse({
+      key: 'dragon', secondkey: '', comment: 'Toggle', insertorder: 20, mode: 'normal', alwaysActive: false, selective: false,
+      content: '@@position pt_cost\n{{#when::{{jbtoggled}}}}' + 'Long '.repeat(300) + '{{:else}}X{{/}}',
+    }), book.id, new Map(), 0, () => crypto.randomUUID(), 3);
+    mods.wbMod.createEntry(USER_ID, book.id, gated);
+    for (const jailbreakToggle of [false, true]) {
+      const { preset } = translateRisuPreset({ jailbreakToggle, promptTemplate: [
+        { type: 'plain', role: 'system', text: 'C[{{position::cost}}]' },
+        { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+      ] }, 'cost.risup', { owned: true });
+      const presetOverride = mods.presetMod.createPreset(USER_ID, { ...preset, provider: 'openai' });
+      const { messages } = await mods.assemblyMod.assemblePrompt({
+        userId: USER_ID, chatId: chat.id, generationType: 'normal', presetOverride, macroCommit: false,
+      });
+      expect(messages[0].content).toBe(jailbreakToggle ? 'C[]' : 'C[X]');
+    }
   }, 45_000);
 
   test('an unowned preset keeps its single activation slot when a card also has named lore', async () => {

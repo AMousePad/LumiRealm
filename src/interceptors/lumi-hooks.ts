@@ -67,6 +67,7 @@ import {
   isOwnedVerbatimPreset,
   parseRisuDefaultVariables,
   readLumirealmPresetMeta,
+  type LumirealmPresetMetadata,
 } from '../core/preset/owned-metadata.js';
 import {
   evaluateOwnedPresetBlock,
@@ -1018,7 +1019,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         ownsPreset?: true;
         ownedPreset?: {
           id: string;
-          metadata?: { defaultVariables?: string };
+          metadata?: LumirealmPresetMetadata;
           promptVariables: Record<string, unknown>;
           promptVariableDefaults: Record<string, unknown>;
           frameVariables?: Readonly<Record<string, string>>;
@@ -1131,6 +1132,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
               toggles: snapshot?.values ?? {},
               overrides: snapshot?.overrides ?? {},
               defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
+              jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
               ...(preset.frameVariables ? { frame: {
                 messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables,
               } } : {}),

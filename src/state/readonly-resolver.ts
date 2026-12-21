@@ -53,6 +53,7 @@ export interface LoreResolutionOptions {
     toggles: Readonly<Record<string, string>>;
     overrides: Readonly<Record<string, string>>;
     defaults: Readonly<Record<string, string>>;
+    jailbreakToggle?: boolean;
     frame?: { messages: readonly Message[]; variables: Readonly<Record<string, string>> };
   };
 }
@@ -173,7 +174,11 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       ...(userId !== undefined ? { userId } : {}),
       characterId,
       ...(cbsContext ? { cbsContext: true, currentMessageIndexOverride: -1 } : {}),
-      ...(ownedPreset ? { presetDefaultVariables: ownedPreset.defaults, visualize: false } : {}),
+      ...(ownedPreset ? {
+        presetDefaultVariables: ownedPreset.defaults,
+        jailbreakToggle: ownedPreset.jailbreakToggle === true,
+        visualize: false,
+      } : {}),
       ...(scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0
         ? { scriptstateDefaults }
         : {}),

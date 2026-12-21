@@ -31753,6 +31753,7 @@ function createLumiInterceptors(deps) {
             toggles: snapshot?.values ?? {},
             overrides: snapshot?.overrides ?? {},
             defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
+            jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
             ...preset.frameVariables ? { frame: {
               messages: extractRisuMessageFrame(ctx.messages).messages,
               variables: preset.frameVariables
@@ -33571,7 +33572,11 @@ function createReadonlyResolver(deps) {
       ...userId !== undefined ? { userId } : {},
       characterId,
       ...cbsContext ? { cbsContext: true, currentMessageIndexOverride: -1 } : {},
-      ...ownedPreset ? { presetDefaultVariables: ownedPreset.defaults, visualize: false } : {},
+      ...ownedPreset ? {
+        presetDefaultVariables: ownedPreset.defaults,
+        jailbreakToggle: ownedPreset.jailbreakToggle === true,
+        visualize: false
+      } : {},
       ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
       ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
       userName: persona?.name ?? "",
