@@ -10540,6 +10540,8 @@ function applyDecoratorsToEntry(entry, decorators) {
       extOut = { ...entry.extensions };
     return extOut;
   };
+  if (state.match_whole_words === false)
+    ensureExt()["_risu_match_partial_word"] = true;
   if (state.constant === true && state.probability !== undefined)
     ensureExt()["_risu_force_activate"] = true;
   if (state.position === 0 || state.position === 1) {
@@ -30042,23 +30044,26 @@ function rowHashes(row) {
 }
 function legacyActivationHashes(lore, row) {
   const extensions = { ...row.extensions };
+  const partial = extensions["_risu_match_partial_word"] === true;
+  delete extensions["_risu_match_partial_word"];
+  const hashes = partial ? rowHashes({ ...row, extensions }) : [];
   const groups = extensions["_risu_additional_keys"] ?? (row.selective_logic === 2 ? [row.keysecondary] : []);
   if (!Array.isArray(groups) || !groups.length && !extensions["_risu_force_activate"])
-    return [];
+    return hashes;
   delete extensions["_risu_additional_keys"];
   delete extensions["_risu_force_activate"];
   delete extensions["_risu_depth_direction"];
   if (extensions["_risu_reverse_depth_note"]) {
     extensions["_risu_reverse_depth_note"] = "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
   }
-  return rowHashes({
+  return [...hashes, ...rowHashes({
     ...row,
     extensions,
     key: [...row.key, ...groups.flat()],
     keysecondary: splitKeywords(lore.secondkey),
     selective: lore.selective,
     selective_logic: 0
-  });
+  })];
 }
 function buildModuleRows(rawRows, dropEmpty) {
   const loreRows = [];
@@ -30073,7 +30078,7 @@ function buildModuleRows(rawRows, dropEmpty) {
     loreRows.push(lore);
   }
   const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true));
-  if (!placements.some(Boolean) && !loreRows.some((lore) => /@@(?:additional_keys|activate)\b/.test(lore.content)))
+  if (!placements.some(Boolean) && !loreRows.some((lore) => /@@(?:additional_keys|activate|match_partial_word)\b/.test(lore.content)))
     return new Map;
   const projected = mapLoreBook(loreRows, {
     worldBookId: "runtime-source",
@@ -30672,6 +30677,8 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
   for (const dec of decorators) {
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name))
       continue;
+    if (entry.hostKeyScan && (dec.name === "exclude_keys" || dec.name === "exclude_keys_all"))
+      continue;
     let result;
     switch (dec.name) {
       case "is_greeting":
@@ -31024,7 +31031,7 @@ var init_lorebook_decorator_runtime = __esm(() => {
 });
 
 // src/interceptors/lumi-hooks.ts
-function risuScanOptions(entry, messageCount, defaultDepth, recovered) {
+function risuScanOptions(entry, messageCount, defaultDepth, fullWordMatching, recovered) {
   const keys = recovered ?? entry;
   const groups = [];
   if (keys.selective && keys.keysecondary.length)
@@ -31038,13 +31045,25 @@ function risuScanOptions(entry, messageCount, defaultDepth, recovered) {
         groups.push(group);
     }
   }
+  const excludedGroups = [];
+  let matchWholeWords = entry.match_whole_words === true || fullWordMatching && keys.extensions["_risu_match_partial_word"] !== true;
+  const { active } = readLoreDecorators(entry.content, entry.extensions["_risu_decorators"]);
+  for (const { name, args } of active) {
+    if (name === "match_full_word" || name === "match_partial_word")
+      matchWholeWords = name === "match_full_word";
+    if (name === "exclude_keys" && args.length)
+      excludedGroups.push({ keys: args });
+    if (name === "exclude_keys_all")
+      excludedGroups.push({ keys: args, all: true });
+  }
   const depth = entry.scan_depth ?? defaultDepth;
   return {
     excludeGreeting: true,
     ...typeof depth === "number" ? { messageStart: messageCount - depth } : {},
     ...recovered ? { primaryKeys: recovered.key } : {},
     ...groups.length ? { secondaryGroups: groups } : {},
-    ...entry.use_regex ? { regexLiterals: true } : { literalMode: "risu" }
+    ...excludedGroups.length ? { excludedGroups } : {},
+    ...entry.use_regex ? { regexLiterals: true } : { literalMode: "risu", matchWholeWords }
   };
 }
 function cardWorldInfoSettings(active, ownsPreset) {
@@ -31056,11 +31075,12 @@ function cardWorldInfoSettings(active, ownsPreset) {
   const raw = data["character_book"];
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     return;
-  const { scan_depth, recursive_scanning, token_budget } = raw;
+  const { scan_depth, recursive_scanning, token_budget, extensions } = raw;
   if (ownsPreset && (recursive_scanning == null || token_budget == null || scan_depth == null))
     return;
   return {
     disableRecursion: recursive_scanning === false,
+    fullWordMatching: extensions?.["risu_fullWordMatching"] === true,
     scanDepth: ownsPreset && typeof scan_depth === "number" && Number.isSafeInteger(scan_depth) ? scan_depth : null
   };
 }
@@ -31626,6 +31646,7 @@ function createLumiInterceptors(deps) {
           id: e.id,
           disabled: e.disabled,
           ...ownsPreset && e.constant && e.use_probability && typeof e.extensions?.["_risu_source_hash"] === "string" && (recovered.get(e.id) ?? e).extensions["_risu_force_activate"] !== true ? { constantProbability: e.probability } : {},
+          hostKeyScan: ownsPreset && typeof e.extensions?.["_risu_source_hash"] === "string",
           ...ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {},
           comment: typeof e.comment === "string" ? e.comment : "",
           key: Array.isArray(e.key) ? e.key : [],
@@ -31757,7 +31778,7 @@ function createLumiInterceptors(deps) {
         const rows = ownsPreset ? orderRisuLore(selectionEntries, "source") : selectionEntries;
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
-          const scan = ownsPreset && !entry.constant && entry.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) : undefined;
+          const scan = ownsPreset && !entry.constant && entry.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, recovered.get(entry.id)) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions["_risu_description_side"];
@@ -31828,6 +31849,7 @@ var init_lumi_hooks = __esm(() => {
   init_local_lore();
   init_lorebook();
   init_risu_helpers();
+  init_lorebook_decorators();
   init_lorebook2();
   init_screen_dims_cache();
   init_messages_cache();

@@ -14,6 +14,8 @@ type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').Worl
     readonly messageStart?: number;
     readonly primaryKeys?: readonly string[];
     readonly secondaryGroups?: readonly (readonly string[])[];
+    readonly excludedGroups?: readonly { readonly keys: readonly string[]; readonly all?: true }[];
+    readonly matchWholeWords?: boolean;
     readonly regexLiterals?: true;
     readonly literalMode?: 'risu';
   };
@@ -85,6 +87,7 @@ import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
 import { readLocalLore } from '../interpreter/runtime/local-lore.js';
 import { loreBookSchema } from '../core/schemas/lorebook.js';
 import { pickHashRand } from '../risu-compat/risu-helpers.js';
+import { readLoreDecorators } from '../core/mappers/lorebook-decorators.js';
 import { mapLoreBookEntry } from '../core/mappers/lorebook.js';
 import { getScreenDims } from '../interpreter/screen-dims-cache.js';
 import { getCachedMessages } from '../interpreter/messages-cache.js';
@@ -174,6 +177,7 @@ function risuScanOptions(
   entry: import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO,
   messageCount: number,
   defaultDepth: number | null,
+  fullWordMatching: boolean,
   recovered?: import('../core/lumiverse/types.js').LumiWorldBookEntry,
 ): NonNullable<WorldInfoMutation['scan']> {
   const keys = recovered ?? entry;
@@ -187,13 +191,23 @@ function risuScanOptions(
       if (!groups.some(g => g.length === group.length && g.every((key, i) => key === group[i]))) groups.push(group);
     }
   }
+  const excludedGroups: { keys: readonly string[]; all?: true }[] = [];
+  let matchWholeWords = entry.match_whole_words === true ||
+    (fullWordMatching && keys.extensions['_risu_match_partial_word'] !== true);
+  const { active } = readLoreDecorators(entry.content, entry.extensions['_risu_decorators']);
+  for (const { name, args } of active) {
+    if (name === 'match_full_word' || name === 'match_partial_word') matchWholeWords = name === 'match_full_word';
+    if (name === 'exclude_keys' && args.length) excludedGroups.push({ keys: args });
+    if (name === 'exclude_keys_all') excludedGroups.push({ keys: args, all: true });
+  }
   const depth = entry.scan_depth ?? defaultDepth;
   return {
     excludeGreeting: true,
     ...(typeof depth === 'number' ? { messageStart: messageCount - depth } : {}),
     ...(recovered ? { primaryKeys: recovered.key } : {}),
     ...(groups.length ? { secondaryGroups: groups } : {}),
-    ...(entry.use_regex ? { regexLiterals: true } : { literalMode: 'risu' }),
+    ...(excludedGroups.length ? { excludedGroups } : {}),
+    ...(entry.use_regex ? { regexLiterals: true } : { literalMode: 'risu', matchWholeWords }),
   };
 }
 
@@ -205,11 +219,12 @@ function cardWorldInfoSettings(active: ActiveCard, ownsPreset: boolean) {
     ? root['data'] as Record<string, unknown> : root;
   const raw = data['character_book'];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
-  const { scan_depth, recursive_scanning, token_budget } = raw as Record<string, unknown>;
+  const { scan_depth, recursive_scanning, token_budget, extensions } = raw as Record<string, unknown>;
   // convertCharbook only installs loreSettings when all three fields are present.
   if (ownsPreset && (recursive_scanning == null || token_budget == null || scan_depth == null)) return;
   return {
     disableRecursion: recursive_scanning === false,
+    fullWordMatching: (extensions as Record<string, unknown> | undefined)?.['risu_fullWordMatching'] === true,
     scanDepth: ownsPreset && typeof scan_depth === 'number' && Number.isSafeInteger(scan_depth) ? scan_depth : null,
   };
 }
@@ -1027,6 +1042,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             ...(ownsPreset && e.constant && e.use_probability && typeof e.extensions?.['_risu_source_hash'] === 'string'
               && (recovered.get(e.id) ?? e).extensions['_risu_force_activate'] !== true
               ? { constantProbability: e.probability } : {}),
+            hostKeyScan: ownsPreset && typeof e.extensions?.['_risu_source_hash'] === 'string',
             ...(ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {}),
             comment: typeof e.comment === 'string' ? e.comment : '',
             key: Array.isArray(e.key) ? e.key : [],
@@ -1222,7 +1238,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
           const scan = ownsPreset && !entry.constant && entry.key.length > 0
-            ? risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) : undefined;
+            ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, recovered.get(entry.id)) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions['_risu_description_side'];

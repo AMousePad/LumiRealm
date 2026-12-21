@@ -703,13 +703,69 @@ describe('createLumiInterceptors', () => {
     };
     const settings = { scan_depth: 1, token_budget: 800, recursive_scanning: true };
     const result = await run(settings);
-    expect(result.disabled).toEqual(['wide']);
+    expect(result.disabled).toBeUndefined();
+    expect(result.mutated.find(e => e.id === 'wide')?.scan)
+      .toMatchObject({ excludedGroups: [{ keys: ['castle'] }] });
     expect(result.mutated.find(e => e.id === 'rule')?.scan).toMatchObject({ messageStart: 1 });
     expect(result.mutated.find(e => e.id === 'wide')?.scan).toMatchObject({ messageStart: 0 });
-    expect((await run({ scan_depth: 1 })).disabled).toEqual(['rule', 'wide']);
+    expect((await run({ scan_depth: 1 })).mutated.find(e => e.id === 'rule')?.scan)
+      .toMatchObject({ messageStart: 0 });
     expect((await run({ ...settings, scan_depth: 0 })).mutated.find(e => e.id === 'rule')?.scan)
       .toMatchObject({ messageStart: 2 });
-    expect((await run({ ...settings, scan_depth: 3 })).disabled).toEqual(['wide']);
+    expect((await run({ ...settings, scan_depth: 3 })).mutated.find(e => e.id === 'rule')?.scan)
+      .toMatchObject({ messageStart: -1 });
+  });
+
+  test('loadLoreBookV3Prompt delegates negative keys to the same scan as positive keys, except for constants', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const base = worldInfoEntry('rule', { content: '@@exclude_keys moon,sun\n@@exclude_keys_all rain,fog\nBody',
+      key: ['dragon'], extensions: { _risu_source_hash: 'stamp' } });
+    const ctx = { chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', messages: [worldInfoMessage('0', 'dragon moon')],
+      chatTurn: 1, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+      entries: [base, { ...base, id: 'constant', constant: true },
+        { ...base, id: 'regex', use_regex: true, key: ['/dragon/i'], content: '@@exclude_keys /moon/i\nBody' },
+        { ...base, id: 'unstamped', extensions: {} }],
+    };
+    const result = await captured.worldInfoInterceptor!({ ...ctx, ownsPreset: true }) as {
+      disabled: string[]; mutated: { id: string; scan: unknown }[];
+    };
+    expect(result.disabled).toEqual(['unstamped']);
+    const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
+    expect(scans.rule).toMatchObject({ excludedGroups: [{ keys: ['moon', 'sun'] }, { keys: ['rain', 'fog'], all: true }] });
+    expect(scans.constant).toEqual({ sourceOrder: 1 });
+    expect(scans.regex).toMatchObject({ regexLiterals: true, excludedGroups: [{ keys: ['/moon/i'] }] });
+    expect(await captured.worldInfoInterceptor!(ctx)).toMatchObject({ disabled: ['rule', 'constant', 'unstamped'] });
+  });
+
+  test('convertCharbook applies the card word boundary only to entries without overrides, including archived partials', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const source = (content: string) => loreBookSchema.parse({ key: 'dragon', secondkey: '', selective: false, insertorder: 10,
+      comment: 'Gate', content, mode: 'normal', alwaysActive: false });
+    const map = (text: string, id: string) => ({ ...mapLoreBookEntry(source(text), 'book', new Map(), 0, () => id),
+      book_source: 'character' });
+    const partial = map('@@match_partial_word\nBody', 'partial');
+    const saved = { ...partial, id: 'saved', extensions: { ...partial.extensions } };
+    delete saved.extensions['_risu_match_partial_word'];
+    saved.extensions['_risu_source_hash'] = computeEntrySourceHash(saved);
+    const normal = map('Body', 'default');
+    normal.extensions['_risu_array_index'] = 1;
+    const entries = [normal, partial, saved, map('@@match_full_word\nBody', 'full')];
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { module: { lorebook: [source('@@match_partial_word\nBody')] },
+      card: { data: { character_book: { scan_depth: 1, recursive_scanning: true, token_budget: 800,
+        extensions: { risu_fullWordMatching: true } } } } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries, ownsPreset: true, messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: { matchWholeWords?: boolean } }[] };
+    const words = Object.fromEntries(result.mutated.map(m => [m.id, m.scan.matchWholeWords]));
+    expect(words).toMatchObject({ default: true, partial: false, saved: false, full: true });
+    expect(partial.match_whole_words).toBe(false);
+    expect(saved.extensions).not.toHaveProperty('_risu_match_partial_word');
   });
 
   test('owned selection receives the current toggles and template variable defaults for stamped lore', async () => {

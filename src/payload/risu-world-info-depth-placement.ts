@@ -178,18 +178,21 @@ function rowHashes(row: Record<string, unknown>): string[] {
 // Reconstruct the old stamp from the archive so a live edit never inherits its gates.
 function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string[] {
   const extensions = { ...row.extensions };
+  const partial = extensions['_risu_match_partial_word'] === true;
+  delete extensions['_risu_match_partial_word'];
+  const hashes = partial ? rowHashes({ ...row, extensions }) : [];
   const groups = extensions['_risu_additional_keys'] ?? (row.selective_logic === 2 ? [row.keysecondary] : []);
-  if (!Array.isArray(groups) || (!groups.length && !extensions['_risu_force_activate'])) return [];
+  if (!Array.isArray(groups) || (!groups.length && !extensions['_risu_force_activate'])) return hashes;
   delete extensions['_risu_additional_keys'];
   delete extensions['_risu_force_activate'];
   delete extensions['_risu_depth_direction'];
   if (extensions['_risu_reverse_depth_note']) {
     extensions['_risu_reverse_depth_note'] = 'reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.';
   }
-  return rowHashes({
+  return [...hashes, ...rowHashes({
     ...row, extensions, key: [...row.key, ...groups.flat()],
     keysecondary: splitKeywords(lore.secondkey), selective: lore.selective, selective_logic: 0,
-  });
+  })];
 }
 
 function buildModuleRows(
@@ -210,7 +213,7 @@ function buildModuleRows(
   const placements = loreRows.map((lore) =>
     resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
-  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate)\b/.test(lore.content))) return new Map();
+  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate|match_partial_word)\b/.test(lore.content))) return new Map();
 
   const projected = mapLoreBook(loreRows, {
     worldBookId: 'runtime-source',

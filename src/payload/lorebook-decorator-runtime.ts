@@ -13,6 +13,7 @@ export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
   readonly constantProbability?: number;
+  readonly hostKeyScan?: boolean;
   readonly scanDepth?: number;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
@@ -318,6 +319,7 @@ export function evaluatePreActivationGates(
   let force = false;
   for (const dec of decorators) {
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name)) continue;
+    if (entry.hostKeyScan && (dec.name === 'exclude_keys' || dec.name === 'exclude_keys_all')) continue;
     let result: DecoratorEvalResult;
     switch (dec.name) {
       case 'is_greeting':
