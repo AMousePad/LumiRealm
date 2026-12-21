@@ -606,6 +606,22 @@ describe('createLumiInterceptors', () => {
     expect(await captured.worldInfoInterceptor!(ctx)).not.toHaveProperty('disabled');
   });
 
+  test('sendChat shares ordinary lore across repeated book blocks but leaves description wrappers independent', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const row = { ...worldInfoEntry('book', { extensions: { _risu_source_hash: 'source' } }), position: 0 };
+    const result = await captured.worldInfoInterceptor!({
+      chatId: 'chat-1', ownsPreset: true, messages: [], chatTurn: 0, chatMetadata: {},
+      activationSettings: { globalScanDepth: 5 },
+      entries: [row, { ...row, id: 'desc', extensions: { ...row.extensions, _risu_description_side: 'before' } }],
+    }) as { mutated: { placement: unknown }[] };
+    expect(result.mutated.map(m => m.placement)).toEqual([
+      { type: 'preset_block', marker: 'world_info_before', side: 'before', shared: true },
+      { type: 'preset_block', marker: 'char_description', side: 'before', prepend: true },
+    ]);
+  });
+
   test('worldInfoInterceptor: requests insertion output order only for imported lore', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();

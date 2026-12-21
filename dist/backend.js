@@ -31835,7 +31835,7 @@ function createLumiInterceptors(deps) {
             else if (entry.position === 1 && side === "after" || entry.position === 0 && !side && hasAfterDescriptionPosition(entry))
               placement = descriptionPlacement("after");
             else if (entry.position === 0)
-              placement = { type: "preset_block", marker: "world_info_before", side: "before" };
+              placement = { type: "preset_block", marker: "world_info_before", side: "before", shared: true };
             else if (entry.position === 4) {
               const direction = entry.extensions["_risu_depth_direction"] ?? (entry.extensions["_risu_reverse_depth_note"] ? "from_end" : "from_start");
               if (direction === "from_end" || entry.depth > 0)
