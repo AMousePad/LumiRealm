@@ -32644,19 +32644,32 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
   const unbound = [...legacyBlockByItemKey].filter(([key]) => !existingByItemKey.has(key)).map(([, block]) => block);
   const reserved = new Map;
   const aligned = (a, b) => a.position === b.position && a.depth === b.depth && a.role === b.role;
-  for (const block of existingContentBlocks) {
-    if (existingMeta?.blockMeta?.[block.id])
-      continue;
-    const same = unbound.filter((b) => b.marker === block.marker && b.content === block.content);
-    const named = same.filter((b) => b.name === block.name);
-    const matches = named.length || !block.content ? named : same;
-    if (!matches.length)
-      continue;
-    const possible = matches.length === 1 ? matches : matches.filter((b) => aligned(block, b));
-    if (possible.length !== 1) {
-      throw new TranslationError("risup/migration_conflict", 'Ambiguous source for "' + block.name + '".');
+  const withoutMeta = existingContentBlocks.filter((block) => !existingMeta?.blockMeta?.[block.id]);
+  for (const pass of ["exact", "extended", "title"]) {
+    const claimed = new Set(reserved.values());
+    const remaining = unbound.filter((b) => !claimed.has(b));
+    for (const block of withoutMeta) {
+      if (reserved.has(block.id))
+        continue;
+      const siblings = remaining.filter((b) => b.marker === block.marker);
+      const named = siblings.filter((b) => b.name === block.name);
+      let matches = named;
+      if (pass === "exact") {
+        matches = named.filter((b) => b.content === block.content);
+        if (!matches.length && block.content)
+          matches = siblings.filter((b) => b.content === block.content);
+      } else if (pass === "extended") {
+        const pool = named.length ? named : siblings;
+        matches = pool.filter((b) => b.content.trim() && block.content.includes(b.content));
+      }
+      if (!matches.length)
+        continue;
+      const possible = matches.length === 1 ? matches : matches.filter((b) => aligned(block, b));
+      if (possible.length !== 1) {
+        throw new TranslationError("risup/migration_conflict", 'Ambiguous source for "' + block.name + '".');
+      }
+      reserved.set(block.id, possible[0]);
     }
-    reserved.set(block.id, possible[0]);
   }
   const findMatchingExistingBlock = (key, legacy) => {
     const byMeta = existingByItemKey.get(key);

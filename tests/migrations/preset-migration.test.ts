@@ -441,14 +441,19 @@ describe('Two-tier preset migration', () => {
     expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
   });
 
-  test('reserves an exact later sibling before matching a deleted block with the same default name', () => {
-    const text = '{{settempvar::x::Y}}{{gettempvar::x}}';
+  function legacyPair(first: { text: string; name?: string }, second: { text: string; name?: string }) {
     const raw = { name: 'Rules', promptTemplate: [
-      { type: 'plain', text: 'Old' }, { type: 'plain', text }, { type: 'chat' },
+      { type: 'plain', ...first }, { type: 'plain', ...second }, { type: 'chat' },
     ] };
     const { preset } = translateRisuPreset(raw, 'rules.risup');
     const existing = { ...preset, id: 'rules', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
     delete existing.metadata['lumirealm'];
+    return { raw, existing };
+  }
+
+  test('reserves an exact later sibling before matching a deleted block with the same default name', () => {
+    const text = '{{settempvar::x::Y}}{{gettempvar::x}}';
+    const { raw, existing } = legacyPair({ text: 'Old' }, { text });
     existing.prompt_order = existing.prompt_order.filter(b => b.content !== 'Old');
     const kept = existing.prompt_order.find(b => b.content.includes('{{setvar'))!;
     const merged = mergePresetInPlace(existing, raw);
@@ -456,13 +461,69 @@ describe('Two-tier preset migration', () => {
     expect(readLumirealmPresetMeta(merged.metadata)?.blockMeta?.[kept.id]?.itemIndex).toBe(1);
   });
 
+  test('restores an extended surviving sibling before assigning a deleted block by title', () => {
+    const text = '{{settempvar::x::Y}}{{gettempvar::x}}';
+    const { raw, existing } = legacyPair({ text: 'Old' }, { text });
+    existing.prompt_order = existing.prompt_order.filter(b => b.content !== 'Old');
+    const kept = existing.prompt_order.find(b => b.content.includes('{{setvar'))!;
+    kept.content += ' (edited)';
+    const merged = mergePresetInPlace(existing, raw);
+    expect(merged.prompt_order.filter(b => b.content)).toMatchObject([{ id: kept.id, content: text + ' (edited)' }]);
+    expect(readLumirealmPresetMeta(merged.metadata)?.blockMeta?.[kept.id]?.itemIndex).toBe(1);
+    kept.name = 'New title';
+    kept.content = 'Added: ' + kept.content;
+    const renamed = mergePresetInPlace(existing, raw);
+    expect(renamed.prompt_order.filter(b => b.content)).toMatchObject([
+      { id: kept.id, name: kept.name, content: 'Added: ' + text + ' (edited)' },
+    ]);
+    existing.prompt_order.push({ ...kept, id: 'custom', name: 'Prompt Block', content: 'Notes' });
+    const custom = mergePresetInPlace(existing, raw);
+    expect(custom.prompt_order.find(b => b.id === kept.id)?.content).toBe('Added: ' + text + ' (edited)');
+    expect(custom.prompt_order.find(b => b.id === 'custom')?.content).toBe('Notes');
+  });
+
+  test('matches extended siblings before assigning the remaining internal edit with a shared title', () => {
+    const text = '{{settempvar::x::Y}}{{gettempvar::x}}';
+    const { raw, existing } = legacyPair({ text: 'Some old text' }, { text });
+    const first = existing.prompt_order.find(b => b.content === 'Some old text')!;
+    const second = existing.prompt_order.find(b => b.content.includes('{{setvar'))!;
+    first.content = 'Some new text';
+    second.content += ' (edited)';
+    expect(mergePresetInPlace(existing, raw).prompt_order.filter(b => b.content)).toMatchObject([
+      { id: first.id, content: first.content }, { id: second.id, content: text + ' (edited)' },
+    ]);
+  });
+
+  test('a substring in a named edit does not claim a deleted sibling with a different title', () => {
+    const { raw, existing } = legacyPair(
+      { name: 'Deleted', text: 'word' },
+      { name: 'Kept', text: 'A word {{gettempvar::x}}' },
+    );
+    existing.prompt_order = existing.prompt_order.filter(b => b.name !== 'Deleted');
+    const kept = existing.prompt_order.find(b => b.name === 'Kept')!;
+    kept.content = kept.content.replace('A word', 'The word');
+    const merged = mergePresetInPlace(existing, raw);
+    expect(merged.prompt_order.filter(b => b.content)).toMatchObject([{ id: kept.id, content: 'The word {{gettempvar::x}}' }]);
+    expect(readLumirealmPresetMeta(merged.metadata)?.blockMeta?.[kept.id]?.itemIndex).toBe(1);
+  });
+
+  test('conflicting sibling edits without source identities leave the preset and archive untouched', async () => {
+    const { raw, existing } = legacyPair({ text: '{{slot::x}}' }, { text: '{{gettempvar::x}}' });
+    const [removed, kept] = existing.prompt_order.filter(b => b.content === '{{getvar::x}}');
+    existing.prompt_order = existing.prompt_order.filter(b => b.id !== removed!.id);
+    for (const content of ['{{getvar::x}} (edited)', '{{getvar::y}}']) {
+      kept!.content = content;
+      const { api, getById } = makePresetStore([existing]);
+      const storage = makeStorage();
+      await expect(upgradePresetFromBytes({ presetsApi: api, storage }, 'u1', existing.id,
+        new TextEncoder().encode(JSON.stringify(raw)), 'rules.risup')).rejects.toThrow(/ambiguous/i);
+      expect(getById(existing.id)).toEqual(existing);
+      expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
+    }
+  });
+
   test('does not guess between two identical translated siblings with different Risu calls', () => {
-    const raw = { name: 'Rules', promptTemplate: [
-      { type: 'plain', text: '{{slot::x}}' }, { type: 'plain', text: '{{gettempvar::x}}' }, { type: 'chat' },
-    ] };
-    const { preset } = translateRisuPreset(raw, 'rules.risup');
-    const existing = { ...preset, id: 'rules', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
-    delete existing.metadata['lumirealm'];
+    const { raw, existing } = legacyPair({ text: '{{slot::x}}' }, { text: '{{gettempvar::x}}' });
     const copies = existing.prompt_order.filter(b => b.content === '{{getvar::x}}');
     expect(copies).toHaveLength(2);
     existing.prompt_order = existing.prompt_order.filter(b => b.id !== copies[0]!.id);
