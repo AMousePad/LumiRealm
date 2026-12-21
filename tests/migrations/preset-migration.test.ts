@@ -550,6 +550,39 @@ describe('Two-tier preset migration', () => {
     }
   });
 
+  test('re-upload pairs equivalent duplicate blocks in occurrence order and preserves both identities', async () => {
+    for (const text of ['---', '{{settempvar::x::Y}}{{gettempvar::x}}']) {
+      const { raw, existing } = legacyPair({ text }, { text });
+      const pair = existing.prompt_order.filter(b => b.name === 'Prompt Block');
+      expect(pair).toHaveLength(2);
+      const { api, getById } = makePresetStore([existing]);
+      await upgradePresetFromBytes({ presetsApi: api, storage: makeStorage() }, 'u1', existing.id,
+        new TextEncoder().encode(JSON.stringify(raw)), 'rules.risup');
+      const result = getById(existing.id);
+      const kept = result.prompt_order.filter(b => b.name === 'Prompt Block');
+      expect(kept).toMatchObject(pair.map(b => ({ id: b.id, content: text })));
+      const meta = readLumirealmPresetMeta(result.metadata);
+      expect(kept.map(b => meta?.blockMeta?.[b.id]?.itemIndex)).toEqual([0, 1]);
+    }
+  });
+
+  test('matches repeated source rules one-to-one when both have edits', () => {
+    const text = '{{gettempvar::x}}';
+    const { raw, existing } = legacyPair({ text }, { text });
+    const pair = existing.prompt_order.filter(b => b.name === 'Prompt Block');
+    pair.forEach((b, i) => { b.content += ' ' + i; });
+    const result = mergePresetInPlace(existing, raw);
+    expect(result.prompt_order.filter(b => b.name === 'Prompt Block')).toMatchObject(
+      pair.map((b, i) => ({ id: b.id, content: text + ' ' + i })),
+    );
+  });
+
+  test('matching text cannot hide different runtime settings on source siblings', () => {
+    const { raw, existing } = legacyPair({ text: '---' }, { text: '---' });
+    Object.assign(raw.promptTemplate[1]!, { type2: 'jailbreak' });
+    expect(() => mergePresetInPlace(existing, raw)).toThrow(/ambiguous/i);
+  });
+
   test('does not guess between two identical translated siblings with different Risu calls', () => {
     const { raw, existing } = legacyPair({ text: '{{slot::x}}' }, { text: '{{gettempvar::x}}' });
     const copies = existing.prompt_order.filter(b => b.content === '{{getvar::x}}');

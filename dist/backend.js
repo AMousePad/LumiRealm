@@ -32595,7 +32595,7 @@ function extendedSources(block, pool) {
   const full = pool.filter((b) => b.content.trim() && block.content.includes(b.content));
   if (!full.length || pool.length === 1)
     return full;
-  const overlaps = full.some((b) => pool.some((other) => other !== b && other.content.includes(b.content)));
+  const overlaps = full.some((b) => pool.some((other) => other.content !== b.content && other.content.includes(b.content)));
   if (!overlaps)
     return full;
   const intact = pool.filter((b) => {
@@ -32661,6 +32661,18 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
   const reserved = new Map;
   const aligned = (a, b) => a.position === b.position && a.depth === b.depth && a.role === b.role;
   const withoutMeta = existingContentBlocks.filter((block) => !existingMeta?.blockMeta?.[block.id]);
+  const definitions = new Map;
+  if (withoutMeta.length) {
+    for (const { id, ...block } of owned.preset.prompt_order ?? []) {
+      const meta = owned.blockMeta[id];
+      if (!meta)
+        continue;
+      const { itemIndex, ...settings } = meta;
+      const legacy = legacyBlockByItemKey.get(`${itemIndex}:${meta.type}`);
+      if (legacy)
+        definitions.set(legacy, JSON.stringify([block, settings]));
+    }
+  }
   for (const pass of ["exact", "extended", "title"]) {
     const claimed = new Set(reserved.values());
     const remaining = unbound.filter((b) => !claimed.has(b));
@@ -32680,10 +32692,12 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
       if (!matches.length)
         continue;
       const possible = matches.length === 1 ? matches : matches.filter((b) => aligned(block, b));
-      if (possible.length !== 1) {
+      const chosen = possible.length === 1 ? possible[0] : possible.find((b) => !claimed.has(b));
+      if (!chosen || possible.length > 1 && (!definitions.has(chosen) || possible.some((b) => definitions.get(b) !== definitions.get(chosen)))) {
         throw new TranslationError("risup/migration_conflict", 'Ambiguous source for "' + block.name + '".');
       }
-      reserved.set(block.id, possible[0]);
+      reserved.set(block.id, chosen);
+      claimed.add(chosen);
     }
   }
   const findMatchingExistingBlock = (key, legacy) => {

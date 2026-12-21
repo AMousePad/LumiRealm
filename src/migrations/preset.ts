@@ -95,7 +95,7 @@ function extendedSources(block: PromptBlockSnapshotDTO, pool: PromptBlockDTO[]):
   if (!full.length || pool.length === 1) return full;
 
   // A shared fragment (such as a separator) cannot identify the source of an internal edit.
-  const overlaps = full.some(b => pool.some(other => other !== b && other.content.includes(b.content)));
+  const overlaps = full.some(b => pool.some(other => other.content !== b.content && other.content.includes(b.content)));
   if (!overlaps) return full;
   const intact = pool.filter(b => {
     const start = b.content.indexOf('{{');
@@ -173,6 +173,17 @@ export function mergePresetInPlace(
   const aligned = (a: PromptBlockSnapshotDTO, b: PromptBlockDTO) =>
     a.position === b.position && a.depth === b.depth && a.role === b.role;
   const withoutMeta = existingContentBlocks.filter(block => !existingMeta?.blockMeta?.[block.id]);
+  // Different Risu calls can have identical translations. Only interchangeable originals may pair by occurrence.
+  const definitions = new Map<PromptBlockDTO, string>();
+  if (withoutMeta.length) {
+    for (const { id, ...block } of owned.preset.prompt_order ?? []) {
+      const meta = owned.blockMeta[id];
+      if (!meta) continue;
+      const { itemIndex, ...settings } = meta;
+      const legacy = legacyBlockByItemKey.get(`${itemIndex}:${meta.type}`);
+      if (legacy) definitions.set(legacy, JSON.stringify([block, settings]));
+    }
+  }
   // Reserve intact bodies, then prefix/suffix edits, before using a shared default title.
   for (const pass of ['exact', 'extended', 'title']) {
     const claimed = new Set(reserved.values());
@@ -190,10 +201,13 @@ export function mergePresetInPlace(
       }
       if (!matches.length) continue;
       const possible = matches.length === 1 ? matches : matches.filter(b => aligned(block, b));
-      if (possible.length !== 1) {
+      const chosen = possible.length === 1 ? possible[0] : possible.find(b => !claimed.has(b));
+      if (!chosen || (possible.length > 1 && (!definitions.has(chosen) ||
+          possible.some(b => definitions.get(b) !== definitions.get(chosen))))) {
         throw new TranslationError('risup/migration_conflict', 'Ambiguous source for "' + block.name + '".');
       }
-      reserved.set(block.id, possible[0]!);
+      reserved.set(block.id, chosen);
+      claimed.add(chosen);
     }
   }
   const findMatchingExistingBlock = (
