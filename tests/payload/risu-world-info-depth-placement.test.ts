@@ -7,9 +7,13 @@ import { mapLoreBookEntry } from '../../src/core/mappers/lorebook.js';
 import { computeEntrySourceHash } from '../../src/core/mappers/lorebook-hash.js';
 import { loreBookSchema } from '../../src/core/schemas/lorebook.js';
 import {
-  buildRisuWorldInfoChatPlacements,
+  buildRisuWorldInfoOverrides,
   resolveRisuChatDepthPlacement,
 } from '../../src/payload/risu-world-info-depth-placement.js';
+
+function buildRisuWorldInfoChatPlacements(...args: Parameters<typeof buildRisuWorldInfoOverrides>) {
+  return buildRisuWorldInfoOverrides(...args).placements;
+}
 
 describe('Risu world-info depth placement', () => {
   test('ports depth direction, role, and last-decorator behavior', () => {

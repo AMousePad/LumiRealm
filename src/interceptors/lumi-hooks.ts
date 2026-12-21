@@ -11,6 +11,7 @@ type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').Worl
   readonly scan?: {
     readonly excludeGreeting: true;
     readonly messageStart?: number;
+    readonly primaryKeys?: readonly string[];
     readonly secondaryGroups?: readonly (readonly string[])[];
     readonly regexLiterals?: true;
     readonly literalMode?: 'risu';
@@ -99,7 +100,7 @@ import { makeSpindleHost } from '../interpreter/spindle-host.js';
 import type { FrontendLuaOperation } from '../frontend-lua/protocol.js';
 import type { RisuCompatSettings } from '../state/settings-store.js';
 import type { InjectAtPlan } from '../payload/lorebook-decorator-runtime.js';
-import { buildRisuWorldInfoChatPlacements, descriptionPlacement, postEverythingPlacement, type RisuPresetPlacement } from '../payload/risu-world-info-depth-placement.js';
+import { buildRisuWorldInfoOverrides, descriptionPlacement, postEverythingPlacement, type RisuPresetPlacement } from '../payload/risu-world-info-depth-placement.js';
 import {
   buildBackendPipelineInput,
   listLivePromptRegexScripts,
@@ -170,10 +171,12 @@ function risuScanOptions(
   entry: import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO,
   messageCount: number,
   defaultDepth: number | null,
+  recovered?: import('../core/lumiverse/types.js').LumiWorldBookEntry,
 ): NonNullable<WorldInfoMutation['scan']> {
+  const keys = recovered ?? entry;
   const groups: Array<readonly string[]> = [];
-  if (entry.selective && entry.keysecondary.length) groups.push(entry.keysecondary);
-  const additional = entry.extensions['_risu_additional_keys'];
+  if (keys.selective && keys.keysecondary.length) groups.push(keys.keysecondary);
+  const additional = keys.extensions['_risu_additional_keys'];
   if (Array.isArray(additional)) {
     for (const group of additional) {
       if (!Array.isArray(group) || !group.length || !group.every(key => typeof key === 'string' && key)) continue;
@@ -185,24 +188,27 @@ function risuScanOptions(
   return {
     excludeGreeting: true,
     ...(typeof depth === 'number' ? { messageStart: messageCount - depth } : {}),
+    ...(recovered ? { primaryKeys: recovered.key } : {}),
     ...(groups.length ? { secondaryGroups: groups } : {}),
     ...(entry.use_regex ? { regexLiterals: true } : { literalMode: 'risu' }),
   };
 }
 
-function cardDisablesRecursiveWorldInfo(active: ActiveCard): boolean {
+function cardWorldInfoSettings(active: ActiveCard, ownsPreset: boolean) {
   const source = active.lumirealm.source?.card;
-  if (!source || typeof source !== 'object' || Array.isArray(source)) return false;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return;
   const root = source as Record<string, unknown>;
-  const data =
-    root['data'] && typeof root['data'] === 'object' && !Array.isArray(root['data'])
-      ? root['data'] as Record<string, unknown>
-      : root;
-  const characterBook = data['character_book'];
-  if (!characterBook || typeof characterBook !== 'object' || Array.isArray(characterBook)) {
-    return false;
-  }
-  return (characterBook as Record<string, unknown>)['recursive_scanning'] === false;
+  const data = root['data'] && typeof root['data'] === 'object' && !Array.isArray(root['data'])
+    ? root['data'] as Record<string, unknown> : root;
+  const raw = data['character_book'];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const { scan_depth, recursive_scanning, token_budget } = raw as Record<string, unknown>;
+  // convertCharbook only installs loreSettings when all three fields are present.
+  if (ownsPreset && (recursive_scanning == null || token_budget == null || scan_depth == null)) return;
+  return {
+    disableRecursion: recursive_scanning === false,
+    scanDepth: ownsPreset && typeof scan_depth === 'number' && Number.isSafeInteger(scan_depth) ? scan_depth : null,
+  };
 }
 
 // The host aborts a whole interceptor once its wall-clock budget passes
@@ -972,12 +978,12 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         log.trace(`[decorators] worldInfoInterceptor skip chat=${ctx.chatId}: not a Risu chat, no stamped entries`);
         return;
       }
-      const activationOverrides = active && cardDisablesRecursiveWorldInfo(active)
-        ? { disableRecursion: true as const }
-        : undefined;
-      const runtimePlacements = active
-        ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset)
-        : new Map();
+      const settings = active && cardWorldInfoSettings(active, ownsPreset);
+      const defaultScanDepth = settings?.scanDepth ?? ctx.activationSettings.globalScanDepth;
+      const activationOverrides = settings?.disableRecursion ? { disableRecursion: true as const } : undefined;
+      const { placements: runtimePlacements, recovered } = active
+        ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset)
+        : { placements: new Map(), recovered: new Map() };
       log.info(
         `[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`,
       );
@@ -1009,7 +1015,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             id: e.id,
             disabled: e.disabled,
             ...(ownsPreset && e.constant && e.use_probability && typeof e.extensions?.['_risu_source_hash'] === 'string'
-              && e.extensions['_risu_force_activate'] !== true ? { constantProbability: e.probability } : {}),
+              && (recovered.get(e.id) ?? e).extensions['_risu_force_activate'] !== true
+              ? { constantProbability: e.probability } : {}),
+            ...(ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {}),
             comment: typeof e.comment === 'string' ? e.comment : '',
             key: Array.isArray(e.key) ? e.key : [],
             keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
@@ -1026,7 +1034,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           })),
           chatTurn: ctx.chatTurn,
           chatMetadata: ctx.chatMetadata,
-          defaultScanDepth: ctx.activationSettings.globalScanDepth,
+          defaultScanDepth,
         },
         verboseFn,
         { deferPositionPtToHost: ownsPreset && deferPositionPtToHost ? 'named' : deferPositionPtToHost },
@@ -1232,7 +1240,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             id: entry.id,
             outputOrder: 'insertion',
             ...(!entry.constant && entry.key.length > 0
-              ? { scan: risuScanOptions(entry, messageCount, ctx.activationSettings.globalScanDepth) } : {}),
+              ? { scan: risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) } : {}),
           });
         }
         result.mutated = [...mutations.values()];

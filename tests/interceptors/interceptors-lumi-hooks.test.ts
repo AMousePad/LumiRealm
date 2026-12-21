@@ -10,6 +10,8 @@ import type { StoredRisuCard } from '../../src/payload/types.js';
 import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
 import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
+import { computeEntrySourceHash, mapLoreBookEntry } from '../../src/core/mappers/lorebook.js';
+import { loreBookSchema } from '../../src/core/schemas/lorebook.js';
 import { invalidateLocalLore } from '../../src/state/local-lore.js';
 
 interface CapturedHandlers {
@@ -34,9 +36,10 @@ interface SpindleStub {
   chatsUpdateReturn: unknown;
 }
 
-function setupSpindle(stub: SpindleStub, captured: CapturedHandlers): void {
+function setupSpindle(stub: SpindleStub, captured: CapturedHandlers, owned = false): void {
   invalidateLocalLore();
   (globalThis as unknown as { spindle: unknown }).spindle = {
+    ...(owned ? { host: { capabilities: { 'owned-preset-evaluation-v1': 2 } } } : {}),
     userStorage: { getJson: async () => null },
     registerMacroInterceptor(handler: typeof captured.macroInterceptor, priority?: number, options?: Readonly<Record<string, unknown>>) {
       captured.macroInterceptor = handler;
@@ -584,6 +587,89 @@ describe('createLumiInterceptors', () => {
         secondaryGroups: [['king', 'queen'], ['castle', 'forest'], ['moon']] } },
       { id: 'regex', scan: { messageStart: 2, excludeGreeting: true, regexLiterals: true } },
     ] });
+  });
+
+  test('loadLoreBookV3Prompt recovers flattened groups only for intact archived module rows', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const lore = loreBookSchema.parse({
+      key: 'dragon', secondkey: 'queen,king', selective: true, insertorder: 10, comment: 'Gate',
+      content: '@@additional_keys castle,forest\n@@additional_keys moon\n@@position pt_secret\nBody',
+      mode: 'normal', alwaysActive: false,
+    });
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { module: { lorebook: [lore] } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const entry = {
+      ...mapLoreBookEntry(lore, 'book-1', new Map(), 0, () => 'old'),
+      key: ['dragon', 'castle', 'forest', 'moon'], book_source: 'character',
+      extensions: { _risu_array_index: 0, risu_mode: 'normal' } as Record<string, unknown>,
+    };
+    entry.extensions['_risu_source_hash'] = computeEntrySourceHash(entry);
+    const ctx = { chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+      entries: [entry, { ...entry, id: 'edited', content: 'Updated' }, { ...entry, id: 'moved', book_source: 'chat' }],
+    };
+    const run = async (ownsPreset: boolean) => {
+      const result = await captured.worldInfoInterceptor!({ ...ctx, ownsPreset }) as { mutated: { id: string; scan: unknown }[] };
+      return Object.fromEntries(result.mutated.map(({ id, scan }) => [id, scan]));
+    };
+    const scans = await run(true);
+    expect(scans.old).toMatchObject({ primaryKeys: ['dragon'],
+      secondaryGroups: [['queen', 'king'], ['castle', 'forest'], ['moon']] });
+    expect(scans.edited).not.toHaveProperty('primaryKeys');
+    expect(scans.moved).not.toHaveProperty('primaryKeys');
+    expect((await run(false)).old).not.toHaveProperty('primaryKeys');
+    expect(entry.key).toEqual(['dragon', 'castle', 'forest', 'moon']);
+  });
+
+  test('loadLoreBookV3Prompt retains explicit activation from archived rows with probability', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const lore = loreBookSchema.parse({
+      key: '', secondkey: '', selective: false, insertorder: 10, comment: 'Gate',
+      content: '@@activate\n@@probability 0\n@@position pt_secret\nBody', mode: 'normal', alwaysActive: false,
+    });
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { module: { lorebook: [lore] } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const old = { ...mapLoreBookEntry(lore, 'book-1', new Map(), 0, () => 'old'), book_source: 'character' };
+    delete old.extensions['_risu_force_activate'];
+    old.extensions['_risu_source_hash'] = computeEntrySourceHash(old);
+    expect(await captured.worldInfoInterceptor!({
+      chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true, messages: [], chatTurn: 0,
+      chatMetadata: {}, activationSettings: { globalScanDepth: 5 }, entries: [old, { ...old, id: 'edited', content: 'Edited' }],
+    })).toMatchObject({ disabled: ['edited'] });
+  });
+
+  test('convertCharbook applies complete card settings before per-entry scans and exclusions', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const entry = worldInfoEntry('rule', { content: '@@exclude_keys castle\n@@position pt_secret\nBody',
+      key: ['dragon'], extensions: { _risu_source_hash: 'stamp' } });
+    const run = async (character_book: object) => {
+      const active = makeStubActiveCard();
+      Object.assign(active.lumirealm, { source: { card: { data: { character_book } } } });
+      deps.activeCardByChat.set('chat-1', active);
+      return captured.worldInfoInterceptor!({
+        chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true,
+        entries: [entry, { ...entry, id: 'wide', scan_depth: 2 }],
+        messages: [worldInfoMessage('0', 'welcome', { is_greeting: true }), worldInfoMessage('1', 'castle'),
+          worldInfoMessage('2', 'dragon')], chatTurn: 2, chatMetadata: {}, activationSettings: { globalScanDepth: 2 },
+      }) as Promise<{ disabled?: string[]; mutated: { id: string; scan: unknown }[] }>;
+    };
+    const settings = { scan_depth: 1, token_budget: 800, recursive_scanning: true };
+    const result = await run(settings);
+    expect(result.disabled).toEqual(['wide']);
+    expect(result.mutated.find(e => e.id === 'rule')?.scan).toMatchObject({ messageStart: 1 });
+    expect(result.mutated.find(e => e.id === 'wide')?.scan).toMatchObject({ messageStart: 0 });
+    expect((await run({ scan_depth: 1 })).disabled).toEqual(['rule', 'wide']);
+    expect((await run({ ...settings, scan_depth: 0 })).mutated.find(e => e.id === 'rule')?.scan)
+      .toMatchObject({ messageStart: 2 });
+    expect((await run({ ...settings, scan_depth: 3 })).disabled).toEqual(['wide']);
   });
 
   test('owned selection receives the current toggles and template variable defaults for stamped lore', async () => {

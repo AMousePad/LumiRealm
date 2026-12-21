@@ -10,6 +10,7 @@ export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
   readonly constantProbability?: number;
+  readonly scanDepth?: number;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
   readonly key: readonly string[];
@@ -238,16 +239,9 @@ function buildScanWindow(
   const effectiveDepth = scanDepth === undefined
     ? RISU_FALLBACK_SCAN_DEPTH
     : scanDepth;
-  const start = effectiveDepth === null
-    ? 0
-    : Math.max(0, messages.length - Math.max(0, effectiveDepth));
-  const out: string[] = [];
-  for (let i = start; i < messages.length; i++) {
-    const m = messages[i];
-    if (!m || m.is_greeting === true) continue;
-    out.push(m.content);
-  }
-  return out;
+  const turns = messages.filter(m => !m.is_greeting);
+  const start = effectiveDepth === null ? 0 : turns.length - effectiveDepth;
+  return turns.slice(start).map(m => m.content);
 }
 
 function scanKeysMatch(
@@ -722,7 +716,8 @@ export function runWorldInfoInterceptor(
       perEntry.push({ entryId: entry.id, keep: false, reason: 'already_disabled' });
       continue;
     }
-    const result = evaluatePreActivationGates(entry, ctx, verbose);
+    const entryCtx = entry.scanDepth === undefined ? ctx : { ...ctx, defaultScanDepth: entry.scanDepth };
+    const result = evaluatePreActivationGates(entry, entryCtx, verbose);
     // The host skips probability on constants. Risu only exempts explicit and sticky activation.
     const chance = entry.constantProbability;
     if (result.keep && !result.force && chance !== undefined && chance < 100 && (chance <= 0 || Math.random() * 100 > chance)) {
@@ -744,7 +739,7 @@ export function runWorldInfoInterceptor(
     } else if (result.force) {
       forced.push(entry.id);
     }
-    const writes = computeStickyWrites(entry, ctx);
+    const writes = computeStickyWrites(entry, entryCtx);
     if (writes.length > 0) stickyWrites.push(...writes);
   }
 

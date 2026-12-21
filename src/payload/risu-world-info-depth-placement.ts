@@ -5,6 +5,8 @@ import type {
 } from 'lumiverse-spindle-types';
 
 import { convertCharacterBook } from '../core/charx/module.js';
+import type { LumiWorldBookEntry } from '../core/lumiverse/types.js';
+import { splitKeywords } from '../core/mappers/util.js';
 import { mapLoreBook } from '../core/mappers/lorebook.js';
 import {
   LEGACY_ENTRY_HASH_FIELDS_V1,
@@ -46,8 +48,9 @@ export function postEverythingPlacement(role: unknown): RisuPresetPlacement {
 type Placement = WorldInfoInterceptorPlacementDTO | RisuPresetPlacement;
 
 interface RuntimeSourceRow {
-  readonly placement: Placement;
+  readonly placement: Placement | null;
   readonly sourceHashes: ReadonlySet<string>;
+  readonly legacyProjection?: LumiWorldBookEntry;
 }
 
 interface RuntimeSourcePlan {
@@ -281,6 +284,31 @@ export function resolveRisuChatDepthPlacement(
   return null;
 }
 
+function rowHashes(row: Record<string, unknown>): string[] {
+  return [
+    computeEntrySourceHash(row),
+    computeEntrySourceHashWithFields(row, LEGACY_ENTRY_HASH_FIELDS_V1),
+  ];
+}
+
+// Earlier projections collapsed required key groups into the primary alternatives.
+// Reconstruct the old stamp from the archive so a live edit never inherits its gates.
+function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string[] {
+  const extensions = { ...row.extensions };
+  const groups = extensions['_risu_additional_keys'] ?? (row.selective_logic === 2 ? [row.keysecondary] : []);
+  if (!Array.isArray(groups) || (!groups.length && !extensions['_risu_force_activate'])) return [];
+  delete extensions['_risu_additional_keys'];
+  delete extensions['_risu_force_activate'];
+  delete extensions['_risu_depth_direction'];
+  if (extensions['_risu_reverse_depth_note']) {
+    extensions['_risu_reverse_depth_note'] = 'reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.';
+  }
+  return rowHashes({
+    ...row, extensions, key: [...row.key, ...groups.flat()],
+    keysecondary: splitKeywords(lore.secondkey), selective: lore.selective, selective_logic: 0,
+  });
+}
+
 function buildModuleRows(
   rawRows: readonly unknown[],
   dropEmpty: boolean,
@@ -299,7 +327,7 @@ function buildModuleRows(
   const placements = loreRows.map((lore) =>
     resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
-  if (!placements.some((placement) => placement !== null)) return new Map();
+  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate)\b/.test(lore.content))) return new Map();
 
   const projected = mapLoreBook(loreRows, {
     worldBookId: 'runtime-source',
@@ -308,18 +336,14 @@ function buildModuleRows(
   });
   const rows = new Map<number, RuntimeSourceRow>();
   for (let index = 0; index < loreRows.length; index++) {
-    const placement = placements[index];
-    if (!placement) continue;
-    const projectedRow = projected[index] as unknown as Record<string, unknown>;
+    const placement = placements[index] ?? null;
+    const row = projected[index]!;
+    const legacy = legacyActivationHashes(loreRows[index]!, row);
+    if (!placement && !legacy.length) continue;
     rows.set(index, {
       placement,
-      sourceHashes: new Set([
-        computeEntrySourceHash(projectedRow),
-        computeEntrySourceHashWithFields(
-          projectedRow,
-          LEGACY_ENTRY_HASH_FIELDS_V1,
-        ),
-      ]),
+      sourceHashes: new Set([...rowHashes({ ...row }), ...legacy]),
+      ...(legacy.length ? { legacyProjection: row } : {}),
     });
   }
   return rows;
@@ -447,16 +471,14 @@ function resolveModuleRows(
   return plan.moduleRows.get(matches[0]!.resolvedId) ?? null;
 }
 
-/**
- * Resolve source-owned chat-depth placement without changing stored rows.
- */
-export function buildRisuWorldInfoChatPlacements(
+export function buildRisuWorldInfoOverrides(
   active: ActiveCard,
   entries: readonly WorldInfoInterceptorEntryDTO[],
   localLore: readonly unknown[] = [],
   ownsPreset = false,
-): ReadonlyMap<string, Placement> {
+) {
   const plan = sourcePlan(active);
+  const recovered = new Map<string, LumiWorldBookEntry>();
   const placements = new Map<string, Placement>();
   const localRows = buildModuleRows(localLore, false);
 
@@ -478,10 +500,15 @@ export function buildRisuWorldInfoChatPlacements(
     } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
       sourceRow = plan.baseRows.get(index);
     }
-    if (sourceRow && (ownsPreset || sourceRow.placement.type === 'chat_depth') && matchesRuntimeSource(entry, sourceRow)) {
+    if (!sourceRow || !matchesRuntimeSource(entry, sourceRow)) continue;
+    if (sourceRow.placement && (ownsPreset || sourceRow.placement.type === 'chat_depth')) {
       placements.set(entry.id, sourceRow.placement);
+    }
+    const projection = sourceRow.legacyProjection;
+    if (ownsPreset && projection && entry.extensions['_risu_source_hash'] !== projection.extensions['_risu_source_hash']) {
+      recovered.set(entry.id, projection);
     }
   }
 
-  return placements;
+  return { placements, recovered };
 }
