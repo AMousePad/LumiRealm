@@ -80,6 +80,23 @@ test('sendChat trims only final owned messages after pushPrompts preserves inter
   expect(ordinary.content).toBe(' Extra ');
 });
 
+test('sendChat counts empty depth positions before slicing and pushPrompts skips them after systemizeChat', () => {
+  const depth = { role: 'system' as const, content: ' ', __isHistoryItem: true, __isWorldInfoEntry: true, __opaqueMacroOutput: true };
+  const last = { role: 'user' as const, content: 'Last', __isChatHistory: true };
+  const all = { mode: 'owned-verbatim' };
+  const tail = { ...all, chatRanges: [{ start: -1, end: 0 }] };
+  const messages = [last, depth];
+  expect(applyRisuChatRanges(messages, { ...all, chatRanges: [{ start: null, end: -1 }] })).toEqual([last]);
+  expect(applyRisuChatRanges(messages, tail)).toEqual([]);
+  expect(applyRisuChatRanges(messages, all)).toEqual([last]);
+  expect(applyRisuChatRanges(messages, { ...all, promptSettings: { squashSystemMessages: false } })).toEqual([last]);
+  const system = { ...tail, promptSettings: { sendChatAsSystem: true } };
+  expect(applyRisuChatRanges([last, { ...depth, role: 'user' }], system).map(m => m.content)).toEqual(['user:']);
+  expect(applyRisuChatRanges([last, depth, last], { ...all, promptSettings: system.promptSettings }).map(m => m.content))
+    .toEqual(['user: Last\n\nuser: Last']);
+  expect(applyRisuChatRanges(messages, { mode: 'legacy-translated' })).toEqual(messages);
+});
+
 test('pushPrompts joins adjacent owned system lore only after the range counts each row', () => {
   const preset = (aiModel: string) => translateRisuPreset({
     aiModel, promptTemplate: [{ type: 'chat' }],

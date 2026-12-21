@@ -46,8 +46,8 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
   const systemize = owned && metadata.promptSettings?.sendChatAsSystem === true && !metadata.legacyPrompts;
   const groupSystems = owned && metadata.promptSettings?.squashSystemMessages !== false;
   const isDepth = (m: HistoryMessage) => m.__isHistoryItem && m.__isWorldInfoEntry && m.__opaqueMacroOutput;
-  const groupDepth = groupSystems && messages.some(isDepth);
-  if (metadata?.chatRanges === undefined && !systemize && !groupDepth) {
+  const hasDepth = owned && messages.some(isDepth);
+  if (metadata?.chatRanges === undefined && !systemize && !hasDepth) {
     return owned ? messages.map(trimOwnedText) : messages;
   }
   const ranges: readonly RisuChatRange[] = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
@@ -73,12 +73,14 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
       const slice = slices.find(range => index >= range.start && index < range.end);
       if (!slice) continue;
       if (slice.systemize) message = systemizeChat(message);
+      // An empty depth entry still has a slice index and systemizeChat can give it a speaker prefix.
+      if (hasDepth && isDepth(message) && typeof message.content === 'string' && !message.content.trim()) continue;
     }
     const last = result.at(-1);
     // pushPrompts retains the memo on NewChat and turns already sent as system.
     const hasMemo = message.__isHistoryPrefix === true || (original.role === 'system' && original.__isChatHistory === true);
     // Depth entries must keep separate indices until the chat range has been applied.
-    const joinDepth = groupDepth && last?.__opaqueMacroOutput && message.__opaqueMacroOutput
+    const joinDepth = groupSystems && hasDepth && last?.__opaqueMacroOutput && message.__opaqueMacroOutput
       && (isDepth(last) || isDepth(message));
     if ((squash || joinDepth) && message.role === 'system' && last?.role === 'system' && !hasMemo && !previousHasMemo
         && last.name === message.name && last.memo === message.memo && typeof last.content === 'string' && typeof message.content === 'string') {
