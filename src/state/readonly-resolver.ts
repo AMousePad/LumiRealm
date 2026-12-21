@@ -51,6 +51,7 @@ export interface LoreResolutionOptions {
   rmVar?: boolean;
   ownedPreset?: {
     toggles: Readonly<Record<string, string>>;
+    overrides: Readonly<Record<string, string>>;
     defaults: Readonly<Record<string, string>>;
   };
 }
@@ -214,7 +215,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
         ...(mv.local ? { local: mv.local } : {}),
         global: await readEffectiveGlobals(userId, mv.global ?? {},
           ownedPreset?.toggles ?? presetToggleValues(chatId, userId),
-          ownedPreset?.toggles ?? presetToggleOverrides(chatId, userId)),
+          ownedPreset?.overrides ?? presetToggleOverrides(chatId, userId)),
         ...(chatVars ? { chat: chatVars } : {}),
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,

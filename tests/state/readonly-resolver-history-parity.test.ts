@@ -91,12 +91,23 @@ describe("readonly resolver Risu chat view", () => {
     const select = (value: string) => resolver.resolveMany([
       "{{#if {{getglobalvar::toggle_show}}}}Shown{{/if}}", "{{getvar::mood}}",
     ], CHAT, CHARACTER, USER, { cbsContext: true,
-      ownedPreset: { toggles: { toggle_show: value }, defaults: { mood: "calm" } },
+      ownedPreset: { toggles: { toggle_show: value }, overrides: { toggle_show: value }, defaults: { mood: "calm" } },
     });
     expect(await select("1")).toEqual(["Shown", "calm"]);
     expect(presetToggleValues(CHAT, USER)).toEqual({ toggle_show: "0" });
     expect(await select("0")).toEqual(["", "calm"]);
     expect(await select("1")).toEqual(["Shown", "calm"]);
+  });
+
+  test("lore uses saved preferences until the preset supplies an override", async () => {
+    const resolver = makeResolver();
+    (globalThis as any).spindle.userStorage.getJson = async () => ({ toggle_show: "1" });
+    const select = (overrides: Record<string, string>) => resolver.resolveMany(
+      ["{{getglobalvar::toggle_show}}"], CHAT, CHARACTER, USER, { cbsContext: true,
+        ownedPreset: { toggles: { toggle_show: "0" }, overrides, defaults: {} },
+      });
+    expect(await select({})).toEqual(["1"]);
+    expect(await select({ toggle_show: "0" })).toEqual(["0"]);
   });
 
   test("history macros receive the complete greeting-excluded chat", async () => {

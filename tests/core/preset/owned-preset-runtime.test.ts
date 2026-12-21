@@ -215,6 +215,28 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     );
   });
 
+  test('sendChat has no display first-message flag in blocks or description text', () => {
+    const turns = [
+      { role: 'user' as const, content: 'Hi', createdAt: 1 },
+      { role: 'assistant' as const, content: 'Hello', createdAt: 2 },
+    ];
+    for (const messages of [[], turns]) {
+      const base = {
+        chatId: 'chat', userName: 'User', charName: 'Aria', personaText: '', authorsNote: '',
+        character: { description: 'Flag={{isfirstmsg}} {{role}}' },
+        chat: { messages, messageCount: messages.length + 1 }, variables: {}, positionPt: {},
+      };
+      expect(evaluateOwnedPresetBlock({
+        ...base, promptBlock: { id: 'plain', role: 'user' },
+        template: '{{role}} {{isfirstmessage}}{{#if {{isfirstmsg}}}}Intro{{/if}}',
+      })).toBe('user 0');
+      expect(evaluateOwnedPresetBlock({
+        ...base, blockMeta: { type: 'description', itemIndex: 0, baselineSha256: '' },
+        template: '[{{slot}}] {{isfirstmsg}}',
+      })).toBe('[Flag=0 null] 0');
+    }
+  });
+
   test('memory block skips resolvePositionSlots while plain block runs depth-5 expansion', () => {
     const common = {
       chatId: 'c1',
@@ -415,6 +437,20 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       },
     });
     expect(rxRes).toEqual({ text: '1:NonRisuChar', touchedVars: ['global:toggle_mode'], volatile: false });
+
+    (globalThis as any).spindle.userStorage.getJson = async () => ({ toggle_mode: '1' });
+    const toggle = (value: string, commit: boolean) => macroHandler!({
+      ...context, commit, template: '{{getglobalvar::toggle_mode}}',
+      env: { ...context.env, commit, extra: {
+        ...context.env.extra, presetId: 'p-2', promptVariables: { toggle_mode: value },
+      } },
+    });
+    expect(await toggle('0', false)).toBe('1');
+    expect(await toggle('2', false)).toBe('2');
+    expect(await toggle('0', true)).toBe('1');
+    expect(await toggle('1', true)).toBe('1');
+    expect(await toggle('0', false)).toBe('0');
+    expect(await toggle('0', true)).toBe('0');
 
     // Loud error propagation on owned source when storage throws.
     (globalThis as any).spindle.userStorage.getJson = async () => { throw new Error('storage boom'); };

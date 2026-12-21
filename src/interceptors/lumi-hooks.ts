@@ -53,7 +53,6 @@ import {
 } from '../state/macro-interceptor-cache.js';
 import { collectLegacyGlobals, readEffectiveGlobals } from '../state/toggle-preferences.js';
 import {
-  extractToggleValues,
   recordPresetToggleValues,
 } from '../state/preset-toggle-values.js';
 import {
@@ -342,11 +341,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         local: ctx.env.variables.local,
         promptVariables: envExtra?.['promptVariables'],
       });
-      const basePresetOverrides = toggleSnapshot?.overrides ?? {};
-      const ownedToggleValues = useOwnedPresetToggles ? (extractToggleValues(envExtra?.['promptVariables']) ?? {}) : {};
-      const effectivePresetOverrides = useOwnedPresetToggles
-        ? { ...basePresetOverrides, ...ownedToggleValues }
-        : basePresetOverrides;
+      // A standalone regex request can supply explicit values without a defaults table.
+      const effectivePresetOverrides = useOwnedPresetToggles && !envExtra?.['promptVariableDefaults'] && envExtra?.['promptVariables']
+        ? (toggleSnapshot?.values ?? {})
+        : (toggleSnapshot?.overrides ?? {});
       const effectiveGlobals = ownerUserId && typeof spindle !== 'undefined' && spindle.userStorage
         ? await readEffectiveGlobals(
             ownerUserId,
@@ -952,7 +950,12 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
       const owner = ctx as typeof ctx & {
         ownsPreset?: true;
-        ownedPreset?: { metadata?: { defaultVariables?: string }; promptVariables?: Record<string, unknown> };
+        ownedPreset?: {
+          id: string;
+          metadata?: { defaultVariables?: string };
+          promptVariables: Record<string, unknown>;
+          promptVariableDefaults: Record<string, unknown>;
+        };
       };
       const ownsPreset = owner.ownsPreset === true;
       const hasDecoratorEntries = ctx.entries.some((e) => {
@@ -1033,6 +1036,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         const sourceContents = selectionEntries.map(
           (entry) => outcomeContentById.get(entry.id) ?? entry.content,
         );
+        // Selection precedes the first block and must not commit preview values to the chat.
+        const snapshot = preset && recordPresetToggleValues(
+          ctx.chatId, ctx.userId, preset.id, preset.promptVariables, preset.promptVariableDefaults, false,
+        );
         const resolvedContents = await deps.resolveReadonlyMany(
           sourceContents,
           ctx.chatId,
@@ -1041,7 +1048,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           {
             cbsContext: true,
             ...(preset ? { ownedPreset: {
-              toggles: extractToggleValues(preset.promptVariables) ?? {},
+              toggles: snapshot?.values ?? {},
+              overrides: snapshot?.overrides ?? {},
               defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
             } } : {}),
           },

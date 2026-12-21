@@ -327,6 +327,8 @@ interface RawRegexRow {
   name?: unknown;
   scope?: unknown;
   scope_id?: unknown;
+  sort_order?: number;
+  created_at?: number;
   disabled?: unknown;
   target?: unknown;
   find_regex?: unknown;
@@ -415,6 +417,13 @@ export async function listLivePromptRegexScripts(
         }
         if (page.data.length < PAGE_SIZE) break;
       }
+    }
+    // processScriptFull applies preset rules before card rules. Restore host order after adding suspended rows.
+    if (combined.length > candidateRows.length) {
+      const rank = (scope: unknown) => scope === 'global' ? 0 : scope === 'character' ? 1 : 2;
+      combined.sort((a, b) => rank(a.scope) - rank(b.scope)
+        || (a.sort_order ?? 0) - (b.sort_order ?? 0)
+        || (a.created_at ?? 0) - (b.created_at ?? 0));
     }
     candidateRows = selectPresetScopedRegexRows(combined, activePresetId);
   }

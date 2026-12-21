@@ -30259,6 +30259,10 @@ async function listLivePromptRegexScripts(characterId, chatId, userId, activePre
           break;
       }
     }
+    if (combined.length > candidateRows.length) {
+      const rank = (scope) => scope === "global" ? 0 : scope === "character" ? 1 : 2;
+      combined.sort((a, b) => rank(a.scope) - rank(b.scope) || (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.created_at ?? 0) - (b.created_at ?? 0));
+    }
     candidateRows = selectPresetScopedRegexRows(combined, activePresetId);
   }
   const out = [];
@@ -31095,9 +31099,7 @@ function createLumiInterceptors(deps) {
         local: ctx.env.variables.local,
         promptVariables: envExtra?.["promptVariables"]
       });
-      const basePresetOverrides = toggleSnapshot?.overrides ?? {};
-      const ownedToggleValues = useOwnedPresetToggles ? extractToggleValues(envExtra?.["promptVariables"]) ?? {} : {};
-      const effectivePresetOverrides = useOwnedPresetToggles ? { ...basePresetOverrides, ...ownedToggleValues } : basePresetOverrides;
+      const effectivePresetOverrides = useOwnedPresetToggles && !envExtra?.["promptVariableDefaults"] && envExtra?.["promptVariables"] ? toggleSnapshot?.values ?? {} : toggleSnapshot?.overrides ?? {};
       const effectiveGlobals = ownerUserId && typeof spindle !== "undefined" && spindle.userStorage ? await readEffectiveGlobals(ownerUserId, legacyGlobals, toggleSnapshot?.values ?? {}, effectivePresetOverrides) : { ...legacyGlobals, ...effectivePresetOverrides };
       const activatedEntries = Array.isArray(envExtra?.["activatedWorldInfoEntries"]) ? envExtra["activatedWorldInfoEntries"] : null;
       const resolvedPositionPt = activatedEntries !== null ? extractPositionPtFromActivatedEntries(activatedEntries) : isOwnedPreset ? undefined : getDecoratorBuffers(effectiveChatId)?.positionPt;
@@ -31589,10 +31591,12 @@ function createLumiInterceptors(deps) {
       const preset = ownsPreset ? owner.ownedPreset : undefined;
       if ((active || preset) && ctx.userId && selectionEntries.length > 0) {
         const sourceContents = selectionEntries.map((entry) => outcomeContentById.get(entry.id) ?? entry.content);
+        const snapshot = preset && recordPresetToggleValues(ctx.chatId, ctx.userId, preset.id, preset.promptVariables, preset.promptVariableDefaults, false);
         const resolvedContents = await deps.resolveReadonlyMany(sourceContents, ctx.chatId, active?.card.character_id ?? ctx.characterId, ctx.userId, {
           cbsContext: true,
           ...preset ? { ownedPreset: {
-            toggles: extractToggleValues(preset.promptVariables) ?? {},
+            toggles: snapshot?.values ?? {},
+            overrides: snapshot?.overrides ?? {},
             defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables)
           } } : {}
         });
@@ -33354,7 +33358,7 @@ function createReadonlyResolver(deps) {
       },
       variables: {
         ...mv.local ? { local: mv.local } : {},
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, ownedPreset?.toggles ?? presetToggleValues(chatId, userId), ownedPreset?.toggles ?? presetToggleOverrides(chatId, userId)),
+        global: await readEffectiveGlobals(userId, mv.global ?? {}, ownedPreset?.toggles ?? presetToggleValues(chatId, userId), ownedPreset?.overrides ?? presetToggleOverrides(chatId, userId)),
         ...chatVars ? { chat: chatVars } : {}
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
