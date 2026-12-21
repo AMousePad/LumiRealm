@@ -393,25 +393,21 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       return parts.join('\n\n');
     }
 
-    case 'jailbreak': {
-      if (!jailbreakEnabled) return '';
-      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(positionParser(template), { blockRole });
-    }
-
-    case 'cot': {
-      if (!cotEnabled) return '';
-      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(positionParser(template), { blockRole });
-    }
+    case 'defaultInstruction':
+      return cotEnabled ? evalCbs(template) : '';
 
     case 'history':
     case 'chatML':
       return evalCbs(template);
 
+    case 'jailbreak':
+    case 'cot':
     case 'plain':
     default: {
-      const blockRole = promptBlock ? toRisuPromptBlockRole(promptBlock.role) : undefined;
+      if (blockType === 'jailbreak' && !jailbreakEnabled) return '';
+      if (blockType === 'cot' && !cotEnabled) return '';
+      const blockRole = promptBlock || blockType === 'jailbreak' || blockType === 'cot'
+        ? toRisuPromptBlockRole(promptBlock?.role) : undefined;
       let content = positionParser(template);
       const type2 = blockMeta?.type2 ?? 'normal';
       if (type2 === 'globalNote' && input.character.postHistoryInstructions) {

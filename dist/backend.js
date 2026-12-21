@@ -5225,7 +5225,7 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
           group: null
         };
         blocks.push(block);
-        recordMeta(block, { itemIndex, type: "jailbreak" });
+        recordMeta(block, { itemIndex, type: "jailbreak", type2 });
       } else if (type === "postEverything") {
         if (!owned)
           continue;
@@ -5262,7 +5262,7 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
           group: null
         };
         blocks.push(block);
-        recordMeta(block, { itemIndex, type });
+        recordMeta(block, { itemIndex, type, ...type === "cot" ? { type2 } : {} });
       }
     }
     if (owned && !seenPostEverything) {
@@ -5520,7 +5520,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
         continue;
       const lead = { ...post, id: newUuid(), name: "Default instruction", content: DEFAULT_COT_INSTRUCTION };
       blocks.splice(i, 0, lead);
-      blockMeta[lead.id] = { itemIndex: meta.itemIndex, type: "cot", baselineSha256: hashBlockContent(lead.content) };
+      blockMeta[lead.id] = { itemIndex: meta.itemIndex, type: "defaultInstruction", baselineSha256: hashBlockContent(lead.content) };
       blockMeta[post.id] = { ...meta, type2: "separateInstruction" };
     }
   }
@@ -28894,24 +28894,20 @@ Circumstances and context of the dialogue: ` + rawScenario);
 
 `);
     }
-    case "jailbreak": {
-      if (!jailbreakEnabled)
-        return "";
-      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(positionParser(template), { blockRole });
-    }
-    case "cot": {
-      if (!cotEnabled)
-        return "";
-      const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(positionParser(template), { blockRole });
-    }
+    case "defaultInstruction":
+      return cotEnabled ? evalCbs(template) : "";
     case "history":
     case "chatML":
       return evalCbs(template);
+    case "jailbreak":
+    case "cot":
     case "plain":
     default: {
-      const blockRole = promptBlock ? toRisuPromptBlockRole(promptBlock.role) : undefined;
+      if (blockType === "jailbreak" && !jailbreakEnabled)
+        return "";
+      if (blockType === "cot" && !cotEnabled)
+        return "";
+      const blockRole = promptBlock || blockType === "jailbreak" || blockType === "cot" ? toRisuPromptBlockRole(promptBlock?.role) : undefined;
       let content = positionParser(template);
       const type2 = blockMeta?.type2 ?? "normal";
       if (type2 === "globalNote" && input.character.postHistoryInstructions) {

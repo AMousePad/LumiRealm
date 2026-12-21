@@ -704,6 +704,31 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     }
   });
 
+  test('sendChat uses the enabled block location for the global note and skips the default instruction', () => {
+    for (const type of ['jailbreak', 'cot']) {
+      const { preset, blockMeta } = translateRisuPreset({
+        promptTemplate: [{ type, type2: 'globalNote', role: 'system', text: 'J' }, { type: 'chat' }],
+        jailbreakToggle: type === 'jailbreak', chainOfThought: type === 'cot',
+      }, 'conditional.risup', { owned: true });
+      const blocks = preset.prompt_order!;
+      const render = (block: typeof blocks[number]) => evaluateOwnedPresetBlock({
+        template: block.content, blockMeta: blockMeta[block.id]!, presetMeta: readLumirealmPresetMeta(preset.metadata),
+        chatId: 'chat', userName: 'User', charName: 'Char', personaText: '', authorsNote: '',
+        character: { description: '', personality: '', scenario: '', postHistoryInstructions: 'G[{{original}}]' },
+        chat: { messages: [] }, variables: {}, positionPt: {},
+        activatedEntries: [
+          { content: 'Extra', ownerData: { injectAt: type, operation: 'append' } },
+          { content: 'Wrong', ownerData: { injectAt: 'globalNote', operation: 'append' } },
+        ],
+      });
+      if (type === 'cot') {
+        const lead = blocks.find(b => b.name === 'Default instruction')!;
+        expect(render(lead)).toBe(lead.content);
+      }
+      expect(render(blocks[0]!)).toBe('G[J Extra] Extra');
+    }
+  });
+
   test('sendChat distinguishes globalNote and legacy main substitution from a template main block', () => {
     const out = evaluateOwnedPresetBlock({
       template: 'Price $$50 and $& literal {{original}}',

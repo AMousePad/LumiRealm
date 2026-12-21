@@ -732,7 +732,7 @@ export function translateRisuPromptBlocks(
           group: null,
         } as PromptBlockDTO;
         blocks.push(block);
-        recordMeta(block, { itemIndex, type: 'jailbreak' });
+        recordMeta(block, { itemIndex, type: 'jailbreak', type2 });
       } else if (type === 'postEverything') {
         if (!owned) continue;
         seenPostEverything = true;
@@ -768,7 +768,7 @@ export function translateRisuPromptBlocks(
           group: null,
         } as PromptBlockDTO;
         blocks.push(block);
-        recordMeta(block, { itemIndex, type });
+        recordMeta(block, { itemIndex, type, ...(type === 'cot' ? { type2 } : {}) });
       }
     }
 
@@ -1057,7 +1057,7 @@ export function translateRisuPreset(
       if (meta?.type !== 'postEverything') continue;
       const lead = { ...post, id: newUuid(), name: 'Default instruction', content: DEFAULT_COT_INSTRUCTION };
       blocks.splice(i, 0, lead);
-      blockMeta[lead.id] = { itemIndex: meta.itemIndex, type: 'cot', baselineSha256: hashBlockContent(lead.content) };
+      blockMeta[lead.id] = { itemIndex: meta.itemIndex, type: 'defaultInstruction', baselineSha256: hashBlockContent(lead.content) };
       blockMeta[post.id] = { ...meta, type2: 'separateInstruction' };
     }
   }
