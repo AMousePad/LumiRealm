@@ -32591,6 +32591,22 @@ function stripSnapshotExtras(block) {
   }
   return out;
 }
+function extendedSources(block, pool) {
+  const full = pool.filter((b) => b.content.trim() && block.content.includes(b.content));
+  if (!full.length || pool.length === 1)
+    return full;
+  const overlaps = full.some((b) => pool.some((other) => other !== b && other.content.includes(b.content)));
+  if (!overlaps)
+    return full;
+  const intact = pool.filter((b) => {
+    const start = b.content.indexOf("{{");
+    const end = b.content.lastIndexOf("}}");
+    return start >= 0 && end > start && block.content.includes(b.content.slice(start, end + 2)) && full.every((part) => b.content.includes(part.content));
+  });
+  if (intact.length === 1)
+    return intact;
+  throw new TranslationError("risup/migration_conflict", 'Ambiguous source for "' + block.name + '".');
+}
 function mergePresetInPlace(existing, raw, fallbackName, opts) {
   const targetName = fallbackName || existing.name;
   const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true, deferChatML: true });
@@ -32659,8 +32675,7 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
         if (!matches.length && block.content)
           matches = siblings.filter((b) => b.content === block.content);
       } else if (pass === "extended") {
-        const pool = named.length ? named : siblings;
-        matches = pool.filter((b) => b.content.trim() && block.content.includes(b.content));
+        matches = extendedSources(block, named.length ? named : siblings);
       }
       if (!matches.length)
         continue;
@@ -32677,30 +32692,21 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
       return byMeta;
     if (!legacy)
       return;
-    const candidates = existingContentBlocks.filter((b) => !usedExistingIds.has(b.id) && !existingMeta?.blockMeta?.[b.id] && b.marker === legacy.marker && (!reserved.has(b.id) || reserved.get(b.id) === legacy));
-    const named = candidates.filter((b) => b.name === legacy.name);
-    const exact = named.filter((b) => b.content === legacy.content);
-    if (exact.length === 1)
-      return exact[0];
-    if (exact.length > 1) {
-      const placed = exact.filter((b) => aligned(b, legacy));
+    const candidates = withoutMeta.filter((b) => !usedExistingIds.has(b.id) && b.marker === legacy.marker && (!reserved.has(b.id) || reserved.get(b.id) === legacy));
+    const assigned = candidates.filter((b) => reserved.get(b.id) === legacy);
+    if (assigned.length === 1)
+      return assigned[0];
+    if (assigned.length > 1) {
+      const named = assigned.filter((b) => b.name === legacy.name);
+      if (named.length === 1)
+        return named[0];
+      const placed = (named.length ? named : assigned).filter((b) => aligned(b, legacy));
       if (placed.length === 1)
         return placed[0];
       throw new TranslationError("risup/migration_conflict", `Ambiguous duplicate block "${legacy.name}".`);
     }
-    const renamed = candidates.filter((b) => b.content === legacy.content);
-    if (renamed.length === 1 && (!named.length || legacy.content))
-      return renamed[0];
-    if (named.length === 1)
-      return named[0];
     if (legacy.marker && candidates.length === 1)
       return candidates[0];
-    const extended = candidates.filter((b) => legacy.content && b.content.includes(legacy.content));
-    if (!named.length && !renamed.length && extended.length === 1)
-      return extended[0];
-    if (named.length || renamed.length || extended.length) {
-      throw new TranslationError("risup/migration_conflict", `Cannot identify the original block "${legacy.name}" unambiguously.`);
-    }
     if (existingMeta?.blockMeta || !candidates.length)
       return;
     const siblings = [...legacyBlockByItemKey.values()].filter((b) => b.marker === legacy.marker);

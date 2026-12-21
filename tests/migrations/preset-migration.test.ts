@@ -507,6 +507,34 @@ describe('Two-tier preset migration', () => {
     expect(readLumirealmPresetMeta(merged.metadata)?.blockMeta?.[kept.id]?.itemIndex).toBe(1);
   });
 
+  test('a deleted separator inside an edited sibling does not take its intact temporary variable calls', () => {
+    const text = 'Before\n---\n{{settempvar::x::Y}}{{tempvar::x}}';
+    const { raw, existing } = legacyPair({ text: '---' }, { text });
+    existing.prompt_order = existing.prompt_order.filter(b => b.content !== '---');
+    const kept = existing.prompt_order.find(b => b.content.includes('{{setvar'))!;
+    kept.content = kept.content.replace('Before', 'After');
+    for (const name of [kept.name, 'Revised']) {
+      kept.name = name;
+      const merged = mergePresetInPlace(existing, raw);
+      expect(merged.prompt_order.filter(b => b.content)).toMatchObject([
+        { id: kept.id, name, content: text.replace('Before', 'After') },
+      ]);
+      expect(readLumirealmPresetMeta(merged.metadata)?.blockMeta?.[kept.id]?.itemIndex).toBe(1);
+    }
+  });
+
+  test('a shared fragment with no distinguishing calls cannot identify a deleted sibling', async () => {
+    const { raw, existing } = legacyPair({ text: '---' }, { text: 'Before\n---\n{{gettempvar::x}}' });
+    existing.prompt_order = existing.prompt_order.filter(b => b.content !== '---');
+    existing.prompt_order.find(b => b.content.includes('Before'))!.content = 'After\n---\n{{getvar::y}}';
+    const { api, getById } = makePresetStore([existing]);
+    const storage = makeStorage();
+    await expect(upgradePresetFromBytes({ presetsApi: api, storage }, 'u1', existing.id,
+      new TextEncoder().encode(JSON.stringify(raw)), 'rules.risup')).rejects.toThrow(/ambiguous/i);
+    expect(getById(existing.id)).toEqual(existing);
+    expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
+  });
+
   test('conflicting sibling edits without source identities leave the preset and archive untouched', async () => {
     const { raw, existing } = legacyPair({ text: '{{slot::x}}' }, { text: '{{gettempvar::x}}' });
     const [removed, kept] = existing.prompt_order.filter(b => b.content === '{{getvar::x}}');
