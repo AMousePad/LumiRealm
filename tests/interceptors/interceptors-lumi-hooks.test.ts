@@ -698,6 +698,29 @@ describe('createLumiInterceptors', () => {
     ] });
   });
 
+  test('loadLoreBookV3Prompt restores archived punctuation only when the split keys are intact', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const lore = loreBookSchema.parse({ key: '/[.!?;]$/', secondkey: '/one;two/', selective: true, useRegex: true,
+      content: '@@position pt_secret\nFound' });
+    const old = { ...mapLoreBookEntry(lore, 'book', new Map(), 0, () => 'old'),
+      key: ['/[.!?', ']$/'], keysecondary: ['/one', 'two/'], book_source: 'character' };
+    old.extensions['_risu_source_hash'] = computeEntrySourceHash(old);
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { module: { lorebook: [lore] } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries: [old, { ...old, id: 'edited', keysecondary: ['/new/'] }], ownsPreset: true, messages: [],
+      chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: object }[] };
+    const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
+    expect(scans.old).toMatchObject({ primaryKeys: [lore.key], secondaryGroups: [[lore.secondkey]], regexLiterals: true });
+    expect(scans.edited).toMatchObject({ secondaryGroups: [['/new/']] });
+    expect(scans.edited).not.toHaveProperty('primaryKeys');
+    expect(old.key).toEqual(['/[.!?', ']$/']);
+  });
+
   test('loadLoreBookV3Prompt recovers flattened groups only for intact archived module rows', async () => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();
@@ -905,6 +928,7 @@ describe('createLumiInterceptors', () => {
     { key: 'dragon', use_regex: false, extensions: { selectiveLogic: 2 },
       scan: { secondaryGroups: [], excludedGroups: [{ keys: ['castle'] }] } },
     { key: 'dragon', use_regex: false, extensions: { delay: 3 }, scan: {} },
+    { key: ';', use_regex: false, extensions: {}, scan: { literalMode: 'risu' } },
   ])('convertCharbook restores a direct import scan only for unchanged rows %j', async ({ key, use_regex, extensions, scan }) => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();
@@ -912,7 +936,8 @@ describe('createLumiInterceptors', () => {
     const secondary = 'selectiveLogic' in extensions ? ['castle'] : [];
     const selective = secondary.length > 0;
     const source = { entries: [{ keys: [key], content, use_regex, extensions, secondary_keys: secondary, selective }] };
-    const old = loreBookSchema.parse({ key, content, insertorder: 0, selective, secondkey: secondary.join(',') });
+    const old = loreBookSchema.parse({ key: key.replaceAll(';', ','), content, insertorder: 0, selective,
+      secondkey: secondary.join(',') });
     const saved = { ...mapLoreBookEntry(old, 'book', new Map(), 0, () => 'old'),
       exclude_greeting: false, book_source: 'character' };
     const active = makeStubActiveCard();
@@ -926,7 +951,7 @@ describe('createLumiInterceptors', () => {
     const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
     expect(scans.old).toMatchObject({ primaryKeys: [key], ...scan });
     expect(result.disabled ?? []).toEqual('delay' in extensions ? ['old'] : []);
-    expect(scans.edited).toMatchObject({ literalMode: 'risu', matchWholeWords: false });
+    if (saved.key.length) expect(scans.edited).toMatchObject({ literalMode: 'risu', matchWholeWords: false });
     expect(scans.edited).not.toHaveProperty('primaryKeys');
     expect(scans.edited).not.toHaveProperty('excludedGroups');
     expect(saved).toMatchObject({ content, use_regex: false, match_whole_words: false, selective });

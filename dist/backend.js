@@ -11138,6 +11138,9 @@ var init_lorebook_hash = __esm(() => {
 });
 
 // src/core/mappers/lorebook.ts
+function splitRisuKeys(value) {
+  return value.split(",").map((key) => key.trim()).filter(Boolean);
+}
 function buildFolderIndex(entries) {
   const byId = new Map;
   for (const e of entries) {
@@ -11210,8 +11213,8 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
   const content = withLegacyProbability(entry);
   const parsed = parseDecorators(content);
-  const draftKey = splitKeywords(entry.key);
-  const draftSecondary = splitKeywords(entry.secondkey);
+  const draftKey = splitRisuKeys(entry.key);
+  const draftSecondary = splitRisuKeys(entry.secondkey);
   const draftExt = buildExtensions2(entry, idx);
   const applied = applyDecoratorsToEntry({ key: draftKey, keysecondary: draftSecondary, extensions: draftExt }, parsed.decorators);
   const finalKey = applied.patch.key ?? draftKey;
@@ -30039,9 +30042,18 @@ function rowHashes(row) {
     computeEntrySourceHashWithFields(row, LEGACY_ENTRY_HASH_FIELDS_V1)
   ];
 }
+function hasLegacySeparator(lore) {
+  return lore.key.includes(";") || lore.secondkey.includes(";");
+}
 function legacyActivationHashes(lore, row) {
-  const extensions = { ...row.extensions };
   const hashes = [];
+  if (hasLegacySeparator(lore)) {
+    lore = { ...lore, key: splitKeywords(lore.key).join(","), secondkey: splitKeywords(lore.secondkey).join(",") };
+    const old = mapLoreBookEntry(lore, row.world_book_id, new Map, 0, () => row.id);
+    row = { ...old, group_name: row.group_name };
+    hashes.push(...rowHashes({ ...row }));
+  }
+  const extensions = { ...row.extensions };
   if (/^[^\n\S]*\n\s*@@/.test(lore.content)) {
     const plain = mapLoreBookEntry({ ...lore, content: "" }, row.world_book_id, new Map, 0, () => row.id);
     hashes.push(...rowHashes({ ...plain, content: lore.content, group_name: row.group_name }));
@@ -30075,7 +30087,7 @@ function legacyActivationHashes(lore, row) {
 }
 function directCardHashes(lore, original) {
   const options = record3(original["extensions"]);
-  if (!lore.alwaysActive && !lore.useRegex && !Object.keys(options ?? {}).length)
+  if (!lore.alwaysActive && !lore.useRegex && !hasLegacySeparator(lore) && !Object.keys(options ?? {}).length)
     return [];
   const previous = loreBookSchema.parse({
     key: lore.key,
@@ -30108,7 +30120,7 @@ function buildModuleRows(rawRows, dropEmpty, originalEntries) {
       originals.push(record3(originalEntries[index]) ?? undefined);
   }
   const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true));
-  const hasActivationRules = (lore) => lore.useRegex || /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/.test(withLegacyProbability(lore));
+  const hasActivationRules = (lore) => lore.useRegex || hasLegacySeparator(lore) || /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/.test(withLegacyProbability(lore));
   if (!placements.some(Boolean) && !loreRows.some(hasActivationRules))
     return new Map;
   const projected = mapLoreBook(loreRows, {
@@ -31878,7 +31890,7 @@ function createLumiInterceptors(deps) {
           const preventRecursion = settings?.disableRecursion && effective.extensions["_risu_recursive"] !== true;
           const prior = effective.extensions["_risu_prior_probabilities"];
           const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite) ? [...prior, effective.probability] : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
-          const scan = ownsPreset && !entry.constant && entry.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
+          const scan = ownsPreset && !entry.constant && effective.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions["_risu_description_side"];

@@ -1,6 +1,6 @@
 import type { LoreBook } from "../schemas/lorebook.js";
 import type { LumiWorldBookEntry } from "../lumiverse/types.js";
-import { newUuid, nowMs, splitKeywords } from "./util.js";
+import { newUuid, nowMs } from "./util.js";
 import {
   parseDecorators,
   applyDecoratorsToEntry,
@@ -34,6 +34,11 @@ export interface DecoratorStats {
   readonly stashed: number;
   /** Decorators that Risu would have suspended on (bad args, unknown name). */
   readonly dropped: number;
+}
+
+// loadLoreBookV3Prompt uses commas even when a regex or a literal contains semicolons.
+function splitRisuKeys(value: string): string[] {
+  return value.split(",").map(key => key.trim()).filter(Boolean);
 }
 
 function buildFolderIndex(entries: readonly LoreBook[]): Map<string, string> {
@@ -150,8 +155,8 @@ export function mapLoreBookEntryWithStats(
 
   const content = withLegacyProbability(entry);
   const parsed = parseDecorators(content);
-  const draftKey = splitKeywords(entry.key);
-  const draftSecondary = splitKeywords(entry.secondkey);
+  const draftKey = splitRisuKeys(entry.key);
+  const draftSecondary = splitRisuKeys(entry.secondkey);
   const draftExt = buildExtensions(entry, idx);
   const applied = applyDecoratorsToEntry(
     { key: draftKey, keysecondary: draftSecondary, extensions: draftExt },

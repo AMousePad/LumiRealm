@@ -642,6 +642,15 @@ describe("mapLoreBookEntryWithStats — Tier 2/3 stays inline in content", () =>
     expect(map(15, 2).use_probability).toBe(false);
   });
 
+  test("loadLoreBookV3Prompt separates literal and regex keys only at commas", () => {
+    const source = { keys: ["/[.!?;]$/", "/moon/i"], use_regex: true, secondary_keys: ["/day;night/", "/castle/"],
+      selective: true, content: "@@position pt_secret\nFound" };
+    const rows = extractCharacterBookEntries({ entries: [source, { ...source, keys: ["one;two", "three"] }] }, []);
+    const [pattern, literal] = mapLoreBook(rows, { worldBookId: "wb", uuid });
+    expect(pattern).toMatchObject({ key: source.keys, keysecondary: source.secondary_keys, use_regex: true });
+    expect(literal).toMatchObject({ key: ["one;two", "three"], use_regex: false });
+  });
+
   test("direct card imports run convertCharbook before projecting commands", () => {
     const source = { id: "card-row", keys: [], constant: true, name: "Event", case_sensitive: false,
       extensions: { useProbability: true, probability: 20 },
