@@ -601,6 +601,18 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     ])).toEqual({ right: 'Accepted', last: 'Last' });
   });
 
+  test('loadLoreBookV3Prompt reverses discovery order when an earlier row activates recursively', () => {
+    const base = { order_value: 10, priority: 10, slotName: 'secret' };
+    const late = { ...base, content: 'SECOND', activationOrder: 1, extensions: { _risu_array_index: 0 } };
+    const early = { ...base, content: 'phoenix', activationOrder: 0, extensions: { _risu_array_index: 1 } };
+    for (const rows of [[late, early], [early, late]]) {
+      expect(extractPositionPtFromActivatedEntries(rows)).toEqual({ secret: 'SECOND\nphoenix' });
+    }
+    expect(extractPositionPtFromActivatedEntries([{ ...late, priority: 50 }, early])).toEqual({
+      secret: 'phoenix\nSECOND',
+    });
+  });
+
   test('loadLoreBookV3Prompt concatenates books before reversing ties between positions', () => {
     const base = { order_value: 10, priority: 10, slotName: 'hero' };
     const card = { ...base, content: 'Card', world_book_id: 'card', extensions: { _risu_array_index: 8 } };

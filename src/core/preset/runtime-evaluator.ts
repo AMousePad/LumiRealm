@@ -19,6 +19,7 @@ export interface ActivatedWorldInfoEntryView {
   readonly world_book_id?: string;
   readonly book_source?: string | null;
   readonly slotName?: string;
+  readonly activationOrder?: number;
   readonly ownerData?: Readonly<Record<string, string>>;
   readonly comment?: string;
   readonly content: string;
@@ -104,7 +105,10 @@ function readPtSlotFromEntry(entry: ActivatedWorldInfoEntryView): { readonly nam
 }
 
 // loadLoreBookV3Prompt stably sorts by priority and then insertion order before reversing.
-function orderRisuLore<T extends ActivatedWorldInfoEntryView>(entries: readonly T[]): T[] {
+export function orderRisuLore<T extends ActivatedWorldInfoEntryView>(
+  entries: readonly T[],
+  phase: 'source' | 'activated' = 'activated',
+): T[] {
   const books = new Map<string, number>();
   return entries.map((entry, fallbackIndex) => {
     const priority = entry.priority ?? entry.order_value ?? 0;
@@ -117,8 +121,13 @@ function orderRisuLore<T extends ActivatedWorldInfoEntryView>(entries: readonly 
     const book = books.get(bookId) ?? books.size;
     books.set(bookId, book);
     return { entry, order, priority, source, book, index: typeof index === 'number' ? index : fallbackIndex };
-  }).sort((a, b) => b.order - a.order || b.priority - a.priority
-      || a.source - b.source || b.book - a.book || a.index - b.index)
+  }).sort((a, b) => {
+    if (phase === 'source') return a.source - b.source || a.book - b.book || a.index - b.index;
+    // A recursive hit can activate an earlier row on the next scan of the book.
+    return b.order - a.order || b.priority - a.priority
+      || (a.entry.activationOrder ?? Number.MAX_SAFE_INTEGER) - (b.entry.activationOrder ?? Number.MAX_SAFE_INTEGER)
+      || a.source - b.source || b.book - a.book || a.index - b.index;
+  })
     .map(row => row.entry);
 }
 

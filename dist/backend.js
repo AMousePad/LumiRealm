@@ -28668,7 +28668,7 @@ function readPtSlotFromEntry(entry) {
     return { name: directPt, body };
   return position.startsWith("pt_") && position.length > 3 ? { name: position.slice(3), body } : null;
 }
-function orderRisuLore(entries) {
+function orderRisuLore(entries, phase = "activated") {
   const books = new Map;
   return entries.map((entry, fallbackIndex) => {
     const priority = entry.priority ?? entry.order_value ?? 0;
@@ -28679,7 +28679,11 @@ function orderRisuLore(entries) {
     const book = books.get(bookId) ?? books.size;
     books.set(bookId, book);
     return { entry, order, priority, source, book, index: typeof index === "number" ? index : fallbackIndex };
-  }).sort((a, b) => b.order - a.order || b.priority - a.priority || a.source - b.source || b.book - a.book || a.index - b.index).map((row) => row.entry);
+  }).sort((a, b) => {
+    if (phase === "source")
+      return a.source - b.source || a.book - b.book || a.index - b.index;
+    return b.order - a.order || b.priority - a.priority || (a.entry.activationOrder ?? Number.MAX_SAFE_INTEGER) - (b.entry.activationOrder ?? Number.MAX_SAFE_INTEGER) || a.source - b.source || b.book - a.book || a.index - b.index;
+  }).map((row) => row.entry);
 }
 function mergeActivatedLore(entries) {
   if (!entries.some((e) => e.ownerData?.injectLore !== undefined))
@@ -31742,8 +31746,10 @@ function createLumiInterceptors(deps) {
           });
         }
         const messageCount = ctx.messages.filter((m) => !m.is_greeting).length;
-        for (const entry of selectionEntries) {
+        const rows = ownsPreset ? orderRisuLore(selectionEntries, "source") : selectionEntries;
+        for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
+          const scan = !entry.constant && entry.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions["_risu_description_side"];
@@ -31771,7 +31777,7 @@ function createLumiInterceptors(deps) {
             ...placement ? { placement } : {},
             id: entry.id,
             outputOrder: "insertion",
-            ...!entry.constant && entry.key.length > 0 ? { scan: risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) } : {}
+            ...ownsPreset ? { scan: { ...scan, sourceOrder } } : scan ? { scan } : {}
           });
         }
         result.mutated = [...mutations.values()];

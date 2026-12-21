@@ -9,7 +9,8 @@ type WorldInfoPlacement =
 type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
   readonly placement?: WorldInfoPlacement;
   readonly scan?: {
-    readonly excludeGreeting: true;
+    readonly excludeGreeting?: true;
+    readonly sourceOrder?: number;
     readonly messageStart?: number;
     readonly primaryKeys?: readonly string[];
     readonly secondaryGroups?: readonly (readonly string[])[];
@@ -67,6 +68,7 @@ import {
   extractAuthorsNoteText,
   extractPositionPtFromActivatedEntries,
   mergeActivatedLore,
+  orderRisuLore,
   extractRisuMessageFrame,
   type ActivatedWorldInfoEntryView,
   type OwnedPresetBlockEvalInput,
@@ -1216,8 +1218,11 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           });
         }
         const messageCount = ctx.messages.filter(m => !m.is_greeting).length;
-        for (const entry of selectionEntries) {
+        const rows = ownsPreset ? orderRisuLore(selectionEntries, 'source') : selectionEntries;
+        for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
+          const scan = !entry.constant && entry.key.length > 0
+            ? risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions['_risu_description_side'];
@@ -1242,8 +1247,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             ...(placement ? { placement } : {}),
             id: entry.id,
             outputOrder: 'insertion',
-            ...(!entry.constant && entry.key.length > 0
-              ? { scan: risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) } : {}),
+            ...(ownsPreset ? { scan: { ...scan, sourceOrder } } : scan ? { scan } : {}),
           });
         }
         result.mutated = [...mutations.values()];

@@ -185,6 +185,16 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       order_value: 30,
     });
 
+    for (const [i, [key, body]] of [
+      ['phoenix', 'SECOND'], ['dragon', 'phoenix'], ['dragon', 'THIRD'],
+    ].entries()) {
+      const row = mapLoreBookEntry(loreBookSchema.parse({
+        key, secondkey: '', comment: 'Tie ' + i, insertorder: 10, mode: 'normal',
+        content: '@@position pt_tie\n' + body, alwaysActive: false, selective: false,
+      }), book.id, new Map(), 0, () => crypto.randomUUID(), i);
+      mods.wbMod.createEntry(USER_ID, book.id, row);
+    }
+
     mods.settingsMod.putSetting(USER_ID, 'worldInfoSettings', {
       maxTokenBudget: 120,
       maxRecursionPasses: 3,
@@ -237,7 +247,7 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
             'id={{lastmessageid}}|' +
             'p0={{previous_chat_log::0}}|' +
             'pv={{getvar::preset_v}}|' +
-            'pt={{position::chain}}|' +
+            'pt={{position::chain}}|tie={{position::tie}}|' +
             'opaque={{slot}} <tag> <b>open\n\n\nkept',
         },
         { type: 'description', role2: 'user', name: 'Description', innerFormat: '<Card>\n{{slot}}\n</Card>' },
@@ -277,7 +287,7 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
 
     // DynamicBlock + AuthorNote are separated by PinnedBefore/Description/PinnedAfter, preserving opaque text and triple newlines.
     expect(contents[0]).toBe(
-      'dyn=HeLLo|when=ON|space=F|malformed=F|id=0|p0=Tell me about the dragon|pv=from-preset|pt=Calc=42 phoenix|opaque={{slot}} <tag> <b>open\n\n\nkept',
+      'dyn=HeLLo|when=ON|space=F|malformed=F|id=0|p0=Tell me about the dragon|pv=from-preset|pt=Calc=42 phoenix|tie=SECOND\nTHIRD\nphoenix|opaque={{slot}} <tag> <b>open\n\n\nkept',
     );
     expect(contents[1]).toBe('Pinned BEFORE desc');
     expect(contents[2]).toBe('<Card>\nBase desc for Aria\n\nDescription of Aria: \n</Card>');
