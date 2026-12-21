@@ -1114,7 +1114,9 @@ export function translateRisuPreset(
       ...(wholeHistory ? {} : { chatRanges }),
       ...(typeof raw.templateDefaultVariables === 'string' ? { defaultVariables: raw.templateDefaultVariables } : {}),
       ...(postEndInnerFormat !== undefined ? { postEndInnerFormat } : {}),
-      ...(promptSettings ? { promptSettings: { ...promptSettings, ...(promptSettings.sendChatAsSystem && !squash ? { squashSystemMessages: false } : {}) } } : {}),
+      ...(promptSettings || !squash ? {
+        promptSettings: { ...promptSettings, ...(!squash ? { squashSystemMessages: false } : {}) },
+      } : {}),
       ...(legacyPrompts !== undefined ? { legacyPrompts } : {}),
     };
   } else if (sourceCaptured || !wholeHistory || typeof raw.templateDefaultVariables === 'string') {

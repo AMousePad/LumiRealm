@@ -64,6 +64,34 @@ test('preformatted system turns retain their individual memos when systemizing a
   expect(applyRisuChatRanges(rows, meta).map(m => m.content)).toEqual(['Guide: Hello', '[Guide] One', '[Guide] Two']);
 });
 
+test('pushPrompts joins adjacent owned system lore only after the range counts each row', () => {
+  const preset = (aiModel: string) => translateRisuPreset({
+    aiModel, promptTemplate: [{ type: 'chat' }],
+  }, 'depth.risup', { owned: true }).preset.metadata!['lumirealm'];
+  const depth = { role: 'system' as const, __isHistoryItem: true, __isWorldInfoEntry: true, __opaqueMacroOutput: true };
+  const messages = [
+    { role: 'system' as const, content: 'Prefix', __isHistoryPrefix: true, __opaqueMacroOutput: true },
+    { ...depth, content: 'A' }, { ...depth, content: 'B' },
+    { role: 'system' as const, content: 'Tail', __opaqueMacroOutput: true },
+    { role: 'system' as const, content: 'Native' },
+  ];
+  const original = structuredClone(messages);
+  const meta = preset('gpt4o') as Record<string, unknown>;
+  expect(applyRisuChatRanges(messages, meta).map(m => m.content)).toEqual(['Prefix', 'A\n\nB\n\nTail', 'Native']);
+  expect(applyRisuChatRanges(messages, { ...meta, chatRanges: [{ start: -1, end: 0 }] }).map(m => m.content))
+    .toEqual(['B\n\nTail', 'Native']);
+  expect(applyRisuChatRanges(messages, preset('novelai'))).toEqual(messages);
+  expect(applyRisuChatRanges(messages, { mode: 'legacy-translated' })).toEqual(messages);
+  expect(messages).toEqual(original);
+});
+
+test('depth lore grouping respects model settings even without systemized chat', () => {
+  const { preset } = translateRisuPreset({
+    aiModel: 'novelai', promptTemplate: [{ type: 'chat' }],
+  }, 'depth.risup', { owned: true });
+  expect(preset.metadata!['lumirealm']).toMatchObject({ promptSettings: { squashSystemMessages: false } });
+});
+
 test('Risu slices include depth lore but exclude unrelated host injections', () => {
   const rows = [
     { role: 'user', content: 'Last turn', __isChatHistory: true },

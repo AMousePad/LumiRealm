@@ -5,6 +5,8 @@ import type { LumirealmPresetMetadata } from '../core/preset/owned-metadata.js';
 type HistoryMessage = LlmMessageDTO & {
   __isHistoryPrefix?: boolean;
   __isHistoryItem?: boolean;
+  __isWorldInfoEntry?: boolean;
+  __opaqueMacroOutput?: boolean;
   __historyNameAdded?: boolean;
   attr?: string[];
   memo?: string;
@@ -35,7 +37,10 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
   const metadata = presetMetadata as LumirealmPresetMetadata | null | undefined;
   const owned = metadata?.mode === 'owned-verbatim';
   const systemize = owned && metadata.promptSettings?.sendChatAsSystem === true && !metadata.legacyPrompts;
-  if (metadata?.chatRanges === undefined && !systemize) return messages;
+  const groupSystems = owned && metadata.promptSettings?.squashSystemMessages !== false;
+  const isDepth = (m: HistoryMessage) => m.__isHistoryItem && m.__isWorldInfoEntry && m.__opaqueMacroOutput;
+  const groupDepth = groupSystems && messages.some(isDepth);
+  if (metadata?.chatRanges === undefined && !systemize && !groupDepth) return messages;
   const ranges: readonly RisuChatRange[] = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
   if (!Array.isArray(ranges) || !ranges.every(range => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
@@ -48,7 +53,7 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
     end: end > 0 ? end : total + end,
     systemize: systemize && !chatAsOriginalOnSystem,
   }));
-  const squash = slices.some(slice => slice.systemize) && metadata?.promptSettings?.squashSystemMessages !== false;
+  const squash = groupSystems && slices.some(slice => slice.systemize);
   const result: HistoryMessage[] = [];
   let index = -1;
   let previousHasMemo = false;
@@ -63,7 +68,10 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
     const last = result.at(-1);
     // pushPrompts retains the memo on NewChat and turns already sent as system.
     const hasMemo = message.__isHistoryPrefix === true || (original.role === 'system' && original.__isChatHistory === true);
-    if (squash && message.role === 'system' && last?.role === 'system' && !hasMemo && !previousHasMemo
+    // Depth entries must keep separate indices until the chat range has been applied.
+    const joinDepth = groupDepth && last?.__opaqueMacroOutput && message.__opaqueMacroOutput
+      && (isDepth(last) || isDepth(message));
+    if ((squash || joinDepth) && message.role === 'system' && last?.role === 'system' && !hasMemo && !previousHasMemo
         && last.name === message.name && last.memo === message.memo && typeof last.content === 'string' && typeof message.content === 'string') {
       result[result.length - 1] = { ...last, content: last.content + '\n\n' + message.content };
     } else result.push(message);
