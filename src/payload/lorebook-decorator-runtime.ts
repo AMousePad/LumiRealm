@@ -516,24 +516,21 @@ export function computeInjectAndPositionPlans(
     }
   }
 
-  // inject_at plans, consumed post-assembly by registerInterceptor.
   for (const c of classified) {
-    if (c.plan === null) continue;
-    if (c.plan.lore) continue;
-    injectAt.push({
-      entryId: c.entry.id,
-      loc: c.plan.location,
-      operation: c.plan.operation,
-      content: c.entry.content,
-      param: c.plan.param,
-    });
-  }
-
-  for (const c of classified) {
-    if (deferPt && c.plan?.lore) {
-      const { location, operation, param } = c.plan;
-      mutated.push({ entryId: c.entry.id, content: c.body, ownerData: { injectLore: location, operation, param } });
+    if (deferPt && c.plan) {
+      const { location, operation, param, lore } = c.plan;
+      mutated.push({
+        entryId: c.entry.id, content: c.body,
+        ...(!lore && c.posPt !== null ? { slotName: c.posPt } : {}),
+        ownerData: lore ? { injectLore: location, operation, param } : { injectAt: location, operation, param },
+      });
       continue;
+    }
+    if (c.plan && !c.plan.lore) {
+      injectAt.push({
+        entryId: c.entry.id, loc: c.plan.location, operation: c.plan.operation,
+        content: c.entry.content, param: c.plan.param,
+      });
     }
     if (c.plan !== null || (c.posPt !== null && !deferPt)) {
       addDisabled.push(c.entry.id);

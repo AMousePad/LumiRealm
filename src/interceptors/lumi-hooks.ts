@@ -2,10 +2,11 @@ import type { GenerationContextShape, LlmMessage } from '../adapters/spindle-ext
 type HostApi = import('lumiverse-spindle-types').SpindleAPI;
 type MacroHandler = Parameters<HostApi['registerMacroInterceptor']>[0];
 type InterceptHandler = import('lumiverse-spindle-types').InterceptorHandler;
-type WorldInfoPlacement =
+type WorldInfoPlacement = (
   | import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO
   | RisuPresetPlacement
-  | { readonly type: 'outlet_only'; readonly slotName?: string; readonly ownerData?: Readonly<Record<string, string>> };
+  | { readonly type: 'outlet_only'; readonly slotName?: string }
+) & { readonly ownerData?: Readonly<Record<string, string>> };
 type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
   readonly placement?: WorldInfoPlacement;
   readonly scan?: {
@@ -226,6 +227,8 @@ function cardWorldInfoSettings(active: ActiveCard, ownsPreset: boolean) {
   if (ownsPreset && (recursive_scanning == null || token_budget == null || scan_depth == null)) return;
   return {
     disableRecursion: recursive_scanning === false,
+    sourceTokenBudget: ownsPreset && typeof token_budget === 'number' && Number.isSafeInteger(token_budget)
+      ? Math.max(0, token_budget) : undefined,
     fullWordMatching: (extensions as Record<string, unknown> | undefined)?.['risu_fullWordMatching'] === true,
     scanDepth: ownsPreset && typeof scan_depth === 'number' && Number.isSafeInteger(scan_depth) ? scan_depth : null,
   };
@@ -552,6 +555,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
           lorebook: activeLore,
           ...(modulesByNs ? { modulesByNamespace: modulesByNs } : {}),
+          ...(activatedEntries ? { activatedEntries } : {}),
           positionPt: resolvedPositionPt ?? {},
           recorder,
         };
@@ -842,8 +846,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         // Risu slices its chat list after prompt regex and before editRequest triggers see the request.
         out = applyRisuChatRanges(out, ctx.presetMetadata);
 
-        // Tier 3 inject_at: apply staged plans to system messages by content match. Mirrors Risu's positionParser append/prepend/replace operations on the slot's text.
-        const buffers = dryRun ? undefined : readDecoratorBuffers(chatId);
+        // An owned block already applied its selected inject_at entries before CBS.
+        const buffers = dryRun || owned ? undefined : readDecoratorBuffers(chatId);
         if (buffers && buffers.injectAt.length > 0) {
           const character = await spindle.characters
             .get(active.card.character_id, userId)
@@ -1035,7 +1039,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       }
       const settings = active && cardWorldInfoSettings(active, ownsPreset);
       const defaultScanDepth = settings?.scanDepth ?? ctx.activationSettings.globalScanDepth;
-      const activationOverrides = settings?.disableRecursion ? { disableRecursion: true as const } : undefined;
+      const activationOverrides = settings?.disableRecursion || settings?.sourceTokenBudget !== undefined ? {
+        ...(settings.disableRecursion ? { disableRecursion: true as const } : {}),
+        ...(settings.sourceTokenBudget !== undefined ? { sourceTokenBudget: settings.sourceTokenBudget } : {}),
+      } : undefined;
       const { placements: runtimePlacements, recovered } = active
         ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset)
         : { placements: new Map(), recovered: new Map() };
@@ -1211,6 +1218,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         notifyOnMatch?: readonly MatchRequest[];
         activationOverrides?: {
           disableRecursion?: true;
+          sourceTokenBudget?: number;
         };
       } = {};
       if (notifyOnMatch.length) result.notifyOnMatch = notifyOnMatch;
@@ -1228,10 +1236,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content,
-            ...(mutation.slotName || mutation.ownerData ? { placement: {
+            ...(mutation.slotName || mutation.ownerData?.injectLore !== undefined ? { placement: {
               type: 'outlet_only',
               ...(mutation.slotName ? { slotName: mutation.slotName } : {}),
-              ...(mutation.ownerData ? { ownerData: mutation.ownerData } : {}),
+              ...(mutation.ownerData?.injectLore !== undefined ? { ownerData: mutation.ownerData } : {}),
             } as const } : {}),
           });
         }
@@ -1282,6 +1290,15 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             outputOrder: 'insertion',
             ...(ownsPreset ? { scan: { ...scan, sourceOrder } } : {}),
           });
+        }
+        // sendChat excludes injectors from ordinary lore but still honors an explicit second position.
+        for (const { entryId, ownerData } of outcome.mutated) {
+          if (ownerData?.injectAt === undefined) continue;
+          const mutation = mutations.get(entryId)!;
+          const target = mutation.placement;
+          const placement = !target || (target.type === 'preset_block' && target.marker === 'world_info_before')
+            ? { type: 'outlet_only' as const } : target;
+          mutations.set(entryId, { ...mutation, placement: { ...placement, ownerData } });
         }
         result.mutated = [...mutations.values()];
       }

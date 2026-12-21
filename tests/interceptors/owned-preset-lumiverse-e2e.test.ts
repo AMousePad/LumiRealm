@@ -345,6 +345,62 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     }
   }, 45_000);
 
+  test('sendChat positionParser injects selected lore into the template before positions and CBS', async () => {
+    const mods = await loadLumiverseModules();
+    const userId = 'template-user';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+    wireLumiRealmIntoLumiverse(mods, userId);
+    const book = mods.wbMod.createWorldBook(userId, { name: 'Templates' });
+    const entries = [
+      '@@position pt_label\nToken',
+      '@@exclude_keys moon\n@@inject_at description\n{{position::label}} {{char}}',
+      '@@inject_lore Row 1\n!',
+      '@@inject_at description\n' + 'Over '.repeat(500),
+      '@@position after_desc\n@@inject_at main\nSide',
+      '@@inject_at main\n@@inject_replace OLD\n{{char}}',
+      '@@inject_at main\n@@inject_prepend\nFirst',
+      '@@position pt_dual\n@@inject_at main\nTogether',
+      '@@end\n@@inject_at main\nLast',
+    ];
+    for (const [i, content] of entries.entries()) {
+      const row = mapLoreBookEntry(loreBookSchema.parse({
+        key: i === 1 ? 'dragon' : '', secondkey: '', comment: 'Row ' + i, insertorder: i, mode: 'normal',
+        content, alwaysActive: i !== 1, selective: false,
+      }), book.id, new Map(), 0, () => crypto.randomUUID(), i);
+      mods.wbMod.createEntry(userId, book.id, row);
+    }
+    mods.settingsMod.putSetting(userId, 'worldInfoSettings', { maxTokenBudget: 150 });
+    const character = mods.charMod.createCharacter(userId, {
+      name: 'Aria', description: 'Base', extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    const { preset } = translateRisuPreset({ promptTemplate: [
+      { type: 'description', innerFormat: 'D[{{slot}}]' },
+      { type: 'plain', type2: 'main', role: 'user', text: 'OLD OLD [{{position::dual}}]' },
+      { type: 'lorebook' },
+      { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+    ], promptSettings: { trimStartNewChat: true } }, 'template.risup', { owned: true });
+    const saved = mods.presetMod.createPreset(userId, { ...preset, provider: 'openai' });
+    for (const text of ['dragon moon', 'quiet', 'dragon sun']) {
+      const chat = mods.chatMod.createChat(userId, { character_id: character.id });
+      mods.chatMod.createMessage(chat.id, { is_user: true, name: 'Kai', content: text }, userId);
+      for (const macroCommit of [false, true]) {
+        const { messages } = await mods.assemblyMod.assemblePrompt({
+          userId, chatId: chat.id, generationType: 'normal', presetOverride: saved, macroCommit,
+        });
+        const suffix = text === 'dragon sun' ? ' Token Aria !' : '';
+        expect(messages.map((m: { content: string }) => m.content)).toEqual([
+          'D[Base]' + suffix + '\n\nD[Side]' + suffix,
+          'First Aria OLD [Together] Side Together Last', text, 'Last',
+        ]);
+      }
+    }
+  }, 45_000);
+
   test('loadLoreBookV3Prompt only remembers a real match on committed requests, even before budget eviction', async () => {
     const mods = await loadLumiverseModules();
     const userId = 'match-user';

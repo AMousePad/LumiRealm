@@ -739,6 +739,24 @@ describe('createLumiInterceptors', () => {
     expect(await captured.worldInfoInterceptor!(ctx)).toMatchObject({ disabled: ['rule', 'constant', 'unstamped'] });
   });
 
+  test('convertCharbook preserves an explicit zero token budget only for a complete, owned book', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const active = makeStubActiveCard();
+    const book: Record<string, unknown> = { scan_depth: 1, token_budget: 0, recursive_scanning: true };
+    Object.assign(active.lumirealm, { source: { card: { data: { character_book: book } } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const run = (ownsPreset: boolean) => captured.worldInfoInterceptor!({
+      chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', entries: [], ownsPreset, messages: [],
+      chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    });
+    expect(await run(true)).toMatchObject({ activationOverrides: { sourceTokenBudget: 0 } });
+    expect(await run(false)).toBeUndefined();
+    delete book.scan_depth;
+    expect(await run(true)).toBeUndefined();
+  });
+
   test('convertCharbook applies the card word boundary only to entries without overrides, including archived partials', async () => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();

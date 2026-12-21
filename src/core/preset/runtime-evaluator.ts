@@ -197,6 +197,7 @@ export function toOpenAiRole(role: string | undefined): 'system' | 'user' | 'ass
 
 export interface OwnedPresetBlockEvalInput {
   readonly worldInfoContent?: string;
+  readonly activatedEntries?: readonly ActivatedWorldInfoEntryView[];
   readonly frameVarSink?: RunPipelineInput['localVarSink'];
   readonly template: string;
   readonly promptBlock?: PromptBlockSnapshotView;
@@ -303,10 +304,25 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     );
   };
 
+  // positionParser consumes the reversed active list after inject_lore has edited its targets.
+  const location = blockType === 'plain' ? blockMeta?.type2 : blockType;
+  const injections = location ? input.activatedEntries?.filter(e => e.ownerData?.injectAt === location) : undefined;
+  const ordered = injections?.length ? orderRisuLore(injections).reverse() : [];
+  const positionParser = (text: string): string => {
+    for (const { ownerData, content } of ordered) {
+      const operation = ownerData?.operation;
+      if (operation !== 'append' && operation !== 'prepend' && operation !== 'replace') {
+        throw new TypeError('Unknown inject_at operation in activated World Info');
+      }
+      text = applyInjectMerge(text, content, operation, ownerData?.param ?? '');
+    }
+    return resolvePositionSlots(text, positionPt, 5);
+  };
+
   if (input.worldInfoContent !== undefined) {
     const body = evalCbs(input.worldInfoContent, { withPos: true });
     return blockType === 'description' && template
-      ? replaceSlotOnce(evalCbs(template, { withPos: true }), body)
+      ? replaceSlotOnce(evalCbs(positionParser(template)), body)
       : body;
   }
 
@@ -324,7 +340,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
         base += evalCbs('\n\nCircumstances and context of the dialogue: ' + rawScenario);
       }
       if (template) {
-        return replaceSlotOnce(evalCbs(template, { withPos: true }), base);
+        return replaceSlotOnce(evalCbs(positionParser(template)), base);
       }
       return base;
     }
@@ -333,7 +349,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       if (!input.personaText) return '';
       const parsedPersona = evalCbs(input.personaText);
       if (template) {
-        return replaceSlotOnce(evalCbs(template, { withPos: true }), parsedPersona);
+        return replaceSlotOnce(evalCbs(positionParser(template)), parsedPersona);
       }
       return parsedPersona;
     }
@@ -347,7 +363,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       const parsedNote = evalCbs(rawNote);
       const slotValue = parsedNote || blockMeta?.defaultText || '';
       if (template) {
-        return replaceSlotOnce(evalCbs(template, { withPos: true }), slotValue);
+        return replaceSlotOnce(evalCbs(positionParser(template)), slotValue);
       }
       return parsedNote;
     }
@@ -378,13 +394,13 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     case 'jailbreak': {
       if (!jailbreakEnabled) return '';
       const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(template, { withPos: true, blockRole });
+      return evalCbs(positionParser(template), { blockRole });
     }
 
     case 'cot': {
       if (!cotEnabled) return '';
       const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(template, { withPos: true, blockRole });
+      return evalCbs(positionParser(template), { blockRole });
     }
 
     case 'history':
@@ -394,10 +410,10 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     case 'plain':
     default: {
       const blockRole = promptBlock ? toRisuPromptBlockRole(promptBlock.role) : undefined;
-      let content = resolvePositionSlots(template, positionPt, 5);
+      let content = positionParser(template);
       const type2 = blockMeta?.type2 ?? 'normal';
       if (type2 === 'globalNote' && input.character.postHistoryInstructions) {
-        const override = resolvePositionSlots(input.character.postHistoryInstructions, positionPt, 5);
+        const override = positionParser(input.character.postHistoryInstructions);
         content = override.replaceAll('{{original}}', content);
       } else if (
         type2 === 'main' &&

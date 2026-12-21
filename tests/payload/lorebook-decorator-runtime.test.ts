@@ -990,6 +990,18 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
 });
 
 describe("runWorldInfoInterceptor — Tier 3 integration", () => {
+  test("owned inject_at stays in selection without queuing a post-assembly rewrite", () => {
+    const r = runWorldInfoInterceptor(ctx({ entries: [
+      entry({ id: "editor", key: ["dragon"], content: "@@position pt_dual\n@@inject_at main\n@@inject_replace OLD\nNEW" }),
+    ] }), undefined, { deferPositionPtToHost: true });
+    expect(r.disabled).toEqual([]);
+    expect(r.injectAt).toEqual([]);
+    expect(r.mutated).toEqual([{
+      entryId: "editor", slotName: "dual", content: "NEW",
+      ownerData: { injectAt: "main", operation: "replace", param: "OLD" },
+    }]);
+  });
+
   test("owned inject_lore waits for the host to select and budget both entries", () => {
     const r = runWorldInfoInterceptor(ctx({ entries: [
       entry({ id: "slot", comment: "A", content: "@@position pt_hero\nBase" }),

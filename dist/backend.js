@@ -28810,9 +28810,22 @@ function evaluateOwnedPresetBlock(input) {
       template: prepared
     }, pipelineOpts);
   };
+  const location = blockType === "plain" ? blockMeta?.type2 : blockType;
+  const injections = location ? input.activatedEntries?.filter((e) => e.ownerData?.injectAt === location) : undefined;
+  const ordered = injections?.length ? orderRisuLore(injections).reverse() : [];
+  const positionParser = (text) => {
+    for (const { ownerData, content } of ordered) {
+      const operation = ownerData?.operation;
+      if (operation !== "append" && operation !== "prepend" && operation !== "replace") {
+        throw new TypeError("Unknown inject_at operation in activated World Info");
+      }
+      text = applyInjectMerge(text, content, operation, ownerData?.param ?? "");
+    }
+    return resolvePositionSlots(text, positionPt, 5);
+  };
   if (input.worldInfoContent !== undefined) {
     const body = evalCbs(input.worldInfoContent, { withPos: true });
-    return blockType === "description" && template ? replaceSlotOnce(evalCbs(template, { withPos: true }), body) : body;
+    return blockType === "description" && template ? replaceSlotOnce(evalCbs(positionParser(template)), body) : body;
   }
   switch (blockType) {
     case "description": {
@@ -28832,7 +28845,7 @@ Description of {{char}}: ` + rawPersonality);
 Circumstances and context of the dialogue: ` + rawScenario);
       }
       if (template) {
-        return replaceSlotOnce(evalCbs(template, { withPos: true }), base);
+        return replaceSlotOnce(evalCbs(positionParser(template)), base);
       }
       return base;
     }
@@ -28841,7 +28854,7 @@ Circumstances and context of the dialogue: ` + rawScenario);
         return "";
       const parsedPersona = evalCbs(input.personaText);
       if (template) {
-        return replaceSlotOnce(evalCbs(template, { withPos: true }), parsedPersona);
+        return replaceSlotOnce(evalCbs(positionParser(template)), parsedPersona);
       }
       return parsedPersona;
     }
@@ -28853,7 +28866,7 @@ Circumstances and context of the dialogue: ` + rawScenario);
       const parsedNote = evalCbs(rawNote);
       const slotValue = parsedNote || blockMeta?.defaultText || "";
       if (template) {
-        return replaceSlotOnce(evalCbs(template, { withPos: true }), slotValue);
+        return replaceSlotOnce(evalCbs(positionParser(template)), slotValue);
       }
       return parsedNote;
     }
@@ -28885,13 +28898,13 @@ Circumstances and context of the dialogue: ` + rawScenario);
       if (!jailbreakEnabled)
         return "";
       const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(template, { withPos: true, blockRole });
+      return evalCbs(positionParser(template), { blockRole });
     }
     case "cot": {
       if (!cotEnabled)
         return "";
       const blockRole = toRisuPromptBlockRole(promptBlock?.role);
-      return evalCbs(template, { withPos: true, blockRole });
+      return evalCbs(positionParser(template), { blockRole });
     }
     case "history":
     case "chatML":
@@ -28899,10 +28912,10 @@ Circumstances and context of the dialogue: ` + rawScenario);
     case "plain":
     default: {
       const blockRole = promptBlock ? toRisuPromptBlockRole(promptBlock.role) : undefined;
-      let content = resolvePositionSlots(template, positionPt, 5);
+      let content = positionParser(template);
       const type2 = blockMeta?.type2 ?? "normal";
       if (type2 === "globalNote" && input.character.postHistoryInstructions) {
-        const override = resolvePositionSlots(input.character.postHistoryInstructions, positionPt, 5);
+        const override = positionParser(input.character.postHistoryInstructions);
         content = override.replaceAll("{{original}}", content);
       } else if (type2 === "main" && input.character.mainPrompt && presetMeta?.legacyPrompts !== undefined) {
         content = input.character.mainPrompt.replaceAll("{{original}}", content);
@@ -30838,23 +30851,24 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
     }
   }
   for (const c of classified) {
-    if (c.plan === null)
+    if (deferPt && c.plan) {
+      const { location, operation, param, lore } = c.plan;
+      mutated.push({
+        entryId: c.entry.id,
+        content: c.body,
+        ...!lore && c.posPt !== null ? { slotName: c.posPt } : {},
+        ownerData: lore ? { injectLore: location, operation, param } : { injectAt: location, operation, param }
+      });
       continue;
-    if (c.plan.lore)
-      continue;
-    injectAt.push({
-      entryId: c.entry.id,
-      loc: c.plan.location,
-      operation: c.plan.operation,
-      content: c.entry.content,
-      param: c.plan.param
-    });
-  }
-  for (const c of classified) {
-    if (deferPt && c.plan?.lore) {
-      const { location, operation, param } = c.plan;
-      mutated.push({ entryId: c.entry.id, content: c.body, ownerData: { injectLore: location, operation, param } });
-      continue;
+    }
+    if (c.plan && !c.plan.lore) {
+      injectAt.push({
+        entryId: c.entry.id,
+        loc: c.plan.location,
+        operation: c.plan.operation,
+        content: c.entry.content,
+        param: c.plan.param
+      });
     }
     if (c.plan !== null || c.posPt !== null && !deferPt) {
       addDisabled.push(c.entry.id);
@@ -31079,6 +31093,7 @@ function cardWorldInfoSettings(active, ownsPreset) {
     return;
   return {
     disableRecursion: recursive_scanning === false,
+    sourceTokenBudget: ownsPreset && typeof token_budget === "number" && Number.isSafeInteger(token_budget) ? Math.max(0, token_budget) : undefined,
     fullWordMatching: extensions?.["risu_fullWordMatching"] === true,
     scanDepth: ownsPreset && typeof scan_depth === "number" && Number.isSafeInteger(scan_depth) ? scan_depth : null
   };
@@ -31278,6 +31293,7 @@ function createLumiInterceptors(deps) {
           legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
           lorebook: activeLore,
           ...modulesByNs ? { modulesByNamespace: modulesByNs } : {},
+          ...activatedEntries ? { activatedEntries } : {},
           positionPt: resolvedPositionPt ?? {},
           recorder
         };
@@ -31488,7 +31504,7 @@ function createLumiInterceptors(deps) {
         }
         stage.mark("promptRegex");
         out = applyRisuChatRanges(out, ctx.presetMetadata);
-        const buffers = dryRun ? undefined : getDecoratorBuffers(chatId);
+        const buffers = dryRun || owned ? undefined : getDecoratorBuffers(chatId);
         if (buffers && buffers.injectAt.length > 0) {
           const character = await spindle.characters.get(active.card.character_id, userId).catch(() => null);
           const persona = await spindle.personas.getActive(userId).catch(() => null);
@@ -31644,7 +31660,10 @@ function createLumiInterceptors(deps) {
       }
       const settings = active && cardWorldInfoSettings(active, ownsPreset);
       const defaultScanDepth = settings?.scanDepth ?? ctx.activationSettings.globalScanDepth;
-      const activationOverrides = settings?.disableRecursion ? { disableRecursion: true } : undefined;
+      const activationOverrides = settings?.disableRecursion || settings?.sourceTokenBudget !== undefined ? {
+        ...settings.disableRecursion ? { disableRecursion: true } : {},
+        ...settings.sourceTokenBudget !== undefined ? { sourceTokenBudget: settings.sourceTokenBudget } : {}
+      } : undefined;
       const { placements: runtimePlacements, recovered } = active ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset) : { placements: new Map, recovered: new Map };
       log.info(`[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`);
       const verbose = (() => {
@@ -31776,10 +31795,10 @@ function createLumiInterceptors(deps) {
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content,
-            ...mutation.slotName || mutation.ownerData ? { placement: {
+            ...mutation.slotName || mutation.ownerData?.injectLore !== undefined ? { placement: {
               type: "outlet_only",
               ...mutation.slotName ? { slotName: mutation.slotName } : {},
-              ...mutation.ownerData ? { ownerData: mutation.ownerData } : {}
+              ...mutation.ownerData?.injectLore !== undefined ? { ownerData: mutation.ownerData } : {}
             } } : {}
           });
         }
@@ -31833,6 +31852,14 @@ function createLumiInterceptors(deps) {
             outputOrder: "insertion",
             ...ownsPreset ? { scan: { ...scan, sourceOrder } } : {}
           });
+        }
+        for (const { entryId, ownerData } of outcome.mutated) {
+          if (ownerData?.injectAt === undefined)
+            continue;
+          const mutation = mutations.get(entryId);
+          const target = mutation.placement;
+          const placement = !target || target.type === "preset_block" && target.marker === "world_info_before" ? { type: "outlet_only" } : target;
+          mutations.set(entryId, { ...mutation, placement: { ...placement, ownerData } });
         }
         result.mutated = [...mutations.values()];
       }
