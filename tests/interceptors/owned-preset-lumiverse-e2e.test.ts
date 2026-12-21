@@ -293,6 +293,44 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     expect(fullJoined).not.toContain('Host auto PHI must be suppressed');
   }, 45_000);
 
+  test('runCurrentChatFunction resolves history before lore and block reads in the same assembly', async () => {
+    const mods = await loadLumiverseModules();
+    const userId = 'frame-user';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+    wireLumiRealmIntoLumiverse(mods, userId);
+    const book = mods.wbMod.createWorldBook(userId, { name: 'Frame' });
+    const row = mapLoreBookEntry(loreBookSchema.parse({
+      key: 'Aria', secondkey: '', comment: 'Slot', insertorder: 1, mode: 'normal',
+      content: '@@position pt_name\n{{lastmessage}}', alwaysActive: false, selective: false,
+    }), book.id, new Map(), 0, () => crypto.randomUUID(), 0);
+    mods.wbMod.createEntry(userId, book.id, row);
+    const character = mods.charMod.createCharacter(userId, {
+      name: 'Aria', extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    const chat = mods.chatMod.createChat(userId, { character_id: character.id, metadata: { chat_variables: { x: '1' } } });
+    const content = 'Hi {{char}}{{addvar::x::2}}';
+    mods.chatMod.createMessage(chat.id, { is_user: true, name: 'Kai', content }, userId);
+    mods.chatMod.createMessage(chat.id, { is_user: false, name: 'Aria', content: 'Answer {{getvar::x}}' }, userId);
+    const { preset } = translateRisuPreset({ promptTemplate: [
+      { type: 'plain', role: 'system', text: '{{previous_chat_log::0}}|{{position::name}}|{{getvar::x}}' },
+      { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+    ], promptSettings: { trimStartNewChat: true } }, 'frame.risup', { owned: true });
+    const saved = mods.presetMod.createPreset(userId, { ...preset, provider: 'openai' });
+    for (const macroCommit of [false, true]) {
+      const { messages } = await mods.assemblyMod.assemblePrompt({
+        userId, chatId: chat.id, generationType: 'normal', presetOverride: saved, macroCommit,
+      });
+      expect(messages.map((m: { content: string }) => m.content)).toEqual(['Hi Aria|Answer 3|3', 'Hi Aria', 'Answer 3']);
+    }
+    expect(mods.chatMod.getMessages(userId, chat.id)[0]?.content).toBe(content);
+    expect(mods.chatMod.getChat(userId, chat.id)?.metadata.chat_variables).toEqual({ x: '1' });
+  }, 45_000);
+
   test('sendChat formats each description entry independently and joins owned lore with the preceding system message', async () => {
     const mods = await loadLumiverseModules();
     const userId = 'section-user';

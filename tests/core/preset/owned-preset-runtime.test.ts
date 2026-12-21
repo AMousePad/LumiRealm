@@ -567,6 +567,26 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     }
   });
 
+  test('runCurrentChatFunction resolves stored turns in order without formatting names or writing to the chat', async () => {
+    const { prepareRisuMessageFrame, renderRisuHistory } = await import('../../../src/core/preset/risu-history.js');
+    const variables = { chat: { count: '1', token: '{{char}}' } };
+    const input = {
+      template: '', chatId: 'frame', userName: 'User', charName: 'Aria', personaText: '', authorsNote: '',
+      character: {}, chat: { messages: [] }, variables, positionPt: {},
+    };
+    const source = [
+      { role: 'user', content: 'Hi {{char}}{{addvar::count::2}}' },
+      { role: 'assistant', content: '{{previous_chat_log::0}} {{getvar::count}} {{getvar::token}}' },
+    ];
+    const result = prepareRisuMessageFrame(input, source);
+    expect(result.turns.map(m => m.content)).toEqual(['Hi Aria', 'Hi Aria 3 {{char}}']);
+    expect(result.variables).toEqual({ count: '3' });
+    expect(renderRisuHistory(input, result.turns).turns[1]?.content).toBe('Hi Aria 3 Aria');
+    expect(source[0]?.content).toBe('Hi {{char}}{{addvar::count::2}}');
+    expect(variables.chat.count).toBe('1');
+    expect(() => prepareRisuMessageFrame(input, [null])).toThrow();
+  });
+
   test('getAuthorNoteDefaultText shares the first default even if empty, then falls back per wrapper', () => {
     const render = (first: string, authorsNote = '') => {
       const { preset, blockMeta } = translateRisuPreset({ promptTemplate: [

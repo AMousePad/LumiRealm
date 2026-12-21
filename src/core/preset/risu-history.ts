@@ -33,6 +33,33 @@ function isTurn(value: unknown): value is Turn {
     && (turn.greeting === undefined || typeof turn.greeting === 'boolean');
 }
 
+// runCurrentChatFunction updates earlier turns before later turns can reference them.
+export function prepareRisuMessageFrame(input: OwnedPresetBlockEvalInput, turns: unknown) {
+  if (!Array.isArray(turns)) throw new TypeError('Missing preset message frame');
+  const messages = turns.map(turn => {
+    if (!isTurn(turn) || turn.greeting) throw new TypeError('Invalid preset message frame');
+    return { role: turn.role, content: turn.content, createdAt: 0 };
+  });
+  const chat: Record<string, string> = Object.assign(Object.create(null), input.variables.chat);
+  const writes = new Map<string, string>();
+  const frameVarSink = (key: string, value: string | null) => {
+    if (value === null) return;
+    writes.set(key, value);
+    chat[key] = value;
+  };
+  for (const message of messages) {
+    if (!/\{[{#]|<(?:user|char|bot)>/i.test(message.content)) continue;
+    message.content = evaluateOwnedPresetBlock({
+      ...input, template: message.content, blockMeta: { type: 'history', itemIndex: -1, baselineSha256: '' },
+      chat: { ...input.chat, messages }, variables: { ...input.variables, chat }, frameVarSink,
+    });
+  }
+  return {
+    examples: [], turns: messages.map(({ role, content }) => ({ role, content })),
+    variables: Object.fromEntries(writes),
+  };
+}
+
 export function renderRisuHistory(input: OwnedPresetBlockEvalInput, turns: unknown) {
   if (!Array.isArray(turns)) throw new TypeError('Missing preset history turns');
   const settings = input.presetMeta?.promptSettings;

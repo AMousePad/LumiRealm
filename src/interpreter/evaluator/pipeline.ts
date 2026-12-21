@@ -61,6 +61,7 @@ export function runPipeline(input: RunPipelineInput, opts?: RunPipelineOptions):
     ...(input.visualize !== undefined ? { visualize: input.visualize } : {}),
     ...(input.rmVar ? { rmVar: true } : {}),
     ...(input.runVar ? { runVar: true } : {}),
+    ...(input.localVarSink ? { localVarSink: input.localVarSink } : {}),
     ...(input.suppressVarPersist ? { suppressVarPersist: true } : {}),
     commit,
   });

@@ -1150,6 +1150,7 @@ export function translateRisuPreset(
         promptBehavior: {
           newChatPrompt: separator, newGroupChatPrompt: separator,
           ownerHistory: promptSettings?.sendName ? 'all' : 'macros',
+          ownerMessageFrame: true,
           includeNewChatPromptInHistory: true, emptySendNudge: '',
         },
         completionSettings: { squashSystemMessages: squash },

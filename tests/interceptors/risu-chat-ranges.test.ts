@@ -149,7 +149,7 @@ test('owned history behavior follows sendChat without changing legacy host defau
   const settings = (aiModel: string, trimStartNewChat: boolean) =>
     translateRisuPreset({ ...raw, aiModel, promptSettings: { trimStartNewChat } }, 'history.risup', { owned: true }).preset.prompts;
   expect(settings('gpt4o', false)).toMatchObject({
-    promptBehavior: { newChatPrompt: '[Start a new chat]', includeNewChatPromptInHistory: true, emptySendNudge: '' },
+    promptBehavior: { newChatPrompt: '[Start a new chat]', includeNewChatPromptInHistory: true, ownerMessageFrame: true, emptySendNudge: '' },
     completionSettings: { squashSystemMessages: true },
   });
   expect(settings('claude', true)).toMatchObject({ promptBehavior: { newChatPrompt: '' } });

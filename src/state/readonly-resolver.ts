@@ -53,6 +53,7 @@ export interface LoreResolutionOptions {
     toggles: Readonly<Record<string, string>>;
     overrides: Readonly<Record<string, string>>;
     defaults: Readonly<Record<string, string>>;
+    frame?: { messages: readonly Message[]; variables: Readonly<Record<string, string>> };
   };
 }
 
@@ -146,7 +147,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
     const chatVars = metadata.chat_variables;
 
     const view = buildRisuChatView({ messages });
-    const risuMessages: Message[] = view.messages.map((m) => ({
+    const risuMessages = ownedPreset?.frame?.messages ?? view.messages.map((m): Message => ({
       role: m.role === 'system' ? 'system' : m.role === 'user' ? 'user' : 'assistant',
       content: m.content,
       createdAt: m.createdAt ?? 0,
@@ -216,7 +217,8 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
         global: await readEffectiveGlobals(userId, mv.global ?? {},
           ownedPreset?.toggles ?? presetToggleValues(chatId, userId),
           ownedPreset?.overrides ?? presetToggleOverrides(chatId, userId)),
-        ...(chatVars ? { chat: chatVars } : {}),
+        ...(ownedPreset?.frame ? { chat: { ...chatVars, ...ownedPreset.frame.variables } }
+          : chatVars ? { chat: chatVars } : {}),
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
       lorebook,

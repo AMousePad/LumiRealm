@@ -5610,6 +5610,7 @@ function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
           newChatPrompt: separator,
           newGroupChatPrompt: separator,
           ownerHistory: promptSettings?.sendName ? "all" : "macros",
+          ownerMessageFrame: true,
           includeNewChatPromptInHistory: true,
           emptySendNudge: ""
         },
@@ -27831,6 +27832,7 @@ function runPipeline(input, opts) {
     ...input.visualize !== undefined ? { visualize: input.visualize } : {},
     ...input.rmVar ? { rmVar: true } : {},
     ...input.runVar ? { runVar: true } : {},
+    ...input.localVarSink ? { localVarSink: input.localVarSink } : {},
     ...input.suppressVarPersist ? { suppressVarPersist: true } : {},
     commit
   });
@@ -28664,7 +28666,8 @@ function evaluateOwnedPresetBlock(input) {
   const jailbreakEnabled = promptSettings?.jailbreakToggle === true;
   const cotEnabled = promptSettings?.chainOfThought === true;
   const basePipeline = {
-    phase: "display",
+    phase: input.frameVarSink ? "commit" : "display",
+    ...input.frameVarSink ? { runVar: true, localVarSink: input.frameVarSink } : {},
     visualize: false,
     reparseMacroResults: false,
     suppressVarPersist: true,
@@ -28837,6 +28840,40 @@ function parseExamples(source, charName) {
 function isTurn(value) {
   const turn = value;
   return typeof turn?.content === "string" && (turn.role === "user" || turn.role === "assistant" || turn.role === "system") && (turn.greeting === undefined || typeof turn.greeting === "boolean");
+}
+function prepareRisuMessageFrame(input, turns) {
+  if (!Array.isArray(turns))
+    throw new TypeError("Missing preset message frame");
+  const messages = turns.map((turn) => {
+    if (!isTurn(turn) || turn.greeting)
+      throw new TypeError("Invalid preset message frame");
+    return { role: turn.role, content: turn.content, createdAt: 0 };
+  });
+  const chat = Object.assign(Object.create(null), input.variables.chat);
+  const writes = new Map;
+  const frameVarSink = (key, value) => {
+    if (value === null)
+      return;
+    writes.set(key, value);
+    chat[key] = value;
+  };
+  for (const message of messages) {
+    if (!/\{[{#]|<(?:user|char|bot)>/i.test(message.content))
+      continue;
+    message.content = evaluateOwnedPresetBlock({
+      ...input,
+      template: message.content,
+      blockMeta: { type: "history", itemIndex: -1, baselineSha256: "" },
+      chat: { ...input.chat, messages },
+      variables: { ...input.variables, chat },
+      frameVarSink
+    });
+  }
+  return {
+    examples: [],
+    turns: messages.map(({ role, content }) => ({ role, content })),
+    variables: Object.fromEntries(writes)
+  };
 }
 function renderRisuHistory(input, turns) {
   if (!Array.isArray(turns))
@@ -31257,7 +31294,8 @@ function createLumiInterceptors(deps) {
           recorder
         };
         if (sourceHint === "prompt_source:preset_history") {
-          const history = renderRisuHistory(input, envExtra?.["presetHistoryTurns"]);
+          const render = envExtra?.["presetHistoryFrame"] === true ? prepareRisuMessageFrame : renderRisuHistory;
+          const history = render(input, envExtra?.["presetHistoryTurns"]);
           return { text: "", history, volatile: true };
         }
         const resolved = evaluateOwnedPresetBlock(input);
@@ -31646,7 +31684,11 @@ function createLumiInterceptors(deps) {
           ...preset ? { ownedPreset: {
             toggles: snapshot?.values ?? {},
             overrides: snapshot?.overrides ?? {},
-            defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables)
+            defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
+            ...preset.frameVariables ? { frame: {
+              messages: extractRisuMessageFrame(ctx.messages).messages,
+              variables: preset.frameVariables
+            } } : {}
           } } : {}
         });
         for (let i = 0;i < selectionEntries.length; i += 1) {
@@ -33401,7 +33443,7 @@ function createReadonlyResolver(deps) {
     const lorebook = getActiveLorebook(chatId, readLocalLore(chat?.metadata ?? {}).map(lumiEntryToRisuLore));
     const chatVars = metadata.chat_variables;
     const view = buildRisuChatView({ messages });
-    const risuMessages = view.messages.map((m) => ({
+    const risuMessages = ownedPreset?.frame?.messages ?? view.messages.map((m) => ({
       role: m.role === "system" ? "system" : m.role === "user" ? "user" : "assistant",
       content: m.content,
       createdAt: m.createdAt ?? 0,
@@ -33455,7 +33497,7 @@ function createReadonlyResolver(deps) {
       variables: {
         ...mv.local ? { local: mv.local } : {},
         global: await readEffectiveGlobals(userId, mv.global ?? {}, ownedPreset?.toggles ?? presetToggleValues(chatId, userId), ownedPreset?.overrides ?? presetToggleOverrides(chatId, userId)),
-        ...chatVars ? { chat: chatVars } : {}
+        ...ownedPreset?.frame ? { chat: { ...chatVars, ...ownedPreset.frame.variables } } : chatVars ? { chat: chatVars } : {}
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
       lorebook,

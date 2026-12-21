@@ -187,6 +187,7 @@ export function toOpenAiRole(role: string | undefined): 'system' | 'user' | 'ass
 
 export interface OwnedPresetBlockEvalInput {
   readonly worldInfoContent?: string;
+  readonly frameVarSink?: RunPipelineInput['localVarSink'];
   readonly template: string;
   readonly promptBlock?: PromptBlockSnapshotView;
   readonly blockMeta?: OwnedPresetBlockMeta;
@@ -243,7 +244,8 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
   const cotEnabled = promptSettings?.chainOfThought === true;
 
   const basePipeline: Omit<RunPipelineInput, 'template'> = {
-    phase: 'display',
+    phase: input.frameVarSink ? 'commit' : 'display',
+    ...(input.frameVarSink ? { runVar: true, localVarSink: input.frameVarSink } : {}),
     visualize: false,
     reparseMacroResults: false,
     suppressVarPersist: true,

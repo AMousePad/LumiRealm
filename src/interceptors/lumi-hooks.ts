@@ -70,7 +70,7 @@ import {
   type OwnedPresetBlockEvalInput,
   type PromptBlockSnapshotView,
 } from '../core/preset/runtime-evaluator.js';
-import { renderRisuHistory } from '../core/preset/risu-history.js';
+import { prepareRisuMessageFrame, renderRisuHistory } from '../core/preset/risu-history.js';
 import { rememberOurWrite } from '../state/recent-writes.js';
 import { expectChatChange } from '../state/own-chat-change.js';
 import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
@@ -523,7 +523,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           recorder,
         };
         if (sourceHint === 'prompt_source:preset_history') {
-          const history = renderRisuHistory(input, envExtra?.['presetHistoryTurns']);
+          const render = envExtra?.['presetHistoryFrame'] === true ? prepareRisuMessageFrame : renderRisuHistory;
+          const history = render(input, envExtra?.['presetHistoryTurns']);
           return { text: '', history, volatile: true };
         }
         const resolved = evaluateOwnedPresetBlock(input);
@@ -955,6 +956,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           metadata?: { defaultVariables?: string };
           promptVariables: Record<string, unknown>;
           promptVariableDefaults: Record<string, unknown>;
+          frameVariables?: Readonly<Record<string, string>>;
         };
       };
       const ownsPreset = owner.ownsPreset === true;
@@ -1053,6 +1055,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
               toggles: snapshot?.values ?? {},
               overrides: snapshot?.overrides ?? {},
               defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
+              ...(preset.frameVariables ? { frame: {
+                messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables,
+              } } : {}),
             } } : {}),
           },
         );
