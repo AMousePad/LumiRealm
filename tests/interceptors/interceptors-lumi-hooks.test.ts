@@ -1018,7 +1018,7 @@ describe('createLumiInterceptors', () => {
     } }).registerAll();
     await captured.worldInfoInterceptor!({
       chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true, purpose: 'query',
-      ownedPreset: { id: 'preset', userName: 'Kai', personaText: 'Visitor', charName: 'Aria',
+      ownedPreset: { id: 'preset', userName: 'Kai', personaText: 'Visitor', charName: 'Aria', model: 'chosen',
         metadata: { defaultVariables: 'mood=calm', promptSettings: { jailbreakToggle: true },
           blockMeta: { note: { type: 'authornote', itemIndex: 0, defaultText: 'Default', baselineSha256: '' } } },
         promptVariables: { toggle_show: 1, toggle_default: 0 }, promptVariableDefaults: { toggle_show: 0, toggle_default: 0 } },
@@ -1030,7 +1030,7 @@ describe('createLumiInterceptors', () => {
     });
     expect(calls).toEqual([{ cbsContext: true, ownedPreset: {
       jailbreakToggle: true, toggles: { toggle_show: '1', toggle_default: '0' }, overrides: { toggle_show: '1' }, defaults: { mood: 'calm' },
-      userName: 'Kai', personaText: 'Visitor', charName: 'Aria', authorsNote: 'Default',
+      userName: 'Kai', personaText: 'Visitor', charName: 'Aria', model: 'chosen', authorsNote: 'Default',
       frame: { variables: {}, messages: [
         { role: 'assistant', content: 'X', createdAt: 0 },
         { role: 'user', content: 'dragon', createdAt: 0 },

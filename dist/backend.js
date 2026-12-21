@@ -31773,6 +31773,7 @@ function createLumiInterceptors(deps) {
             userName: preset.userName,
             charName: preset.charName,
             personaText: preset.personaText,
+            model: preset.model,
             authorsNote: resolveAuthorNoteMacro(extractAuthorsNoteText(ctx.chatMetadata?.["authors_note"]), preset.metadata),
             frame: {
               messages: extractRisuMessageFrame(ctx.messages).messages,
@@ -33604,6 +33605,7 @@ function createReadonlyResolver(deps) {
       ...cbsContext ? { cbsContext: true, currentMessageIndexOverride: -1 } : {},
       ...ownedPreset ? {
         presetDefaultVariables: ownedPreset.defaults,
+        system: { model: ownedPreset.model ?? "" },
         jailbreakToggle: ownedPreset.jailbreakToggle === true,
         visualize: false
       } : {},

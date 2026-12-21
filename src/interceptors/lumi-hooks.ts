@@ -1028,6 +1028,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           userName: string;
           charName: string;
           personaText: string;
+          model: string;
           frameVariables?: Readonly<Record<string, string>>;
         };
       };
@@ -1143,6 +1144,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
               userName: preset.userName,
               charName: preset.charName,
               personaText: preset.personaText,
+              model: preset.model,
               authorsNote: resolveAuthorNoteMacro(extractAuthorsNoteText(ctx.chatMetadata?.['authors_note']), preset.metadata),
               frame: {
                 messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables ?? {},

@@ -111,6 +111,16 @@ describe("readonly resolver Risu chat view", () => {
     expect(await select("")).toEqual(["", "Kai", "Guide", "Kai sees Guide"]);
   });
 
+  test("loadLoreBookV3Prompt budgets the branch for the chosen model in each request", async () => {
+    const resolver = makeResolver();
+    const select = (model: string) => resolver.resolveMany([
+      "{{#when::x{{model}}::isnot::x}}long long long{{:else}}OK{{/}}",
+      "{{#when::x{{model}}::isnot::x}}OK{{:else}}long long long{{/}}",
+    ], CHAT, CHARACTER, USER, { cbsContext: true, ownedPreset: { toggles: {}, overrides: {}, defaults: {}, model } });
+    expect(await select("active")).toEqual(["long long long", "OK"]);
+    expect(await select("")).toEqual(["OK", "long long long"]);
+  });
+
   test("loadLoreBookV3Prompt budgets the selected jbtoggled branch on each request", async () => {
     const resolver = makeResolver();
     const long = "long ".repeat(60).trim();

@@ -57,6 +57,7 @@ export interface LoreResolutionOptions {
     userName?: string;
     charName?: string;
     personaText?: string;
+    model?: string;
     authorsNote?: string;
     frame?: { messages: readonly Message[]; variables: Readonly<Record<string, string>> };
   };
@@ -180,6 +181,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       ...(cbsContext ? { cbsContext: true, currentMessageIndexOverride: -1 } : {}),
       ...(ownedPreset ? {
         presetDefaultVariables: ownedPreset.defaults,
+        system: { model: ownedPreset.model ?? "" },
         jailbreakToggle: ownedPreset.jailbreakToggle === true,
         visualize: false,
       } : {}),
