@@ -30468,10 +30468,8 @@ function applyRisuChatRanges(messages, presetMetadata) {
   const systemize = owned && metadata.promptSettings?.sendChatAsSystem === true && !metadata.legacyPrompts;
   const groupSystems = owned && metadata.promptSettings?.squashSystemMessages !== false;
   const isDepth = (m) => m.__isHistoryItem && m.__isWorldInfoEntry && m.__opaqueMacroOutput;
-  const hasDepth = owned && messages.some(isDepth);
-  if (metadata?.chatRanges === undefined && !systemize && !hasDepth) {
-    return owned ? messages.map(trimOwnedText) : messages;
-  }
+  if (!owned && metadata?.chatRanges === undefined)
+    return messages;
   const ranges = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
   if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
@@ -30483,7 +30481,9 @@ function applyRisuChatRanges(messages, presetMetadata) {
     end: end > 0 ? end : total + end,
     systemize: systemize && !chatAsOriginalOnSystem
   }));
-  const squash = groupSystems && slices.some((slice) => slice.systemize);
+  const systemized = slices.some((slice) => slice.systemize);
+  const tagged = systemized && messages.some((m) => m.__opaqueMacroOutput);
+  const canGroup = (m) => m.__opaqueMacroOutput || systemized && (!tagged || inHistory(m));
   const result = [];
   let index = -1;
   let previousHasMemo = false;
@@ -30496,13 +30496,12 @@ function applyRisuChatRanges(messages, presetMetadata) {
         continue;
       if (slice.systemize)
         message = systemizeChat(message);
-      if (hasDepth && isDepth(message) && typeof message.content === "string" && !message.content.trim())
+      if (owned && isDepth(message) && typeof message.content === "string" && !message.content.trim())
         continue;
     }
     const last = result.at(-1);
     const hasMemo = message.__isHistoryPrefix === true || original.role === "system" && original.__isChatHistory === true;
-    const joinDepth = groupSystems && hasDepth && last?.__opaqueMacroOutput && message.__opaqueMacroOutput && (isDepth(last) || isDepth(message));
-    if ((squash || joinDepth) && message.role === "system" && last?.role === "system" && !hasMemo && !previousHasMemo && last.name === message.name && last.memo === message.memo && typeof last.content === "string" && typeof message.content === "string") {
+    if (groupSystems && message.role === "system" && last?.role === "system" && canGroup(last) && canGroup(message) && !hasMemo && !previousHasMemo && last.name === message.name && last.memo === message.memo && typeof last.content === "string" && typeof message.content === "string") {
       result[result.length - 1] = { ...last, content: last.content + `
 
 ` + message.content };

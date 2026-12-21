@@ -46,10 +46,7 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
   const systemize = owned && metadata.promptSettings?.sendChatAsSystem === true && !metadata.legacyPrompts;
   const groupSystems = owned && metadata.promptSettings?.squashSystemMessages !== false;
   const isDepth = (m: HistoryMessage) => m.__isHistoryItem && m.__isWorldInfoEntry && m.__opaqueMacroOutput;
-  const hasDepth = owned && messages.some(isDepth);
-  if (metadata?.chatRanges === undefined && !systemize && !hasDepth) {
-    return owned ? messages.map(trimOwnedText) : messages;
-  }
+  if (!owned && metadata?.chatRanges === undefined) return messages;
   const ranges: readonly RisuChatRange[] = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
   if (!Array.isArray(ranges) || !ranges.every(range => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
@@ -62,7 +59,10 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
     end: end > 0 ? end : total + end,
     systemize: systemize && !chatAsOriginalOnSystem,
   }));
-  const squash = groupSystems && slices.some(slice => slice.systemize);
+  const systemized = slices.some(slice => slice.systemize);
+  // Plain persisted turns can retain their history identity without an opaque output tag.
+  const tagged = systemized && messages.some((m: HistoryMessage) => m.__opaqueMacroOutput);
+  const canGroup = (m: HistoryMessage) => m.__opaqueMacroOutput || (systemized && (!tagged || inHistory(m)));
   const result: HistoryMessage[] = [];
   let index = -1;
   let previousHasMemo = false;
@@ -74,15 +74,14 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
       if (!slice) continue;
       if (slice.systemize) message = systemizeChat(message);
       // An empty depth entry still has a slice index and systemizeChat can give it a speaker prefix.
-      if (hasDepth && isDepth(message) && typeof message.content === 'string' && !message.content.trim()) continue;
+      if (owned && isDepth(message) && typeof message.content === 'string' && !message.content.trim()) continue;
     }
     const last = result.at(-1);
     // pushPrompts retains the memo on NewChat and turns already sent as system.
     const hasMemo = message.__isHistoryPrefix === true || (original.role === 'system' && original.__isChatHistory === true);
-    // Depth entries must keep separate indices until the chat range has been applied.
-    const joinDepth = groupSystems && hasDepth && last?.__opaqueMacroOutput && message.__opaqueMacroOutput
-      && (isDepth(last) || isDepth(message));
-    if ((squash || joinDepth) && message.role === 'system' && last?.role === 'system' && !hasMemo && !previousHasMemo
+    // Anchors and depth entries can become adjacent only after placement and slicing.
+    if (groupSystems && message.role === 'system' && last?.role === 'system' && canGroup(last) && canGroup(message)
+        && !hasMemo && !previousHasMemo
         && last.name === message.name && last.memo === message.memo && typeof last.content === 'string' && typeof message.content === 'string') {
       result[result.length - 1] = { ...last, content: last.content + '\n\n' + message.content };
     } else result.push(message);

@@ -97,6 +97,41 @@ test('sendChat counts empty depth positions before slicing and pushPrompts skips
   expect(applyRisuChatRanges(messages, { mode: 'legacy-translated' })).toEqual(messages);
 });
 
+test('pushPrompts groups owned anchors after empty slices and respects separate messages', () => {
+  const meta = (aiModel: string) => translateRisuPreset({
+    aiModel, promptTemplate: [
+      { type: 'plain', role: 'system', text: 'D' },
+      { type: 'chat', rangeStart: 0, rangeEnd: -2 },
+      { type: 'plain', role: 'system', text: 'Anchor' },
+      { type: 'chat', rangeStart: -2, rangeEnd: 'end' },
+    ],
+  }, 'anchor.risup', { owned: true }).preset.metadata!['lumirealm'] as Record<string, unknown>;
+  const head = { role: 'system' as const, content: 'D', __opaqueMacroOutput: true };
+  const anchor = { ...head, content: 'Anchor' };
+  const start = { ...head, content: 'Start', __isHistoryPrefix: true };
+  const next = { role: 'user' as const, content: 'Question', __isChatHistory: true };
+  const rows = [head, anchor, start, next];
+  const owned = meta('gpt4o');
+  expect(owned).not.toHaveProperty('chatRanges');
+  expect(applyRisuChatRanges(rows, owned).map(m => m.content)).toEqual(['D\n\nAnchor', 'Start', 'Question']);
+  const clipped = { ...owned, chatRanges: [{ start: -1, end: 0 }] };
+  expect(applyRisuChatRanges([head, start, anchor, next], clipped).map(m => m.content)).toEqual(['D\n\nAnchor', 'Question']);
+  for (const boundary of [{ name: 'named' }, { memo: 'memo' }, { __opaqueMacroOutput: false }, { __isChatHistory: true }]) {
+    expect(applyRisuChatRanges([head, { ...anchor, ...boundary }], owned)).toHaveLength(2);
+  }
+  const native = { role: 'system' as const, content: 'Native' };
+  const asSystem = { ...owned, promptSettings: { sendChatAsSystem: true } };
+  for (const turn of [next, { ...next, __opaqueMacroOutput: true }]) {
+    expect(applyRisuChatRanges([head, native, turn, anchor], asSystem).map(m => m.content))
+      .toEqual(['D', 'Native', 'user: Question\n\nAnchor']);
+    expect(applyRisuChatRanges([head, turn, anchor], asSystem).map(m => m.content))
+      .toEqual(['D\n\nuser: Question\n\nAnchor']);
+  }
+  expect(applyRisuChatRanges(rows, meta('novelai'))).toEqual(rows);
+  expect(applyRisuChatRanges(rows, { mode: 'legacy-translated' })).toEqual(rows);
+  expect(head.content).toBe('D');
+});
+
 test('pushPrompts joins adjacent owned system lore only after the range counts each row', () => {
   const preset = (aiModel: string) => translateRisuPreset({
     aiModel, promptTemplate: [{ type: 'chat' }],
