@@ -535,6 +535,9 @@ export function translateRisuPromptBlocks(
       const role2 = typeof item['role2'] === 'string' ? item['role2'] : undefined;
       const rawText = typeof item['text'] === 'string' ? item['text'] : '';
       const text = owned ? rawText : transformPresetTemplate(rawText);
+      // Switching from plain text to a slot can leave stale text in the export.
+      const innerFormat = typeof item['innerFormat'] === 'string' ? item['innerFormat'] : '';
+      const rawInner = innerFormat.trim() ? innerFormat : null;
       const name = typeof item['name'] === 'string' && item['name'].trim() && item['name'] !== 'undefined'
         ? item['name'].trim()
         : null;
@@ -582,9 +585,8 @@ export function translateRisuPromptBlocks(
           recordMeta(block, { itemIndex, type: 'chat' });
         }
       } else if (type === 'persona') {
-        const rawInner = typeof item['innerFormat'] === 'string' && item['innerFormat'].trim().length > 0 ? item['innerFormat'] : null;
         const personaContent = owned
-          ? (rawInner ?? rawText)
+          ? innerFormat
           : rawInner
           ? transformPresetTemplate(rawInner.includes('{{slot}}') ? rawInner.replace('{{slot}}', '{{persona}}') : rawInner)
           : (text || '{{persona}}');
@@ -609,9 +611,8 @@ export function translateRisuPromptBlocks(
         blocks.push(block);
         recordMeta(block, { itemIndex, type: 'persona', ...(role2 ? { role2 } : {}) });
       } else if (type === 'description') {
-        const rawInner = typeof item['innerFormat'] === 'string' && item['innerFormat'].trim().length > 0 ? item['innerFormat'] : null;
         const descContent = owned
-          ? (rawInner ?? rawText)
+          ? innerFormat
           : rawInner
           ? transformPresetTemplate(rawInner.includes('{{slot}}') ? rawInner.replace('{{slot}}', '{{description}}') : rawInner)
           : (text || '{{description}}');
@@ -653,10 +654,9 @@ export function translateRisuPromptBlocks(
         blocks.push(block);
         recordMeta(block, { itemIndex, type: 'lorebook' });
       } else if (type === 'authornote') {
-        const rawInner = typeof item['innerFormat'] === 'string' && item['innerFormat'].trim().length > 0 ? item['innerFormat'] : null;
         const defaultText = typeof item['defaultText'] === 'string' ? item['defaultText'] : undefined;
         const anContent = owned
-          ? (rawInner ?? rawText)
+          ? innerFormat
           : rawInner
           ? transformPresetTemplate(rawInner.includes('{{slot}}') ? rawInner.replace('{{slot}}', '{{authornote}}') : rawInner)
           : (text || '{{authornote}}');
@@ -682,7 +682,6 @@ export function translateRisuPromptBlocks(
           ...(defaultText !== undefined ? { defaultText } : {}),
         });
       } else if (type === 'memory') {
-        const rawInner = typeof item['innerFormat'] === 'string' && item['innerFormat'].trim().length > 0 ? item['innerFormat'] : null;
         const block = {
           id: newUuid(),
           name: name || 'Long Term Memory',
@@ -691,7 +690,7 @@ export function translateRisuPromptBlocks(
           position,
           depth,
           marker: null,
-          content: owned ? (rawInner ?? rawText) : text,
+          content: owned ? innerFormat : text,
           isLocked: false,
           color: null,
           injectionTrigger: [],

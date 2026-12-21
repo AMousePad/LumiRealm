@@ -295,7 +295,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
 
   if (input.worldInfoContent !== undefined) {
     const body = evalCbs(input.worldInfoContent, { withPos: true });
-    return blockType === 'description' && template.trim()
+    return blockType === 'description' && template
       ? replaceSlotOnce(evalCbs(template, { withPos: true }), body)
       : body;
   }
@@ -313,7 +313,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       if (rawScenario) {
         base += evalCbs('\n\nCircumstances and context of the dialogue: ' + rawScenario);
       }
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), base);
       }
       return base;
@@ -322,7 +322,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     case 'persona': {
       if (!input.personaText) return '';
       const parsedPersona = evalCbs(input.personaText);
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), parsedPersona);
       }
       return parsedPersona;
@@ -336,7 +336,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       if (!rawNote) return '';
       const parsedNote = evalCbs(rawNote);
       const slotValue = parsedNote || blockMeta?.defaultText || '';
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), slotValue);
       }
       return parsedNote;
@@ -345,7 +345,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     case 'memory': {
       const memoryText = input.memoryContent ?? '';
       if (!memoryText) return '';
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: false }), memoryText);
       }
       return memoryText;

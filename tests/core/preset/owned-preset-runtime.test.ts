@@ -82,6 +82,26 @@ describe('Capability-gated verbatim preset import and storage split', () => {
     expect(hasOwnedPresetCapability({ capabilities: { [OWNED_PRESET_CAPABILITY]: 3 } })).toBe(true);
   });
 
+  test('sendChat ignores stale plain text on slot blocks and preserves whitespace-only formats', () => {
+    for (const type of ['description', 'persona', 'authornote', 'memory']) {
+      for (const innerFormat of [undefined, '', '  ']) {
+        const raw = { promptTemplate: [{ type, text: 'Old', ...(innerFormat === undefined ? {} : { innerFormat }) }, { type: 'chat' }] };
+        const owned = translateRisuPreset(raw, 'changed.risup', { owned: true });
+        const legacy = translateRisuPreset(raw, 'changed.risup', { owned: false });
+        expect(legacy.preset.prompt_order![0]!.content).toBe('Old');
+        const content = owned.preset.prompt_order![0]!.content;
+        expect(content).toBe(innerFormat ?? '');
+        expect(evaluateOwnedPresetBlock({
+          template: content, blockMeta: { itemIndex: 0, type, baselineSha256: '' },
+          presetMeta: {}, chatId: 'chat', userName: 'User', charName: 'Char', personaText: 'Live',
+          authorsNote: 'Live', memoryContent: 'Live',
+          character: { description: 'Live', personality: '', scenario: '' }, chat: { messages: [] },
+          variables: {}, positionPt: {},
+        }).trim()).toBe(innerFormat ? '' : 'Live');
+      }
+    }
+  });
+
   test('capable host stores verbatim Risu CBS, keeps structural markers, omits cache, and appends postEverything', () => {
     const raw = {
       name: 'Verbatim Preset',

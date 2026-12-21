@@ -263,12 +263,14 @@ export function mergePresetInPlace(
         if (!legacyBlock || hashBlockContent(legacyBlock.content) !== expectedBaseline) {
           throw new TranslationError('risup/source_mismatch', `Cannot verify the original block "${matched.name}".`);
         }
-        const implicitSlot = !newBlock.content.trim() && newMeta &&
-          ['description', 'persona', 'authornote'].includes(newMeta.type) && legacyBlock.content === '{{' + newMeta.type + '}}';
+        const emptyWrapper = !newBlock.content.trim() && newMeta &&
+          ['description', 'persona', 'authornote', 'memory'].includes(newMeta.type);
+        const implicitSlot = emptyWrapper && newMeta.type !== 'memory' && legacyBlock.content === '{{' + newMeta.type + '}}';
         const source = implicitSlot ? '{{slot}}' : newBlock.content;
-        finalContent = restoreAddedCalls(
-          restoreEditedSource(legacyBlock.content, source, matched.content, matched.name), source, matched.name,
-        );
+        // Text from an earlier plain block is not the source of a user-authored wrapper.
+        const restored = emptyWrapper && !implicitSlot ? matched.content
+          : restoreEditedSource(legacyBlock.content, source, matched.content, matched.name);
+        finalContent = restoreAddedCalls(restored, source, matched.name);
         preservedUserEdits.push(matched.name || blockId);
       } else {
         upgradedBlockCount += 1;

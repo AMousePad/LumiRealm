@@ -5047,6 +5047,8 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
       const role2 = typeof item["role2"] === "string" ? item["role2"] : undefined;
       const rawText = typeof item["text"] === "string" ? item["text"] : "";
       const text = owned ? rawText : transformPresetTemplate(rawText);
+      const innerFormat = typeof item["innerFormat"] === "string" ? item["innerFormat"] : "";
+      const rawInner = innerFormat.trim() ? innerFormat : null;
       const name = typeof item["name"] === "string" && item["name"].trim() && item["name"] !== "undefined" ? item["name"].trim() : null;
       const type2 = typeof item["type2"] === "string" ? item["type2"] : "normal";
       const enabled = type2 !== "disabled" && item["enabled"] !== false;
@@ -5091,8 +5093,7 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
           recordMeta(block, { itemIndex, type: "chat" });
         }
       } else if (type === "persona") {
-        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const personaContent = owned ? rawInner ?? rawText : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{persona}}") : rawInner) : text || "{{persona}}";
+        const personaContent = owned ? innerFormat : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{persona}}") : rawInner) : text || "{{persona}}";
         const personaMarker = owned ? !seenPersona ? "persona_description" : null : !seenPersona && personaContent === "{{persona}}" ? "persona_description" : null;
         seenPersona = true;
         const block = {
@@ -5112,8 +5113,7 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
         blocks.push(block);
         recordMeta(block, { itemIndex, type: "persona", ...role2 ? { role2 } : {} });
       } else if (type === "description") {
-        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const descContent = owned ? rawInner ?? rawText : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{description}}") : rawInner) : text || "{{description}}";
+        const descContent = owned ? innerFormat : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{description}}") : rawInner) : text || "{{description}}";
         const descMarker = owned ? !seenDescription ? "char_description" : null : descContent === "{{description}}" ? "char_description" : null;
         seenDescription = true;
         const block = {
@@ -5150,9 +5150,8 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
         blocks.push(block);
         recordMeta(block, { itemIndex, type: "lorebook" });
       } else if (type === "authornote") {
-        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
         const defaultText = typeof item["defaultText"] === "string" ? item["defaultText"] : undefined;
-        const anContent = owned ? rawInner ?? rawText : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{authornote}}") : rawInner) : text || "{{authornote}}";
+        const anContent = owned ? innerFormat : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{authornote}}") : rawInner) : text || "{{authornote}}";
         const block = {
           id: newUuid(),
           name: name || "Author's Note",
@@ -5175,7 +5174,6 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
           ...defaultText !== undefined ? { defaultText } : {}
         });
       } else if (type === "memory") {
-        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
         const block = {
           id: newUuid(),
           name: name || "Long Term Memory",
@@ -5184,7 +5182,7 @@ function translateRisuPromptBlocks(template, toggleGroups, opts) {
           position,
           depth,
           marker: null,
-          content: owned ? rawInner ?? rawText : text,
+          content: owned ? innerFormat : text,
           isLocked: false,
           color: null,
           injectionTrigger: [],
@@ -28706,7 +28704,7 @@ function evaluateOwnedPresetBlock(input) {
   };
   if (input.worldInfoContent !== undefined) {
     const body = evalCbs(input.worldInfoContent, { withPos: true });
-    return blockType === "description" && template.trim() ? replaceSlotOnce(evalCbs(template, { withPos: true }), body) : body;
+    return blockType === "description" && template ? replaceSlotOnce(evalCbs(template, { withPos: true }), body) : body;
   }
   switch (blockType) {
     case "description": {
@@ -28725,7 +28723,7 @@ Description of {{char}}: ` + rawPersonality);
 
 Circumstances and context of the dialogue: ` + rawScenario);
       }
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), base);
       }
       return base;
@@ -28734,7 +28732,7 @@ Circumstances and context of the dialogue: ` + rawScenario);
       if (!input.personaText)
         return "";
       const parsedPersona = evalCbs(input.personaText);
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), parsedPersona);
       }
       return parsedPersona;
@@ -28746,7 +28744,7 @@ Circumstances and context of the dialogue: ` + rawScenario);
         return "";
       const parsedNote = evalCbs(rawNote);
       const slotValue = parsedNote || blockMeta?.defaultText || "";
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: true }), slotValue);
       }
       return parsedNote;
@@ -28755,7 +28753,7 @@ Circumstances and context of the dialogue: ` + rawScenario);
       const memoryText = input.memoryContent ?? "";
       if (!memoryText)
         return "";
-      if (template.trim().length > 0) {
+      if (template) {
         return replaceSlotOnce(evalCbs(template, { withPos: false }), memoryText);
       }
       return memoryText;
@@ -32790,9 +32788,11 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
         if (!legacyBlock || hashBlockContent(legacyBlock.content) !== expectedBaseline) {
           throw new TranslationError("risup/source_mismatch", `Cannot verify the original block "${matched.name}".`);
         }
-        const implicitSlot = !newBlock.content.trim() && newMeta && ["description", "persona", "authornote"].includes(newMeta.type) && legacyBlock.content === "{{" + newMeta.type + "}}";
+        const emptyWrapper = !newBlock.content.trim() && newMeta && ["description", "persona", "authornote", "memory"].includes(newMeta.type);
+        const implicitSlot = emptyWrapper && newMeta.type !== "memory" && legacyBlock.content === "{{" + newMeta.type + "}}";
         const source = implicitSlot ? "{{slot}}" : newBlock.content;
-        finalContent = restoreAddedCalls(restoreEditedSource(legacyBlock.content, source, matched.content, matched.name), source, matched.name);
+        const restored = emptyWrapper && !implicitSlot ? matched.content : restoreEditedSource(legacyBlock.content, source, matched.content, matched.name);
+        finalContent = restoreAddedCalls(restored, source, matched.name);
         preservedUserEdits.push(matched.name || blockId);
       } else {
         upgradedBlockCount += 1;

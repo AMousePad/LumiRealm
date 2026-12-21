@@ -520,6 +520,19 @@ describe('Two-tier preset migration', () => {
     expect(merged.preservedUserEdits).toContain('Instructions');
   });
 
+  test('a type switch drops stale plain text but retains a new wrapper edited after import', () => {
+    const raw = { name: 'Converted', promptTemplate: [
+      { type: 'description', name: 'Card', text: 'Old' }, { type: 'persona', name: 'Bio', text: 'Old' }, { type: 'chat' },
+    ] };
+    const legacy = translateRisuPreset(raw, 'converted.risup', { sourceCaptured: true });
+    const existing = { ...legacy.preset, id: 'converted', cache_revision: 1, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    const bio = existing.prompt_order.find(b => b.name === 'Bio')!;
+    bio.content = 'My profile';
+    const merged = mergePresetInPlace(existing, raw);
+    expect(merged.prompt_order.find(b => b.name === 'Card')?.content).toBe('');
+    expect(merged.prompt_order.find(b => b.id === bio.id)?.content).toBe('My profile');
+  });
+
   test('edited implicit slots retain their dynamic values while unedited wrappers stay empty', () => {
     const raw = { name: 'Slots', promptTemplate: [
       { type: 'authornote' }, { type: 'persona' }, { type: 'description' }, { type: 'authornote', name: 'Other' }, { type: 'chat' },
