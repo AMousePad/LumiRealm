@@ -31753,11 +31753,11 @@ function createLumiInterceptors(deps) {
             placement
           });
         }
-        const messageCount = ctx.messages.filter((m) => !m.is_greeting).length;
+        const messageCount = ownsPreset ? ctx.messages.filter((m) => !m.is_greeting).length : 0;
         const rows = ownsPreset ? orderRisuLore(selectionEntries, "source") : selectionEntries;
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
-          const scan = !entry.constant && entry.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) : undefined;
+          const scan = ownsPreset && !entry.constant && entry.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, recovered.get(entry.id)) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions["_risu_description_side"];
@@ -31785,7 +31785,7 @@ function createLumiInterceptors(deps) {
             ...placement ? { placement } : {},
             id: entry.id,
             outputOrder: "insertion",
-            ...ownsPreset ? { scan: { ...scan, sourceOrder } } : scan ? { scan } : {}
+            ...ownsPreset ? { scan: { ...scan, sourceOrder } } : {}
           });
         }
         result.mutated = [...mutations.values()];

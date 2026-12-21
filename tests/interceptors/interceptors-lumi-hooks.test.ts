@@ -601,17 +601,21 @@ describe('createLumiInterceptors', () => {
     const entry = { id: 'imported', content: 'Lore', key: ['dragon'], keysecondary: ['king', 'queen'],
       selective: true, use_regex: false, extensions: { _risu_source_hash: 'stamp',
         _risu_additional_keys: [['castle', 'forest'], ['moon']] } };
-    const result = await captured.worldInfoInterceptor!({
+    const ctx = {
       chatId: 'chat-1', entries: [entry, { ...entry, id: 'regex', use_regex: true, scan_depth: 2,
         key: ['/rain/i'], keysecondary: [], extensions: { _risu_source_hash: 'stamp' } }],
-      messages: Array.from({ length: 5 }, (_, i) => ({ content: 'a', role: 'user', is_greeting: i === 0 })),
+      messages: ['Hi', 'dragon', 'a', 'b', 'c'].map((content, i) => ({ content, role: 'user', is_greeting: i === 0 })),
       chatTurn: 4, chatMetadata: {},
       activationSettings: { globalScanDepth: 5, maxRecursionPasses: 0 },
-    });
+    };
+    const result = await captured.worldInfoInterceptor!({ ...ctx, ownsPreset: true });
     expect(result).toMatchObject({ mutated: [
       { id: 'imported', scan: { messageStart: -1, excludeGreeting: true, literalMode: 'risu',
         secondaryGroups: [['king', 'queen'], ['castle', 'forest'], ['moon']] } },
       { id: 'regex', scan: { messageStart: 2, excludeGreeting: true, regexLiterals: true } },
+    ] });
+    expect(await captured.worldInfoInterceptor!({ ...ctx, ownsPreset: false })).toEqual({ mutated: [
+      { id: 'imported', outputOrder: 'insertion' }, { id: 'regex', outputOrder: 'insertion' },
     ] });
   });
 
@@ -654,7 +658,7 @@ describe('createLumiInterceptors', () => {
     expect(persisted.exclude_greeting).toBe(false);
     expect(scans.edited).not.toHaveProperty('primaryKeys');
     expect(scans.moved).not.toHaveProperty('primaryKeys');
-    expect((await run(false)).old).not.toHaveProperty('primaryKeys');
+    expect((await run(false)).old).toBeUndefined();
     expect(entry.key).toEqual(['dragon', 'castle', 'forest', 'moon']);
   });
 
