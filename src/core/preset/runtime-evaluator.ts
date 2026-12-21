@@ -1,5 +1,5 @@
 import type { LorebookEntry, Message } from '../cbs/index.js';
-import { parseDecorators } from '../mappers/lorebook-decorators.js';
+import { readLoreDecorators } from '../mappers/lorebook-decorators.js';
 import { runPipeline, type RunPipelineInput } from '../../interpreter/evaluator/pipeline.js';
 import type { VarReadRecorder } from '../../interpreter/evaluator/context.js';
 import {
@@ -96,39 +96,10 @@ function readPtSlotFromEntry(entry: ActivatedWorldInfoEntryView): { readonly nam
   const ext = entry.extensions;
   const content = typeof entry.content === 'string' ? entry.content : '';
   if (entry.slotName) return { name: entry.slotName, body: content };
-  const hasInlineDecorators = content.trimStart().startsWith('@@');
-  const parsedInline = hasInlineDecorators ? parseDecorators(content) : null;
-  const body = parsedInline ? parsedInline.remainingContent : content;
-
+  const { position, remainingContent: body } = readLoreDecorators(content, ext?.['_risu_decorators']);
   const directPt = ext?.['_risu_position_pt'];
-  if (typeof directPt === 'string' && directPt.length > 0) {
-    return { name: directPt, body };
-  }
-
-  const stash = ext?.['_risu_decorators'];
-  if (Array.isArray(stash)) {
-    for (const dec of stash) {
-      if (!dec || typeof dec !== 'object') continue;
-      const d = dec as { name?: unknown; args?: unknown };
-      if (d.name !== 'position' || !Array.isArray(d.args)) continue;
-      const arg = d.args[0];
-      if (typeof arg === 'string' && arg.startsWith('pt_') && arg.length > 3) {
-        return { name: arg.slice(3), body };
-      }
-    }
-  }
-
-  if (parsedInline) {
-    for (const dec of parsedInline.decorators) {
-      if (dec.name !== 'position') continue;
-      const arg = dec.args[0];
-      if (typeof arg === 'string' && arg.startsWith('pt_') && arg.length > 3) {
-        return { name: arg.slice(3), body };
-      }
-    }
-  }
-
-  return null;
+  if (typeof directPt === 'string' && directPt.length > 0) return { name: directPt, body };
+  return position.startsWith('pt_') && position.length > 3 ? { name: position.slice(3), body } : null;
 }
 
 // loadLoreBookV3Prompt stably sorts by priority, then insertion order, and reverses the result.
@@ -516,25 +487,8 @@ function activateTemplateLorebook(
     }
     if (!matched) continue;
 
-    const parsed = parseDecorators(entry.content);
-    let pos = '';
-    let role: 'system' | 'user' | 'assistant' = 'system';
-    for (const dec of parsed.decorators) {
-      if (dec.name === 'position' && dec.args[0]) {
-        const arg = dec.args[0];
-        if (
-          arg.startsWith('pt_') ||
-          arg === 'before_desc' ||
-          arg === 'after_desc' ||
-          arg === 'personality' ||
-          arg === 'scenario'
-        ) {
-          pos = arg;
-        }
-      } else if (dec.name === 'role' && dec.args[0]) {
-        role = toOpenAiRole(dec.args[0]);
-      }
-    }
+    const parsed = readLoreDecorators(entry.content);
+    const { position: pos, role } = parsed;
     active.push({ pos, role, prompt: parsed.remainingContent, order: entry.insertorder });
   }
 

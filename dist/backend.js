@@ -10386,6 +10386,99 @@ function serializeDecorator(d) {
     return `${prefix}${d.name}`;
   return `${prefix}${d.name} ${d.args.join(", ")}`;
 }
+function resolveLoreDecorators(lines) {
+  let position = "";
+  let depth = 0;
+  let role = "system";
+  const active = [];
+  let suspended = false;
+  function visit({ name, args }) {
+    switch (name) {
+      case "end":
+        position = "depth";
+        depth = 0;
+        return;
+      case "activate_only_after":
+      case "activate_only_every":
+      case "is_greeting":
+        return Number.isNaN(parseInt(args[0])) ? false : undefined;
+      case "keep_activate_after_match":
+      case "dont_activate_after_match":
+      case "instruct_depth":
+      case "reverse_instruct_depth":
+      case "instruct_scan_depth":
+      case "is_user_icon":
+        return false;
+      case "depth":
+      case "reverse_depth": {
+        const parsed = parseInt(args[0]);
+        if (Number.isNaN(parsed))
+          return false;
+        depth = parsed;
+        position = name;
+        return;
+      }
+      case "role":
+        if (args[0] === "user" || args[0] === "assistant" || args[0] === "system") {
+          role = args[0];
+          return;
+        }
+        return false;
+      case "position": {
+        const value = args[0];
+        if (value !== undefined && (value.startsWith("pt_") || value === "after_desc" || value === "before_desc" || value === "personality" || value === "scenario")) {
+          position = value;
+          return;
+        }
+        return false;
+      }
+      case "disable_ui_prompt":
+        return args[0] === "post_history_instructions" || args[0] === "system_prompt" ? undefined : false;
+      case "scan_depth":
+      case "inject_lore":
+      case "inject_at":
+      case "inject_replace":
+      case "inject_prepend":
+      case "ignore_on_max_context":
+      case "additional_keys":
+      case "exclude_keys":
+      case "exclude_keys_all":
+      case "match_full_word":
+      case "match_partial_word":
+      case "activate":
+      case "dont_activate":
+      case "probability":
+      case "priority":
+      case "unrecursive":
+      case "recursive":
+      case "no_recursive_search":
+        return;
+      default:
+        return false;
+    }
+  }
+  for (const line of lines) {
+    if ((line.isFallback || line.fallback) && !suspended)
+      continue;
+    active.push(line);
+    suspended = visit(line) === false;
+  }
+  return { position, depth, role, active };
+}
+function readLoreDecorators(content, stash) {
+  if (Array.isArray(stash) && stash.length > 0) {
+    const lines = [];
+    for (const d of stash) {
+      if (!d || typeof d.name !== "string")
+        continue;
+      const args = Array.isArray(d.args) ? d.args.filter((a) => typeof a === "string") : [];
+      lines.push({ name: d.name, args, fallback: d.fallback === true || d.isFallback === true });
+    }
+    return { ...resolveLoreDecorators(lines), remainingContent: content };
+  }
+  const { decorators, remainingContent } = content.trimStart().startsWith("@@") ? parseDecorators(content.trimStart()) : { decorators: [], remainingContent: content };
+  return { ...resolveLoreDecorators(decorators), remainingContent };
+}
 function applyDecoratorsToEntry(entry, decorators) {
   const state = {
     additionalKeyGroups: [],
@@ -10394,12 +10487,7 @@ function applyDecoratorsToEntry(entry, decorators) {
   const applied = [];
   const stashed = [];
   const dropped = [];
-  let suspended = false;
-  for (const dec of decorators) {
-    if (dec.isFallback && !suspended) {
-      continue;
-    }
-    suspended = false;
+  for (const dec of resolveLoreDecorators(decorators).active) {
     const outcome = applyOne(dec, state);
     if (outcome.kind === "applied") {
       applied.push(dec);
@@ -10407,7 +10495,6 @@ function applyDecoratorsToEntry(entry, decorators) {
       stashed.push(dec);
     } else {
       dropped.push({ decorator: dec, reason: outcome.reason });
-      suspended = true;
     }
   }
   const patch = {};
@@ -10772,7 +10859,8 @@ function rebuildContentWithStashedDecorators(rawContent, decorators, applied) {
   if (decorators.length === 0)
     return rawContent;
   const hasFallback = decorators.some((d) => d.isFallback);
-  if (hasFallback)
+  const lastPlacement = [...applied].reverse().find((d) => ["position", "depth", "reverse_depth", "end"].includes(d.name));
+  if (hasFallback || lastPlacement && decorators.some((d) => d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))
     return rawContent;
   const appliedSet = new Set(applied);
   const kept = decorators.filter((d) => !appliedSet.has(d));
@@ -28564,38 +28652,11 @@ function readPtSlotFromEntry(entry) {
   const content = typeof entry.content === "string" ? entry.content : "";
   if (entry.slotName)
     return { name: entry.slotName, body: content };
-  const hasInlineDecorators = content.trimStart().startsWith("@@");
-  const parsedInline = hasInlineDecorators ? parseDecorators(content) : null;
-  const body = parsedInline ? parsedInline.remainingContent : content;
+  const { position, remainingContent: body } = readLoreDecorators(content, ext?.["_risu_decorators"]);
   const directPt = ext?.["_risu_position_pt"];
-  if (typeof directPt === "string" && directPt.length > 0) {
+  if (typeof directPt === "string" && directPt.length > 0)
     return { name: directPt, body };
-  }
-  const stash = ext?.["_risu_decorators"];
-  if (Array.isArray(stash)) {
-    for (const dec of stash) {
-      if (!dec || typeof dec !== "object")
-        continue;
-      const d = dec;
-      if (d.name !== "position" || !Array.isArray(d.args))
-        continue;
-      const arg = d.args[0];
-      if (typeof arg === "string" && arg.startsWith("pt_") && arg.length > 3) {
-        return { name: arg.slice(3), body };
-      }
-    }
-  }
-  if (parsedInline) {
-    for (const dec of parsedInline.decorators) {
-      if (dec.name !== "position")
-        continue;
-      const arg = dec.args[0];
-      if (typeof arg === "string" && arg.startsWith("pt_") && arg.length > 3) {
-        return { name: arg.slice(3), body };
-      }
-    }
-  }
-  return null;
+  return position.startsWith("pt_") && position.length > 3 ? { name: position.slice(3), body } : null;
 }
 function extractPositionPtFromActivatedEntries(entries) {
   const buckets = new Map;
@@ -29890,95 +29951,8 @@ ${content}`;
   }
   return content.replace(/@@@?end/g, "@@depth 0").replace(/\<(char|bot)\>/g, "{{char}}").replace(/\<(user)\>/g, "{{user}}");
 }
-function parseRisuDecorators(data, hook) {
-  const lines = data.trim().split(`
-`);
-  let suspended = false;
-  for (let index = 0;index < lines.length; index++) {
-    let line = (lines[index] ?? "").trim();
-    if (line === "@@@end")
-      line = "@@end";
-    if (!line.startsWith("@@"))
-      return;
-    if (line.startsWith("@@@") && !suspended)
-      continue;
-    let spaceIndex = line.indexOf(" ");
-    if (spaceIndex === -1)
-      spaceIndex = line.length;
-    const name = line.slice(line.startsWith("@@@") ? 3 : 2, spaceIndex);
-    const args = line.slice(spaceIndex).split(",").map((arg) => arg.trim()).filter((arg) => arg !== "");
-    suspended = name !== "" ? hook(name, args) === false : false;
-  }
-}
 function resolveRisuChatDepthPlacement(content, includePresetBlocks = false) {
-  let position = "";
-  let depth = 0;
-  let role = "system";
-  parseRisuDecorators(content, (name, args) => {
-    switch (name) {
-      case "end":
-        position = "depth";
-        depth = 0;
-        return;
-      case "activate_only_after":
-      case "activate_only_every":
-      case "is_greeting":
-        return Number.isNaN(parseInt(args[0])) ? false : undefined;
-      case "keep_activate_after_match":
-      case "dont_activate_after_match":
-      case "instruct_depth":
-      case "reverse_instruct_depth":
-      case "instruct_scan_depth":
-      case "is_user_icon":
-        return false;
-      case "depth":
-      case "reverse_depth": {
-        const parsed = parseInt(args[0]);
-        if (Number.isNaN(parsed))
-          return false;
-        depth = parsed;
-        position = name;
-        return;
-      }
-      case "role":
-        if (args[0] === "user" || args[0] === "assistant" || args[0] === "system") {
-          role = args[0];
-          return;
-        }
-        return false;
-      case "position": {
-        const value = args[0];
-        if (value !== undefined && (value.startsWith("pt_") || value === "after_desc" || value === "before_desc" || value === "personality" || value === "scenario")) {
-          position = value;
-          return;
-        }
-        return false;
-      }
-      case "disable_ui_prompt":
-        return args[0] === "post_history_instructions" || args[0] === "system_prompt" ? undefined : false;
-      case "scan_depth":
-      case "inject_lore":
-      case "inject_at":
-      case "inject_replace":
-      case "inject_prepend":
-      case "ignore_on_max_context":
-      case "additional_keys":
-      case "exclude_keys":
-      case "exclude_keys_all":
-      case "match_full_word":
-      case "match_partial_word":
-      case "activate":
-      case "dont_activate":
-      case "probability":
-      case "priority":
-      case "unrecursive":
-      case "recursive":
-      case "no_recursive_search":
-        return;
-      default:
-        return false;
-    }
-  });
+  const { position, depth, role } = readLoreDecorators(content);
   if (includePresetBlocks) {
     if (position === "depth" && depth === 0)
       return postEverythingPlacement(role);
@@ -30198,6 +30172,7 @@ function buildRisuWorldInfoOverrides(active, entries, localLore = [], ownsPreset
 var planByActiveCard;
 var init_risu_world_info_depth_placement = __esm(() => {
   init_module4();
+  init_lorebook_decorators();
   init_lorebook2();
   init_lorebook_hash();
   init_lorebook();
@@ -30492,72 +30467,12 @@ function mergeLlmText(content, text) {
 }
 
 // src/payload/lorebook-decorator-runtime.ts
-function readDecorators(entry) {
-  const raw = entry.extensions["_risu_decorators"];
-  if (Array.isArray(raw) && raw.length > 0) {
-    const out = [];
-    for (const d of raw) {
-      if (!d || typeof d !== "object")
-        continue;
-      const obj = d;
-      if (typeof obj.name !== "string")
-        continue;
-      const args = Array.isArray(obj.args) ? obj.args.filter((a) => typeof a === "string") : [];
-      out.push({
-        name: obj.name,
-        args,
-        ...obj.fallback === true ? { fallback: true } : {}
-      });
-    }
-    return out;
-  }
-  return parseInlineDecorators(entry.content).decorators;
+function entryDecorators(entry) {
+  return readLoreDecorators(entry.content, entry.extensions["_risu_decorators"]);
 }
 function hasAfterDescriptionPosition(entry) {
-  return readDecorators(entry).some(({ name, args }) => name === "position" && (args[0] === "personality" || args[0] === "scenario"));
-}
-function parseInlineDecorators(content) {
-  if (typeof content !== "string" || content.length === 0 || !content.startsWith("@@")) {
-    return { decorators: [], remainingContent: content };
-  }
-  const lines = content.split(`
-`);
-  const decorators = [];
-  let cutoffIdx = 0;
-  for (let i = 0;i < lines.length; i++) {
-    let line = (lines[i] ?? "").trim();
-    if (line === "@@@end")
-      line = "@@end";
-    if (!line.startsWith("@@")) {
-      cutoffIdx = i;
-      break;
-    }
-    cutoffIdx = i + 1;
-    const isFallback = line.startsWith("@@@");
-    const prefixLen = isFallback ? 3 : 2;
-    let spaceIdx = line.indexOf(" ");
-    if (spaceIdx === -1)
-      spaceIdx = line.length;
-    const name = line.slice(prefixLen, spaceIdx);
-    if (name === "")
-      continue;
-    const argString = line.slice(spaceIdx);
-    const args = argString.split(",").map((s) => s.trim()).filter((s) => s !== "");
-    decorators.push({
-      name,
-      args,
-      ...isFallback ? { fallback: true } : {}
-    });
-  }
-  const remainingContent = lines.slice(cutoffIdx).join(`
-`).trim();
-  return { decorators, remainingContent };
-}
-function getStrippedContent(entry) {
-  const stash = entry.extensions["_risu_decorators"];
-  if (Array.isArray(stash) && stash.length > 0)
-    return entry.content;
-  return parseInlineDecorators(entry.content).remainingContent;
+  const { position } = entryDecorators(entry);
+  return position === "personality" || position === "scenario";
 }
 function getStickyState(metadata, prefix, entryId) {
   const cv = metadata["chat_variables"];
@@ -30699,7 +30614,7 @@ function stickyIdentity(entry) {
   return entry.extensions?._risu_chat_local === true && typeof sourceId === "string" ? sourceId : entry.id;
 }
 function evaluatePreActivationGates(entry, ctx, verbose) {
-  const decorators = readDecorators(entry);
+  const { active: decorators } = entryDecorators(entry);
   if (decorators.length === 0)
     return { keep: true };
   let force = false;
@@ -30743,7 +30658,7 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
   return force ? { keep: true, force: true, reason: "keep_activate_after_match:sticky" } : { keep: true };
 }
 function computeStickyWrites(entry, ctx) {
-  const decorators = readDecorators(entry);
+  const { active: decorators } = entryDecorators(entry);
   if (decorators.length === 0)
     return [];
   const wantsKa = decorators.some((d) => d.name === "keep_activate_after_match");
@@ -30827,15 +30742,8 @@ function applyInjectMerge(targetContent, injectorContent, operation, param) {
   }
 }
 function readPositionPtName(decorators) {
-  for (const dec of decorators) {
-    if (dec.name !== "position")
-      continue;
-    const v = dec.args[0];
-    if (typeof v === "string" && v.startsWith("pt_")) {
-      return v.slice("pt_".length);
-    }
-  }
-  return null;
+  const { position } = resolveLoreDecorators(decorators);
+  return position.startsWith("pt_") ? position.slice(3) : null;
 }
 function computeInjectAndPositionPlans(entries, disabledIds, opts) {
   const deferPt = !!opts?.deferPositionPtToHost;
@@ -30850,8 +30758,9 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
     return a.id.localeCompare(b.id);
   });
   const classified = sorted.map((entry) => {
-    const decorators = readDecorators(entry);
+    const { active: decorators, remainingContent: body } = entryDecorators(entry);
     return {
+      body,
       entry,
       plan: parseInjectPlan(decorators),
       posPt: readPositionPtName(decorators)
@@ -30860,7 +30769,7 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
   const targetContent = new Map;
   for (const c of classified) {
     if (c.plan === null) {
-      targetContent.set(c.entry.id, getStrippedContent(c.entry));
+      targetContent.set(c.entry.id, c.body);
     }
   }
   for (const c of classified) {
@@ -30871,14 +30780,14 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
     const target = classified.find((t) => t.plan === null && t.entry.comment === c.plan.location);
     if (!target)
       continue;
-    const current = targetContent.get(target.entry.id) ?? getStrippedContent(target.entry);
-    const merged = applyInjectMerge(current, getStrippedContent(c.entry), c.plan.operation, c.plan.param);
+    const current = targetContent.get(target.entry.id) ?? target.body;
+    const merged = applyInjectMerge(current, c.body, c.plan.operation, c.plan.param);
     targetContent.set(target.entry.id, merged);
   }
   for (const c of classified) {
     if (c.posPt === null)
       continue;
-    const content = c.plan === null ? targetContent.get(c.entry.id) ?? getStrippedContent(c.entry) : getStrippedContent(c.entry);
+    const content = targetContent.get(c.entry.id) ?? c.body;
     const list = positionPtByName.get(c.posPt) ?? [];
     list.push(content);
     positionPtByName.set(c.posPt, list);
@@ -30902,7 +30811,7 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
       continue;
     }
     if (c.posPt !== null) {
-      const content = targetContent.get(c.entry.id) ?? getStrippedContent(c.entry);
+      const content = targetContent.get(c.entry.id) ?? c.body;
       mutated.push({ entryId: c.entry.id, content, slotName: c.posPt });
       continue;
     }
@@ -31051,6 +30960,7 @@ ${plan.content}` });
 }
 var RISU_FALLBACK_SCAN_DEPTH = 4, TIER2_PRE_ACTIVATION_GATES, INJECT_DECORATOR_NAMES, RISU_SLOT_TOKENS;
 var init_lorebook_decorator_runtime = __esm(() => {
+  init_lorebook_decorators();
   TIER2_PRE_ACTIVATION_GATES = new Set([
     "is_greeting",
     "activate_only_after",

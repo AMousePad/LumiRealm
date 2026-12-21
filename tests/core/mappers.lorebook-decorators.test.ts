@@ -415,6 +415,13 @@ describe("applyDecoratorsToEntry — @@@ fallback chain semantics", () => {
     expect(r.patch.position).toBe(0);
   });
 
+  test("loadLoreBookV3Prompt suspends on invalid gates and sticky decorators", () => {
+    for (const gate of ["is_greeting invalid", "keep_activate_after_match", "instruct_depth 1"]) {
+      const parsed = parseDecorators("@@" + gate + "\n@@@position before_desc\nBody");
+      expect(applyDecoratorsToEntry(draftEntry(), parsed.decorators).patch.position).toBe(0);
+    }
+  });
+
   test("suspend chain: @@x bad → @@@y good clears suspend → @@@z skipped", () => {
     const decs = parseDecorators("@@position bogus\n@@@activate\n@@@dont_activate\nbody").decorators;
     expect(decs).toHaveLength(3);
@@ -591,6 +598,13 @@ describe("mapLoreBookEntryWithStats — Tier 2/3 stays inline in content", () =>
     let n = 0;
     return () => `id-${++n}`;
   })();
+
+  test("keeps the final depth together with any earlier slot position", () => {
+    const lore = rb("@@position pt_earlier\n@@depth 2\nBody");
+    const { entry } = mapLoreBookEntryWithStats(lore, "wb", folders, now, uuid);
+    expect(entry.position).toBe(4);
+    expect(entry.content).toBe(lore.content);
+  });
 
   test("Tier 1 stripped, Tier 2/3 kept inline", () => {
     const lb = rb("@@unrecursive\n@@is_greeting 0\n@@depth 0\n<body>");

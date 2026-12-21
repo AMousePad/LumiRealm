@@ -19,7 +19,7 @@ export interface ParsedDecorator {
 
 /** Output of `parseDecorators`. */
 export interface DecoratorParseResult {
-  /** Decorators in source order, after @@@ suspend filter. */
+  /** Decorators in source order, before @@@ suspension is resolved. */
   readonly decorators: readonly ParsedDecorator[];
   /** Remainder of entry content from first non-@@ line, trimmed. */
   readonly remainingContent: string;
@@ -129,6 +129,126 @@ interface MutableState {
   reverse_depth_seen: boolean;
 }
 
+export interface DecoratorRecord {
+  readonly name: string;
+  readonly args: readonly string[];
+  readonly isFallback?: boolean;
+  readonly fallback?: boolean;
+}
+
+// The return value of each loadLoreBookV3Prompt handler controls whether the next @@@ runs.
+export function resolveLoreDecorators<T extends DecoratorRecord>(lines: readonly T[]) {
+  let position = "";
+  let depth = 0;
+  let role: "system" | "assistant" | "user" = "system";
+  const active: T[] = [];
+  let suspended = false;
+
+  function visit({ name, args }: T): false | void {
+    switch (name) {
+      case "end":
+        position = "depth";
+        depth = 0;
+        return;
+      case "activate_only_after":
+      case "activate_only_every":
+      case "is_greeting":
+        return Number.isNaN(parseInt(args[0] as string)) ? false : undefined;
+      case "keep_activate_after_match":
+      case "dont_activate_after_match":
+      case "instruct_depth":
+      case "reverse_instruct_depth":
+      case "instruct_scan_depth":
+      case "is_user_icon":
+        return false;
+      case "depth":
+      case "reverse_depth": {
+        const parsed = parseInt(args[0] as string);
+        if (Number.isNaN(parsed)) return false;
+        depth = parsed;
+        position = name;
+        return;
+      }
+      case "role":
+        if (
+          args[0] === "user" ||
+          args[0] === "assistant" ||
+          args[0] === "system"
+        ) {
+          role = args[0];
+          return;
+        }
+        return false;
+      case "position": {
+        const value = args[0];
+        if (
+          value !== undefined &&
+          (
+            value.startsWith("pt_") ||
+            value === "after_desc" ||
+            value === "before_desc" ||
+            value === "personality" ||
+            value === "scenario"
+          )
+        ) {
+          position = value;
+          return;
+        }
+        return false;
+      }
+      case "disable_ui_prompt":
+        return args[0] === "post_history_instructions" ||
+          args[0] === "system_prompt"
+          ? undefined
+          : false;
+      case "scan_depth":
+      case "inject_lore":
+      case "inject_at":
+      case "inject_replace":
+      case "inject_prepend":
+      case "ignore_on_max_context":
+      case "additional_keys":
+      case "exclude_keys":
+      case "exclude_keys_all":
+      case "match_full_word":
+      case "match_partial_word":
+      case "activate":
+      case "dont_activate":
+      case "probability":
+      case "priority":
+      case "unrecursive":
+      case "recursive":
+      case "no_recursive_search":
+        return;
+      default:
+        return false;
+    }
+  }
+
+  for (const line of lines) {
+    if ((line.isFallback || line.fallback) && !suspended) continue;
+    active.push(line);
+    suspended = visit(line) === false;
+  }
+  return { position, depth, role, active };
+}
+
+export function readLoreDecorators(content: string, stash?: unknown) {
+  if (Array.isArray(stash) && stash.length > 0) {
+    const lines: DecoratorRecord[] = [];
+    for (const d of stash) {
+      if (!d || typeof d.name !== "string") continue;
+      const args = Array.isArray(d.args) ? d.args.filter((a: unknown) => typeof a === "string") : [];
+      lines.push({ name: d.name, args, fallback: d.fallback === true || d.isFallback === true });
+    }
+    return { ...resolveLoreDecorators(lines), remainingContent: content };
+  }
+  const { decorators, remainingContent } = content.trimStart().startsWith("@@")
+    ? parseDecorators(content.trimStart())
+    : { decorators: [], remainingContent: content };
+  return { ...resolveLoreDecorators(decorators), remainingContent };
+}
+
 export function applyDecoratorsToEntry(
   entry: Pick<LumiWorldBookEntry, "key" | "extensions"> & { readonly keysecondary?: readonly string[] },
   decorators: readonly ParsedDecorator[],
@@ -141,27 +261,14 @@ export function applyDecoratorsToEntry(
   const stashed: ParsedDecorator[] = [];
   const dropped: DroppedDecorator[] = [];
 
-  // Suspend flag: true after a decorator returned false. The next @@@ line
-  // consumes the suspend, the next @@ line clears it.
-  let suspended = false;
-
-  for (const dec of decorators) {
-    if (dec.isFallback && !suspended) {
-      // @@@<name> skipped because previous decorator did NOT suspend.
-      continue;
-    }
-    suspended = false;
-
+  for (const dec of resolveLoreDecorators(decorators).active) {
     const outcome = applyOne(dec, state);
     if (outcome.kind === "applied") {
       applied.push(dec);
     } else if (outcome.kind === "stashed") {
       stashed.push(dec);
-      // Tier 2/3 are recognised by Risu, no suspend.
     } else {
-      // Dropped: Risu would have suspended.
       dropped.push({ decorator: dec, reason: outcome.reason });
-      suspended = true;
     }
   }
 

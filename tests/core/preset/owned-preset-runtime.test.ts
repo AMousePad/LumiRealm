@@ -565,6 +565,17 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     expect(ptMap).toEqual({ hero: 'Earlier body\nHero body' });
   });
 
+  test('fallback snapshot positions follow loadLoreBookV3Prompt suspension and precedence', () => {
+    expect(extractPositionPtFromActivatedEntries([
+      { content: '@@role user\n@@@position pt_skip\nPlain' },
+      { content: '@@role bad\n@@@position pt_right\nAccepted' },
+      { content: '@@position pt_skip\n@@position pt_last\nLast' },
+      { content: 'Stored', extensions: { _risu_decorators: [
+        { name: 'role', args: ['system'] }, { name: 'position', args: ['pt_skip'], fallback: true },
+      ] } },
+    ])).toEqual({ right: 'Accepted', last: 'Last' });
+  });
+
   test('loadLoreBookV3Prompt concatenates books before reversing ties between positions', () => {
     const base = { order_value: 10, priority: 10, slotName: 'hero' };
     const card = { ...base, content: 'Card', world_book_id: 'card', extensions: { _risu_array_index: 8 } };

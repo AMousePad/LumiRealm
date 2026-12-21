@@ -1,4 +1,7 @@
+import { readLoreDecorators, resolveLoreDecorators, type DecoratorRecord } from '../core/mappers/lorebook-decorators.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
+
+export type { DecoratorRecord };
 
 // Tier 2 + Tier 3 lorebook decorator runtime. Tier 2 are pre-activation gates
 // (is_greeting, activate_only_after/every, keep/dont_activate_after_match,
@@ -42,12 +45,6 @@ export interface WorldInfoCtx {
 }
 
 const RISU_FALLBACK_SCAN_DEPTH = 4;
-
-export interface DecoratorRecord {
-  readonly name: string;
-  readonly args: readonly string[];
-  readonly fallback?: boolean;
-}
 
 export interface DecoratorEvalResult {
   readonly keep: boolean;
@@ -133,90 +130,13 @@ const INJECT_DECORATOR_NAMES = new Set<string>([
   'inject_prepend',
 ]);
 
-function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
-  const raw = entry.extensions['_risu_decorators'];
-  if (Array.isArray(raw) && raw.length > 0) {
-    const out: DecoratorRecord[] = [];
-    for (const d of raw) {
-      if (!d || typeof d !== 'object') continue;
-      const obj = d as { name?: unknown; args?: unknown; fallback?: unknown };
-      if (typeof obj.name !== 'string') continue;
-      const args = Array.isArray(obj.args)
-        ? obj.args.filter((a): a is string => typeof a === 'string')
-        : [];
-      out.push({
-        name: obj.name,
-        args,
-        ...(obj.fallback === true ? { fallback: true } : {}),
-      });
-    }
-    return out;
-  }
-  // Fallback: parse decorators inline from content. Translate-time stash isn't
-  // populated for entries authored manually in Lumi's UI or for entries imported
-  // before the decorator-aware pipeline shipped. Risu re-parses on every
-  // activation (lorebook.svelte.ts:299) so this matches its semantic.
-  return parseInlineDecorators(entry.content).decorators;
+function entryDecorators(entry: WorldInfoEntryView) {
+  return readLoreDecorators(entry.content, entry.extensions['_risu_decorators']);
 }
 
 export function hasAfterDescriptionPosition(entry: WorldInfoEntryView): boolean {
-  return readDecorators(entry).some(({ name, args }) =>
-    name === 'position' && (args[0] === 'personality' || args[0] === 'scenario'));
-}
-
-/** Parse a `@@…` decorator block off the top of a content string. Returns the
- *  decorators plus the post-strip body so callers can use the stripped form
- *  (positionPt aggregation, mutated emit) and Lumi's prompt assembly never
- *  sees the raw decorator text. */
-function parseInlineDecorators(content: string): {
-  readonly decorators: readonly DecoratorRecord[];
-  readonly remainingContent: string;
-} {
-  if (typeof content !== 'string' || content.length === 0 || !content.startsWith('@@')) {
-    return { decorators: [], remainingContent: content };
-  }
-  const lines = content.split('\n');
-  const decorators: DecoratorRecord[] = [];
-  let cutoffIdx = 0;
-  for (let i = 0; i < lines.length; i++) {
-    let line = (lines[i] ?? '').trim();
-    if (line === '@@@end') line = '@@end';
-    if (!line.startsWith('@@')) {
-      cutoffIdx = i;
-      break;
-    }
-    cutoffIdx = i + 1;
-    const isFallback = line.startsWith('@@@');
-    const prefixLen = isFallback ? 3 : 2;
-    let spaceIdx = line.indexOf(' ');
-    if (spaceIdx === -1) spaceIdx = line.length;
-    const name = line.slice(prefixLen, spaceIdx);
-    if (name === '') continue;
-    const argString = line.slice(spaceIdx);
-    const args = argString
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s !== '');
-    decorators.push({
-      name,
-      args,
-      ...(isFallback ? { fallback: true } : {}),
-    });
-  }
-  const remainingContent = lines.slice(cutoffIdx).join('\n').trim();
-  return { decorators, remainingContent };
-}
-
-/** Returns the entry's content with any inline decorator block stripped. Used
- *  for positionPt aggregation + mutated emits so Lumi never sees the raw `@@`
- *  text in the prompt. Idempotent on entries whose translate-time strip
- *  already ran. */
-function getStrippedContent(entry: WorldInfoEntryView): string {
-  // If the translate-time pipeline already stripped (the stash is populated
-  // and content lacks a leading `@@`), return as-is.
-  const stash = entry.extensions['_risu_decorators'];
-  if (Array.isArray(stash) && stash.length > 0) return entry.content;
-  return parseInlineDecorators(entry.content).remainingContent;
+  const { position } = entryDecorators(entry);
+  return position === 'personality' || position === 'scenario';
 }
 
 function getStickyState(
@@ -391,7 +311,7 @@ export function evaluatePreActivationGates(
   ctx: WorldInfoCtx,
   verbose?: (msg: string) => void,
 ): DecoratorEvalResult {
-  const decorators = readDecorators(entry);
+  const { active: decorators } = entryDecorators(entry);
   if (decorators.length === 0) return { keep: true };
 
   let force = false;
@@ -441,7 +361,7 @@ function computeStickyWrites(
   entry: WorldInfoEntryView,
   ctx: WorldInfoCtx,
 ): readonly StickyWrite[] {
-  const decorators = readDecorators(entry);
+  const { active: decorators } = entryDecorators(entry);
   if (decorators.length === 0) return [];
   const wantsKa = decorators.some((d) => d.name === 'keep_activate_after_match');
   const wantsDa = decorators.some((d) => d.name === 'dont_activate_after_match');
@@ -535,14 +455,8 @@ export function applyInjectMerge(
 
 /** Read the `position pt_<NAME>` decorator. Returns NAME (no prefix) or null. */
 export function readPositionPtName(decorators: readonly DecoratorRecord[]): string | null {
-  for (const dec of decorators) {
-    if (dec.name !== 'position') continue;
-    const v = dec.args[0];
-    if (typeof v === 'string' && v.startsWith('pt_')) {
-      return v.slice('pt_'.length);
-    }
-  }
-  return null;
+  const { position } = resolveLoreDecorators(decorators);
+  return position.startsWith('pt_') ? position.slice(3) : null;
 }
 
 /**
@@ -582,10 +496,12 @@ export function computeInjectAndPositionPlans(
     entry: WorldInfoEntryView;
     plan: InjectPlan | null;
     posPt: string | null;
+    body: string;
   };
   const classified: Classified[] = sorted.map((entry) => {
-    const decorators = readDecorators(entry);
+    const { active: decorators, remainingContent: body } = entryDecorators(entry);
     return {
+      body,
       entry,
       plan: parseInjectPlan(decorators),
       posPt: readPositionPtName(decorators),
@@ -593,12 +509,10 @@ export function computeInjectAndPositionPlans(
   });
 
   // Targets pool: non-injector entries. Working content map so injectors stack.
-  // getStrippedContent returns the post-decorator body for entries with empty
-  // stash; pass-through for properly-stashed entries.
   const targetContent: Map<string, string> = new Map();
   for (const c of classified) {
     if (c.plan === null) {
-      targetContent.set(c.entry.id, getStrippedContent(c.entry));
+      targetContent.set(c.entry.id, c.body);
     }
   }
 
@@ -614,10 +528,10 @@ export function computeInjectAndPositionPlans(
     );
     if (!target) continue;
 
-    const current = targetContent.get(target.entry.id) ?? getStrippedContent(target.entry);
+    const current = targetContent.get(target.entry.id) ?? target.body;
     const merged = applyInjectMerge(
       current,
-      getStrippedContent(c.entry),
+      c.body,
       c.plan.operation,
       c.plan.param,
     );
@@ -628,9 +542,7 @@ export function computeInjectAndPositionPlans(
   // so post-merge content surfaces. Injectors carry stripped content.
   for (const c of classified) {
     if (c.posPt === null) continue;
-    const content = c.plan === null
-      ? (targetContent.get(c.entry.id) ?? getStrippedContent(c.entry))
-      : getStrippedContent(c.entry);
+    const content = targetContent.get(c.entry.id) ?? c.body;
     const list = positionPtByName.get(c.posPt) ?? [];
     list.push(content);
     positionPtByName.set(c.posPt, list);
@@ -656,7 +568,7 @@ export function computeInjectAndPositionPlans(
     }
     if (c.posPt !== null) {
       // Only an owned preset budgets slot bodies through loadLoreBookV3Prompt.
-      const content = targetContent.get(c.entry.id) ?? getStrippedContent(c.entry);
+      const content = targetContent.get(c.entry.id) ?? c.body;
       mutated.push({ entryId: c.entry.id, content, slotName: c.posPt });
       continue;
     }

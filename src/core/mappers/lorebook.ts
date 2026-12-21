@@ -87,7 +87,10 @@ function rebuildContentWithStashedDecorators(
 ): string {
   if (decorators.length === 0) return rawContent;
   const hasFallback = decorators.some((d) => d.isFallback);
-  if (hasFallback) return rawContent;
+  // Stripping the final depth or description position can reactivate an earlier slot.
+  const lastPlacement = [...applied].reverse().find((d) => ["position", "depth", "reverse_depth", "end"].includes(d.name));
+  if (hasFallback || (lastPlacement && decorators.some((d) =>
+    d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))) return rawContent;
   const appliedSet = new Set(applied);
   const kept = decorators.filter((d) => !appliedSet.has(d));
   const lines = rawContent.split("\n");

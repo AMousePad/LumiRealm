@@ -1,12 +1,12 @@
 import type {
   WorldInfoInterceptorEntryDTO,
   WorldInfoInterceptorPlacementDTO,
-  WorldInfoInterceptorRoleDTO,
 } from 'lumiverse-spindle-types';
 
 import { convertCharacterBook } from '../core/charx/module.js';
 import type { LumiWorldBookEntry } from '../core/lumiverse/types.js';
 import { splitKeywords } from '../core/mappers/util.js';
+import { readLoreDecorators } from '../core/mappers/lorebook-decorators.js';
 import { mapLoreBook } from '../core/mappers/lorebook.js';
 import {
   LEGACY_ENTRY_HASH_FIELDS_V1,
@@ -124,129 +124,11 @@ function migrateLegacyLoreContent(lore: LoreBook): string {
     .replace(/\<(user)\>/g, '{{user}}');
 }
 
-type DecoratorHook = (
-  name: string,
-  args: readonly string[],
-) => false | void;
-
-/**
- * Direct port of CCardLib.decorator.parse used by RisuAI.
- */
-function parseRisuDecorators(data: string, hook: DecoratorHook): void {
-  const lines = data.trim().split('\n');
-  let suspended = false;
-  for (let index = 0; index < lines.length; index++) {
-    let line = (lines[index] ?? '').trim();
-    if (line === '@@@end') line = '@@end';
-    if (!line.startsWith('@@')) return;
-    if (line.startsWith('@@@') && !suspended) continue;
-    let spaceIndex = line.indexOf(' ');
-    if (spaceIndex === -1) spaceIndex = line.length;
-    const name = line.slice(
-      line.startsWith('@@@') ? 3 : 2,
-      spaceIndex,
-    );
-    const args = line
-      .slice(spaceIndex)
-      .split(',')
-      .map((arg) => arg.trim())
-      .filter((arg) => arg !== '');
-    suspended = name !== '' ? hook(name, args) === false : false;
-  }
-}
-
-/**
- * Port of RisuAI's lorebook placement callback. Non-placement cases retain
- * their return behavior because it controls @@@ fallback execution.
- */
 export function resolveRisuChatDepthPlacement(
   content: string,
   includePresetBlocks = false,
 ): Placement | null {
-  let position = '';
-  let depth = 0;
-  let role: WorldInfoInterceptorRoleDTO = 'system';
-
-  parseRisuDecorators(content, (name, args) => {
-    switch (name) {
-      case 'end':
-        position = 'depth';
-        depth = 0;
-        return;
-      case 'activate_only_after':
-      case 'activate_only_every':
-      case 'is_greeting':
-        return Number.isNaN(parseInt(args[0] as string)) ? false : undefined;
-      case 'keep_activate_after_match':
-      case 'dont_activate_after_match':
-      case 'instruct_depth':
-      case 'reverse_instruct_depth':
-      case 'instruct_scan_depth':
-      case 'is_user_icon':
-        return false;
-      case 'depth':
-      case 'reverse_depth': {
-        const parsed = parseInt(args[0] as string);
-        if (Number.isNaN(parsed)) return false;
-        depth = parsed;
-        position = name;
-        return;
-      }
-      case 'role':
-        if (
-          args[0] === 'user' ||
-          args[0] === 'assistant' ||
-          args[0] === 'system'
-        ) {
-          role = args[0];
-          return;
-        }
-        return false;
-      case 'position': {
-        const value = args[0];
-        if (
-          value !== undefined &&
-          (
-            value.startsWith('pt_') ||
-            value === 'after_desc' ||
-            value === 'before_desc' ||
-            value === 'personality' ||
-            value === 'scenario'
-          )
-        ) {
-          position = value;
-          return;
-        }
-        return false;
-      }
-      case 'disable_ui_prompt':
-        return args[0] === 'post_history_instructions' ||
-          args[0] === 'system_prompt'
-          ? undefined
-          : false;
-      case 'scan_depth':
-      case 'inject_lore':
-      case 'inject_at':
-      case 'inject_replace':
-      case 'inject_prepend':
-      case 'ignore_on_max_context':
-      case 'additional_keys':
-      case 'exclude_keys':
-      case 'exclude_keys_all':
-      case 'match_full_word':
-      case 'match_partial_word':
-      case 'activate':
-      case 'dont_activate':
-      case 'probability':
-      case 'priority':
-      case 'unrecursive':
-      case 'recursive':
-      case 'no_recursive_search':
-        return;
-      default:
-        return false;
-    }
-  });
+  const { position, depth, role } = readLoreDecorators(content);
 
   if (includePresetBlocks) {
     if (position === 'depth' && depth === 0) return postEverythingPlacement(role);

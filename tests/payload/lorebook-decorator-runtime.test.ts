@@ -679,12 +679,35 @@ describe("readPositionPtName", () => {
     expect(readPositionPtName([{ name: "is_greeting", args: ["0"] }])).toBeNull();
   });
 
-  test("multiple decorators — first pt_* wins", () => {
+  test("loadLoreBookV3Prompt uses the last valid position", () => {
     expect(readPositionPtName([
       { name: "depth", args: ["3"] },
       { name: "position", args: ["pt_FIRST"] },
       { name: "position", args: ["pt_SECOND"] },
-    ])).toBe("FIRST");
+    ])).toBe("SECOND");
+  });
+
+  test("a later depth clears pt while an invalid depth leaves it intact", () => {
+    const slot = { name: "position", args: ["pt_here"] };
+    expect(readPositionPtName([slot, { name: "depth", args: ["2"] }])).toBeNull();
+    expect(readPositionPtName([slot, { name: "depth", args: ["bad"] }])).toBe("here");
+  });
+
+  test("only suspended decorators enable fallback positions and gates", () => {
+    const r = runWorldInfoInterceptor(ctx({
+      entries: [
+        entry({ id: "normal", content: "@@role system\n@@@position pt_skip\nPlain" }),
+        entry({ id: "future", content: "@@unknown\n@@@position pt_alt\n@@@position pt_skip\nAlt" }),
+        entry({ id: "role", content: "@@role invalid\n@@@position pt_role\nRole" }),
+        entry({ id: "gate", content: "@@position pt_gate\n@@role user\n@@@exclude_keys dragon\nGate" }),
+      ],
+      messages: [{ role: "user", content: "dragon" }],
+    }), undefined, { deferPositionPtToHost: true });
+    expect(r.disabled).toEqual([]);
+    expect(r.mutated).toContainEqual({ entryId: "normal", content: "Plain" });
+    expect(r.mutated).toContainEqual({ entryId: "future", slotName: "alt", content: "Alt" });
+    expect(r.mutated).toContainEqual({ entryId: "role", slotName: "role", content: "Role" });
+    expect(r.mutated).toContainEqual({ entryId: "gate", slotName: "gate", content: "Gate" });
   });
 });
 
