@@ -5,7 +5,7 @@ import type {
   UserPresetUpdateDTO,
 } from 'lumiverse-spindle-types';
 import { TranslationError } from '../core/errors.js';
-import { restoreEditedSource } from './preset-content.js';
+import { restoreAddedCalls, restoreEditedSource } from './preset-content.js';
 import { decodeRisuPreset, type RisuPresetRaw } from '../core/preset/risup-decoder.js';
 import { expandChatML, translateRisuPreset } from '../core/preset/risup-translator.js';
 import {
@@ -248,7 +248,10 @@ export function mergePresetInPlace(
         }
         const implicitSlot = !newBlock.content.trim() && newMeta &&
           ['description', 'persona', 'authornote'].includes(newMeta.type) && legacyBlock.content === '{{' + newMeta.type + '}}';
-        finalContent = restoreEditedSource(legacyBlock.content, implicitSlot ? '{{slot}}' : newBlock.content, matched.content, matched.name);
+        const source = implicitSlot ? '{{slot}}' : newBlock.content;
+        finalContent = restoreAddedCalls(
+          restoreEditedSource(legacyBlock.content, source, matched.content, matched.name), source, matched.name,
+        );
         preservedUserEdits.push(matched.name || blockId);
       } else {
         upgradedBlockCount += 1;
@@ -291,6 +294,9 @@ export function mergePresetInPlace(
   const hasAssemblyHeader = mergedBlocks.some(
     (b) => b.marker === 'category' && b.name === '🧩 Prompt Assembly',
   );
+  const sourceMatched = !!existingMeta?.sourceSha256 || mergedBlocks.some(b =>
+    seenIds.has(b.id) && b.marker !== 'chat_history' && b.marker !== 'category',
+  );
   let lastAnchorId: string | null = null;
   for (const existingBlock of existingBlocks) {
     if (usedExistingIds.has(existingBlock.id)) {
@@ -320,6 +326,12 @@ export function mergePresetInPlace(
     }
 
     const preserved = stripSnapshotExtras(existingBlock);
+    if (preserved.marker !== 'category') {
+      preserved.content = restoreAddedCalls(preserved.content, sourceMatched ? '' : undefined, preserved.name);
+      if (hasStash(existingBlock) && preserved.content !== existingBlock.content) {
+        throw new TranslationError('risup/migration_conflict', 'Unlink shared block "' + preserved.name + '" before changing its source.');
+      }
+    }
     if (lastAnchorId !== null) {
       const anchorIdx = mergedBlocks.findIndex((b) => b.id === lastAnchorId);
       if (anchorIdx >= 0) {

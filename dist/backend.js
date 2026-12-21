@@ -32464,6 +32464,30 @@ function changes(base, value, conflict) {
   }
   return edits;
 }
+function restoreAddedCalls(content, source, name) {
+  if (!content.includes("{{") || content === source)
+    return content;
+  const literals = new Map;
+  for (const match of (source ?? "").matchAll(legacyCall)) {
+    const key = match[1].toLowerCase();
+    literals.set(key, (literals.get(key) ?? 0) + 1);
+  }
+  return content.replace(legacyCall, (header, helper) => {
+    if (source === undefined) {
+      throw new TranslationError("risup/source_mismatch", "Select the original file for this preset.");
+    }
+    const key = helper.toLowerCase();
+    const left = literals.get(key);
+    if (left) {
+      literals.set(key, left - 1);
+      return header;
+    }
+    if (left === 0 || key === "list") {
+      throw new TranslationError("risup/migration_conflict", 'Cannot safely translate an added helper in "' + name + '". Replace it with the original Risu expression before upgrading.');
+    }
+    return "{{" + (key === "chatvar" ? "getvar" : key === "globalvar" ? "getglobalvar" : key) + "::";
+  });
+}
 function restoreEditedSource(base, source, edited, name) {
   if (base === source || edited === source)
     return edited;
@@ -32491,9 +32515,11 @@ function restoreEditedSource(base, source, edited, name) {
   }
   return result + base.slice(cursor);
 }
+var legacyCall;
 var init_preset_content = __esm(() => {
   init_libesm();
   init_errors();
+  legacyCall = /\{\{\s*risu(chatvar|globalvar|calc|list|contains|length|and|or|any|not|equal|notequal)\s*::/gi;
 });
 
 // src/migrations/preset.ts
@@ -32667,7 +32693,8 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
           throw new TranslationError("risup/source_mismatch", `Cannot verify the original block "${matched.name}".`);
         }
         const implicitSlot = !newBlock.content.trim() && newMeta && ["description", "persona", "authornote"].includes(newMeta.type) && legacyBlock.content === "{{" + newMeta.type + "}}";
-        finalContent = restoreEditedSource(legacyBlock.content, implicitSlot ? "{{slot}}" : newBlock.content, matched.content, matched.name);
+        const source = implicitSlot ? "{{slot}}" : newBlock.content;
+        finalContent = restoreAddedCalls(restoreEditedSource(legacyBlock.content, source, matched.content, matched.name), source, matched.name);
         preservedUserEdits.push(matched.name || blockId);
       } else {
         upgradedBlockCount += 1;
@@ -32706,6 +32733,7 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
       mergedBlocks[index] = byId.get(retained[next++].id);
   }
   const hasAssemblyHeader = mergedBlocks.some((b) => b.marker === "category" && b.name === "\uD83E\uDDE9 Prompt Assembly");
+  const sourceMatched = !!existingMeta?.sourceSha256 || mergedBlocks.some((b) => seenIds.has(b.id) && b.marker !== "chat_history" && b.marker !== "category");
   let lastAnchorId = null;
   for (const existingBlock of existingBlocks) {
     if (usedExistingIds.has(existingBlock.id)) {
@@ -32725,6 +32753,12 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
       continue;
     }
     const preserved = stripSnapshotExtras(existingBlock);
+    if (preserved.marker !== "category") {
+      preserved.content = restoreAddedCalls(preserved.content, sourceMatched ? "" : undefined, preserved.name);
+      if (hasStash(existingBlock) && preserved.content !== existingBlock.content) {
+        throw new TranslationError("risup/migration_conflict", 'Unlink shared block "' + preserved.name + '" before changing its source.');
+      }
+    }
     if (lastAnchorId !== null) {
       const anchorIdx = mergedBlocks.findIndex((b) => b.id === lastAnchorId);
       if (anchorIdx >= 0) {

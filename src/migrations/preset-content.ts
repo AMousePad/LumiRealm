@@ -28,6 +28,35 @@ function changes(base: string, value: string, conflict: TranslationError): Chang
   return edits;
 }
 
+// The legacy translator emitted these Spindle calls. Added calls have no counterpart in the baseline diff.
+const legacyCall = /\{\{\s*risu(chatvar|globalvar|calc|list|contains|length|and|or|any|not|equal|notequal)\s*::/gi;
+
+export function restoreAddedCalls(content: string, source: string | undefined, name: string): string {
+  if (!content.includes('{{') || content === source) return content;
+  // A name already present in the Risu source is literal. Extra occurrences would be ambiguous.
+  const literals = new Map<string, number>();
+  for (const match of (source ?? '').matchAll(legacyCall)) {
+    const key = match[1]!.toLowerCase();
+    literals.set(key, (literals.get(key) ?? 0) + 1);
+  }
+  return content.replace(legacyCall, (header, helper: string) => {
+    if (source === undefined) {
+      throw new TranslationError('risup/source_mismatch', 'Select the original file for this preset.');
+    }
+    const key = helper.toLowerCase();
+    const left = literals.get(key);
+    if (left) {
+      literals.set(key, left - 1);
+      return header;
+    }
+    if (left === 0 || key === 'list') {
+      throw new TranslationError('risup/migration_conflict',
+        'Cannot safely translate an added helper in "' + name + '". Replace it with the original Risu expression before upgrading.');
+    }
+    return '{{' + (key === 'chatvar' ? 'getvar' : key === 'globalvar' ? 'getglobalvar' : key) + '::';
+  });
+}
+
 export function restoreEditedSource(base: string, source: string, edited: string, name: string): string {
   if (base === source || edited === source) return edited;
   if (base === edited) return source;

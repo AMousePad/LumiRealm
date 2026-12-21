@@ -393,6 +393,54 @@ describe('Two-tier preset migration', () => {
     });
   }
 
+  for (const sourceCaptured of [true, false]) {
+    test(`restores host helpers added to edited and custom blocks (archived=${sourceCaptured})`, () => {
+      const raw = { name: 'Variables', promptTemplate: [
+        { type: 'plain', name: 'First', text: 'X={{getvar::x}}' },
+        { type: 'plain', name: 'Second', text: 'Plain' },
+        { type: 'plain', name: 'Third', text: 'See {{risuChatVar::literal}}' },
+        { type: 'plain', name: 'Fourth', text: 'Old {{getvar::x}}' },
+      ] };
+      const legacy = translateRisuPreset(raw, 'variables.risup', { sourceCaptured });
+      const existing = { ...legacy.preset, id: 'edits', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+      if (!sourceCaptured) delete existing.metadata['lumirealm'];
+      const get = (name: string) => existing.prompt_order.find(b => b.name === name)!;
+      get('First').content += ' Y={{risuChatVar::y}}';
+      get('Second').content += ' {{risuEqual::{{risuGlobalVar::flag}}::1}}';
+      get('Third').content += ' example';
+      get('Fourth').content = 'New {{risuChatVar::x}} / {{risuLength::abc}}';
+      existing.prompt_order.push({ ...get('First'), id: 'extra', name: 'Extra', content: '{{risuAnd::1::0}}' });
+      const merged = mergePresetInPlace(existing, raw);
+      const content = (name: string) => merged.prompt_order.find(b => b.name === name)?.content;
+      expect(content('First')).toBe('X={{getvar::x}} Y={{getvar::y}}');
+      expect(content('Second')).toBe('Plain {{equal::{{getglobalvar::flag}}::1}}');
+      expect(content('Third')).toBe('See {{risuChatVar::literal}} example');
+      expect(content('Fourth')).toBe('New {{getvar::x}} / {{length::abc}}');
+      expect(content('Extra')).toBe('{{and::1::0}}');
+    });
+  }
+
+  test('rejects an empty replacement template when translated blocks have no source match', () => {
+    const raw = { name: 'Rules', promptTemplate: [{ type: 'plain', name: 'X', text: '{{getvar::x}}' }, { type: 'chat' }] };
+    const { preset } = translateRisuPreset(raw, 'rules.risup');
+    const existing = { ...preset, id: 'rules', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    delete existing.metadata['lumirealm'];
+    expect(() => mergePresetInPlace(existing, { ...raw, promptTemplate: [] })).toThrow(/original|match/i);
+  });
+
+  test('refuses ambiguous added list helpers before saving any changes', async () => {
+    const raw = { name: 'Lists', promptTemplate: [{ type: 'plain', name: 'Rule', text: 'List' }] };
+    const { preset } = translateRisuPreset(raw, 'rules.risup');
+    const existing = { ...preset, id: 'lists', cache_revision: 1, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    existing.prompt_order.find(b => b.name === 'Rule')!.content += ' {{risuList::a§b}}';
+    const { api, getById } = makePresetStore([existing]);
+    const storage = makeStorage();
+    await expect(upgradePresetFromBytes({ presetsApi: api, storage }, 'u1', existing.id,
+      new TextEncoder().encode(JSON.stringify(raw)), 'rules.risup')).rejects.toThrow(/Rule/);
+    expect(getById(existing.id)).toEqual(existing);
+    expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
+  });
+
   test('keeps one synthetic history and the same ID after a title and text edit without metadata', async () => {
     const raw = { name: 'Rule', promptTemplate: [{ type: 'plain', name: 'Rule', text: 'Value={{getvar::x}}' }] };
     const legacy = translateRisuPreset(raw, 'rule.risup');
