@@ -28826,7 +28826,7 @@ function renderRisuHistory(input, turns) {
   if (!Array.isArray(turns))
     throw new TypeError("Missing preset history turns");
   const settings = input.presetMeta?.promptSettings;
-  const render = (template) => template.includes("{{") ? evaluateOwnedPresetBlock({
+  const render = (template) => /\{[{#]|<(?:user|char|bot)>/i.test(template) ? evaluateOwnedPresetBlock({
     ...input,
     template,
     blockMeta: { type: "history", itemIndex: -1, baselineSha256: "" }

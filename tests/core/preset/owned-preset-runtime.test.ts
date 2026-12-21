@@ -397,6 +397,15 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       { role: 'assistant', content: 'null:Yes' },
       { role: 'user', content: 'null:Ask' },
     ] } });
+    expect(await renderHistory(preset.metadata, [
+      { role: 'assistant', greeting: true, content: 'Hi <USER>, I am <CHAR>' },
+      { role: 'user', content: 'Hi <bot> and <User>' },
+      { role: 'assistant', content: 'A{#if 0\nSkip#}B{#if 1\nShow#}' },
+    ])).toMatchObject({ history: { turns: [
+      { role: 'assistant', content: 'Hi Traveler, I am NonRisuChar' },
+      { role: 'user', content: 'Hi NonRisuChar and Traveler' },
+      { role: 'assistant', content: 'ABShow' },
+    ] } });
     expect(await renderHistory(defaultSpeaker.metadata, [{ role: 'assistant', content: 'Hello' }]))
       .toMatchObject({ history: { turns: [{ role: 'user', content: "<NonRisuChar's Message>\nHello\n</NonRisuChar's Message>" }] } });
     await expect(renderHistory(preset.metadata, [{ role: 'wrong', content: 'x' }])).rejects.toThrow(TypeError);

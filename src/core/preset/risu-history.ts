@@ -37,7 +37,7 @@ export function renderRisuHistory(input: OwnedPresetBlockEvalInput, turns: unkno
   if (!Array.isArray(turns)) throw new TypeError('Missing preset history turns');
   const settings = input.presetMeta?.promptSettings;
   // runCurrentChatFunction expands stored messages before sendChat assigns roles.
-  const render = (template: string): string => template.includes('{{') ? evaluateOwnedPresetBlock({
+  const render = (template: string): string => /\{[{#]|<(?:user|char|bot)>/i.test(template) ? evaluateOwnedPresetBlock({
     ...input, template, blockMeta: { type: 'history', itemIndex: -1, baselineSha256: '' },
   }) : template;
   const examples = parseExamples(input.template, input.charName);
