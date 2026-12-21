@@ -12,6 +12,7 @@ import {
 import {
   evaluateOwnedPresetBlock,
   extractPositionPtFromActivatedEntries,
+  mergeActivatedLore,
   replaceSlotOnce,
 } from '../../../src/core/preset/runtime-evaluator.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../../src/interceptors/lumi-hooks.js';
@@ -367,6 +368,19 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     expect(typeof res).toBe('string');
     expect(res).toBe('t=1|v=from-preset|id=0|pt=12|role=system');
 
+    const target = { id: 'w1', content: 'Base', slotName: 'ep', order_value: 10, comment: 'hero' };
+    const injector = (content: string, order_value: number, priority: number) => ({
+      content, order_value, priority, ownerData: { injectLore: 'hero', operation: 'append', param: '' },
+    });
+    const extra = { ...context.env.extra, activatedWorldInfoEntries: [
+      { ...target, id: 'w2', content: 'Other', order_value: 5 }, target,
+      injector('Next', 10, 50), injector('{{char}}', 15, 1),
+    ] };
+    const injected = { ...context, env: { ...context.env, extra } };
+    expect(await macroHandler!(injected)).toContain('pt=Other\nBase NonRisuChar Next|');
+    expect(await macroHandler!(injected)).toContain('pt=Other\nBase NonRisuChar Next|');
+    expect(target.content).toBe('Base');
+
     setDecoratorBuffers('non-risu-chat', { injectAt: [], positionPt: { ep: 'stale' } });
     try {
       const withoutSnapshot = { ...context.env.extra, activatedWorldInfoEntries: undefined };
@@ -563,6 +577,17 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
       { id: 'e-pt-2', content: '@@position pt_hero\nEarlier body', order_value: 10, position: 8, outlet_name: null, extensions: {} },
     ]);
     expect(ptMap).toEqual({ hero: 'Earlier body\nHero body' });
+  });
+
+  test('unnamed lore injectors use the source index and ignore missing targets', () => {
+    const plain = { content: "Plain" };
+    const namedByIndex = { content: "Numbered", extensions: { _risu_array_index: 7 } };
+    const operation = "prepend";
+    expect(mergeActivatedLore([
+      plain, namedByIndex,
+      { content: "Extra", ownerData: { injectLore: "lorebook 7", operation } },
+      { content: "Missing", ownerData: { injectLore: "lorebook undefined", operation } },
+    ])).toEqual([plain, { ...namedByIndex, content: "Extra Numbered" }]);
   });
 
   test('fallback snapshot positions follow loadLoreBookV3Prompt suspension and precedence', () => {

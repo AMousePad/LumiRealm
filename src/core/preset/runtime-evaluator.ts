@@ -1,5 +1,5 @@
 import type { LorebookEntry, Message } from '../cbs/index.js';
-import { readLoreDecorators } from '../mappers/lorebook-decorators.js';
+import { applyInjectMerge, readLoreDecorators } from '../mappers/lorebook-decorators.js';
 import { runPipeline, type RunPipelineInput } from '../../interpreter/evaluator/pipeline.js';
 import type { VarReadRecorder } from '../../interpreter/evaluator/context.js';
 import {
@@ -19,6 +19,7 @@ export interface ActivatedWorldInfoEntryView {
   readonly world_book_id?: string;
   readonly book_source?: string | null;
   readonly slotName?: string;
+  readonly ownerData?: Readonly<Record<string, string>>;
   readonly comment?: string;
   readonly content: string;
   readonly position?: number;
@@ -102,23 +103,12 @@ function readPtSlotFromEntry(entry: ActivatedWorldInfoEntryView): { readonly nam
   return position.startsWith('pt_') && position.length > 3 ? { name: position.slice(3), body } : null;
 }
 
-// loadLoreBookV3Prompt stably sorts by priority, then insertion order, and reverses the result.
-export function extractPositionPtFromActivatedEntries(
-  entries: readonly ActivatedWorldInfoEntryView[],
-): Record<string, string> {
-  const buckets = new Map<string, Array<{
-    order: number; priority: number; source: number; book: number; index: number; body: string;
-  }>>();
+// loadLoreBookV3Prompt stably sorts by priority and then insertion order before reversing.
+function orderRisuLore<T extends ActivatedWorldInfoEntryView>(entries: readonly T[]): T[] {
   const books = new Map<string, number>();
-  for (const entry of entries) {
-    const pt = readPtSlotFromEntry(entry);
-    if (!pt) continue;
-    const order = typeof entry.order_value === 'number' && Number.isFinite(entry.order_value)
-      ? entry.order_value
-      : typeof entry.priority === 'number' && Number.isFinite(entry.priority)
-      ? entry.priority
-      : 0;
-    const list = buckets.get(pt.name) ?? [];
+  return entries.map((entry, fallbackIndex) => {
+    const priority = entry.priority ?? entry.order_value ?? 0;
+    const order = entry.order_value ?? priority;
     const index = entry.extensions?.['_risu_array_index'];
     // Risu appends chat lore and then modules. Array indices are local to a single book.
     const source = entry.extensions?.['_risu_module_id'] ? 2
@@ -126,17 +116,57 @@ export function extractPositionPtFromActivatedEntries(
     const bookId = entry.world_book_id ?? '';
     const book = books.get(bookId) ?? books.size;
     books.set(bookId, book);
-    list.push({ order, priority: entry.priority ?? order, source, book,
-      index: typeof index === 'number' ? index : list.length, body: pt.body });
-    buckets.set(pt.name, list);
+    return { entry, order, priority, source, book, index: typeof index === 'number' ? index : fallbackIndex };
+  }).sort((a, b) => b.order - a.order || b.priority - a.priority
+      || a.source - b.source || b.book - a.book || a.index - b.index)
+    .map(row => row.entry);
+}
+
+export function mergeActivatedLore(
+  entries: readonly ActivatedWorldInfoEntryView[],
+): readonly ActivatedWorldInfoEntryView[] {
+  if (!entries.some(e => e.ownerData?.injectLore !== undefined)) return entries;
+  const ordered = orderRisuLore(entries);
+  const targets = new Map<string, ActivatedWorldInfoEntryView>();
+  const merged = new Map<ActivatedWorldInfoEntryView, string>();
+  for (const entry of ordered) {
+    if (entry.ownerData?.injectLore !== undefined) continue;
+    const index = entry.extensions?.['_risu_array_index'];
+    if (!entry.comment && typeof index !== 'number') continue;
+    const source = entry.comment || `lorebook ${index}`;
+    if (!targets.has(source)) targets.set(source, entry);
   }
-  const out: Record<string, string> = {};
-  for (const [name, list] of buckets) {
-    const ordered = list.sort((a, b) => a.order - b.order || a.priority - b.priority
-      || b.source - a.source || a.book - b.book || b.index - a.index);
-    out[name] = ordered.map((item) => item.body).join('\n');
+  for (const { ownerData, content } of ordered) {
+    if (ownerData?.injectLore === undefined) continue;
+    const { injectLore, operation, param } = ownerData;
+    const target = targets.get(injectLore);
+    if (!target) continue;
+    if (operation !== 'append' && operation !== 'prepend' && operation !== 'replace') {
+      throw new TypeError('Unknown inject_lore operation in activated World Info');
+    }
+    const current = merged.get(target) ?? target.content;
+    merged.set(target, applyInjectMerge(current, content, operation, param ?? ''));
   }
-  return out;
+  return entries.filter(e => e.ownerData?.injectLore === undefined).map(entry =>
+    merged.has(entry) ? { ...entry, content: merged.get(entry)! } : entry);
+}
+
+export function extractPositionPtFromActivatedEntries(
+  entries: readonly ActivatedWorldInfoEntryView[],
+): Record<string, string> {
+  const slots = new Map<ActivatedWorldInfoEntryView, { name: string; body: string }>();
+  for (const entry of entries) {
+    const slot = readPtSlotFromEntry(entry);
+    if (slot) slots.set(entry, slot);
+  }
+  const buckets = new Map<string, string[]>();
+  for (const entry of orderRisuLore([...slots.keys()]).reverse()) {
+    const { name, body } = slots.get(entry)!;
+    const parts = buckets.get(name) ?? [];
+    parts.push(body);
+    buckets.set(name, parts);
+  }
+  return Object.fromEntries([...buckets].map(([name, parts]) => [name, parts.join('\n')]));
 }
 
 // Risu sendChat uses string replacement, including JavaScript's dollar substitutions.

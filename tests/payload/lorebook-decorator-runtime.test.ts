@@ -990,6 +990,19 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
 });
 
 describe("runWorldInfoInterceptor — Tier 3 integration", () => {
+  test("owned inject_lore waits for the host to select and budget both entries", () => {
+    const r = runWorldInfoInterceptor(ctx({ entries: [
+      entry({ id: "slot", comment: "A", content: "@@position pt_hero\nBase" }),
+      entry({ id: "edit", key: ["dragon"], content: "@@position pt_hidden\n@@inject_lore A\n@@inject_prepend\nExtra" }),
+    ] }), undefined, { deferPositionPtToHost: true });
+    expect(r.disabled).toEqual([]);
+    expect(r.positionPt).toEqual([]);
+    expect(r.mutated).toContainEqual({ entryId: "slot", slotName: "hero", content: "Base" });
+    expect(r.mutated).toContainEqual({
+      entryId: "edit", content: "Extra", ownerData: { injectLore: "A", operation: "prepend", param: "" },
+    });
+  });
+
   test("inject_lore mutation + injector disabled propagate through to outcome", () => {
     const r = runWorldInfoInterceptor(ctx({
       entries: [

@@ -249,6 +249,26 @@ export function readLoreDecorators(content: string, stash?: unknown) {
   return { ...resolveLoreDecorators(decorators), remainingContent };
 }
 
+/**
+ * Apply a single inject_lore mutation. append/prepend join with space,
+ * replace uses JS String.replace (first occurrence only).
+ */
+export function applyInjectMerge(
+  targetContent: string,
+  injectorContent: string,
+  operation: "append" | "prepend" | "replace",
+  param: string,
+): string {
+  switch (operation) {
+    case "append":
+      return `${targetContent} ${injectorContent}`;
+    case "prepend":
+      return `${injectorContent} ${targetContent}`;
+    case "replace":
+      return targetContent.replace(param, injectorContent);
+  }
+}
+
 export function applyDecoratorsToEntry(
   entry: Pick<LumiWorldBookEntry, "key" | "extensions"> & { readonly keysecondary?: readonly string[] },
   decorators: readonly ParsedDecorator[],

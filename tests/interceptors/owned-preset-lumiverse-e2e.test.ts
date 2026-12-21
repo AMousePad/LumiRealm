@@ -392,10 +392,13 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       '@@reverse_depth 0\nDepth {{position::title}}',
       '@@end\n@@role assistant\nLast {{position::title}}',
       '@@depth 0\n@@role user\nClosing {{position::title}}',
+      '@@inject_lore Lore 3\n@@inject_replace Lore\nStory',
+      '@@inject_lore Lore 0\n@@inject_prepend\nBefore',
+      '@@inject_lore Lore 3\nUnmatched',
     ].entries()) {
       const row = mapLoreBookEntry(loreBookSchema.parse({
-        key: '', secondkey: '', comment: 'Lore ' + i, insertorder: i + 1, mode: 'normal',
-        content, alwaysActive: true, selective: false,
+        key: i === 12 ? 'missing' : '', secondkey: '', comment: 'Lore ' + i, insertorder: i + 1, mode: 'normal',
+        content, alwaysActive: i !== 12, selective: false,
       }), book.id, new Map(), 0, () => crypto.randomUUID(), i);
       mods.wbMod.createEntry(userId, book.id, row);
     }
@@ -421,10 +424,10 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       userId, chatId: chat.id, generationType: 'normal', presetOverride: saved, macroCommit: false,
     });
     expect(messages.map((m: { role: string; content: string }) => [m.role, m.content])).toEqual([
-      ['system', '[Title]Second Aria\n\n[Title]First'],
+      ['system', '[Title]Second Aria\n\n[Title]Before First'],
       ['user', '[Title]Base'],
       ['assistant', '[Title]End'],
-      ['system', '[Title]Traits\n\n[Title]Scene\n\nHead\n\nLore Aria'],
+      ['system', '[Title]Traits\n\n[Title]Scene\n\nHead\n\nStory Aria'],
       ['user', 'Hi'],
       ['system', 'Depth Title'],
       ['system', expect.stringContaining('<instruction>')],

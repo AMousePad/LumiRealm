@@ -1,7 +1,7 @@
-import { readLoreDecorators, resolveLoreDecorators, type DecoratorRecord } from '../core/mappers/lorebook-decorators.js';
+import { applyInjectMerge, readLoreDecorators, resolveLoreDecorators, type DecoratorRecord } from '../core/mappers/lorebook-decorators.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
 
-export type { DecoratorRecord };
+export { applyInjectMerge, type DecoratorRecord };
 
 // Tier 2 + Tier 3 lorebook decorator runtime. Tier 2 are pre-activation gates
 // (is_greeting, activate_only_after/every, keep/dont_activate_after_match,
@@ -64,6 +64,7 @@ export interface InjectPlan {
 export interface MutatedEntry {
   readonly entryId: string;
   readonly slotName?: string;
+  readonly ownerData?: Readonly<Record<string, string>>;
   readonly content: string;
 }
 
@@ -432,27 +433,6 @@ export function parseInjectPlan(decorators: readonly DecoratorRecord[]): InjectP
   return { operation, location, param, lore };
 }
 
-/**
- * Apply a single inject_lore mutation. append/prepend join with space,
- * replace uses JS String.replace (first occurrence only).
- */
-export function applyInjectMerge(
-  targetContent: string,
-  injectorContent: string,
-  operation: 'append' | 'prepend' | 'replace',
-  param: string,
-): string {
-  switch (operation) {
-    case 'append':
-      return `${targetContent} ${injectorContent}`;
-    case 'prepend':
-      return `${injectorContent} ${targetContent}`;
-    case 'replace':
-      // First-occurrence replace (string arg semantics).
-      return targetContent.replace(param, injectorContent);
-  }
-}
-
 /** Read the `position pt_<NAME>` decorator. Returns NAME (no prefix) or null. */
 export function readPositionPtName(decorators: readonly DecoratorRecord[]): string | null {
   const { position } = resolveLoreDecorators(decorators);
@@ -516,36 +496,22 @@ export function computeInjectAndPositionPlans(
     }
   }
 
-  // Process inject_lore in priority desc, BEFORE pt_* aggregation. A pt_X
-  // entry that's also an inject_lore target must surface mutated content.
-  for (const c of classified) {
-    if (c.plan === null) continue;
-    if (!c.plan.lore) continue;
+  // Owned slots and injectors must survive selection and budgeting independently.
+  if (!deferPt) {
+    for (const { plan, body } of classified) {
+      if (!plan?.lore) continue;
+      const target = classified.find((t) => !t.plan && t.entry.comment === plan.location);
+      if (!target) continue;
+      const current = targetContent.get(target.entry.id) ?? target.body;
+      targetContent.set(target.entry.id, applyInjectMerge(current, body, plan.operation, plan.param));
+    }
 
-    // Find target by comment match.
-    const target = classified.find(
-      (t) => t.plan === null && t.entry.comment === c.plan!.location,
-    );
-    if (!target) continue;
-
-    const current = targetContent.get(target.entry.id) ?? target.body;
-    const merged = applyInjectMerge(
-      current,
-      c.body,
-      c.plan.operation,
-      c.plan.param,
-    );
-    targetContent.set(target.entry.id, merged);
-  }
-
-  // pt_*: each pt_<NAME> contributes under NAME. Reads from targetContent
-  // so post-merge content surfaces. Injectors carry stripped content.
-  for (const c of classified) {
-    if (c.posPt === null) continue;
-    const content = targetContent.get(c.entry.id) ?? c.body;
-    const list = positionPtByName.get(c.posPt) ?? [];
-    list.push(content);
-    positionPtByName.set(c.posPt, list);
+    for (const c of classified) {
+      if (c.posPt === null) continue;
+      const list = positionPtByName.get(c.posPt) ?? [];
+      list.push(targetContent.get(c.entry.id) ?? c.body);
+      positionPtByName.set(c.posPt, list);
+    }
   }
 
   // inject_at plans, consumed post-assembly by registerInterceptor.
@@ -562,6 +528,11 @@ export function computeInjectAndPositionPlans(
   }
 
   for (const c of classified) {
+    if (deferPt && c.plan?.lore) {
+      const { location, operation, param } = c.plan;
+      mutated.push({ entryId: c.entry.id, content: c.body, ownerData: { injectLore: location, operation, param } });
+      continue;
+    }
     if (c.plan !== null || (c.posPt !== null && !deferPt)) {
       addDisabled.push(c.entry.id);
       continue;

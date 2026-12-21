@@ -5,7 +5,7 @@ type InterceptHandler = import('lumiverse-spindle-types').InterceptorHandler;
 type WorldInfoPlacement =
   | import('lumiverse-spindle-types').WorldInfoInterceptorPlacementDTO
   | RisuPresetPlacement
-  | { readonly type: 'outlet_only'; readonly slotName?: string };
+  | { readonly type: 'outlet_only'; readonly slotName?: string; readonly ownerData?: Readonly<Record<string, string>> };
 type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO['mutated']>[number], 'placement'> & {
   readonly placement?: WorldInfoPlacement;
   readonly scan?: {
@@ -66,6 +66,7 @@ import {
   evaluateOwnedPresetBlock,
   extractAuthorsNoteText,
   extractPositionPtFromActivatedEntries,
+  mergeActivatedLore,
   extractRisuMessageFrame,
   type ActivatedWorldInfoEntryView,
   type OwnedPresetBlockEvalInput,
@@ -366,9 +367,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           )
         : { ...legacyGlobals, ...effectivePresetOverrides };
 
-      const activatedEntries = Array.isArray(envExtra?.['activatedWorldInfoEntries'])
-        ? (envExtra['activatedWorldInfoEntries'] as readonly ActivatedWorldInfoEntryView[])
+      const snapshot = Array.isArray(envExtra?.['activatedWorldInfoEntries'])
+        ? envExtra['activatedWorldInfoEntries'] as readonly ActivatedWorldInfoEntryView[]
         : null;
+      const activatedEntries = isOwnedPreset && snapshot ? mergeActivatedLore(snapshot) : snapshot;
       const resolvedPositionPt = activatedEntries !== null
         ? extractPositionPtFromActivatedEntries(activatedEntries)
         : isOwnedPreset ? undefined : readDecoratorBuffers(effectiveChatId)?.positionPt;
@@ -1191,7 +1193,11 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content,
-            ...(mutation.slotName ? { placement: { type: 'outlet_only', slotName: mutation.slotName } as const } : {}),
+            ...(mutation.slotName || mutation.ownerData ? { placement: {
+              type: 'outlet_only',
+              ...(mutation.slotName ? { slotName: mutation.slotName } : {}),
+              ...(mutation.ownerData ? { ownerData: mutation.ownerData } : {}),
+            } as const } : {}),
           });
         }
         for (const [id, selectionContent] of selectionMutations) {
@@ -1202,6 +1208,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           });
         }
         for (const [id, placement] of runtimePlacements) {
+          if (mutations.get(id)?.placement?.type === 'outlet_only') continue;
           mutations.set(id, {
             ...mutations.get(id),
             id,
