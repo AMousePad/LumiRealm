@@ -31890,7 +31890,7 @@ function createLumiInterceptors(deps) {
           const preventRecursion = settings?.disableRecursion && effective.extensions["_risu_recursive"] !== true;
           const prior = effective.extensions["_risu_prior_probabilities"];
           const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite) ? [...prior, effective.probability] : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
-          const scan = ownsPreset && !entry.constant && effective.key.length > 0 ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
+          const scan = ownsPreset && !entry.constant && (projection !== undefined || entry.key.length > 0) ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions["_risu_description_side"];

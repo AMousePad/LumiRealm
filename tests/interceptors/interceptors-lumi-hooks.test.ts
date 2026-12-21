@@ -721,6 +721,27 @@ describe('createLumiInterceptors', () => {
     expect(old.key).toEqual(['/[.!?', ']$/']);
   });
 
+  test('loadLoreBookV3Prompt clears an archived additional key mistaken for a primary key', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const content = '@@position pt_secret\nFound';
+    const lore = loreBookSchema.parse({ key: '', content: '@@additional_keys castle\n' + content });
+    const old = { ...mapLoreBookEntry({ ...lore, key: 'castle', content }, 'book', new Map(), 0, () => 'old'),
+      book_source: 'character', exclude_greeting: false };
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { module: { lorebook: [lore] } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries: [old, { ...old, id: 'edited', key: ['tower'] }], ownsPreset: true, messages: [],
+      chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: object }[] };
+    const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
+    expect(scans.old).toMatchObject({ primaryKeys: [], secondaryGroups: [['castle']] });
+    expect(scans.edited).not.toHaveProperty('primaryKeys');
+    expect(old.key).toEqual(['castle']);
+  });
+
   test('loadLoreBookV3Prompt recovers flattened groups only for intact archived module rows', async () => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();

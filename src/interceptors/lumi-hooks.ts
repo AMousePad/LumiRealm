@@ -1289,7 +1289,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite)
             ? [...prior, effective.probability]
             : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
-          const scan = ownsPreset && !entry.constant && effective.key.length > 0
+          // An empty projection clears legacy primary keys that came from additional_keys.
+          const scan = ownsPreset && !entry.constant && (projection !== undefined || entry.key.length > 0)
             ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
