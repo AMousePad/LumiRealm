@@ -30451,6 +30451,12 @@ function systemizeChat(message) {
   }
   return { ...rest, role: "system", content };
 }
+function trimOwnedText(message) {
+  if (!message.__opaqueMacroOutput || typeof message.content !== "string")
+    return message;
+  const content = message.content.trim();
+  return content === message.content ? message : { ...message, content };
+}
 function applyRisuChatRanges(messages, presetMetadata) {
   const metadata = presetMetadata;
   const owned = metadata?.mode === "owned-verbatim";
@@ -30458,8 +30464,9 @@ function applyRisuChatRanges(messages, presetMetadata) {
   const groupSystems = owned && metadata.promptSettings?.squashSystemMessages !== false;
   const isDepth = (m) => m.__isHistoryItem && m.__isWorldInfoEntry && m.__opaqueMacroOutput;
   const groupDepth = groupSystems && messages.some(isDepth);
-  if (metadata?.chatRanges === undefined && !systemize && !groupDepth)
-    return messages;
+  if (metadata?.chatRanges === undefined && !systemize && !groupDepth) {
+    return owned ? messages.map(trimOwnedText) : messages;
+  }
   const ranges = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
   if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
@@ -30496,7 +30503,7 @@ function applyRisuChatRanges(messages, presetMetadata) {
       result.push(message);
     previousHasMemo = hasMemo;
   }
-  return result;
+  return owned ? result.map(trimOwnedText) : result;
 }
 var isChatRange = (range, owned) => {
   const { start, end, chatAsOriginalOnSystem } = range ?? {};

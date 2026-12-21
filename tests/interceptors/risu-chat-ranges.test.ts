@@ -64,6 +64,22 @@ test('preformatted system turns retain their individual memos when systemizing a
   expect(applyRisuChatRanges(rows, meta).map(m => m.content)).toEqual(['Guide: Hello', '[Guide] One', '[Guide] Two']);
 });
 
+test('sendChat trims only final owned messages after pushPrompts preserves interior spaces', () => {
+  const owned = { mode: 'owned-verbatim' };
+  const text = { role: 'system' as const, __opaqueMacroOutput: true };
+  const ordinary = { ...text, content: ' Extra ' };
+  const native = { role: 'system' as const, content: ' Native ' };
+  const media = { ...text, content: [{ type: 'text' as const, text: ' Part ' }] };
+  const messages = [ordinary, native, media];
+  expect(applyRisuChatRanges(messages, owned)).toEqual([{ ...ordinary, content: 'Extra' }, native, media]);
+  expect(applyRisuChatRanges(messages, { mode: 'legacy-translated' })).toEqual(messages);
+  const depth = { ...text, __isWorldInfoEntry: true, __isHistoryItem: true };
+  expect(applyRisuChatRanges([
+    { ...depth, content: '  First  ' }, { ...depth, content: '  Second  ' },
+  ], owned).map(m => m.content)).toEqual(['First  \n\n  Second']);
+  expect(ordinary.content).toBe(' Extra ');
+});
+
 test('pushPrompts joins adjacent owned system lore only after the range counts each row', () => {
   const preset = (aiModel: string) => translateRisuPreset({
     aiModel, promptTemplate: [{ type: 'chat' }],

@@ -345,6 +345,48 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     }
   }, 45_000);
 
+  test('loadLoreBookV3Prompt edits the named description target even when ordinary lore has the same text', async () => {
+    const mods = await loadLumiverseModules();
+    const userId = 'destinations-user';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+    wireLumiRealmIntoLumiverse(mods, userId);
+    const book = mods.wbMod.createWorldBook(userId, { name: 'Destinations' });
+    const rows = [
+      ['Ordinary', 'Base', 20],
+      ['Details', '@@position before_desc\nBase', 10],
+      ['Edit', '@@inject_lore Details\nExtra', 30],
+    ] as const;
+    for (const [i, [comment, content, insertorder]] of rows.entries()) {
+      const row = mapLoreBookEntry(loreBookSchema.parse({
+        key: 'dragon', secondkey: '', comment, insertorder, mode: 'normal', content, alwaysActive: false, selective: false,
+      }), book.id, new Map(), 0, () => crypto.randomUUID(), i);
+      mods.wbMod.createEntry(userId, book.id, row);
+    }
+    const character = mods.charMod.createCharacter(userId, {
+      name: 'Aria', description: 'Hero', extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    const chat = mods.chatMod.createChat(userId, { character_id: character.id });
+    mods.chatMod.createMessage(chat.id, { is_user: true, name: 'Kai', content: 'dragon' }, userId);
+    const { preset } = translateRisuPreset({ promptTemplate: [
+      { type: 'description', role2: 'user', innerFormat: 'D[{{slot}}]' }, { type: 'lorebook' },
+      { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+    ], promptSettings: { trimStartNewChat: true } }, 'destinations.risup', { owned: true });
+    const saved = mods.presetMod.createPreset(userId, { ...preset, provider: 'openai' });
+    for (const macroCommit of [false, true]) {
+      const { messages } = await mods.assemblyMod.assemblePrompt({
+        userId, chatId: chat.id, generationType: 'normal', presetOverride: saved, macroCommit,
+      });
+      expect(messages.map((m: { role: string; content: string }) => [m.role, m.content])).toEqual([
+        ['system', 'D[Base Extra]'], ['user', 'D[Hero]'], ['system', 'Base'], ['user', 'dragon'],
+      ]);
+    }
+  }, 45_000);
+
   test('sendChat positionParser injects selected lore into the template before positions and CBS', async () => {
     const mods = await loadLumiverseModules();
     const userId = 'template-user';

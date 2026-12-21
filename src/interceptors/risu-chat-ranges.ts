@@ -33,6 +33,13 @@ function systemizeChat(message: HistoryMessage): HistoryMessage {
   return { ...rest, role: 'system', content };
 }
 
+// sendChat trims after pushPrompts, so spaces beside an internal message boundary survive.
+function trimOwnedText(message: HistoryMessage): HistoryMessage {
+  if (!message.__opaqueMacroOutput || typeof message.content !== 'string') return message;
+  const content = message.content.trim();
+  return content === message.content ? message : { ...message, content };
+}
+
 export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: unknown): LlmMessageDTO[] {
   const metadata = presetMetadata as LumirealmPresetMetadata | null | undefined;
   const owned = metadata?.mode === 'owned-verbatim';
@@ -40,7 +47,9 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
   const groupSystems = owned && metadata.promptSettings?.squashSystemMessages !== false;
   const isDepth = (m: HistoryMessage) => m.__isHistoryItem && m.__isWorldInfoEntry && m.__opaqueMacroOutput;
   const groupDepth = groupSystems && messages.some(isDepth);
-  if (metadata?.chatRanges === undefined && !systemize && !groupDepth) return messages;
+  if (metadata?.chatRanges === undefined && !systemize && !groupDepth) {
+    return owned ? messages.map(trimOwnedText) : messages;
+  }
   const ranges: readonly RisuChatRange[] = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
   if (!Array.isArray(ranges) || !ranges.every(range => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
@@ -77,5 +86,5 @@ export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: u
     } else result.push(message);
     previousHasMemo = hasMemo;
   }
-  return result;
+  return owned ? result.map(trimOwnedText) : result;
 }
