@@ -107,7 +107,10 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       registerMessageContentProcessor() {},
       registerInterceptor() {},
       registerContextHandler() {},
-      chats: { get: async (id: string) => mods.chatMod.getChat(userId, id) },
+      chats: {
+        get: async (id: string) => mods.chatMod.getChat(userId, id),
+        update: async (id: string, patch: object) => mods.chatMod.updateChat(userId, id, patch),
+      },
       chat: { getMessages: async (id: string) => mods.chatMod.getMessages(userId, id)
         .map((m: { is_user: boolean }) => ({ ...m, role: m.is_user ? 'user' : 'assistant' })) },
       characters: { get: async (id: string) => mods.charMod.getCharacter(userId, id) },
@@ -340,6 +343,58 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       expect(text).toContain('Visible lore');
       expect(text).not.toContain('Hidden slot');
     }
+  }, 45_000);
+
+  test('loadLoreBookV3Prompt only remembers a real match on committed requests, even before budget eviction', async () => {
+    const mods = await loadLumiverseModules();
+    const userId = 'match-user';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+    wireLumiRealmIntoLumiverse(mods, userId);
+    const book = mods.wbMod.createWorldBook(userId, { name: 'Matches' });
+    const add = (slot: string, directives: string, body = 'FOUND') => {
+      const row = mapLoreBookEntry(loreBookSchema.parse({
+        key: 'dragon', secondkey: '', comment: slot, insertorder: 1, mode: 'normal', alwaysActive: false, selective: false,
+        content: '@@position pt_' + slot + '\n@@scan_depth 1\n' + directives + '\n' + body,
+      }), book.id, new Map(), 0, () => crypto.randomUUID());
+      return mods.wbMod.createEntry(userId, book.id, row).id;
+    };
+    const keep = add('keep', '@@exclude_keys moon\n@@keep_activate_after_match');
+    const once = add('once', '@@additional_keys sun\n@@dont_activate_after_match', 'ONCE');
+    const big = add('big', '@@additional_keys sun\n@@keep_activate_after_match', 'LONG '.repeat(150));
+    mods.settingsMod.putSetting(userId, 'worldInfoSettings', { maxTokenBudget: 48 });
+    const character = mods.charMod.createCharacter(userId, {
+      name: 'Aria', extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    const chat = mods.chatMod.createChat(userId, { character_id: character.id, metadata: { chat_variables: { x: '1' } } });
+    const append = (content: string) => mods.chatMod.createMessage(chat.id, { is_user: true, name: 'Kai', content }, userId);
+    const variables = () => mods.chatMod.getChat(userId, chat.id)?.metadata.chat_variables;
+    const { preset } = translateRisuPreset({ promptTemplate: [
+      { type: 'plain', role: 'system', text: 'K=[{{position::keep}}] O=[{{position::once}}] B=[{{position::big}}]' },
+      { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+    ], promptSettings: { trimStartNewChat: true } }, 'sticky.risup', { owned: true });
+    const saved = mods.presetMod.createPreset(userId, { ...preset, provider: 'openai' });
+    const request = async (macroCommit: boolean) => (await mods.assemblyMod.assemblePrompt({
+      userId, chatId: chat.id, generationType: 'normal', presetOverride: saved, macroCommit,
+    })).messages[0].content;
+    append('dragon moon');
+    expect(await request(true)).toBe('K=[] O=[] B=[]');
+    append('quiet');
+    expect(await request(true)).toBe('K=[] O=[] B=[]');
+    expect(variables()).toEqual({ x: '1' });
+    append('dragon sun');
+    expect(await request(false)).toBe('K=[FOUND] O=[ONCE] B=[]');
+    expect(variables()).toEqual({ x: '1' });
+    expect(await request(true)).toBe('K=[FOUND] O=[ONCE] B=[]');
+    expect(variables()).toEqual({ x: '1', ['__internal_ka_' + keep]: 'true', ['__internal_da_' + once]: 'true',
+      ['__internal_ka_' + big]: 'true' });
+    mods.settingsMod.putSetting(userId, 'worldInfoSettings', { maxTokenBudget: 500 });
+    append('dragon sun moon');
+    expect(await request(true)).toBe('K=[FOUND] O=[] B=[' + 'LONG '.repeat(150).trim() + ']');
   }, 45_000);
 
   test('runCurrentChatFunction resolves history before lore and block reads in the same assembly', async () => {

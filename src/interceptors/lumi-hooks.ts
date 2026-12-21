@@ -20,9 +20,11 @@ type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').Worl
     readonly literalMode?: 'risu';
   };
 };
+type MatchRequest = { readonly id: string; readonly tag: string };
 type WorldInfoResult = Omit<import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO, 'mutated'> & {
   readonly additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[];
   readonly mutated?: readonly WorldInfoMutation[];
+  readonly notifyOnMatch?: readonly MatchRequest[];
 };
 declare const spindle: Omit<HostApi, 'registerInterceptor' | 'registerContextHandler' | 'registerMacroInterceptor' | 'registerWorldInfoInterceptor'> & {
   registerWorldInfoInterceptor(handler: (ctx: import('lumiverse-spindle-types').WorldInfoInterceptorCtxDTO) => Promise<WorldInfoResult | void>, priority: number): void;
@@ -964,10 +966,38 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
     log.info('contextHandler: registered (input + start, pre-assembly, 30s budget)');
   }
 
+  async function persistSticky(chatId: string, userId: string, names: readonly string[], value: '1' | 'true') {
+    const chat = await spindle.chats.get(chatId, userId);
+    const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
+    const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
+      ? { ...(meta['chat_variables'] as Record<string, unknown>) }
+      : {}) as Record<string, unknown>;
+    let changed = 0;
+    for (const name of names) {
+      if (cv[name] === value) continue;
+      cv[name] = value;
+      changed++;
+    }
+    if (!changed) return;
+    expectChatChange(chatId);
+    await spindle.chats.update(chatId, { metadata: { ...meta, chat_variables: cv } as never }, userId);
+    invalidateRecentFlush(chatId);
+    log.info(`[decorators] sticky_writes chat=${chatId} count=${changed}/${names.length}`);
+  }
+
   function registerWorldInfoInterceptor(): void {
     log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
     spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
       const readOnly = ctx.purpose === 'query' || ('dryRun' in ctx && ctx.dryRun === true);
+      const receipt = ctx as typeof ctx & { ownsPreset?: true; matchedTags?: readonly string[] };
+      if (receipt.ownsPreset && receipt.matchedTags) {
+        if (readOnly) return;
+        if (!ctx.userId || !receipt.matchedTags.every(tag => /^__internal_(ka|da)_/.test(tag))) {
+          throw new Error('Invalid world info activation receipt');
+        }
+        await persistSticky(ctx.chatId, ctx.userId, receipt.matchedTags, 'true');
+        return;
+      }
       const active = activeCardByChat.get(ctx.chatId)
         ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
       if (active && ctx.userId && active.ownerUserId !== ctx.userId) return;
@@ -1118,35 +1148,20 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         );
       }
 
-      // Persist sticky var writes via a single chats.update RMW. expectChatChange suppresses the resulting CHAT_CHANGED echo.
-      if (!readOnly && outcome.stickyWrites.length > 0 && ctx.userId) {
-        try {
-          const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
-          const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-          const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
-            ? { ...(meta['chat_variables'] as Record<string, unknown>) }
-            : {}) as Record<string, unknown>;
-          let changed = 0;
-          for (const w of outcome.stickyWrites) {
-            if (cv[w.varName] === w.value) continue;
-            cv[w.varName] = w.value;
-            changed += 1;
+      const notifyOnMatch: MatchRequest[] = [];
+      if (!readOnly && ctx.userId && outcome.stickyWrites.length) {
+        const owned = new Set(ownsPreset ? selectionEntries.map(e => e.id) : []);
+        const legacy: string[] = [];
+        for (const write of outcome.stickyWrites) {
+          if (owned.has(write.entryId)) notifyOnMatch.push({ id: write.entryId, tag: write.varName });
+          else legacy.push(write.varName);
+        }
+        if (legacy.length) {
+          try {
+            await persistSticky(ctx.chatId, ctx.userId, legacy, '1');
+          } catch (err) {
+            log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
           }
-          if (changed > 0) {
-            expectChatChange(ctx.chatId);
-            await spindle.chats.update(
-              ctx.chatId,
-              { metadata: { ...meta, chat_variables: cv } as never },
-              ctx.userId,
-            );
-            invalidateRecentFlush(ctx.chatId);
-            log.info(
-              `[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} ` +
-                `keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(',')}${outcome.stickyWrites.length > 3 ? ',…' : ''}]`,
-            );
-          }
-        } catch (err) {
-          log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
         }
       }
 
@@ -1193,10 +1208,12 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         disabled?: readonly string[];
         forced?: readonly string[];
         mutated?: readonly WorldInfoMutation[];
+        notifyOnMatch?: readonly MatchRequest[];
         activationOverrides?: {
           disableRecursion?: true;
         };
       } = {};
+      if (notifyOnMatch.length) result.notifyOnMatch = notifyOnMatch;
       if (additionalEntries.length) result.additionalEntries = additionalEntries;
       if (outcome.disabled.length > 0) result.disabled = outcome.disabled;
       if (outcome.forced.length > 0) result.forced = outcome.forced;

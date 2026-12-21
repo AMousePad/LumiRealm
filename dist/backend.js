@@ -30728,8 +30728,7 @@ function computeStickyWrites(entry, ctx) {
   const daSet = wantsDa ? getStickyState(ctx.chatMetadata, "da", stateId) : true;
   if (kaSet && daSet)
     return [];
-  const matched = entryMatchedScanWindow(entry, ctx);
-  if (!matched)
+  if (!entry.hostKeyScan && !entryMatchedScanWindow(entry, ctx))
     return [];
   const out = [];
   if (wantsKa && !kaSet) {
@@ -31586,10 +31585,38 @@ function createLumiInterceptors(deps) {
     }, 100, { timeoutMs: 30000, required: true });
     log.info("contextHandler: registered (input + start, pre-assembly, 30s budget)");
   }
+  async function persistSticky(chatId, userId, names, value) {
+    const chat = await spindle.chats.get(chatId, userId);
+    const meta = chat?.metadata ?? {};
+    const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
+    let changed = 0;
+    for (const name of names) {
+      if (cv[name] === value)
+        continue;
+      cv[name] = value;
+      changed++;
+    }
+    if (!changed)
+      return;
+    expectChatChange(chatId);
+    await spindle.chats.update(chatId, { metadata: { ...meta, chat_variables: cv } }, userId);
+    invalidateRecentFlush(chatId);
+    log.info(`[decorators] sticky_writes chat=${chatId} count=${changed}/${names.length}`);
+  }
   function registerWorldInfoInterceptor() {
     log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
     spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
       const readOnly = ctx.purpose === "query" || "dryRun" in ctx && ctx.dryRun === true;
+      const receipt = ctx;
+      if (receipt.ownsPreset && receipt.matchedTags) {
+        if (readOnly)
+          return;
+        if (!ctx.userId || !receipt.matchedTags.every((tag) => /^__internal_(ka|da)_/.test(tag))) {
+          throw new Error("Invalid world info activation receipt");
+        }
+        await persistSticky(ctx.chatId, ctx.userId, receipt.matchedTags, "true");
+        return;
+      }
       const active = activeCardByChat.get(ctx.chatId) ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
       if (active && ctx.userId && active.ownerUserId !== ctx.userId)
         return;
@@ -31698,26 +31725,22 @@ function createLumiInterceptors(deps) {
         const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(",");
         log.info(`[decorators] worldInfoInterceptor chat=${ctx.chatId} entries_in=${ctx.entries.length} dec_carriers=stashed:${stashedDecCount}+inline:${inlineDecCount} outcome: disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} stickyWrites=${outcome.stickyWrites.length} positionPt=[${ptNames}] injectAt=[${injAtLocs}]`);
       }
-      if (!readOnly && outcome.stickyWrites.length > 0 && ctx.userId) {
-        try {
-          const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
-          const meta = chat?.metadata ?? {};
-          const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
-          let changed = 0;
-          for (const w of outcome.stickyWrites) {
-            if (cv[w.varName] === w.value)
-              continue;
-            cv[w.varName] = w.value;
-            changed += 1;
+      const notifyOnMatch = [];
+      if (!readOnly && ctx.userId && outcome.stickyWrites.length) {
+        const owned = new Set(ownsPreset ? selectionEntries.map((e) => e.id) : []);
+        const legacy = [];
+        for (const write of outcome.stickyWrites) {
+          if (owned.has(write.entryId))
+            notifyOnMatch.push({ id: write.entryId, tag: write.varName });
+          else
+            legacy.push(write.varName);
+        }
+        if (legacy.length) {
+          try {
+            await persistSticky(ctx.chatId, ctx.userId, legacy, "1");
+          } catch (err) {
+            log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
           }
-          if (changed > 0) {
-            expectChatChange(ctx.chatId);
-            await spindle.chats.update(ctx.chatId, { metadata: { ...meta, chat_variables: cv } }, ctx.userId);
-            invalidateRecentFlush(ctx.chatId);
-            log.info(`[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(",")}${outcome.stickyWrites.length > 3 ? ",\u2026" : ""}]`);
-          }
-        } catch (err) {
-          log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
         }
       }
       if (!readOnly && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
@@ -31739,6 +31762,8 @@ function createLumiInterceptors(deps) {
       if (outcome.disabled.length === 0 && outcome.forced.length === 0 && outcome.mutated.length === 0 && selectionMutations.size === 0 && runtimePlacements.size === 0 && selectionEntries.length === 0 && activationOverrides === undefined && additionalEntries.length === 0)
         return;
       const result = {};
+      if (notifyOnMatch.length)
+        result.notifyOnMatch = notifyOnMatch;
       if (additionalEntries.length)
         result.additionalEntries = additionalEntries;
       if (outcome.disabled.length > 0)

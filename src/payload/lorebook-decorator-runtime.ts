@@ -375,8 +375,8 @@ function computeStickyWrites(
   const daSet = wantsDa ? getStickyState(ctx.chatMetadata, 'da', stateId) : true;
   if (kaSet && daSet) return [];
 
-  const matched = entryMatchedScanWindow(entry, ctx);
-  if (!matched) return [];
+  // The host decides owned matches after recursive, probability and exclusion checks.
+  if (!entry.hostKeyScan && !entryMatchedScanWindow(entry, ctx)) return [];
 
   const out: StickyWrite[] = [];
   if (wantsKa && !kaSet) {

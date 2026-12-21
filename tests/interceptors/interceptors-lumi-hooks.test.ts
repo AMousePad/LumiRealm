@@ -824,6 +824,30 @@ describe('createLumiInterceptors', () => {
     expect(result).toBeUndefined();
   });
 
+  test('owned sticky effects wait for the host, use this chat only and ignore read-only signals', async () => {
+    setupSpindle(stub, captured, true);
+    stub.chatsGetReturn = () => ({ metadata: { chat_variables: { mood: 'ok' } } });
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const input = {
+      chatId: 'chat-1', characterId: 'char-1', userId: 'user-1', ownsPreset: true,
+      entries: [worldInfoEntry('one', { key: ['dragon'], content: '@@position pt_slot\n@@keep_activate_after_match\nBody',
+        extensions: { _risu_source_hash: 'stamp' } })],
+      messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+      purpose: 'prompt', dryRun: false,
+    };
+    expect(await captured.worldInfoInterceptor!({ ...input, dryRun: true })).not.toHaveProperty('notifyOnMatch');
+    expect(await captured.worldInfoInterceptor!(input)).toMatchObject({ notifyOnMatch: [{ id: 'one', tag: '__internal_ka_one' }] });
+    const matched = { ...input, entries: [], matchedTags: ['__internal_ka_one'] };
+    await captured.worldInfoInterceptor!({ ...matched, dryRun: true });
+    await captured.worldInfoInterceptor!({ ...matched, purpose: 'query' });
+    expect(stub.chatsUpdateCalls).toEqual([]);
+    await captured.worldInfoInterceptor!(matched);
+    expect(stub.chatsUpdateCalls).toEqual([{
+      chatId: 'chat-1', metadata: { chat_variables: { mood: 'ok', __internal_ka_one: 'true' } }, userId: 'user-1',
+    }]);
+  });
+
   test('worldInfoInterceptor: persists sticky keep-activate writes via one chats.update', async () => {
     setupSpindle(stub, captured);
     stub.chatsGetReturn = () => ({ metadata: {} });
