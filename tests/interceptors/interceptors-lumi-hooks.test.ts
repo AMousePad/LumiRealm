@@ -309,6 +309,32 @@ describe('createLumiInterceptors', () => {
     expect(state.captureCalls.length).toBe(0);
   });
 
+  test('runCurrentChatFunction loads card defaults before the first history frame on a cold worker', async () => {
+    setupSpindle(stub, captured, true);
+    const active = makeStubActiveCard();
+    Object.assign(active.card.risuPayload.scriptstate_defaults, { who: 'Aria' });
+    const calls: unknown[] = [];
+    const { deps } = makeMockDeps({ ensureActiveCardForChat: async (...args) => {
+      calls.push(args);
+      deps.activeCardByChat.set('chat-1', active);
+      return active;
+    } });
+    createLumiInterceptors(deps).registerAll();
+    const ctx = {
+      template: '', commit: false, phase: 'prompt', userId: 'user-1',
+      sourceHint: 'prompt_source:preset_history', sourceOwner: { extensionIdentifier: 'lumirealm' },
+      env: { ...macroEnv(), extra: { characterId: 'char-1', presetHistoryFrame: true,
+        presetHistoryTurns: [{ role: 'user', content: 'Hi {{getvar::who}}' }] } },
+    };
+    for (let i = 0; i < 2; i++) {
+      expect(await captured.macroInterceptor!(ctx)).toMatchObject({
+        history: { turns: [{ role: 'user', content: 'Hi Aria' }] },
+      });
+    }
+    expect(calls).toEqual([['chat-1', 'char-1', 'user-1']]);
+    expect(stub.chatsUpdateCalls).toEqual([]);
+  });
+
   test('macroInterceptor: accepts plain character prompt sources', async () => {
     setupSpindle(stub, captured);
     const { deps, state } = makeMockDeps();

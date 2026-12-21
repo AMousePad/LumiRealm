@@ -312,7 +312,13 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
         return;
       }
-      const rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
+      const prepareFrame = isOwnedPreset && sourceHint === 'prompt_source:preset_history' && envExtra?.['presetHistoryFrame'] === true;
+      let rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
+      // On a cold preview runCurrentChatFunction precedes the world info hook that normally loads the card.
+      if (!rawActive && prepareFrame && chatId && ctx.userId) {
+        const characterId = typeof envExtra?.['characterId'] === 'string' ? envExtra['characterId'] : null;
+        rawActive = await deps.ensureActiveCardForChat(chatId, characterId, ctx.userId) ?? undefined;
+      }
       if (!rawActive && !ownedSource) {
         log.warn(
           `macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` +
@@ -529,7 +535,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           recorder,
         };
         if (sourceHint === 'prompt_source:preset_history') {
-          const render = envExtra?.['presetHistoryFrame'] === true ? prepareRisuMessageFrame : renderRisuHistory;
+          const render = prepareFrame ? prepareRisuMessageFrame : renderRisuHistory;
           const history = render(input, envExtra?.['presetHistoryTurns']);
           return { text: '', history, volatile: true };
         }
@@ -1006,7 +1012,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           inlineDecCount += 1;
         }
       }
-      const deferPositionPtToHost = hasOwnedPresetCapability(
+      const deferPositionPtToHost = ownsPreset && hasOwnedPresetCapability(
         typeof spindle !== 'undefined' ? (spindle as { host?: { capabilities?: Record<string, unknown> } }).host : undefined,
       );
       const outcome = runWorldInfoInterceptor(
@@ -1037,7 +1043,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           defaultScanDepth,
         },
         verboseFn,
-        { deferPositionPtToHost: ownsPreset && deferPositionPtToHost ? 'named' : deferPositionPtToHost },
+        { deferPositionPtToHost },
       );
       const outcomeContentById = new Map(
         outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]),
@@ -1157,7 +1163,6 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         outcome.disabled.length === 0 &&
         outcome.forced.length === 0 &&
         outcome.mutated.length === 0 &&
-        outcome.outletOnlyIds.length === 0 &&
         selectionMutations.size === 0 &&
         runtimePlacements.size === 0 &&
         selectionEntries.length === 0 &&
@@ -1177,7 +1182,6 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       if (outcome.forced.length > 0) result.forced = outcome.forced;
       if (
         outcome.mutated.length > 0 ||
-        outcome.outletOnlyIds.length > 0 ||
         selectionMutations.size > 0 ||
         runtimePlacements.size > 0 ||
         selectionEntries.length > 0
@@ -1188,14 +1192,6 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             id: mutation.entryId,
             content: mutation.content,
             ...(mutation.slotName ? { placement: { type: 'outlet_only', slotName: mutation.slotName } as const } : {}),
-          });
-        }
-        for (const id of outcome.outletOnlyIds) {
-          if (mutations.get(id)?.placement) continue;
-          mutations.set(id, {
-            ...mutations.get(id),
-            id,
-            placement: { type: 'outlet_only' },
           });
         }
         for (const [id, selectionContent] of selectionMutations) {

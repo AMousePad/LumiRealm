@@ -107,7 +107,6 @@ export interface InterceptorOutcome {
   /** Tier 3 position pt_*: per-NAME joined content. Backend exposes to the
    *  `{{position::NAME}}` macro evaluator. */
   readonly positionPt: readonly PositionPtEntry[];
-  readonly outletOnlyIds: readonly string[];
 }
 
 export interface StickyWrite {
@@ -556,21 +555,19 @@ export function computeInjectAndPositionPlans(
   entries: readonly WorldInfoEntryView[],
   /** Disabled entry ids, not eligible as inject_lore targets. */
   disabledIds: ReadonlySet<string>,
-  opts?: { readonly deferPositionPtToHost?: boolean | 'named' },
+  opts?: { readonly deferPositionPtToHost?: boolean },
 ): {
   readonly mutated: readonly MutatedEntry[];
   readonly injectAt: readonly InjectAtPlan[];
   readonly positionPt: readonly PositionPtEntry[];
   /** Entry IDs to add to the disabled vote (injectors of either kind). */
   readonly addDisabled: readonly string[];
-  readonly outletOnlyIds: readonly string[];
 } {
   const deferPt = !!opts?.deferPositionPtToHost;
   const mutated: MutatedEntry[] = [];
   const injectAt: InjectAtPlan[] = [];
   const positionPtByName: Map<string, string[]> = new Map();
   const addDisabled: string[] = [];
-  const outletOnlyIds: string[] = [];
 
   const survivors = entries.filter((e) => !e.disabled && !disabledIds.has(e.id));
 
@@ -653,35 +650,14 @@ export function computeInjectAndPositionPlans(
   }
 
   for (const c of classified) {
-    const isInjector = c.plan !== null;
-    const isSlotFiller = c.posPt !== null;
-    if (isInjector) {
+    if (c.plan !== null || (c.posPt !== null && !deferPt)) {
       addDisabled.push(c.entry.id);
-    } else if (isSlotFiller) {
-      // Capable hosts route pt_* via outlet_only so keyword match, recursion, and budget still run.
-      if (deferPt) {
-        outletOnlyIds.push(c.entry.id);
-      } else {
-        addDisabled.push(c.entry.id);
-      }
+      continue;
     }
-  }
-
-  for (const c of classified) {
-    if (c.plan !== null) continue;
     if (c.posPt !== null) {
-      if (!deferPt) continue;
-      const final = targetContent.get(c.entry.id);
-      const originalStripped = getStrippedContent(c.entry);
-      if (opts?.deferPositionPtToHost === 'named') {
-        // loadLoreBookV3Prompt scans and budgets only the body, never the position directive.
-        mutated.push({ entryId: c.entry.id, content: final ?? originalStripped, slotName: c.posPt });
-      } else if (final !== undefined && final !== originalStripped) {
-        const hasStash = Array.isArray(c.entry.extensions?.['_risu_decorators'])
-          && (c.entry.extensions?.['_risu_decorators'] as unknown[]).length > 0;
-        const content = hasStash ? final : `@@position pt_${c.posPt}\n${final}`;
-        mutated.push({ entryId: c.entry.id, content });
-      }
+      // Only an owned preset budgets slot bodies through loadLoreBookV3Prompt.
+      const content = targetContent.get(c.entry.id) ?? getStrippedContent(c.entry);
+      mutated.push({ entryId: c.entry.id, content, slotName: c.posPt });
       continue;
     }
     const final = targetContent.get(c.entry.id);
@@ -696,13 +672,13 @@ export function computeInjectAndPositionPlans(
     positionPt.push({ name, content: parts.join('\n') });
   }
 
-  return { mutated, injectAt, positionPt, addDisabled, outletOnlyIds };
+  return { mutated, injectAt, positionPt, addDisabled };
 }
 
 export function runWorldInfoInterceptor(
   ctx: WorldInfoCtx,
   verbose?: (msg: string) => void,
-  opts?: { readonly deferPositionPtToHost?: boolean | 'named' },
+  opts?: { readonly deferPositionPtToHost?: boolean },
 ): InterceptorOutcome {
   const disabled: string[] = [];
   const forced: string[] = [];
@@ -763,7 +739,6 @@ export function runWorldInfoInterceptor(
     mutated: t3.mutated,
     injectAt: t3.injectAt,
     positionPt: t3.positionPt,
-    outletOnlyIds: t3.outletOnlyIds,
   };
 }
 

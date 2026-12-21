@@ -30845,7 +30845,6 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
   const injectAt = [];
   const positionPtByName = new Map;
   const addDisabled = [];
-  const outletOnlyIds = [];
   const survivors = entries.filter((e) => !e.disabled && !disabledIds.has(e.id));
   const sorted = [...survivors].sort((a, b) => {
     if (b.priority !== a.priority)
@@ -30900,34 +30899,13 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
     });
   }
   for (const c of classified) {
-    const isInjector = c.plan !== null;
-    const isSlotFiller = c.posPt !== null;
-    if (isInjector) {
+    if (c.plan !== null || c.posPt !== null && !deferPt) {
       addDisabled.push(c.entry.id);
-    } else if (isSlotFiller) {
-      if (deferPt) {
-        outletOnlyIds.push(c.entry.id);
-      } else {
-        addDisabled.push(c.entry.id);
-      }
-    }
-  }
-  for (const c of classified) {
-    if (c.plan !== null)
       continue;
+    }
     if (c.posPt !== null) {
-      if (!deferPt)
-        continue;
-      const final = targetContent.get(c.entry.id);
-      const originalStripped = getStrippedContent(c.entry);
-      if (opts?.deferPositionPtToHost === "named") {
-        mutated.push({ entryId: c.entry.id, content: final ?? originalStripped, slotName: c.posPt });
-      } else if (final !== undefined && final !== originalStripped) {
-        const hasStash = Array.isArray(c.entry.extensions?.["_risu_decorators"]) && (c.entry.extensions?.["_risu_decorators"]).length > 0;
-        const content = hasStash ? final : `@@position pt_${c.posPt}
-${final}`;
-        mutated.push({ entryId: c.entry.id, content });
-      }
+      const content = targetContent.get(c.entry.id) ?? getStrippedContent(c.entry);
+      mutated.push({ entryId: c.entry.id, content, slotName: c.posPt });
       continue;
     }
     const final = targetContent.get(c.entry.id);
@@ -30940,7 +30918,7 @@ ${final}`;
     positionPt.push({ name, content: parts.join(`
 `) });
   }
-  return { mutated, injectAt, positionPt, addDisabled, outletOnlyIds };
+  return { mutated, injectAt, positionPt, addDisabled };
 }
 function runWorldInfoInterceptor(ctx, verbose, opts) {
   const disabled = [];
@@ -30996,8 +30974,7 @@ function runWorldInfoInterceptor(ctx, verbose, opts) {
     stickyWrites,
     mutated: t3.mutated,
     injectAt: t3.injectAt,
-    positionPt: t3.positionPt,
-    outletOnlyIds: t3.outletOnlyIds
+    positionPt: t3.positionPt
   };
 }
 function applyInjectAtToMessages(messages, plans, slotText) {
@@ -31200,7 +31177,12 @@ function createLumiInterceptors(deps) {
         log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
         return;
       }
-      const rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
+      const prepareFrame = isOwnedPreset && sourceHint === "prompt_source:preset_history" && envExtra?.["presetHistoryFrame"] === true;
+      let rawActive = chatId ? activeCardByChat.get(chatId) : undefined;
+      if (!rawActive && prepareFrame && chatId && ctx.userId) {
+        const characterId = typeof envExtra?.["characterId"] === "string" ? envExtra["characterId"] : null;
+        rawActive = await deps.ensureActiveCardForChat(chatId, characterId, ctx.userId) ?? undefined;
+      }
       if (!rawActive && !ownedSource) {
         log.warn(`macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` + `elapsed=${Date.now() - t0}ms \u26A0 falling back to Lumi native eval. ` + `activeCardByChat keys=[${[...activeCardByChat.keys()].map((k) => k.slice(0, 8)).join(",")}]`);
         return;
@@ -31328,7 +31310,7 @@ function createLumiInterceptors(deps) {
           recorder
         };
         if (sourceHint === "prompt_source:preset_history") {
-          const render = envExtra?.["presetHistoryFrame"] === true ? prepareRisuMessageFrame : renderRisuHistory;
+          const render = prepareFrame ? prepareRisuMessageFrame : renderRisuHistory;
           const history = render(input, envExtra?.["presetHistoryTurns"]);
           return { text: "", history, volatile: true };
         }
@@ -31685,7 +31667,7 @@ function createLumiInterceptors(deps) {
           inlineDecCount += 1;
         }
       }
-      const deferPositionPtToHost = hasOwnedPresetCapability(typeof spindle !== "undefined" ? spindle.host : undefined);
+      const deferPositionPtToHost = ownsPreset && hasOwnedPresetCapability(typeof spindle !== "undefined" ? spindle.host : undefined);
       const outcome = runWorldInfoInterceptor({
         entries: ctx.entries.map((e) => ({
           id: e.id,
@@ -31709,7 +31691,7 @@ function createLumiInterceptors(deps) {
         chatTurn: ctx.chatTurn,
         chatMetadata: ctx.chatMetadata,
         defaultScanDepth
-      }, verboseFn, { deferPositionPtToHost: ownsPreset && deferPositionPtToHost ? "named" : deferPositionPtToHost });
+      }, verboseFn, { deferPositionPtToHost });
       const outcomeContentById = new Map(outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]));
       const selectionMutations = new Map;
       const preset = ownsPreset ? owner.ownedPreset : undefined;
@@ -31780,7 +31762,7 @@ function createLumiInterceptors(deps) {
         const reasons = Object.entries(outcome.reasons).map(([n, c]) => `${n}:${c}`).join(",");
         log.info(`[decorators] chat=${ctx.chatId} entries=${ctx.entries.length} disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} sticky_writes=${outcome.stickyWrites.length} reasons=[${reasons}]`);
       }
-      if (outcome.disabled.length === 0 && outcome.forced.length === 0 && outcome.mutated.length === 0 && outcome.outletOnlyIds.length === 0 && selectionMutations.size === 0 && runtimePlacements.size === 0 && selectionEntries.length === 0 && activationOverrides === undefined && additionalEntries.length === 0)
+      if (outcome.disabled.length === 0 && outcome.forced.length === 0 && outcome.mutated.length === 0 && selectionMutations.size === 0 && runtimePlacements.size === 0 && selectionEntries.length === 0 && activationOverrides === undefined && additionalEntries.length === 0)
         return;
       const result = {};
       if (additionalEntries.length)
@@ -31789,22 +31771,13 @@ function createLumiInterceptors(deps) {
         result.disabled = outcome.disabled;
       if (outcome.forced.length > 0)
         result.forced = outcome.forced;
-      if (outcome.mutated.length > 0 || outcome.outletOnlyIds.length > 0 || selectionMutations.size > 0 || runtimePlacements.size > 0 || selectionEntries.length > 0) {
+      if (outcome.mutated.length > 0 || selectionMutations.size > 0 || runtimePlacements.size > 0 || selectionEntries.length > 0) {
         const mutations = new Map;
         for (const mutation of outcome.mutated) {
           mutations.set(mutation.entryId, {
             id: mutation.entryId,
             content: mutation.content,
             ...mutation.slotName ? { placement: { type: "outlet_only", slotName: mutation.slotName } } : {}
-          });
-        }
-        for (const id of outcome.outletOnlyIds) {
-          if (mutations.get(id)?.placement)
-            continue;
-          mutations.set(id, {
-            ...mutations.get(id),
-            id,
-            placement: { type: "outlet_only" }
           });
         }
         for (const [id, selectionContent] of selectionMutations) {

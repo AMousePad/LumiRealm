@@ -293,6 +293,45 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     expect(fullJoined).not.toContain('Host auto PHI must be suppressed');
   }, 45_000);
 
+  test('an unowned preset keeps its single activation slot when a card also has named lore', async () => {
+    const mods = await loadLumiverseModules();
+    const userId = 'native-lore';
+    mods.dbMod.closeDatabase();
+    const db = mods.dbMod.initDatabase(':memory:');
+    db.run('PRAGMA foreign_keys = OFF');
+    db.run(await Bun.file(join(LUMIVERSE_DIR, 'src', 'db', 'baseline.sql')).text());
+    mods.macrosMod.initMacros();
+    cleanups.push(() => mods.dbMod.closeDatabase());
+    wireLumiRealmIntoLumiverse(mods, userId);
+    const book = mods.wbMod.createWorldBook(userId, { name: 'Native' });
+    for (const [i, content] of ['@@position pt_secret\nHidden slot', 'Visible lore'].entries()) {
+      mods.wbMod.createEntry(userId, book.id, mapLoreBookEntry(loreBookSchema.parse({
+        key: i ? 'dragon' : '', secondkey: '', comment: 'Entry', insertorder: 10 - i, mode: 'normal',
+        content, alwaysActive: !i, selective: false,
+      }), book.id, new Map(), 0, () => crypto.randomUUID(), i));
+    }
+    const character = mods.charMod.createCharacter(userId, {
+      name: 'Aria', extensions: mods.charWbMod.setCharacterWorldBookIds({}, [book.id]),
+    });
+    const chat = mods.chatMod.createChat(userId, { character_id: character.id });
+    mods.chatMod.createMessage(chat.id, { is_user: true, name: 'Kai', content: 'dragon' }, userId);
+    const preset = mods.presetMod.createPreset(userId, {
+      name: 'Unowned', provider: 'openai',
+      prompt_order: ['world_info_before', 'chat_history'].map(marker => ({
+        id: marker, marker, name: marker, role: 'system', enabled: true, content: '', position: 'pre_history', depth: 0,
+      })),
+    });
+    for (const maxActivatedEntries of [0, 1]) {
+      mods.settingsMod.putSetting(userId, 'worldInfoSettings', { maxActivatedEntries });
+      const { messages } = await mods.assemblyMod.assemblePrompt({
+        userId, chatId: chat.id, generationType: 'normal', presetOverride: preset, macroCommit: false,
+      });
+      const text = messages.map((m: { content: string }) => m.content).join('\n');
+      expect(text).toContain('Visible lore');
+      expect(text).not.toContain('Hidden slot');
+    }
+  }, 45_000);
+
   test('runCurrentChatFunction resolves history before lore and block reads in the same assembly', async () => {
     const mods = await loadLumiverseModules();
     const userId = 'frame-user';
