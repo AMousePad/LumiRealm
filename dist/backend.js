@@ -32599,21 +32599,38 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     }
   }
   const existingContentBlocks = existingBlocks.filter((b) => b.marker !== "category");
+  const unbound = [...legacyBlockByItemKey].filter(([key]) => !existingByItemKey.has(key)).map(([, block]) => block);
+  const reserved = new Map;
+  const aligned = (a, b) => a.position === b.position && a.depth === b.depth && a.role === b.role;
+  for (const block of existingContentBlocks) {
+    if (existingMeta?.blockMeta?.[block.id])
+      continue;
+    const same = unbound.filter((b) => b.marker === block.marker && b.content === block.content);
+    const named = same.filter((b) => b.name === block.name);
+    const matches = named.length || !block.content ? named : same;
+    if (!matches.length)
+      continue;
+    const possible = matches.length === 1 ? matches : matches.filter((b) => aligned(block, b));
+    if (possible.length !== 1) {
+      throw new TranslationError("risup/migration_conflict", 'Ambiguous source for "' + block.name + '".');
+    }
+    reserved.set(block.id, possible[0]);
+  }
   const findMatchingExistingBlock = (key, legacy) => {
     const byMeta = existingByItemKey.get(key);
     if (byMeta && !usedExistingIds.has(byMeta.id))
       return byMeta;
     if (!legacy)
       return;
-    const candidates = existingContentBlocks.filter((b) => !usedExistingIds.has(b.id) && !existingMeta?.blockMeta?.[b.id] && b.marker === legacy.marker);
+    const candidates = existingContentBlocks.filter((b) => !usedExistingIds.has(b.id) && !existingMeta?.blockMeta?.[b.id] && b.marker === legacy.marker && (!reserved.has(b.id) || reserved.get(b.id) === legacy));
     const named = candidates.filter((b) => b.name === legacy.name);
     const exact = named.filter((b) => b.content === legacy.content);
     if (exact.length === 1)
       return exact[0];
     if (exact.length > 1) {
-      const aligned = exact.filter((b) => b.position === legacy.position && b.depth === legacy.depth && b.role === legacy.role);
-      if (aligned.length === 1)
-        return aligned[0];
+      const placed = exact.filter((b) => aligned(b, legacy));
+      if (placed.length === 1)
+        return placed[0];
       throw new TranslationError("risup/migration_conflict", `Ambiguous duplicate block "${legacy.name}".`);
     }
     const renamed = candidates.filter((b) => b.content === legacy.content);
@@ -32637,7 +32654,7 @@ function mergePresetInPlace(existing, raw, fallbackName, opts) {
     const missing = siblings.filter((b) => !existingContentBlocks.some((a) => a.marker === b.marker && resembles(a, b)));
     if (unmatched.length === 1 && missing.length === 1) {
       const [only] = unmatched;
-      if (only && only.position === legacy.position && only.depth === legacy.depth && only.role === legacy.role)
+      if (only && aligned(only, legacy))
         return only;
     }
     if (unmatched.length) {

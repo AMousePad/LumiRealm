@@ -441,6 +441,34 @@ describe('Two-tier preset migration', () => {
     expect(await readPresetSource(storage, 'u1', existing.id)).toBeNull();
   });
 
+  test('reserves an exact later sibling before matching a deleted block with the same default name', () => {
+    const text = '{{settempvar::x::Y}}{{gettempvar::x}}';
+    const raw = { name: 'Rules', promptTemplate: [
+      { type: 'plain', text: 'Old' }, { type: 'plain', text }, { type: 'chat' },
+    ] };
+    const { preset } = translateRisuPreset(raw, 'rules.risup');
+    const existing = { ...preset, id: 'rules', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    delete existing.metadata['lumirealm'];
+    existing.prompt_order = existing.prompt_order.filter(b => b.content !== 'Old');
+    const kept = existing.prompt_order.find(b => b.content.includes('{{setvar'))!;
+    const merged = mergePresetInPlace(existing, raw);
+    expect(merged.prompt_order.filter(b => b.content)).toMatchObject([{ id: kept.id, content: text }]);
+    expect(readLumirealmPresetMeta(merged.metadata)?.blockMeta?.[kept.id]?.itemIndex).toBe(1);
+  });
+
+  test('does not guess between two identical translated siblings with different Risu calls', () => {
+    const raw = { name: 'Rules', promptTemplate: [
+      { type: 'plain', text: '{{slot::x}}' }, { type: 'plain', text: '{{gettempvar::x}}' }, { type: 'chat' },
+    ] };
+    const { preset } = translateRisuPreset(raw, 'rules.risup');
+    const existing = { ...preset, id: 'rules', cache_revision: 2, created_at: 1, updated_at: 1 } as UserPresetDTO;
+    delete existing.metadata['lumirealm'];
+    const copies = existing.prompt_order.filter(b => b.content === '{{getvar::x}}');
+    expect(copies).toHaveLength(2);
+    existing.prompt_order = existing.prompt_order.filter(b => b.id !== copies[0]!.id);
+    expect(() => mergePresetInPlace(existing, raw)).toThrow(/ambiguous/i);
+  });
+
   test('keeps one synthetic history and the same ID after a title and text edit without metadata', async () => {
     const raw = { name: 'Rule', promptTemplate: [{ type: 'plain', name: 'Rule', text: 'Value={{getvar::x}}' }] };
     const legacy = translateRisuPreset(raw, 'rule.risup');
