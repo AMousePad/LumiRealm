@@ -32991,12 +32991,6 @@ function varRecord(raw) {
     return raw;
   return null;
 }
-function presetToggleLayer(ctx, promptVariables, userId) {
-  if (promptVariables)
-    return collectLegacyGlobals({ promptVariables });
-  const chatId = readChatId(ctx);
-  return chatId ? presetToggleValues(chatId, userId) : {};
-}
 function readChatId(ctx) {
   const c = ctx;
   for (const candidate of [c?.env?.chat?.id, c?.chatId]) {
@@ -33017,18 +33011,15 @@ async function effectiveGlobals(ctx, caller) {
   if (!userId)
     return legacy;
   try {
-    const presetToggles = presetToggleLayer(ctx, promptVariables, userId);
     const chatId = readChatId(ctx);
-    const defaults = extractToggleValues(env?.extra?.["promptVariableDefaults"]);
-    const overrides = { ...chatId ? presetToggleOverrides(chatId, userId) : {} };
-    if (defaults) {
-      for (const [key, val] of Object.entries(presetToggles)) {
-        if (Object.prototype.hasOwnProperty.call(defaults, key) && defaults[key] !== val) {
-          overrides[key] = val;
-        }
-      }
+    const presetId = env?.extra?.["presetId"];
+    const prefs = await readPreferencesCached(userId);
+    if (typeof presetId === "string" && presetId) {
+      const snapshot = recordPresetToggleValues(chatId, userId, presetId, promptVariables, env?.extra?.["promptVariableDefaults"], false);
+      return mergeEffectiveGlobals(legacy, prefs, snapshot?.values, snapshot?.overrides);
     }
-    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles, overrides);
+    const fallback = promptVariables ? collectLegacyGlobals({ promptVariables }) : presetToggleValues(chatId, userId);
+    return mergeEffectiveGlobals(legacy, prefs, fallback);
   } catch (err) {
     log6.warn(`${caller}: toggle preference read failed, using chat globals: ` + `${err instanceof Error ? err.message : String(err)}`);
     return legacy;

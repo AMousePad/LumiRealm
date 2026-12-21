@@ -10,7 +10,7 @@ import { buildEvaluatorContext } from './evaluator/context.js';
 import { getActiveScriptstateDefaults } from './defaults-cache.js';
 import { calcString, parseArray } from '../risu-compat/risu-helpers.js';
 import { collectLegacyGlobals, mergeEffectiveGlobals, readTogglePreferences } from '../state/toggle-preferences.js';
-import { extractToggleValues, presetToggleOverrides, presetToggleValues } from '../state/preset-toggle-values.js';
+import { presetToggleValues, recordPresetToggleValues } from '../state/preset-toggle-values.js';
 import { readChatAuthorsNote } from '../state/authors-note-cache.js';
 import { makeSafeLogger } from '../util/safe-log.js';
 
@@ -99,21 +99,6 @@ function varRecord(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
-// Preset layer of the effective-globals overlay. Host preset blocks are
-// evaluated with sourceOwner "host", which skips the macro interceptor that
-// records the per-chat snapshot, so prefer the snapshot the host resolved for
-// this evaluation and use the recorded one only when this evaluation carries
-// no snapshot.
-function presetToggleLayer(
-  ctx: unknown,
-  promptVariables: Record<string, unknown> | null,
-  userId: string,
-): Record<string, string> {
-  if (promptVariables) return collectLegacyGlobals({ promptVariables });
-  const chatId = readChatId(ctx);
-  return chatId ? presetToggleValues(chatId, userId) : {};
-}
-
 // `env.chat.id` is the chat this evaluation belongs to; the worker host also
 // mirrors it onto the invocation context it posts to the extension.
 function readChatId(ctx: unknown): string {
@@ -146,18 +131,18 @@ async function effectiveGlobals(ctx: unknown, caller: string): Promise<Record<st
   const userId = typeof env?.extra?.['userId'] === 'string' ? (env.extra['userId'] as string) : '';
   if (!userId) return legacy;
   try {
-    const presetToggles = presetToggleLayer(ctx, promptVariables, userId);
     const chatId = readChatId(ctx);
-    const defaults = extractToggleValues(env?.extra?.['promptVariableDefaults']);
-    const overrides: Record<string, string> = { ...(chatId ? presetToggleOverrides(chatId, userId) : {}) };
-    if (defaults) {
-      for (const [key, val] of Object.entries(presetToggles)) {
-        if (Object.prototype.hasOwnProperty.call(defaults, key) && defaults[key] !== val) {
-          overrides[key] = val;
-        }
-      }
+    const presetId = env?.extra?.['presetId'];
+    const prefs = await readPreferencesCached(userId);
+    if (typeof presetId === 'string' && presetId) {
+      const snapshot = recordPresetToggleValues(
+        chatId, userId, presetId, promptVariables, env?.extra?.['promptVariableDefaults'], false,
+      );
+      return mergeEffectiveGlobals(legacy, prefs, snapshot?.values, snapshot?.overrides);
     }
-    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles, overrides);
+    // Older hosts omit the preset ID. Their chat snapshot must never override saved preferences.
+    const fallback = promptVariables ? collectLegacyGlobals({ promptVariables }) : presetToggleValues(chatId, userId);
+    return mergeEffectiveGlobals(legacy, prefs, fallback);
   } catch (err) {
     log.warn(
       `${caller}: toggle preference read failed, using chat globals: ` +
