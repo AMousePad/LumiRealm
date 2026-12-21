@@ -866,6 +866,39 @@ describe('createLumiInterceptors', () => {
     expect(saved.extensions).not.toHaveProperty('_risu_prior_probabilities');
   });
 
+  test.each([
+    { options: { useProbability: true, probability: 0 }, required: true, chance: 0 },
+    { options: { risu_activationPercent: 20 }, required: false, chance: 20 },
+    { options: { risu_activationPercent: 20 }, required: true, chance: 20 },
+  ])('recovers a direct card with omitted options and intact archived keys %j', async ({ options, required, chance }) => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const body = '@@position pt_secret\nFIRST';
+    const content = required ? '@@position pt_secret\n@@additional_keys castle\nFIRST' : body;
+    const source = { entries: [{ keys: ['dragon'], constant: false, case_sensitive: false, content,
+      insertion_order: 10, name: 'Entry0', extensions: options }] };
+    const old = loreBookSchema.parse({ key: required ? 'dragon,castle' : 'dragon', content: body,
+      insertorder: 10, comment: 'Entry0', extentions: { risu_case_sensitive: false } });
+    const saved = { ...mapLoreBookEntry(old, 'book', new Map(), 0, () => 'old'),
+      exclude_greeting: false, book_source: 'character' };
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { card: { data: { character_book: source } } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries: [saved, { ...saved, id: 'edited', content: 'Changed' }, { ...saved, id: 'renamed', comment: 'Edited' }],
+      ownsPreset: true, messages: [], chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: object }[] };
+    const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
+    expect(scans.old).toMatchObject({ primaryKeys: ['dragon'], probabilities: [chance] });
+    if (required) expect(scans.old).toMatchObject({ secondaryGroups: [['castle']] });
+    for (const edited of [scans.edited, scans.renamed]) {
+      expect(edited).not.toHaveProperty('probabilities');
+      expect(edited).not.toHaveProperty('primaryKeys');
+    }
+    expect(saved.use_probability).toBe(false);
+  });
+
   test('recovers the original card percentage on an unedited older direct import', async () => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();

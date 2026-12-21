@@ -172,20 +172,9 @@ function rowHashes(row: Record<string, unknown>): string[] {
 
 // Earlier projections collapsed required key groups into the primary alternatives.
 // Reconstruct the old stamp from the archive so a live edit never inherits its gates.
-function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry, original?: Record<string, unknown>): string[] {
+function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string[] {
   const extensions = { ...row.extensions };
   const hashes: string[] = [];
-  const options = record(original?.['extensions']);
-  if (original && (options?.['useProbability'] || options?.['risu_activationPercent'])) {
-    // Direct card imports used to skip the extension options and mark constants as a separate mode.
-    const old = mapLoreBookEntry({
-      ...lore, content: typeof original['content'] === 'string' ? original['content'] : '',
-      mode: lore.alwaysActive ? 'constant' : 'normal', activationPercent: undefined,
-      extentions: typeof original['case_sensitive'] === 'boolean' ? { risu_case_sensitive: original['case_sensitive'] } : undefined,
-    }, row.world_book_id, new Map(), 0, () => row.id);
-    delete old.extensions['_risu_prior_probabilities'];
-    hashes.push(...rowHashes({ ...old }));
-  }
   if (/^[^\n\S]*\n\s*@@/.test(lore.content)) {
     const plain = mapLoreBookEntry({ ...lore, content: '' }, row.world_book_id, new Map(), 0, () => row.id);
     hashes.push(...rowHashes({ ...plain, content: lore.content, group_name: row.group_name }));
@@ -212,6 +201,23 @@ function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry, origina
   })];
 }
 
+// The direct importer ignored card options before the older mapper combined key groups.
+function directCardHashes(lore: LoreBook, original: Record<string, unknown>): string[] {
+  const options = record(original['extensions']);
+  if (!lore.alwaysActive && !lore.useRegex && !Object.keys(options ?? {}).length) return [];
+  const previous = loreBookSchema.parse({
+    key: lore.key, secondkey: lore.secondkey, insertorder: lore.insertorder,
+    id: typeof original['id'] === 'string' ? original['id'] : undefined,
+    content: typeof original['content'] === 'string' ? original['content'] : '',
+    comment: typeof original['comment'] === 'string' ? original['comment'] : lore.comment,
+    mode: original['constant'] === true ? 'constant' : 'normal',
+    alwaysActive: original['constant'] === true, selective: original['selective'] === true,
+    extentions: typeof original['case_sensitive'] === 'boolean' ? { risu_case_sensitive: original['case_sensitive'] } : undefined,
+  });
+  const old = mapLoreBookEntry(previous, 'runtime-source', new Map(), 0, () => 'runtime-source');
+  return [...rowHashes({ ...old }), ...legacyActivationHashes(previous, old)];
+}
+
 function buildModuleRows(
   rawRows: readonly unknown[],
   dropEmpty: boolean,
@@ -233,7 +239,9 @@ function buildModuleRows(
   const placements = loreRows.map((lore) =>
     resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
-  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate|match_partial_word|recursive|probability)\b/.test(lore.content))) return new Map();
+  const hasActivationRules = (lore: LoreBook) =>
+    /@@(?:additional_keys|activate|match_partial_word|recursive|probability)\b/.test(withLegacyProbability(lore));
+  if (!placements.some(Boolean) && !loreRows.some(hasActivationRules)) return new Map();
 
   const projected = mapLoreBook(loreRows, {
     worldBookId: 'runtime-source',
@@ -244,7 +252,10 @@ function buildModuleRows(
   for (let index = 0; index < loreRows.length; index++) {
     const placement = placements[index] ?? null;
     const row = projected[index]!;
-    const legacy = legacyActivationHashes(loreRows[index]!, row, originals[index]);
+    const lore = loreRows[index]!;
+    const legacy = legacyActivationHashes(lore, row);
+    const original = originals[index];
+    if (original && (placement || hasActivationRules(lore))) legacy.push(...directCardHashes(lore, original));
     if (!placement && !legacy.length) continue;
     rows.set(index, {
       placement,
