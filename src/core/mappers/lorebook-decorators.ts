@@ -316,6 +316,7 @@ export function applyDecoratorsToEntry(
 
   // A stored false alone cannot distinguish an explicit override from the card default.
   if (state.match_whole_words === false) ensureExt()["_risu_match_partial_word"] = true;
+  if (state.prevent_recursion === false) ensureExt()["_risu_recursive"] = true;
   if (state.constant === true) ensureExt()["_risu_force_activate"] = true;
 
   // Position 0 alone cannot distinguish before_desc from ordinary lore.

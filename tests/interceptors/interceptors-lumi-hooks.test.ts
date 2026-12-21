@@ -1,6 +1,6 @@
 import { basicTriggerContext } from '../helpers/trigger-runtime.js';
 import { frontendExecutorFor } from '../helpers/frontend-executor.js';
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import {
   createLumiInterceptors,
   type CreateLumiInterceptorsDeps,
@@ -610,7 +610,7 @@ describe('createLumiInterceptors', () => {
     expect(await run(false)).toMatchObject({ disabled: ['once', 'again'] });
   });
 
-  test('loadLoreBookV3Prompt applies probability to imported constants except explicit activation', async () => {
+  test('loadLoreBookV3Prompt defers probability rolls while preserving forced and sticky activation', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();
     createLumiInterceptors(deps).registerAll();
@@ -618,18 +618,26 @@ describe('createLumiInterceptors', () => {
     const entry = { id: 'zero', content: 'FIRST', constant: true, key: [], keysecondary: [],
       probability: 0, use_probability: true, extensions: stamped };
     const ctx = {
-      chatId: 'chat-1', messages: [], chatTurn: 0, chatMetadata: {},
-      activationSettings: { globalScanDepth: null, maxRecursionPasses: 0 },
+      chatId: 'chat-1', messages: [], chatTurn: 0, chatMetadata: { chat_variables: { __internal_ka_sticky: 'true' } },
+      activationSettings: { globalScanDepth: null, maxRecursionPasses: 3 },
       entries: [
         entry,
+        { ...entry, id: 'retry', probability: 20 },
+        { ...entry, id: 'sticky', content: '@@keep_activate_after_match\nSticky', probability: 20 },
         { ...entry, id: 'full', probability: 100 },
         { ...entry, id: 'forced', extensions: { ...stamped, _risu_force_activate: true } },
         { ...entry, id: 'native', extensions: {}, content: 'Native' },
         { ...entry, id: 'inactive-setting', use_probability: false },
       ],
     };
-    const result = await captured.worldInfoInterceptor!({ ...ctx, ownsPreset: true });
-    expect(result).toMatchObject({ disabled: ['zero'] });
+    const roll = spyOn(Math, 'random').mockReturnValue(0.8);
+    try {
+      const result = await captured.worldInfoInterceptor!({ ...ctx, ownsPreset: true });
+      expect(result).toMatchObject({ disabled: ['zero'], forced: ['sticky', 'forced'] });
+      expect(roll).not.toHaveBeenCalled();
+    } finally {
+      roll.mockRestore();
+    }
     expect(await captured.worldInfoInterceptor!(ctx)).not.toHaveProperty('disabled');
   });
 
@@ -830,6 +838,40 @@ describe('createLumiInterceptors', () => {
     expect(await run(false)).toBeUndefined();
     delete book.scan_depth;
     expect(await run(true)).toBeUndefined();
+  });
+
+  test('loadLoreBookV3Prompt lets individual entries opt in when the card disables propagation', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const source = (content: string) => loreBookSchema.parse({ key: 'dragon', secondkey: '', selective: false, insertorder: 10,
+      comment: 'Gate', content, mode: 'normal', alwaysActive: false });
+    const map = (text: string, id: string) => ({ ...mapLoreBookEntry(source(text), 'book', new Map(), 0, () => id),
+      book_source: 'character' });
+    const text = '@@recursive\nBody';
+    const explicit = map(text, 'explicit');
+    const saved = { ...explicit, id: 'saved', extensions: { ...explicit.extensions } };
+    delete saved.extensions['_risu_recursive'];
+    saved.extensions['_risu_source_hash'] = computeEntrySourceHash(saved);
+    const normal = map('Body', 'default');
+    normal.extensions['_risu_array_index'] = 1;
+    const entries = [normal, explicit, saved, { ...saved, id: 'edited', content: 'Changed' },
+      map('@@recursive\n@@unrecursive\nBody', 'off'), map('@@unrecursive\n@@recursive\nBody', 'on')];
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { module: { lorebook: [source(text)] },
+      card: { data: { character_book: { scan_depth: 4, recursive_scanning: false, token_budget: 800 } } } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const run = (ownsPreset: boolean) => captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1',
+      characterId: 'char-1', entries, ownsPreset, messages: [], chatTurn: 0, chatMetadata: {},
+      activationSettings: { globalScanDepth: 5, maxRecursionPasses: 3 },
+    }) as Promise<{ activationOverrides?: object; mutated: { id: string; scan: { preventRecursion?: true } }[] }>;
+    const result = await run(true);
+    expect(result.activationOverrides).toEqual({ sourceTokenBudget: 800 });
+    expect(Object.fromEntries(result.mutated.map(m => [m.id, !!m.scan.preventRecursion]))).toEqual({
+      default: true, explicit: false, saved: false, edited: true, off: true, on: false,
+    });
+    expect(saved.extensions).not.toHaveProperty('_risu_recursive');
+    expect((await run(false)).activationOverrides).toEqual({ disableRecursion: true });
   });
 
   test('convertCharbook applies the card word boundary only to entries without overrides, including archived partials', async () => {

@@ -12,7 +12,7 @@ export { applyInjectMerge, type DecoratorRecord };
 export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
-  readonly constantProbability?: number;
+  readonly zeroProbability?: boolean;
   readonly forceActivation?: boolean;
   readonly hostKeyScan?: boolean;
   readonly scanDepth?: number;
@@ -589,9 +589,8 @@ export function runWorldInfoInterceptor(
     }
     const entryCtx = entry.scanDepth === undefined ? ctx : { ...ctx, defaultScanDepth: entry.scanDepth };
     const result = evaluatePreActivationGates(entry, entryCtx, verbose);
-    // The host skips probability on constants. Risu only exempts explicit and sticky activation.
-    const chance = entry.constantProbability;
-    if (result.keep && !result.force && chance !== undefined && chance < 100 && (chance <= 0 || Math.random() * 100 > chance)) {
+    // The host retries positive probabilities on each eligible pass in source order.
+    if (result.keep && !result.force && entry.zeroProbability) {
       disabled.push(entry.id);
       perEntry.push({ entryId: entry.id, keep: false, reason: 'probability' });
       reasonCounts['probability'] = (reasonCounts['probability'] ?? 0) + 1;

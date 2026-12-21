@@ -335,6 +335,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@recursive → prevent_recursion=false", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@recursive\nbody").decorators);
     expect(r.patch.prevent_recursion).toBe(false);
+    expect(r.patch.extensions?.["_risu_recursive"]).toBe(true);
     expect(r.patch.exclude_recursion).toBeUndefined();
   });
 

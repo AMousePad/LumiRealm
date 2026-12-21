@@ -178,9 +178,12 @@ function rowHashes(row: Record<string, unknown>): string[] {
 // Reconstruct the old stamp from the archive so a live edit never inherits its gates.
 function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string[] {
   const extensions = { ...row.extensions };
-  const partial = extensions['_risu_match_partial_word'] === true;
-  delete extensions['_risu_match_partial_word'];
-  const hashes = partial ? rowHashes({ ...row, extensions }) : [];
+  const hashes: string[] = [];
+  for (const key of ['_risu_recursive', '_risu_match_partial_word']) {
+    if (extensions[key] !== true) continue;
+    delete extensions[key];
+    hashes.push(...rowHashes({ ...row, extensions }));
+  }
   const groups = extensions['_risu_additional_keys'] ?? (row.selective_logic === 2 ? [row.keysecondary] : []);
   if (!Array.isArray(groups) || (!groups.length && extensions['_risu_force_activate'] === undefined)) return hashes;
   if (extensions['_risu_force_activate'] === false) {
@@ -216,7 +219,7 @@ function buildModuleRows(
   const placements = loreRows.map((lore) =>
     resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
-  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate|match_partial_word)\b/.test(lore.content))) return new Map();
+  if (!placements.some(Boolean) && !loreRows.some(lore => /@@(?:additional_keys|activate|match_partial_word|recursive)\b/.test(lore.content))) return new Map();
 
   const projected = mapLoreBook(loreRows, {
     worldBookId: 'runtime-source',

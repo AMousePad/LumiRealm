@@ -12,6 +12,7 @@ type WorldInfoMutation = Omit<NonNullable<import('lumiverse-spindle-types').Worl
   readonly scan?: {
     readonly excludeGreeting?: true;
     readonly sourceOrder?: number;
+    readonly preventRecursion?: true;
     readonly messageStart?: number;
     readonly primaryKeys?: readonly string[];
     readonly secondaryGroups?: readonly (readonly string[])[];
@@ -1040,9 +1041,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       }
       const settings = active && cardWorldInfoSettings(active, ownsPreset);
       const defaultScanDepth = settings?.scanDepth ?? ctx.activationSettings.globalScanDepth;
-      const activationOverrides = settings?.disableRecursion || settings?.sourceTokenBudget !== undefined ? {
-        ...(settings.disableRecursion ? { disableRecursion: true as const } : {}),
-        ...(settings.sourceTokenBudget !== undefined ? { sourceTokenBudget: settings.sourceTokenBudget } : {}),
+      const disableRecursion = !ownsPreset && settings?.disableRecursion;
+      const activationOverrides = disableRecursion || settings?.sourceTokenBudget !== undefined ? {
+        ...(disableRecursion ? { disableRecursion: true as const } : {}),
+        ...(settings?.sourceTokenBudget !== undefined ? { sourceTokenBudget: settings.sourceTokenBudget } : {}),
       } : undefined;
       const { placements: runtimePlacements, recovered } = active
         ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata), ownsPreset)
@@ -1083,7 +1085,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
               disabled: e.disabled,
               hostKeyScan,
               ...(typeof force === 'boolean' ? { forceActivation: force } : {}),
-              ...(hostKeyScan && e.constant && e.use_probability ? { constantProbability: e.probability } : {}),
+              ...(hostKeyScan && e.constant && e.use_probability && e.probability <= 0 ? { zeroProbability: true } : {}),
               ...(ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {}),
               comment: typeof e.comment === 'string' ? e.comment : '',
               key: Array.isArray(e.key) ? e.key : [],
@@ -1268,8 +1270,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         const rows = ownsPreset ? orderRisuLore(selectionEntries, 'source') : selectionEntries;
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
+          const projection = recovered.get(entry.id);
+          const preventRecursion = settings?.disableRecursion && (projection ?? entry).extensions['_risu_recursive'] !== true;
           const scan = ownsPreset && !entry.constant && entry.key.length > 0
-            ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, recovered.get(entry.id)) : undefined;
+            ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;
           let placement = current?.placement;
           if (ownsPreset && !placement) {
             const side = entry.extensions['_risu_description_side'];
@@ -1294,7 +1298,9 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             ...(placement ? { placement } : {}),
             id: entry.id,
             outputOrder: 'insertion',
-            ...(ownsPreset ? { scan: { ...scan, sourceOrder } } : {}),
+            ...(ownsPreset ? { scan: {
+              ...scan, sourceOrder, ...(preventRecursion ? { preventRecursion: true as const } : {}),
+            } } : {}),
           });
         }
         // sendChat excludes injectors from ordinary lore but still honors an explicit second position.
