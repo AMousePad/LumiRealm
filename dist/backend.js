@@ -28698,7 +28698,7 @@ function mergeActivatedLore(entries) {
   for (const entry of ordered) {
     if (entry.ownerData?.injectLore !== undefined)
       continue;
-    const index = entry.extensions?.["_risu_array_index"];
+    const index = entry.sourceOrder ?? entry.extensions?.["_risu_array_index"];
     if (!entry.comment && typeof index !== "number")
       continue;
     const source = entry.comment || `lorebook ${index}`;

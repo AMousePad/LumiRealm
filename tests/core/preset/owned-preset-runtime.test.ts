@@ -579,6 +579,18 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     expect(ptMap).toEqual({ hero: 'Earlier body\nHero body' });
   });
 
+  test('loadLoreBookV3Prompt counts inactive and cross-book rows in unnamed injection targets', () => {
+    const card = { content: 'Card', sourceOrder: 0, extensions: { _risu_array_index: 0 } };
+    const chat = { content: 'Chat', sourceOrder: 2, activationOrder: 1, order_value: 30,
+      extensions: { _risu_array_index: 0, _risu_chat_local: true } };
+    const moduleEntry = { content: 'Module', comment: 'Explicit', sourceOrder: 3, extensions: { _risu_array_index: 0 } };
+    const edit = (index: number, content: string) => ({
+      content, ownerData: { injectLore: 'lorebook ' + index, operation: 'append', param: '' },
+    });
+    expect(mergeActivatedLore([card, chat, moduleEntry, edit(0, 'A'), edit(1, 'Inactive'), edit(2, 'B'), edit(3, 'Named')]))
+      .toEqual([{ ...card, content: 'Card A' }, { ...chat, content: 'Chat B' }, moduleEntry]);
+  });
+
   test('unnamed lore injectors use the source index and ignore missing targets', () => {
     const plain = { content: "Plain" };
     const namedByIndex = { content: "Numbered", extensions: { _risu_array_index: 7 } };

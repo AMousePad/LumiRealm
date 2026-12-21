@@ -19,6 +19,7 @@ export interface ActivatedWorldInfoEntryView {
   readonly world_book_id?: string;
   readonly book_source?: string | null;
   readonly slotName?: string;
+  readonly sourceOrder?: number;
   readonly activationOrder?: number;
   readonly ownerData?: Readonly<Record<string, string>>;
   readonly comment?: string;
@@ -140,7 +141,8 @@ export function mergeActivatedLore(
   const merged = new Map<ActivatedWorldInfoEntryView, string>();
   for (const entry of ordered) {
     if (entry.ownerData?.injectLore !== undefined) continue;
-    const index = entry.extensions?.['_risu_array_index'];
+    // Risu numbers the concatenated books before activation, including rows absent from this snapshot.
+    const index = entry.sourceOrder ?? entry.extensions?.['_risu_array_index'];
     if (!entry.comment && typeof index !== 'number') continue;
     const source = entry.comment || `lorebook ${index}`;
     if (!targets.has(source)) targets.set(source, entry);
