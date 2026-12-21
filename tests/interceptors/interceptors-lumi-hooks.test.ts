@@ -583,6 +583,33 @@ describe('createLumiInterceptors', () => {
     expect(await run([user], false)).toMatchObject({ disabled: ['after', 'cycle', 'initial'] });
   });
 
+  test('loadLoreBookV3Prompt applies force after timing gates for eligible owned rows', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const row = (id: string, directives: string, key = 'dragon', alwaysActive = false) =>
+      mapLoreBookEntry(loreBookSchema.parse({
+        key, alwaysActive, secondkey: '', selective: false, insertorder: 10, comment: id, mode: 'normal',
+        content: directives + '\nFound',
+      }), 'book', new Map(), 0, () => id);
+    const gate = '@@activate_only_every 2';
+    const forced = gate + '\n@@activate';
+    const entries = [
+      row('explicit', forced), row('blank', '@@activate', ''), row('constant', gate, '', true),
+      row('always', forced, '', true), row('first', '@@activate\n' + gate),
+      row('once', '@@activate\n@@dont_activate_after_match'),
+      row('again', '@@dont_activate_after_match\n@@activate'),
+      { ...row('disabled', forced), disabled: true },
+    ];
+    const run = (ownsPreset: boolean) => captured.worldInfoInterceptor!({
+      chatId: 'chat-1', ownsPreset, messages: [worldInfoMessage('1', 'M1'), worldInfoMessage('2', 'dragon')],
+      chatTurn: 2, chatMetadata: { chat_variables: { __internal_da_once: 'true', __internal_da_again: 'true' } },
+      activationSettings: { globalScanDepth: 5 }, entries,
+    });
+    expect(await run(true)).toMatchObject({ disabled: ['blank', 'constant', 'once'] });
+    expect(await run(false)).toMatchObject({ disabled: ['once', 'again'] });
+  });
+
   test('loadLoreBookV3Prompt applies probability to imported constants except explicit activation', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();
@@ -705,26 +732,31 @@ describe('createLumiInterceptors', () => {
     expect(entry.key).toEqual(['dragon', 'castle', 'forest', 'moon']);
   });
 
-  test('loadLoreBookV3Prompt retains explicit activation from archived rows with probability', async () => {
+  test.each([
+    ['@@probability 0', 'dragon'],
+    ['@@activate_only_after 8', 'dragon'],
+    ['@@probability 0', ''],
+  ] as const)('loadLoreBookV3Prompt recovers activation for archived %s with key "%s"', async (gate, key) => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();
     const lore = loreBookSchema.parse({
-      key: '', secondkey: '', selective: false, insertorder: 10, comment: 'Gate',
-      content: '@@activate\n@@probability 0\n@@position pt_secret\nBody', mode: 'normal', alwaysActive: false,
+      key, secondkey: '', selective: false, insertorder: 10, comment: 'Gate',
+      content: '@@activate\n' + gate + '\n@@position pt_secret\nBody', mode: 'normal', alwaysActive: false,
     });
     const active = makeStubActiveCard();
     Object.assign(active.lumirealm, { source: { module: { lorebook: [lore] } } });
     deps.activeCardByChat.set('chat-1', active);
     createLumiInterceptors(deps).registerAll();
     const old = { ...mapLoreBookEntry(lore, 'book-1', new Map(), 0, () => 'old'), book_source: 'character' };
-    delete old.extensions['_risu_force_activate'];
+    if (key) delete old.extensions['_risu_force_activate'];
+    else old.extensions['_risu_force_activate'] = true;
     old.extensions['_risu_source_hash'] = computeEntrySourceHash(old);
     expect(await captured.worldInfoInterceptor!({
       chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true, messages: [], chatTurn: 0,
       chatMetadata: {}, activationSettings: { globalScanDepth: 5 }, entries: [
-        old, { ...old, id: 'persisted', exclude_greeting: false }, { ...old, id: 'edited', content: 'Edited' },
+        old, { ...old, id: 'persisted', exclude_greeting: false }, { ...old, id: 'edited', content: gate + '\nEdited' },
       ],
-    })).toMatchObject({ disabled: ['edited'] });
+    })).toMatchObject({ disabled: key ? ['edited'] : ['old', 'persisted'] });
   });
 
   test('convertCharbook applies complete card settings before per-entry scans and exclusions', async () => {

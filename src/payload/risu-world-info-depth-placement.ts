@@ -182,7 +182,10 @@ function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string
   delete extensions['_risu_match_partial_word'];
   const hashes = partial ? rowHashes({ ...row, extensions }) : [];
   const groups = extensions['_risu_additional_keys'] ?? (row.selective_logic === 2 ? [row.keysecondary] : []);
-  if (!Array.isArray(groups) || (!groups.length && !extensions['_risu_force_activate'])) return hashes;
+  if (!Array.isArray(groups) || (!groups.length && extensions['_risu_force_activate'] === undefined)) return hashes;
+  if (extensions['_risu_force_activate'] === false) {
+    hashes.push(...rowHashes({ ...row, extensions: { ...extensions, _risu_force_activate: true } }));
+  }
   delete extensions['_risu_additional_keys'];
   delete extensions['_risu_force_activate'];
   delete extensions['_risu_depth_direction'];

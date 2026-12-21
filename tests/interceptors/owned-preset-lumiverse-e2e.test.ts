@@ -461,7 +461,7 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
       }), book.id, new Map(), 0, () => crypto.randomUUID());
       return mods.wbMod.createEntry(userId, book.id, row).id;
     };
-    const keep = add('keep', '@@exclude_keys moon\n@@keep_activate_after_match');
+    const keep = add('keep', '@@exclude_keys moon\n@@activate_only_every 2\n@@keep_activate_after_match');
     const once = add('once', '@@additional_keys sun\n@@dont_activate_after_match', 'ONCE');
     const big = add('big', '@@additional_keys sun\n@@keep_activate_after_match', 'LONG '.repeat(150));
     mods.settingsMod.putSetting(userId, 'worldInfoSettings', { maxTokenBudget: 48 });

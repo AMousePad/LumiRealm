@@ -10542,7 +10542,7 @@ function applyDecoratorsToEntry(entry, decorators) {
   };
   if (state.match_whole_words === false)
     ensureExt()["_risu_match_partial_word"] = true;
-  if (state.constant === true && state.probability !== undefined)
+  if (state.constant === true)
     ensureExt()["_risu_force_activate"] = true;
   if (state.position === 0 || state.position === 1) {
     ensureExt()["_risu_description_side"] = state.position === 0 ? "before" : "after";
@@ -10683,10 +10683,12 @@ function applyOne(dec, state) {
     }
     case "activate": {
       state.constant = true;
+      delete state.disabled;
       return { kind: "applied" };
     }
     case "dont_activate": {
       state.disabled = true;
+      delete state.constant;
       return { kind: "applied" };
     }
     case "end": {
@@ -10877,7 +10879,8 @@ function rebuildContentWithStashedDecorators(rawContent, decorators, applied) {
   if (hasFallback || lastPlacement && decorators.some((d) => d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))
     return rawContent;
   const appliedSet = new Set(applied);
-  const kept = decorators.filter((d) => !appliedSet.has(d));
+  const hasSticky = decorators.some((d) => d.name === "dont_activate_after_match" || d.name === "keep_activate_after_match");
+  const kept = decorators.filter((d) => !appliedSet.has(d) || hasSticky && d.name === "activate");
   const lines = rawContent.split(`
 `);
   let cutoff = 0;
@@ -10915,6 +10918,9 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
   const finalKey = applied.patch.key ?? draftKey;
   const finalSecondary = applied.patch.keysecondary ?? draftSecondary;
   const finalExtensions = applied.patch.extensions ?? draftExt;
+  if (finalExtensions["_risu_force_activate"] && !entry.key && !entry.alwaysActive) {
+    finalExtensions["_risu_force_activate"] = false;
+  }
   const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
   const stats = {
     decoratorsSeen: parsed.decorators.length,
@@ -30057,8 +30063,11 @@ function legacyActivationHashes(lore, row) {
   delete extensions["_risu_match_partial_word"];
   const hashes = partial ? rowHashes({ ...row, extensions }) : [];
   const groups = extensions["_risu_additional_keys"] ?? (row.selective_logic === 2 ? [row.keysecondary] : []);
-  if (!Array.isArray(groups) || !groups.length && !extensions["_risu_force_activate"])
+  if (!Array.isArray(groups) || !groups.length && extensions["_risu_force_activate"] === undefined)
     return hashes;
+  if (extensions["_risu_force_activate"] === false) {
+    hashes.push(...rowHashes({ ...row, extensions: { ...extensions, _risu_force_activate: true } }));
+  }
   delete extensions["_risu_additional_keys"];
   delete extensions["_risu_force_activate"];
   delete extensions["_risu_depth_direction"];
@@ -30689,10 +30698,15 @@ function stickyIdentity(entry) {
 }
 function evaluatePreActivationGates(entry, ctx, verbose) {
   const { active: decorators } = entryDecorators(entry);
-  if (decorators.length === 0)
-    return { keep: true };
-  let force = false;
+  if (entry.forceActivation === false)
+    return { keep: false, reason: "activate:missing_key" };
+  let forced = entry.forceActivation === true ? { keep: true, force: true, reason: "activate" } : undefined;
+  let blocked;
   for (const dec of decorators) {
+    if (entry.hostKeyScan && (dec.name === "activate" || dec.name === "dont_activate")) {
+      forced = dec.name === "activate" ? { keep: true, force: true, reason: dec.name } : { keep: false, reason: dec.name };
+      continue;
+    }
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name))
       continue;
     if (entry.hostKeyScan && (dec.name === "exclude_keys" || dec.name === "exclude_keys_all"))
@@ -30726,12 +30740,15 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
     if (verbose) {
       verbose(`entry=${entry.id} dec=${dec.name}(${dec.args.join(",")}) keep=${result.keep}` + (result.force ? " force=true" : "") + (result.reason ? ` reason=${result.reason}` : ""));
     }
-    if (!result.keep)
-      return result;
-    if (result.force)
-      force = true;
+    if (result.force || entry.hostKeyScan && !result.keep && dec.name === "dont_activate_after_match") {
+      forced = result;
+    } else if (!result.keep) {
+      if (!entry.hostKeyScan)
+        return result;
+      blocked ??= result;
+    }
   }
-  return force ? { keep: true, force: true, reason: "keep_activate_after_match:sticky" } : { keep: true };
+  return forced ?? blocked ?? { keep: true };
 }
 function computeStickyWrites(entry, ctx) {
   const { active: decorators } = entryDecorators(entry);
@@ -31694,19 +31711,24 @@ function createLumiInterceptors(deps) {
       const messageCount = ownsPreset ? ctx.messages.filter((m) => !m.is_greeting).length : 0;
       const deferPositionPtToHost = ownsPreset && hasOwnedPresetCapability(typeof spindle !== "undefined" ? spindle.host : undefined);
       const outcome = runWorldInfoInterceptor({
-        entries: ctx.entries.map((e) => ({
-          id: e.id,
-          disabled: e.disabled,
-          ...ownsPreset && e.constant && e.use_probability && typeof e.extensions?.["_risu_source_hash"] === "string" && (recovered.get(e.id) ?? e).extensions["_risu_force_activate"] !== true ? { constantProbability: e.probability } : {},
-          hostKeyScan: ownsPreset && typeof e.extensions?.["_risu_source_hash"] === "string",
-          ...ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {},
-          comment: typeof e.comment === "string" ? e.comment : "",
-          key: Array.isArray(e.key) ? e.key : [],
-          keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
-          content: typeof e.content === "string" ? e.content : "",
-          priority: typeof e.priority === "number" ? e.priority : 0,
-          extensions: e.extensions
-        })),
+        entries: ctx.entries.map((e) => {
+          const hostKeyScan = ownsPreset && typeof e.extensions?.["_risu_source_hash"] === "string";
+          const force = hostKeyScan && e.constant ? (recovered.get(e.id) ?? e).extensions["_risu_force_activate"] : undefined;
+          return {
+            id: e.id,
+            disabled: e.disabled,
+            hostKeyScan,
+            ...typeof force === "boolean" ? { forceActivation: force } : {},
+            ...hostKeyScan && e.constant && e.use_probability ? { constantProbability: e.probability } : {},
+            ...ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {},
+            comment: typeof e.comment === "string" ? e.comment : "",
+            key: Array.isArray(e.key) ? e.key : [],
+            keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
+            content: typeof e.content === "string" ? e.content : "",
+            priority: typeof e.priority === "number" ? e.priority : 0,
+            extensions: e.extensions
+          };
+        }),
         messages: ctx.messages.map((m) => ({
           role: m.role,
           content: m.content,

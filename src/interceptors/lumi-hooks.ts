@@ -1074,21 +1074,24 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       );
       const outcome = runWorldInfoInterceptor(
         {
-          entries: ctx.entries.map((e) => ({
-            id: e.id,
-            disabled: e.disabled,
-            ...(ownsPreset && e.constant && e.use_probability && typeof e.extensions?.['_risu_source_hash'] === 'string'
-              && (recovered.get(e.id) ?? e).extensions['_risu_force_activate'] !== true
-              ? { constantProbability: e.probability } : {}),
-            hostKeyScan: ownsPreset && typeof e.extensions?.['_risu_source_hash'] === 'string',
-            ...(ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {}),
-            comment: typeof e.comment === 'string' ? e.comment : '',
-            key: Array.isArray(e.key) ? e.key : [],
-            keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
-            content: typeof e.content === 'string' ? e.content : '',
-            priority: typeof e.priority === 'number' ? e.priority : 0,
-            extensions: e.extensions,
-          })),
+          entries: ctx.entries.map((e) => {
+            const hostKeyScan = ownsPreset && typeof e.extensions?.['_risu_source_hash'] === 'string';
+            const force = hostKeyScan && e.constant ? (recovered.get(e.id) ?? e).extensions['_risu_force_activate'] : undefined;
+            return {
+              id: e.id,
+              disabled: e.disabled,
+              hostKeyScan,
+              ...(typeof force === 'boolean' ? { forceActivation: force } : {}),
+              ...(hostKeyScan && e.constant && e.use_probability ? { constantProbability: e.probability } : {}),
+              ...(ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {}),
+              comment: typeof e.comment === 'string' ? e.comment : '',
+              key: Array.isArray(e.key) ? e.key : [],
+              keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
+              content: typeof e.content === 'string' ? e.content : '',
+              priority: typeof e.priority === 'number' ? e.priority : 0,
+              extensions: e.extensions,
+            };
+          }),
           messages: ctx.messages.map((m) => ({
             role: m.role,
             content: m.content,

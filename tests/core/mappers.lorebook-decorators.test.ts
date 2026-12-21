@@ -366,6 +366,13 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@activate → constant=true (Lumi 'always-active' equivalent)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@activate\nbody").decorators);
     expect(r.patch.constant).toBe(true);
+    expect(r.patch.extensions?.["_risu_force_activate"]).toBe(true);
+  });
+
+  test("loadLoreBookV3Prompt uses the last explicit switch", () => {
+    const apply = (source: string) => applyDecoratorsToEntry(draftEntry(), parseDecorators(source).decorators).patch;
+    expect(apply("@@dont_activate\n@@activate\nbody").disabled).not.toBe(true);
+    expect(apply("@@activate\n@@dont_activate\nbody").disabled).toBe(true);
   });
 
   test("@@dont_activate → disabled=true", () => {

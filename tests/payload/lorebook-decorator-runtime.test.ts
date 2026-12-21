@@ -364,6 +364,21 @@ describe("evaluatePreActivationGates — multi-decorator entries", () => {
     expect(r.reason).toContain("activate_only_after");
   });
 
+  test("owned sticky switches override timing gates in declaration order", () => {
+    const chat = ctx({ risuChatLength: 3, chatMetadata: { chat_variables: {
+      __internal_ka_e1: "true", __internal_da_e1: "true",
+    } } });
+    const keep = "@@keep_activate_after_match\n";
+    const stop = "@@dont_activate_after_match\n";
+    const gate = "@@activate_only_every 2\n";
+    const evaluate = (content: string) => evaluatePreActivationGates(entry({ hostKeyScan: true, key: ["dragon"], content }), chat);
+    for (const source of [gate + keep, keep + gate, stop + keep + gate]) {
+      expect(evaluate(source)).toMatchObject({ keep: true, force: true });
+    }
+    expect(evaluate(keep + stop + gate).keep).toBe(false);
+    expect(evaluate(gate).keep).toBe(false);
+  });
+
   test("force vote propagates when no other gate fails", () => {
     const e = entry({
       id: "abc",

@@ -316,7 +316,7 @@ export function applyDecoratorsToEntry(
 
   // A stored false alone cannot distinguish an explicit override from the card default.
   if (state.match_whole_words === false) ensureExt()["_risu_match_partial_word"] = true;
-  if (state.constant === true && state.probability !== undefined) ensureExt()["_risu_force_activate"] = true;
+  if (state.constant === true) ensureExt()["_risu_force_activate"] = true;
 
   // Position 0 alone cannot distinguish before_desc from ordinary lore.
   if (state.position === 0 || state.position === 1) {
@@ -464,10 +464,12 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
     }
     case "activate": {
       state.constant = true;
+      delete state.disabled;
       return { kind: "applied" };
     }
     case "dont_activate": {
       state.disabled = true;
+      delete state.constant;
       return { kind: "applied" };
     }
     case "end": {

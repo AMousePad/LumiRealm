@@ -13,6 +13,7 @@ export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
   readonly constantProbability?: number;
+  readonly forceActivation?: boolean;
   readonly hostKeyScan?: boolean;
   readonly scanDepth?: number;
   /** Used by inject_lore to find injection targets (matches target.comment). */
@@ -316,10 +317,15 @@ export function evaluatePreActivationGates(
   verbose?: (msg: string) => void,
 ): DecoratorEvalResult {
   const { active: decorators } = entryDecorators(entry);
-  if (decorators.length === 0) return { keep: true };
-
-  let force = false;
+  if (entry.forceActivation === false) return { keep: false, reason: 'activate:missing_key' };
+  let forced: DecoratorEvalResult | undefined = entry.forceActivation === true
+    ? { keep: true, force: true, reason: 'activate' } : undefined;
+  let blocked: DecoratorEvalResult | undefined;
   for (const dec of decorators) {
+    if (entry.hostKeyScan && (dec.name === 'activate' || dec.name === 'dont_activate')) {
+      forced = dec.name === 'activate' ? { keep: true, force: true, reason: dec.name } : { keep: false, reason: dec.name };
+      continue;
+    }
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name)) continue;
     if (entry.hostKeyScan && (dec.name === 'exclude_keys' || dec.name === 'exclude_keys_all')) continue;
     let result: DecoratorEvalResult;
@@ -355,11 +361,16 @@ export function evaluatePreActivationGates(
           (result.reason ? ` reason=${result.reason}` : ''),
       );
     }
-    if (!result.keep) return result;
-    if (result.force) force = true;
+    // loadLoreBookV3Prompt applies the last force state after all ordinary gates.
+    if (result.force || (entry.hostKeyScan && !result.keep && dec.name === 'dont_activate_after_match')) {
+      forced = result;
+    } else if (!result.keep) {
+      if (!entry.hostKeyScan) return result;
+      blocked ??= result;
+    }
   }
 
-  return force ? { keep: true, force: true, reason: 'keep_activate_after_match:sticky' } : { keep: true };
+  return forced ?? blocked ?? { keep: true };
 }
 
 function computeStickyWrites(

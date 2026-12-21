@@ -92,7 +92,9 @@ function rebuildContentWithStashedDecorators(
   if (hasFallback || (lastPlacement && decorators.some((d) =>
     d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))) return rawContent;
   const appliedSet = new Set(applied);
-  const kept = decorators.filter((d) => !appliedSet.has(d));
+  // An explicit activation can supersede a sticky vote declared before it.
+  const hasSticky = decorators.some((d) => d.name === "dont_activate_after_match" || d.name === "keep_activate_after_match");
+  const kept = decorators.filter((d) => !appliedSet.has(d) || (hasSticky && d.name === "activate"));
   const lines = rawContent.split("\n");
   let cutoff = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -164,6 +166,10 @@ export function mapLoreBookEntryWithStats(
   const finalKey = applied.patch.key ?? draftKey;
   const finalSecondary = applied.patch.keysecondary ?? draftSecondary;
   const finalExtensions = applied.patch.extensions ?? draftExt;
+  // loadLoreBookV3Prompt skips keyless non-constants before reading any decorators.
+  if (finalExtensions["_risu_force_activate"] && !entry.key && !entry.alwaysActive) {
+    finalExtensions["_risu_force_activate"] = false;
+  }
   const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
 
   const stats = {
