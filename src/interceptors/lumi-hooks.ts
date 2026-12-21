@@ -207,7 +207,7 @@ function risuScanOptions(
     if (name === 'exclude_keys' && args.length) excludedGroups.push({ keys: args });
     if (name === 'exclude_keys_all') excludedGroups.push({ keys: args, all: true });
   }
-  const depth = entry.scan_depth ?? defaultDepth;
+  const depth = keys.scan_depth ?? defaultDepth;
   return {
     excludeGreeting: true,
     ...(typeof depth === 'number' ? { messageStart: messageCount - depth } : {}),
@@ -1086,18 +1086,20 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           entries: ctx.entries.map((e) => {
             const hostKeyScan = ownsPreset && typeof e.extensions?.['_risu_source_hash'] === 'string';
             const source = recovered.get(e.id) ?? e;
-            const force = hostKeyScan && e.constant ? source.extensions['_risu_force_activate'] : undefined;
+            const force = source.disabled && !e.disabled ? false
+              : hostKeyScan && source.constant ? source.extensions['_risu_force_activate'] : undefined;
             return {
               id: e.id,
               disabled: e.disabled,
               hostKeyScan,
               ...(typeof force === 'boolean' ? { forceActivation: force } : {}),
               ...(hostKeyScan && e.constant && e.use_probability && e.probability <= 0 ? { zeroProbability: true } : {}),
-              ...(ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {}),
+              ...(ownsPreset && source.scan_depth != null ? { scanDepth: source.scan_depth } : {}),
               comment: typeof e.comment === 'string' ? e.comment : '',
               key: Array.isArray(e.key) ? e.key : [],
               keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
               content: typeof source.content === 'string' ? source.content : '',
+              storedContent: e.content,
               priority: typeof e.priority === 'number' ? e.priority : 0,
               extensions: e.extensions,
             };
@@ -1284,7 +1286,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           const current = mutations.get(entry.id);
           const projection = recovered.get(entry.id);
           const effective = projection ?? entry;
-          const preventRecursion = settings?.disableRecursion && effective.extensions['_risu_recursive'] !== true;
+          const preventRecursion = (effective.prevent_recursion && !entry.prevent_recursion) ||
+            (settings?.disableRecursion && effective.extensions['_risu_recursive'] !== true);
           const prior = effective.extensions['_risu_prior_probabilities'];
           const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite)
             ? [...prior, effective.probability]

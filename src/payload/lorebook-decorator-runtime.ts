@@ -15,6 +15,7 @@ export interface WorldInfoEntryView {
   readonly zeroProbability?: boolean;
   readonly forceActivation?: boolean;
   readonly hostKeyScan?: boolean;
+  readonly storedContent?: string;
   readonly scanDepth?: number;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
@@ -556,7 +557,8 @@ export function computeInjectAndPositionPlans(
       continue;
     }
     const final = targetContent.get(c.entry.id);
-    if (final !== undefined && final !== c.entry.content) {
+    // An archived rule may already be stripped from the recovered text but still be present on the host.
+    if (final !== undefined && final !== (c.entry.storedContent ?? c.entry.content)) {
       mutated.push({ entryId: c.entry.id, content: final });
     }
   }

@@ -1000,6 +1000,40 @@ describe('createLumiInterceptors', () => {
     });
   });
 
+  test.each(['ordinary lore', 'slot', '@@additional_keys castle', '@@activate', '@@dont_activate', '@@unrecursive'])(
+    'loadLoreBookV3Prompt restores a skipped scan limit until an edit (%s)', async (extra) => {
+      setupSpindle(stub, captured, true);
+      const { deps } = makeMockDeps();
+      const position = extra === 'ordinary lore' ? '' : '@@position pt_secret\n';
+      const content = '\n' + position + '@@scan_depth 1\n' + (extra.startsWith('@@') ? extra + '\n' : '') + 'Found';
+      const lore = loreBookSchema.parse({ key: 'dragon', content });
+      const row = { ...mapLoreBookEntry({ ...lore, content: '' }, 'book', new Map(), 0, () => 'old'),
+        content, book_source: 'character' };
+      row.extensions['_risu_source_hash'] = computeEntrySourceHash(row);
+      const active = makeStubActiveCard();
+      Object.assign(active.lumirealm, { source: { module: { lorebook: [lore] } } });
+      deps.activeCardByChat.set('chat-1', active);
+      createLumiInterceptors(deps).registerAll();
+      const result = await captured.worldInfoInterceptor!({
+        chatId: 'chat-1', userId: 'user-1', characterId: 'char-1', ownsPreset: true,
+        entries: [row, { ...row, id: 'wide', scan_depth: 2 }, { ...row, id: 'edited', content: 'Changed' }],
+        messages: [worldInfoMessage('1', 'dragon castle'), worldInfoMessage('2', 'quiet')],
+        chatTurn: 2, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+      }) as { mutated: { id: string; scan: object; content?: string }[]; disabled?: string[]; forced?: string[] };
+      if (!position) expect(result.mutated.find(m => m.id === 'old')?.content).toBe('Found');
+      const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
+      expect(scans.old).toMatchObject({ messageStart: 1 });
+      if (extra.includes('additional_keys')) expect(scans.old).toMatchObject({ secondaryGroups: [['castle']] });
+      if (extra.includes('unrecursive')) expect(scans.old).toMatchObject({ preventRecursion: true });
+      expect(result.forced?.includes('old') ?? false).toBe(extra.startsWith('@@activate'));
+      expect(result.disabled?.includes('old') ?? false).toBe(extra.startsWith('@@dont_activate'));
+      expect(scans.wide).toMatchObject({ messageStart: 0 });
+      expect(scans.edited).toMatchObject({ messageStart: -3 });
+      expect(scans.edited).not.toHaveProperty('secondaryGroups');
+      expect(row.scan_depth).toBeNull();
+    },
+  );
+
   test('archived entries that once skipped commands after leading whitespace recover only before edits', async () => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();

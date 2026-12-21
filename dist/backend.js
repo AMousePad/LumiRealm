@@ -30045,6 +30045,9 @@ function rowHashes(row) {
 function hasLegacySeparator(lore) {
   return lore.key.includes(";") || lore.secondkey.includes(";");
 }
+function skippedLeadingCommands(lore) {
+  return /^[^\n\S]*\n\s*@@/.test(lore.content);
+}
 function legacyActivationHashes(lore, row) {
   const hashes = [];
   if (hasLegacySeparator(lore)) {
@@ -30054,7 +30057,7 @@ function legacyActivationHashes(lore, row) {
     hashes.push(...rowHashes({ ...row }));
   }
   const extensions = { ...row.extensions };
-  if (/^[^\n\S]*\n\s*@@/.test(lore.content)) {
+  if (skippedLeadingCommands(lore)) {
     const plain = mapLoreBookEntry({ ...lore, content: "" }, row.world_book_id, new Map, 0, () => row.id);
     hashes.push(...rowHashes({ ...plain, content: lore.content, group_name: row.group_name }));
   }
@@ -30087,7 +30090,7 @@ function legacyActivationHashes(lore, row) {
 }
 function directCardHashes(lore, original) {
   const options = record3(original["extensions"]);
-  if (!lore.alwaysActive && !lore.useRegex && !hasLegacySeparator(lore) && !Object.keys(options ?? {}).length)
+  if (!lore.alwaysActive && !lore.useRegex && !hasLegacySeparator(lore) && !skippedLeadingCommands(lore) && !Object.keys(options ?? {}).length)
     return [];
   const previous = loreBookSchema.parse({
     key: lore.key,
@@ -30120,7 +30123,7 @@ function buildModuleRows(rawRows, dropEmpty, originalEntries) {
       originals.push(record3(originalEntries[index]) ?? undefined);
   }
   const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true));
-  const hasActivationRules = (lore) => lore.useRegex || hasLegacySeparator(lore) || /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/.test(withLegacyProbability(lore));
+  const hasActivationRules = (lore) => lore.useRegex || hasLegacySeparator(lore) || skippedLeadingCommands(lore) || /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/.test(withLegacyProbability(lore));
   if (!placements.some(Boolean) && !loreRows.some(hasActivationRules))
     return new Map;
   const projected = mapLoreBook(loreRows, {
@@ -30930,7 +30933,7 @@ function computeInjectAndPositionPlans(entries, disabledIds, opts) {
       continue;
     }
     const final = targetContent.get(c.entry.id);
-    if (final !== undefined && final !== c.entry.content) {
+    if (final !== undefined && final !== (c.entry.storedContent ?? c.entry.content)) {
       mutated.push({ entryId: c.entry.id, content: final });
     }
   }
@@ -31118,7 +31121,7 @@ function risuScanOptions(entry, messageCount, defaultDepth, fullWordMatching, re
     if (name === "exclude_keys_all")
       excludedGroups.push({ keys: args, all: true });
   }
-  const depth = entry.scan_depth ?? defaultDepth;
+  const depth = keys.scan_depth ?? defaultDepth;
   return {
     excludeGreeting: true,
     ...typeof depth === "number" ? { messageStart: messageCount - depth } : {},
@@ -31742,18 +31745,19 @@ function createLumiInterceptors(deps) {
         entries: ctx.entries.map((e) => {
           const hostKeyScan = ownsPreset && typeof e.extensions?.["_risu_source_hash"] === "string";
           const source = recovered.get(e.id) ?? e;
-          const force = hostKeyScan && e.constant ? source.extensions["_risu_force_activate"] : undefined;
+          const force = source.disabled && !e.disabled ? false : hostKeyScan && source.constant ? source.extensions["_risu_force_activate"] : undefined;
           return {
             id: e.id,
             disabled: e.disabled,
             hostKeyScan,
             ...typeof force === "boolean" ? { forceActivation: force } : {},
             ...hostKeyScan && e.constant && e.use_probability && e.probability <= 0 ? { zeroProbability: true } : {},
-            ...ownsPreset && e.scan_depth != null ? { scanDepth: e.scan_depth } : {},
+            ...ownsPreset && source.scan_depth != null ? { scanDepth: source.scan_depth } : {},
             comment: typeof e.comment === "string" ? e.comment : "",
             key: Array.isArray(e.key) ? e.key : [],
             keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
             content: typeof source.content === "string" ? source.content : "",
+            storedContent: e.content,
             priority: typeof e.priority === "number" ? e.priority : 0,
             extensions: e.extensions
           };
@@ -31887,7 +31891,7 @@ function createLumiInterceptors(deps) {
           const current = mutations.get(entry.id);
           const projection = recovered.get(entry.id);
           const effective = projection ?? entry;
-          const preventRecursion = settings?.disableRecursion && effective.extensions["_risu_recursive"] !== true;
+          const preventRecursion = effective.prevent_recursion && !entry.prevent_recursion || settings?.disableRecursion && effective.extensions["_risu_recursive"] !== true;
           const prior = effective.extensions["_risu_prior_probabilities"];
           const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite) ? [...prior, effective.probability] : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
           const scan = ownsPreset && !entry.constant && (projection !== undefined || entry.key.length > 0) ? risuScanOptions(entry, messageCount, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : undefined;

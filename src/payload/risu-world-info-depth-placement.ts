@@ -174,6 +174,10 @@ function hasLegacySeparator(lore: LoreBook): boolean {
   return lore.key.includes(';') || lore.secondkey.includes(';');
 }
 
+function skippedLeadingCommands(lore: LoreBook): boolean {
+  return /^[^\n\S]*\n\s*@@/.test(lore.content);
+}
+
 // Earlier projections collapsed required key groups into the primary alternatives.
 // Reconstruct the old stamp from the archive so a live edit never inherits its gates.
 function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string[] {
@@ -186,7 +190,7 @@ function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string
     hashes.push(...rowHashes({ ...row }));
   }
   const extensions = { ...row.extensions };
-  if (/^[^\n\S]*\n\s*@@/.test(lore.content)) {
+  if (skippedLeadingCommands(lore)) {
     const plain = mapLoreBookEntry({ ...lore, content: '' }, row.world_book_id, new Map(), 0, () => row.id);
     hashes.push(...rowHashes({ ...plain, content: lore.content, group_name: row.group_name }));
   }
@@ -215,7 +219,8 @@ function legacyActivationHashes(lore: LoreBook, row: LumiWorldBookEntry): string
 // The direct importer ignored card options before the older mapper combined key groups.
 function directCardHashes(lore: LoreBook, original: Record<string, unknown>): string[] {
   const options = record(original['extensions']);
-  if (!lore.alwaysActive && !lore.useRegex && !hasLegacySeparator(lore) && !Object.keys(options ?? {}).length) return [];
+  if (!lore.alwaysActive && !lore.useRegex && !hasLegacySeparator(lore) &&
+      !skippedLeadingCommands(lore) && !Object.keys(options ?? {}).length) return [];
   const previous = loreBookSchema.parse({
     key: lore.key, secondkey: lore.secondkey, insertorder: lore.insertorder,
     id: typeof original['id'] === 'string' ? original['id'] : undefined,
@@ -251,7 +256,8 @@ function buildModuleRows(
     resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
   const hasActivationRules = (lore: LoreBook) =>
-    lore.useRegex || hasLegacySeparator(lore) || /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/
+    lore.useRegex || hasLegacySeparator(lore) || skippedLeadingCommands(lore) ||
+    /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/
       .test(withLegacyProbability(lore));
   if (!placements.some(Boolean) && !loreRows.some(hasActivationRules)) return new Map();
 
