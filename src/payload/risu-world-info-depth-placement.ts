@@ -240,7 +240,8 @@ function buildModuleRows(
     resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
   const hasActivationRules = (lore: LoreBook) =>
-    /@@(?:additional_keys|activate|match_partial_word|recursive|probability)\b/.test(withLegacyProbability(lore));
+    lore.useRegex || /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/
+      .test(withLegacyProbability(lore));
   if (!placements.some(Boolean) && !loreRows.some(hasActivationRules)) return new Map();
 
   const projected = mapLoreBook(loreRows, {

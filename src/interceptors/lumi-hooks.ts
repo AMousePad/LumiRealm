@@ -199,9 +199,9 @@ function risuScanOptions(
     }
   }
   const excludedGroups: { keys: readonly string[]; all?: true }[] = [];
-  let matchWholeWords = entry.match_whole_words === true ||
+  let matchWholeWords = keys.match_whole_words === true ||
     (fullWordMatching && keys.extensions['_risu_match_partial_word'] !== true);
-  const { active } = readLoreDecorators(entry.content, entry.extensions['_risu_decorators']);
+  const { active } = readLoreDecorators(keys.content, keys.extensions['_risu_decorators']);
   for (const { name, args } of active) {
     if (name === 'match_full_word' || name === 'match_partial_word') matchWholeWords = name === 'match_full_word';
     if (name === 'exclude_keys' && args.length) excludedGroups.push({ keys: args });
@@ -212,9 +212,9 @@ function risuScanOptions(
     excludeGreeting: true,
     ...(typeof depth === 'number' ? { messageStart: messageCount - depth } : {}),
     ...(recovered ? { primaryKeys: recovered.key } : {}),
-    ...(groups.length ? { secondaryGroups: groups } : {}),
+    ...(groups.length || (recovered && entry.selective) ? { secondaryGroups: groups } : {}),
     ...(excludedGroups.length ? { excludedGroups } : {}),
-    ...(entry.use_regex ? { regexLiterals: true } : { literalMode: 'risu', matchWholeWords }),
+    ...(keys.use_regex ? { regexLiterals: true } : { literalMode: 'risu', matchWholeWords }),
   };
 }
 
@@ -1085,7 +1085,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
         {
           entries: ctx.entries.map((e) => {
             const hostKeyScan = ownsPreset && typeof e.extensions?.['_risu_source_hash'] === 'string';
-            const force = hostKeyScan && e.constant ? (recovered.get(e.id) ?? e).extensions['_risu_force_activate'] : undefined;
+            const source = recovered.get(e.id) ?? e;
+            const force = hostKeyScan && e.constant ? source.extensions['_risu_force_activate'] : undefined;
             return {
               id: e.id,
               disabled: e.disabled,
@@ -1096,7 +1097,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
               comment: typeof e.comment === 'string' ? e.comment : '',
               key: Array.isArray(e.key) ? e.key : [],
               keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
-              content: typeof e.content === 'string' ? e.content : '',
+              content: typeof source.content === 'string' ? source.content : '',
               priority: typeof e.priority === 'number' ? e.priority : 0,
               extensions: e.extensions,
             };

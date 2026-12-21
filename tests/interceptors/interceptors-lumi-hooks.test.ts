@@ -899,6 +899,39 @@ describe('createLumiInterceptors', () => {
     expect(saved.use_probability).toBe(false);
   });
 
+  test.each([
+    { key: '/drag[o]n/i', use_regex: true, extensions: {}, scan: { regexLiterals: true } },
+    { key: 'dragon', use_regex: false, extensions: { match_whole_words: true }, scan: { matchWholeWords: true } },
+    { key: 'dragon', use_regex: false, extensions: { selectiveLogic: 2 },
+      scan: { secondaryGroups: [], excludedGroups: [{ keys: ['castle'] }] } },
+    { key: 'dragon', use_regex: false, extensions: { delay: 3 }, scan: {} },
+  ])('convertCharbook restores a direct import scan only for unchanged rows %j', async ({ key, use_regex, extensions, scan }) => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    const content = '@@position pt_secret\nFound';
+    const secondary = 'selectiveLogic' in extensions ? ['castle'] : [];
+    const selective = secondary.length > 0;
+    const source = { entries: [{ keys: [key], content, use_regex, extensions, secondary_keys: secondary, selective }] };
+    const old = loreBookSchema.parse({ key, content, insertorder: 0, selective, secondkey: secondary.join(',') });
+    const saved = { ...mapLoreBookEntry(old, 'book', new Map(), 0, () => 'old'),
+      exclude_greeting: false, book_source: 'character' };
+    const active = makeStubActiveCard();
+    Object.assign(active.lumirealm, { source: { card: { data: { character_book: source } } } });
+    deps.activeCardByChat.set('chat-1', active);
+    createLumiInterceptors(deps).registerAll();
+    const result = await captured.worldInfoInterceptor!({ chatId: 'chat-1', userId: 'user-1', characterId: 'char-1',
+      entries: [saved, { ...saved, id: 'edited', content: 'Edited' }], ownsPreset: true, messages: [],
+      chatTurn: 0, chatMetadata: {}, activationSettings: { globalScanDepth: 5 },
+    }) as { mutated: { id: string; scan: object }[]; disabled?: string[] };
+    const scans = Object.fromEntries(result.mutated.map(m => [m.id, m.scan]));
+    expect(scans.old).toMatchObject({ primaryKeys: [key], ...scan });
+    expect(result.disabled ?? []).toEqual('delay' in extensions ? ['old'] : []);
+    expect(scans.edited).toMatchObject({ literalMode: 'risu', matchWholeWords: false });
+    expect(scans.edited).not.toHaveProperty('primaryKeys');
+    expect(scans.edited).not.toHaveProperty('excludedGroups');
+    expect(saved).toMatchObject({ content, use_regex: false, match_whole_words: false, selective });
+  });
+
   test('recovers the original card percentage on an unedited older direct import', async () => {
     setupSpindle(stub, captured, true);
     const { deps } = makeMockDeps();

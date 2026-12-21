@@ -30108,7 +30108,7 @@ function buildModuleRows(rawRows, dropEmpty, originalEntries) {
       originals.push(record3(originalEntries[index]) ?? undefined);
   }
   const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true));
-  const hasActivationRules = (lore) => /@@(?:additional_keys|activate|match_partial_word|recursive|probability)\b/.test(withLegacyProbability(lore));
+  const hasActivationRules = (lore) => lore.useRegex || /@@(?:additional_keys|activate|activate_only_after|exclude_keys(?:_all)?|match_(?:partial|full)_word|recursive|probability)\b/.test(withLegacyProbability(lore));
   if (!placements.some(Boolean) && !loreRows.some(hasActivationRules))
     return new Map;
   const projected = mapLoreBook(loreRows, {
@@ -31096,8 +31096,8 @@ function risuScanOptions(entry, messageCount, defaultDepth, fullWordMatching, re
     }
   }
   const excludedGroups = [];
-  let matchWholeWords = entry.match_whole_words === true || fullWordMatching && keys.extensions["_risu_match_partial_word"] !== true;
-  const { active } = readLoreDecorators(entry.content, entry.extensions["_risu_decorators"]);
+  let matchWholeWords = keys.match_whole_words === true || fullWordMatching && keys.extensions["_risu_match_partial_word"] !== true;
+  const { active } = readLoreDecorators(keys.content, keys.extensions["_risu_decorators"]);
   for (const { name, args } of active) {
     if (name === "match_full_word" || name === "match_partial_word")
       matchWholeWords = name === "match_full_word";
@@ -31111,9 +31111,9 @@ function risuScanOptions(entry, messageCount, defaultDepth, fullWordMatching, re
     excludeGreeting: true,
     ...typeof depth === "number" ? { messageStart: messageCount - depth } : {},
     ...recovered ? { primaryKeys: recovered.key } : {},
-    ...groups.length ? { secondaryGroups: groups } : {},
+    ...groups.length || recovered && entry.selective ? { secondaryGroups: groups } : {},
     ...excludedGroups.length ? { excludedGroups } : {},
-    ...entry.use_regex ? { regexLiterals: true } : { literalMode: "risu", matchWholeWords }
+    ...keys.use_regex ? { regexLiterals: true } : { literalMode: "risu", matchWholeWords }
   };
 }
 function cardWorldInfoSettings(active, ownsPreset) {
@@ -31729,7 +31729,8 @@ function createLumiInterceptors(deps) {
       const outcome = runWorldInfoInterceptor({
         entries: ctx.entries.map((e) => {
           const hostKeyScan = ownsPreset && typeof e.extensions?.["_risu_source_hash"] === "string";
-          const force = hostKeyScan && e.constant ? (recovered.get(e.id) ?? e).extensions["_risu_force_activate"] : undefined;
+          const source = recovered.get(e.id) ?? e;
+          const force = hostKeyScan && e.constant ? source.extensions["_risu_force_activate"] : undefined;
           return {
             id: e.id,
             disabled: e.disabled,
@@ -31740,7 +31741,7 @@ function createLumiInterceptors(deps) {
             comment: typeof e.comment === "string" ? e.comment : "",
             key: Array.isArray(e.key) ? e.key : [],
             keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
-            content: typeof e.content === "string" ? e.content : "",
+            content: typeof source.content === "string" ? source.content : "",
             priority: typeof e.priority === "number" ? e.priority : 0,
             extensions: e.extensions
           };
