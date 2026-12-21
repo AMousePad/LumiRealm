@@ -40,6 +40,8 @@ export interface WorldInfoCtx {
   readonly entries: readonly WorldInfoEntryView[];
   readonly messages: readonly WorldInfoMessageView[];
   readonly chatTurn: number;
+  // loadLoreBookV3Prompt counts the greeting even when it has no text.
+  readonly risuChatLength?: number;
   readonly chatMetadata: Readonly<Record<string, unknown>>;
   /** Default scan window for predicate scans. Null scans all messages. */
   readonly defaultScanDepth?: number | null;
@@ -210,7 +212,7 @@ export function isGreetingPredicate(
   const want = parseInt(wantRaw, 10);
   if (!Number.isFinite(want)) return { keep: true };
   const greeting = ctx.messages.find((m) => m.is_greeting === true);
-  if (!greeting) {
+  if (!greeting && ctx.risuChatLength === undefined) {
     const first = ctx.messages[0];
     const fallbackIsGreetingTurn =
       ctx.messages.length === 1 && first !== undefined && first.role !== 'user';
@@ -218,7 +220,7 @@ export function isGreetingPredicate(
     if (want === 0) return { keep: true };
     return { keep: false, reason: `is_greeting:swipe_unknown(want=${want})` };
   }
-  const idx = greeting.greeting_index ?? 0;
+  const idx = greeting?.greeting_index ?? (ctx.risuChatLength !== undefined ? ctx.chatMetadata.activeGreetingIndex : undefined) ?? 0;
   if (idx === want) return { keep: true };
   return { keep: false, reason: `is_greeting:greeting_index=${idx}!=${want}` };
 }
@@ -231,7 +233,7 @@ export function activateOnlyAfterPredicate(
   if (minRaw === undefined) return { keep: true };
   const min = parseInt(minRaw, 10);
   if (!Number.isFinite(min)) return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  const len = ctx.risuChatLength ?? chatLengthRisuFrame(ctx.messages);
   if (len >= min) return { keep: true };
   return { keep: false, reason: `activate_only_after:${len}<${min}` };
 }
@@ -243,8 +245,8 @@ export function activateOnlyEveryPredicate(
   const everyRaw = args[0];
   if (everyRaw === undefined) return { keep: true };
   const every = parseInt(everyRaw, 10);
-  if (!Number.isFinite(every) || every <= 0) return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  if (!Number.isFinite(every) || (ctx.risuChatLength === undefined && every <= 0)) return { keep: true };
+  const len = ctx.risuChatLength ?? chatLengthRisuFrame(ctx.messages);
   if (len % every === 0) return { keep: true };
   return { keep: false, reason: `activate_only_every:${len}%${every}!=0` };
 }

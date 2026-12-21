@@ -556,6 +556,33 @@ describe('createLumiInterceptors', () => {
     expect(stub.chatsUpdateCalls.length).toBe(0);
   });
 
+  test('loadLoreBookV3Prompt counts an empty greeting once for gates but omits it from the keyword scan', async () => {
+    setupSpindle(stub, captured, true);
+    const { deps } = makeMockDeps();
+    createLumiInterceptors(deps).registerAll();
+    const row = (id: string, gate: string) => worldInfoEntry(id, {
+      content: '@@' + gate + '\nBody', key: ['dragon'], extensions: { _risu_source_hash: 'stamp' },
+    });
+    const run = (messages: ReturnType<typeof worldInfoMessage>[], ownsPreset = true, activeGreetingIndex = 0) =>
+      captured.worldInfoInterceptor!({
+        chatId: 'chat-1', ownsPreset, messages, chatTurn: messages.length, chatMetadata: { activeGreetingIndex },
+        activationSettings: { globalScanDepth: 5 },
+        entries: [row('after', 'activate_only_after 2'), row('cycle', 'activate_only_every 2'),
+          row('never', 'activate_only_every 0'), row('initial', 'is_greeting 0')],
+      });
+    const user = worldInfoMessage('1', 'dragon');
+    const first = worldInfoMessage('0', 'hello', { role: 'assistant', is_user: false, is_greeting: true, greeting_index: 0 });
+    for (const messages of [[user], [first, user]]) {
+      const result = await run(messages);
+      expect(result).toMatchObject({ disabled: ['never'] });
+      expect(result).toHaveProperty('mutated.0.scan.excludeGreeting', true);
+    }
+    expect(await run([])).toMatchObject({ disabled: ['after', 'cycle', 'never'] });
+    expect(await run([user, user])).toMatchObject({ disabled: ['cycle', 'never'] });
+    expect(await run([user], true, 1)).toMatchObject({ disabled: ['never', 'initial'] });
+    expect(await run([user], false)).toMatchObject({ disabled: ['after', 'cycle', 'initial'] });
+  });
+
   test('loadLoreBookV3Prompt applies probability to imported constants except explicit activation', async () => {
     setupSpindle(stub, captured);
     const { deps } = makeMockDeps();

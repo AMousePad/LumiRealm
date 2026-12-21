@@ -30606,7 +30606,7 @@ function isGreetingPredicate(args, ctx) {
   if (!Number.isFinite(want))
     return { keep: true };
   const greeting = ctx.messages.find((m) => m.is_greeting === true);
-  if (!greeting) {
+  if (!greeting && ctx.risuChatLength === undefined) {
     const first = ctx.messages[0];
     const fallbackIsGreetingTurn = ctx.messages.length === 1 && first !== undefined && first.role !== "user";
     if (!fallbackIsGreetingTurn)
@@ -30615,7 +30615,7 @@ function isGreetingPredicate(args, ctx) {
       return { keep: true };
     return { keep: false, reason: `is_greeting:swipe_unknown(want=${want})` };
   }
-  const idx = greeting.greeting_index ?? 0;
+  const idx = greeting?.greeting_index ?? (ctx.risuChatLength !== undefined ? ctx.chatMetadata.activeGreetingIndex : undefined) ?? 0;
   if (idx === want)
     return { keep: true };
   return { keep: false, reason: `is_greeting:greeting_index=${idx}!=${want}` };
@@ -30627,7 +30627,7 @@ function activateOnlyAfterPredicate(args, ctx) {
   const min = parseInt(minRaw, 10);
   if (!Number.isFinite(min))
     return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  const len = ctx.risuChatLength ?? chatLengthRisuFrame(ctx.messages);
   if (len >= min)
     return { keep: true };
   return { keep: false, reason: `activate_only_after:${len}<${min}` };
@@ -30637,9 +30637,9 @@ function activateOnlyEveryPredicate(args, ctx) {
   if (everyRaw === undefined)
     return { keep: true };
   const every = parseInt(everyRaw, 10);
-  if (!Number.isFinite(every) || every <= 0)
+  if (!Number.isFinite(every) || ctx.risuChatLength === undefined && every <= 0)
     return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  const len = ctx.risuChatLength ?? chatLengthRisuFrame(ctx.messages);
   if (len % every === 0)
     return { keep: true };
   return { keep: false, reason: `activate_only_every:${len}%${every}!=0` };
@@ -31689,6 +31689,7 @@ function createLumiInterceptors(deps) {
           inlineDecCount += 1;
         }
       }
+      const messageCount = ownsPreset ? ctx.messages.filter((m) => !m.is_greeting).length : 0;
       const deferPositionPtToHost = ownsPreset && hasOwnedPresetCapability(typeof spindle !== "undefined" ? spindle.host : undefined);
       const outcome = runWorldInfoInterceptor({
         entries: ctx.entries.map((e) => ({
@@ -31712,6 +31713,7 @@ function createLumiInterceptors(deps) {
           ...m.greeting_index !== undefined ? { greeting_index: m.greeting_index } : {}
         })),
         chatTurn: ctx.chatTurn,
+        ...ownsPreset ? { risuChatLength: messageCount + 1 } : {},
         chatMetadata: ctx.chatMetadata,
         defaultScanDepth
       }, verboseFn, { deferPositionPtToHost });
@@ -31821,7 +31823,6 @@ function createLumiInterceptors(deps) {
             placement
           });
         }
-        const messageCount = ownsPreset ? ctx.messages.filter((m) => !m.is_greeting).length : 0;
         const rows = ownsPreset ? orderRisuLore(selectionEntries, "source") : selectionEntries;
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);

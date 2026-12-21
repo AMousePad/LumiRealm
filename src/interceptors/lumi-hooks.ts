@@ -1068,6 +1068,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
           inlineDecCount += 1;
         }
       }
+      const messageCount = ownsPreset ? ctx.messages.filter(m => !m.is_greeting).length : 0;
       const deferPositionPtToHost = ownsPreset && hasOwnedPresetCapability(
         typeof spindle !== 'undefined' ? (spindle as { host?: { capabilities?: Record<string, unknown> } }).host : undefined,
       );
@@ -1096,6 +1097,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             ...(m.greeting_index !== undefined ? { greeting_index: m.greeting_index } : {}),
           })),
           chatTurn: ctx.chatTurn,
+          ...(ownsPreset ? { risuChatLength: messageCount + 1 } : {}),
           chatMetadata: ctx.chatMetadata,
           defaultScanDepth,
         },
@@ -1258,7 +1260,6 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             placement,
           });
         }
-        const messageCount = ownsPreset ? ctx.messages.filter(m => !m.is_greeting).length : 0;
         const rows = ownsPreset ? orderRisuLore(selectionEntries, 'source') : selectionEntries;
         for (const [sourceOrder, entry] of rows.entries()) {
           const current = mutations.get(entry.id);
