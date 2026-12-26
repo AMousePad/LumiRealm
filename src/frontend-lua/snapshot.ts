@@ -9,7 +9,7 @@ import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
 import { sortLorebookEntriesBySourceOrder, moduleLorebookSources } from '../interpreter/runtime/lorebook.js';
 import { LOCAL_LORE_KEY, readLocalLore } from '../interpreter/runtime/local-lore.js';
 
-export function runtimeDisplaySnapshot({ moduleLorebooks, togglePreferences: _preferences, presetToggles: _preset, ...config }: RuntimeConfig, state: FrontendRuntimeState): DisplaySnapshot {
+export function runtimeDisplaySnapshot({ moduleLorebooks, cardVersion: _card, togglePreferences: _preferences, presetToggles: _preset, ...config }: RuntimeConfig, state: FrontendRuntimeState): DisplaySnapshot {
   const character = state.character();
   const persona = state.persona();
   const messagesHost = state.hostMessages();

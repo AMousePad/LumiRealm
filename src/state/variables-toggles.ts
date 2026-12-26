@@ -148,7 +148,7 @@ export interface VariablesTogglesDeps {
     chatId: string,
     userId: string,
     vars: import('../display/snapshot.js').DisplaySnapshot['vars'],
-    opts?: { guiReload?: boolean },
+    opts?: { force?: boolean; guiReload?: boolean },
   ) => void;
   readonly log: {
     readonly info: (m: string) => void;
@@ -258,7 +258,7 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     } else {
       log.debug(`variables.refresh: unchanged chat=${chatId} seq=${result.entry.seq}`);
     }
-    deps.pushDisplaySnapshot?.(active, chatId, userId, scopes, opts?.guiReload ? { guiReload: true } : undefined);
+    deps.pushDisplaySnapshot?.(active, chatId, userId, scopes, opts);
   }
 
   async function writeLocalVariable(

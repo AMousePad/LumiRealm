@@ -151,9 +151,7 @@ import {
   makeMaybeFinalizeImport,
 } from './boot/misc.js';
 import { createVariablesTogglesService } from './state/variables-toggles.js';
-import { assembleRuntimeConfig } from './state/display-snapshot-assembly.js';
-import { readTogglePreferences } from './state/toggle-preferences.js';
-import { presetToggleValues } from './state/preset-toggle-values.js';
+import { createDisplayDelivery } from './state/display-delivery.js';
 import { createSettingsService } from './state/settings-service.js';
 import { makeCaptureUserId } from './boot/capture-user.js';
 import { createImportCardOrchestrator } from './boot/import-card.js';
@@ -898,21 +896,17 @@ const applySvgRasterIndex = createApplySvgRasterIndex({
 
 const TRANSLATE_TARGET_LANG = 'en';
 
-let runtimeConfigVersion = 0;
-async function assembleRuntimeSnapshot(active: ActiveCard, chatId: string, userId: string) {
-  const configVersion = ++runtimeConfigVersion;
-  const snapshot = await assembleRuntimeConfig({
-    modulesByNamespaceFromCard,
-    legacyMediaFindings: uid => getCachedSettingsSync(uid).legacyMediaFindings,
-    getCompiledLibraries: active => {
-      const id = active.card.character_id;
-      let compiled = compiledByCharacter.get(id);
-      if (!compiled) { compiled = prepareTriggers(active.card.risuPayload, id); compiledByCharacter.set(id, compiled); }
-      return compiled.filter(entry => entry.type === 'library');
-    },
-  }, active, chatId, userId);
-  return { ...snapshot, configVersion, togglePreferences: await readTogglePreferences(userId), presetToggles: presetToggleValues(chatId, userId) };
-}
+const displayDelivery = createDisplayDelivery({
+  activeCards: activeCardByChat, send, debugEnabled: () => logStore.shouldEmit('debug', logUid()), debug: log.debug,
+  modulesByNamespaceFromCard,
+  legacyMediaFindings: uid => getCachedSettingsSync(uid).legacyMediaFindings,
+  getCompiledLibraries: active => {
+    const id = active.card.character_id;
+    let compiled = compiledByCharacter.get(id);
+    if (!compiled) { compiled = prepareTriggers(active.card.risuPayload, id); compiledByCharacter.set(id, compiled); }
+    return compiled.filter(entry => entry.type === 'library');
+  },
+});
 
 const variablesTogglesService = createVariablesTogglesService({
   visibleChatForUser: (userId) => lastActiveChatByUser.get(userId),
@@ -933,15 +927,8 @@ const variablesTogglesService = createVariablesTogglesService({
   refreshBgHtml,
   send,
   pushDisplaySnapshot: (active, chatId, userId, _vars, opts) => {
-    void assembleRuntimeSnapshot(active, chatId, userId)
-      .then((snapshot) => {
-        send({
-          type: 'display_snapshot',
-          snapshot,
-          ...(opts?.guiReload ? { reason: 'gui-reload' as const } : {}),
-        }, userId);
-      })
-      .catch((err) => { log.warn(`pushDisplaySnapshot: assemble failed chat=${chatId}: ${errMsg(err)}`); });
+    void displayDelivery.push(active, chatId, userId, opts)
+      .catch(err => log.warn(`Display update failed: ${errMsg(err)}`));
   },
   log,
   errMsg,
@@ -954,12 +941,15 @@ const writeToggleValue = variablesTogglesService.writeToggleValue;
 const frontendLua = createFrontendLuaBackend(spindle as typeof spindle & FrontendLuaHostContract, async (chatId, characterId, userId) => {
   const active = await ensureActiveCardForChat(chatId, characterId, userId);
   if (!active) throw new Error('The chat has no active Risu runtime');
-  const snapshot = await assembleRuntimeSnapshot(active, chatId, userId);
+  const snapshot = await displayDelivery.full(chatId, characterId, userId);
   return { snapshot, settings: getCachedSettingsSync(userId) };
-});
+}, displayDelivery.forget);
 spindle.on('FRONTEND_SESSION_CLOSED', userScoped(async (raw, userId) => {
   const sessionId = (raw as { frontendSessionId?: string })?.frontendSessionId;
-  if (userId && sessionId) frontendLua.disconnect(userId, sessionId);
+  if (userId && sessionId) {
+    displayDelivery.forget(userId);
+    frontendLua.disconnect(userId, sessionId);
+  }
 }));
 
 const triggerDispatcher = createTriggerDispatcher({

@@ -46,17 +46,21 @@ export type RuntimeSettings = Pick<RisuCompatSettings, 'auxConnectionId' | 'auxM
 export type RuntimeConfig = Pick<DisplaySnapshot, 'configVersion' | 'chatId' | 'characterId' | 'scriptstateDefaults'
   | 'screenWidth' | 'screenHeight' | 'legacyMediaFindings' | 'modulesByNamespace' | 'compiledLibraries'
   | 'hasEditDisplayLua' | 'hasEditAtActions' | 'luaTriggers' | 'atActions'> & {
+    readonly cardVersion?: number;
     readonly togglePreferences: Record<string, string> | null;
     readonly presetToggles: Readonly<Record<string, string>>;
     readonly moduleLorebooks: readonly unknown[];
     readonly attachedModuleWorldBookIds: readonly string[];
     readonly character: Pick<DisplaySnapshot['character'], 'jailbreakPrompt' | 'globalNote' | 'authorsNote' | 'additionalAssets' | 'emotionImages'>;
   };
+export type DisplayUpdate = Pick<RuntimeConfig, 'chatId' | 'characterId' | 'screenWidth' | 'screenHeight'
+  | 'legacyMediaFindings' | 'togglePreferences' | 'presetToggles'> & { readonly cardVersion: number; readonly configVersion: number };
 export interface RuntimeBootstrap { state: RuntimeStateDto; snapshot: RuntimeConfig; settings: RuntimeSettings }
 export type RuntimeService =
   | { kind: 'lore.resolve'; reserveTokens?: number }
   | { kind: 'lore.createCharacter'; entry: Record<string, unknown> }
   | { kind: 'bootstrap' }
+  | { kind: 'config.read' }
   | { kind: 'state.read' }
   | { kind: 'state.write'; command: RuntimeStateCommand; mutationId: string }
   | { kind: 'llm.generate'; request: Parameters<NonNullable<HostApi['llm']>['generate']>[0] }

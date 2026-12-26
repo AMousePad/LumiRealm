@@ -23996,7 +23996,7 @@ function imageUrlFromId(imageId) {
 }
 
 // src/frontend-lua/snapshot.ts
-function runtimeDisplaySnapshot({ moduleLorebooks, togglePreferences: _preferences, presetToggles: _preset, ...config }, state) {
+function runtimeDisplaySnapshot({ moduleLorebooks, cardVersion: _card, togglePreferences: _preferences, presetToggles: _preset, ...config }, state) {
   const character = state.character();
   const persona = state.persona();
   const messagesHost = state.hostMessages();
@@ -24406,17 +24406,46 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
         receiver.receive(raw).catch(report);
         return true;
       }
-      if (connected && message?.type === "display_snapshot")
+      if (connected && (message?.type === "display_snapshot" || message?.type === "display_update")) {
         updateSharedPreferences(raw.snapshot);
+      }
       return false;
     },
     async snapshot(value) {
       const entry = await ensure(value.chatId, value.characterId);
-      if ((value.configVersion ?? 0) < (entry.config.configVersion ?? 0))
-        return;
-      entry.config = value;
-      entry.state.setToggles(updateSharedPreferences(value), value.presetToggles);
-      publish(entry);
+      entry.updates = entry.updates.then(async () => {
+        entry.lifetime.signal.throwIfAborted();
+        if ((value.configVersion ?? 0) < (entry.config.configVersion ?? 0))
+          return;
+        let config;
+        if ("character" in value)
+          config = value;
+        else if (entry.config.cardVersion === value.cardVersion)
+          config = { ...entry.config, ...value };
+        else {
+          const read2 = () => services.call(value.chatId, value.characterId, { kind: "config.read" });
+          try {
+            config = await read2();
+          } catch (error) {
+            if (entry.lifetime.signal.aborted)
+              throw error;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            entry.lifetime.signal.throwIfAborted();
+            config = await read2();
+          }
+          entry.lifetime.signal.throwIfAborted();
+        }
+        entry.config = config;
+        entry.state.setToggles(updateSharedPreferences(config), config.presetToggles);
+        publish(entry);
+      });
+      try {
+        await entry.updates;
+      } catch (error) {
+        if (entries.get(value.chatId) === entry)
+          remove(entry, "The Lua configuration could not be synchronized");
+        throw error;
+      }
     },
     settings(value) {
       for (const entry of entries.values())
@@ -43949,6 +43978,11 @@ function mount(ctx) {
     auxDebug?.handleBackendMessage({ type: "aux_debug_capture", id: ++auxCaptureId, ts: Date.now(), chatId, ...event });
   });
   cleanups.push(() => frontendLua.dispose());
+  cleanups.push(ctx.events.on("__ws_close", (raw) => {
+    const close = raw;
+    const reason = close?.reason === "WebSocket subscriber too slow" ? "slow subscriber" : "other";
+    flog2.debug(`Display connection closed code=${Number(close?.code)} reason=${reason}`);
+  }));
   const displayResolver = createDisplayResolver((chatId, vars) => {
     frontendLua.writeback(chatId, vars);
   }, activationPatterns, (messageId) => {
@@ -44207,7 +44241,9 @@ function mount(ctx) {
     if (frontendLua.receive(raw))
       return;
     const msg = raw;
-    if (!isLogTransportNoise(msg.type))
+    if (msg.type === "display_snapshot" || msg.type === "display_update")
+      flog2.trace(`frontend recv: ${msg.type}`);
+    else if (!isLogTransportNoise(msg.type))
       flog2.trace(`frontend recv: ${msg.type}`, msg);
     if (msg.type === "log_state_pushed") {
       const level = isLogThreshold(msg.level) ? msg.level : DEFAULT_LOG_LEVEL;
@@ -44257,7 +44293,7 @@ function mount(ctx) {
       })();
       return;
     }
-    if (msg.type === "display_snapshot") {
+    if (msg.type === "display_snapshot" || msg.type === "display_update") {
       if (!isVisibleChat(msg.snapshot.chatId) && !frontendLua.owns(msg.snapshot.chatId))
         return;
       frontendLua.snapshot(msg.snapshot).then(() => {

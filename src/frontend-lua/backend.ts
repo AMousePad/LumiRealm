@@ -21,7 +21,9 @@ export interface FrontendLuaHostContract {
   sendToFrontend(payload: unknown, userId: string, options: { frontendSessionId: string }): void;
 }
 
-export function createFrontendLuaBackend(host: Omit<SpindleAPI, keyof FrontendLuaHostContract> & FrontendLuaHostContract, bootstrap: (chatId: string, characterId: string, userId: string) => Promise<Omit<RuntimeBootstrap, 'state'>>) {
+export function createFrontendLuaBackend(host: Omit<SpindleAPI, keyof FrontendLuaHostContract> & FrontendLuaHostContract,
+  bootstrap: (chatId: string, characterId: string, userId: string) => Promise<Omit<RuntimeBootstrap, 'state'>>,
+  onConfigFailure?: (userId: string) => void) {
   for (const capability of ['frontend-session-routing-v1', 'runtime-state-v1', 'required-context-handlers-v1', 'required-interceptors-v1']) {
     if (!host.host?.capabilities?.[capability]) throw new FrontendLuaUnavailableError(`Frontend Lua requires Lumiverse capability: ${capability}`);
   }
@@ -62,6 +64,11 @@ export function createFrontendLuaBackend(host: Omit<SpindleAPI, keyof FrontendLu
             value = { ...config, state: await readState(call.chatId, call.characterId, userId) };
             break;
           }
+          case 'config.read':
+            // Enforce the same chat and character ownership check as bootstrap.
+            await host.runtimeState.read(call.chatId, call.characterId, userId);
+            value = (await bootstrap(call.chatId, call.characterId, userId)).snapshot;
+            break;
           case 'state.read': value = await readState(call.chatId, call.characterId, userId); break;
           case 'lore.resolve': {
             const state = await host.runtimeState.read(call.chatId, call.characterId, userId);
@@ -101,6 +108,7 @@ export function createFrontendLuaBackend(host: Omit<SpindleAPI, keyof FrontendLu
         }
         reply = { type: 'lua_service_reply', requestId: call.requestId, ok: true, value };
       } catch (error) {
+        if (call.request?.kind === 'bootstrap' || call.request?.kind === 'config.read') onConfigFailure?.(userId);
         reply = { type: 'lua_service_reply', requestId: call.requestId, ok: false, error: error instanceof Error ? error.message : String(error) };
       }
       host.sendToFrontend(reply, userId, { frontendSessionId: sessionId });

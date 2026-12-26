@@ -13,7 +13,7 @@ import { runtimeDisplaySnapshot } from './snapshot.js';
 import { runFrontendLuaOperation } from './executor.js';
 import { setDisplayLuaEnvironment } from '../display/lua-runner.js';
 import { FrontendLuaUnavailableError, type FrontendLuaCall, type FrontendLuaOperation } from './protocol.js';
-import type { RuntimeBootstrap, RuntimeConfig, RuntimeSettings, RuntimeStateDto, RuntimeStatePatch } from './state-contract.js';
+import type { DisplayUpdate, RuntimeBootstrap, RuntimeConfig, RuntimeSettings, RuntimeStateDto, RuntimeStatePatch } from './state-contract.js';
 import { sameStateValue, type StateRevision } from './ordered-state.js';
 
 type StateEvent = { event: string; payload: Record<string, unknown>; revision: StateRevision; mutationId?: string };
@@ -63,7 +63,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
     if (changed.length) invalidate(next.chatId, changed, changed.includes('*'));
   }
 
-  function updateSharedPreferences(config: RuntimeConfig): RuntimeConfig['togglePreferences'] {
+  function updateSharedPreferences(config: RuntimeConfig | DisplayUpdate): RuntimeConfig['togglePreferences'] {
     const version = config.configVersion ?? 0;
     if (sharedPreferences && version <= sharedPreferences.version) return sharedPreferences.values;
     const changed = !sharedPreferences || !sameStateValue(sharedPreferences.values, config.togglePreferences);
@@ -280,13 +280,41 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       if (message?.type === 'lua_call' || message?.type === 'lua_cancel') {
         void receiver.receive(raw as FrontendLuaCall).catch(report); return true;
       }
-      if (connected && message?.type === 'display_snapshot') updateSharedPreferences((raw as { snapshot: RuntimeConfig }).snapshot);
+      if (connected && (message?.type === 'display_snapshot' || message?.type === 'display_update')) {
+        updateSharedPreferences((raw as { snapshot: RuntimeConfig | DisplayUpdate }).snapshot);
+      }
       return false;
     },
-    async snapshot(value: RuntimeConfig): Promise<void> {
+    async snapshot(value: RuntimeConfig | DisplayUpdate): Promise<void> {
       const entry = await ensure(value.chatId, value.characterId);
-      if ((value.configVersion ?? 0) < (entry.config.configVersion ?? 0)) return;
-      entry.config = value; entry.state.setToggles(updateSharedPreferences(value), value.presetToggles); publish(entry);
+      // Queue edits with state reads so a following Lua call cannot run the previous script.
+      entry.updates = entry.updates.then(async () => {
+        entry.lifetime.signal.throwIfAborted();
+        if ((value.configVersion ?? 0) < (entry.config.configVersion ?? 0)) return;
+        let config: RuntimeConfig;
+        if ('character' in value) config = value;
+        else if (entry.config.cardVersion === value.cardVersion) config = { ...entry.config, ...value };
+        else {
+          const read = () => services.call<RuntimeConfig>(value.chatId, value.characterId, { kind: 'config.read' });
+          try { config = await read(); }
+          catch (error) {
+            // An unchanged card may never broadcast again. Retry once within this entry's lifetime.
+            if (entry.lifetime.signal.aborted) throw error;
+            await new Promise(resolve => setTimeout(resolve, 100));
+            entry.lifetime.signal.throwIfAborted();
+            config = await read();
+          }
+          entry.lifetime.signal.throwIfAborted();
+        }
+        entry.config = config;
+        entry.state.setToggles(updateSharedPreferences(config), config.presetToggles);
+        publish(entry);
+      });
+      try { await entry.updates; }
+      catch (error) {
+        if (entries.get(value.chatId) === entry) remove(entry, 'The Lua configuration could not be synchronized');
+        throw error;
+      }
     },
     settings(value: RuntimeSettings): void { for (const entry of entries.values()) entry.settings = value; },
     writeback(chatId: string, values: Record<string, string>): void {
