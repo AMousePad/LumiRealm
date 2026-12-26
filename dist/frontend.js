@@ -23193,6 +23193,8 @@ class FrontendRuntimeState {
   messageIds = new Set;
   scriptEmptyIds = new Set;
   loreIds = new Set;
+  cachedMessages;
+  cachedLore;
   fieldNames = new Map;
   observedMessages = [];
   tail = Promise.resolve();
@@ -23277,7 +23279,10 @@ class FrontendRuntimeState {
     return patch;
   }
   publish(keys) {
+    if (keys.some((key) => key.startsWith('["lore",')))
+      this.cachedLore = undefined;
     if (keys.some((key) => key.startsWith('["message",'))) {
+      this.cachedMessages = undefined;
       const view = this.chatView(this.hostMessages());
       this.messages.splice(0, this.messages.length, ...view.messages);
       this.observedMessages = this.messages.map((message) => ({ ...message }));
@@ -23320,7 +23325,8 @@ class FrontendRuntimeState {
     return buildRisuChatView({ messages, scriptEmptyIds: this.scriptEmptyIds });
   }
   hostMessages() {
-    return [...this.messageIds].map((id) => this.object("message", id)).filter((value) => value.present).sort((a, b) => Number(a.index) - Number(b.index)).map(({ index: _index, present: _present, ...value }) => value);
+    this.cachedMessages ??= [...this.messageIds].map((id) => this.object("message", id)).filter((value) => value.present).sort((a, b) => Number(a.index) - Number(b.index)).map(({ index: _index, present: _present, ...value }) => value);
+    return this.cachedMessages.map((message) => ({ ...message }));
   }
   insertionContext(excludeId) {
     let firstIndex = Infinity, lastContentIndex = -Infinity;
@@ -23377,7 +23383,8 @@ class FrontendRuntimeState {
     this.stagedVariables.set(this.state.begin(patch), Object.keys(values));
   }
   lore() {
-    return [...this.loreIds].map((id) => this.object("lore", id)).filter((value) => value.present);
+    this.cachedLore ??= [...this.loreIds].map((id) => this.object("lore", id)).filter((value) => value.present);
+    return this.cachedLore.map((entry) => ({ ...entry }));
   }
   optimistic(command) {
     const patch = new Map;

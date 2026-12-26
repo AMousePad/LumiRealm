@@ -20,6 +20,8 @@ export class FrontendRuntimeState {
   private readonly messageIds = new Set<string>();
   private readonly scriptEmptyIds = new Set<string>();
   private readonly loreIds = new Set<string>();
+  private cachedMessages: HostMessage[] | undefined;
+  private cachedLore: HostWorldInfoEntry[] | undefined;
   private readonly fieldNames = new Map<string, Set<string>>();
   private observedMessages: HostMessage[] = [];
   private tail: Promise<void> = Promise.resolve();
@@ -92,7 +94,10 @@ export class FrontendRuntimeState {
   }
 
   private publish(keys: readonly string[]): void {
+    // Invalidate both views before any observer can read a mixed message and lore update.
+    if (keys.some(key => key.startsWith('["lore",'))) this.cachedLore = undefined;
     if (keys.some(key => key.startsWith('["message",'))) {
+      this.cachedMessages = undefined;
       const view = this.chatView(this.hostMessages());
       this.messages.splice(0, this.messages.length, ...view.messages);
       this.observedMessages = this.messages.map(message => ({ ...message }));
@@ -130,8 +135,9 @@ export class FrontendRuntimeState {
   }
 
   hostMessages(): HostMessage[] {
-    return [...this.messageIds].map(id => this.object('message', id)).filter(value => value.present)
+    this.cachedMessages ??= [...this.messageIds].map(id => this.object('message', id)).filter(value => value.present)
       .sort((a, b) => Number(a.index) - Number(b.index)).map(({ index: _index, present: _present, ...value }) => value as unknown as HostMessage);
+    return this.cachedMessages.map(message => ({ ...message }));
   }
 
   insertionContext(excludeId?: string): { firstIndex: number; trailing: { id: string; index: number }[] } {
@@ -171,7 +177,10 @@ export class FrontendRuntimeState {
     this.record(patch, 'vars', '', values);
     this.stagedVariables.set(this.state.begin(patch), Object.keys(values));
   }
-  lore(): HostWorldInfoEntry[] { return [...this.loreIds].map(id => this.object('lore', id)).filter(value => value.present) as unknown as HostWorldInfoEntry[]; }
+  lore(): HostWorldInfoEntry[] {
+    this.cachedLore ??= [...this.loreIds].map(id => this.object('lore', id)).filter(value => value.present) as unknown as HostWorldInfoEntry[];
+    return this.cachedLore.map(entry => ({ ...entry }));
+  }
 
   private optimistic(command: RuntimeStateCommand): StatePatch {
     const patch = new Map<string, unknown>();

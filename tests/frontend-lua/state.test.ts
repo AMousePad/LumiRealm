@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { OrderedRuntimeState } from '../../src/frontend-lua/ordered-state.js';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state.js';
 import type { RuntimeStateDto, RuntimeStateWrite } from '../../src/frontend-lua/state-contract.js';
 
@@ -32,6 +33,66 @@ test.each([null, {}, { toggle_mode: 'saved', toggle_empty: '', toggle_zero: '0' 
   expect(state.variable('ordinary', true)).toBe('changed');
   expect(state.variable('nullable', true)).toBe('fallback');
   expect(state.variable('toggle_mode', true)).toBe(preferences === null ? 'echo' : preferences.toggle_mode ?? 'preset');
+});
+
+test('warm reads reuse rows across unrelated updates and return independent copies', () => {
+  const data = initial();
+  data.lore.push({ id: 'book', content: 'original' });
+  const state = new FrontendRuntimeState(data, async () => { throw Error('Unexpected write'); }, () => {});
+  const messages = state.hostMessages(), lore = state.lore();
+  Object.assign(messages[1]!, { content: 'temporary' });
+  Object.assign(lore[0]!, { content: 'temporary' });
+  messages.reverse();
+  lore.pop();
+  const read = spyOn(OrderedRuntimeState.prototype, 'get');
+  try {
+    state.apply(revision(2), { chat: { id: 'chat', metadata: { chat_variables: { panel: 'open' } } } });
+    read.mockClear();
+    expect(state.hostMessages().map(row => row.content)).toEqual(['hello', 'before']);
+    expect(state.lore()[0]!.content).toBe('original');
+    expect(read).not.toHaveBeenCalled();
+    state.apply(revision(3), { message: { ...data.messages[1]!, content: 'edited' } });
+    read.mockClear();
+    expect(state.lore()[0]!.content).toBe('original');
+    expect(read).not.toHaveBeenCalled();
+    state.apply(revision(4), { loreEntry: { id: 'book', content: 'changed' } });
+    read.mockClear();
+    expect(state.hostMessages()[1]!.content).toBe('edited');
+    expect(read).not.toHaveBeenCalled();
+  } finally { read.mockRestore(); }
+});
+
+test('observers see current history and lore during insert, deletion and replacement', () => {
+  const data = initial();
+  data.lore.push({ id: 'book', content: 'original' });
+  let state: FrontendRuntimeState | undefined;
+  const seen: string[][] = [];
+  state = new FrontendRuntimeState(data, async () => { throw Error('Unexpected write'); }, () => {
+    if (state) seen.push([...state.hostMessages().map(row => row.content), ...state.lore().map(row => String(row.content))]);
+  });
+  state.lore();
+  state.apply(revision(3), { message: { id: 'middle', content: 'inserted', index_in_chat: 1, role: 'assistant' },
+    loreEntry: { id: 'book', content: 'new' } });
+  state.apply(revision(2), { loreEntry: { id: 'book', content: 'stale' } });
+  state.apply(revision(4), { deletedMessageId: 'middle', deletedLoreId: 'book' });
+  state.replace({ ...data, revision: revision(5), messages: [data.messages[0]!] });
+  expect(seen).toEqual([['hello', 'inserted', 'before', 'new'], ['hello', 'before'], ['hello', 'original']]);
+});
+
+test('rejected optimistic edits restore both cached views', async () => {
+  const data = initial();
+  data.lore.push({ id: 'book', content: 'original' });
+  const state = new FrontendRuntimeState(data, async () => { throw Error('Rejected'); }, () => {});
+  expect(state.lore()[0]!.content).toBe('original');
+  const pending = Promise.allSettled([
+    state.write({ kind: 'message.edit', id: 'user', content: 'pending' }),
+    state.write({ kind: 'lore.update', id: 'book', patch: { content: 'pending' } }),
+  ]);
+  expect(state.hostMessages()[1]!.content).toBe('pending');
+  expect(state.lore()[0]!.content).toBe('pending');
+  expect((await pending).map(result => result.status)).toEqual(['rejected', 'rejected']);
+  expect(state.hostMessages()[1]!.content).toBe('before');
+  expect(state.lore()[0]!.content).toBe('original');
 });
 
 test('snapshot and message patches convert host timestamps once', () => {
