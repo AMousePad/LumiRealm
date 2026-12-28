@@ -2,11 +2,8 @@
 
 import type { BlockMatch, EvaluatorCtx, BlockKind } from "./types.js";
 
-// Trim before truthy comparison because card-authored block arguments may
-// contain trailing whitespace.
-function isTruthy(s: string): boolean {
-  const t = s.trim();
-  return t === "true" || t === "1";
+function isTruthy(s: string | undefined): boolean {
+  return s === "true" || s === "1";
 }
 
 export function trimLines(p1: string): string {
@@ -64,12 +61,12 @@ export function blockStartMatcher(input: string, ctx: EvaluatorCtx): BlockMatch 
             statement.push(condition);
             break;
           case "and": {
-            const c2 = statement.pop()!;
+            const c2 = statement.pop();
             statement.push(isTruthy(condition) && isTruthy(c2) ? "1" : "0");
             break;
           }
           case "or": {
-            const c2 = statement.pop()!;
+            const c2 = statement.pop();
             statement.push(isTruthy(condition) || isTruthy(c2) ? "1" : "0");
             break;
           }
