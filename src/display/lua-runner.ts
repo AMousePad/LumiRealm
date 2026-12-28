@@ -22,7 +22,15 @@ setWasmoonExecutor(executeWasmoon);
 const varLog = makeSafeLogger('runtime.setVar');
 let environment: ((snapshot: DisplaySnapshot) => { api: HostApi; options: TriggerRuntimeOpts; flush(): Promise<void> }) | undefined;
 
-export function setDisplayLuaEnvironment(provider: typeof environment): void { environment = provider; }
+let pendingUpdates: ((chatId: string) => Promise<void> | undefined) | undefined;
+export function setDisplayLuaEnvironment(provider: typeof environment, pending?: typeof pendingUpdates): void {
+  environment = provider;
+  pendingUpdates = pending;
+}
+
+export function waitForDisplayUpdates(chatId: string) {
+  return pendingUpdates?.(chatId);
+}
 export function getDisplayLuaEnvironment(snapshot: DisplaySnapshot) {
   if (!environment) throw new FrontendLuaUnavailableError('The frontend display runtime is unavailable');
   return environment(snapshot);

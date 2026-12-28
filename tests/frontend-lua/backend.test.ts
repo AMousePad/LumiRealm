@@ -54,6 +54,24 @@ test('state refresh carries current user toggle preferences and preserves unrela
   } finally { backend.dispose(); }
 });
 
+test('config reads verify ownership and return only the config to the requesting session', async () => {
+  const f = fixture();
+  const forgotten: string[] = [];
+  const backend = createFrontendLuaBackend(f.host, f.bootstrap, userId => forgotten.push(userId));
+  const call = { type: 'lua_service', requestId: 'request', chatId: 'chat', characterId: 'character', request: { kind: 'config.read' } };
+  try {
+    await backend.receive(call, 'owner', 'document');
+    expect(f.reads).toEqual([['chat', 'character', 'owner']]);
+    expect(f.sent).toEqual([{ userId: 'owner', sessionId: 'document',
+      payload: { type: 'lua_service_reply', requestId: 'request', ok: true, value: { chatId: 'chat' } } }]);
+    f.host.runtimeState.read = async () => { throw Error('denied'); };
+    await backend.receive(call, 'other', 'second');
+    expect(f.sent[1]!.payload.ok).toBe(false);
+    expect(forgotten).toEqual(['other']);
+    expect(f.configurations).toHaveLength(1);
+  } finally { backend.dispose(); }
+});
+
 test('image and request services reach the authenticated host adapters', async () => {
   const f = fixture();
   const calls: unknown[] = [];

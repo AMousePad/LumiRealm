@@ -90,7 +90,11 @@ env.__runDisplayHost = async () => {
   } as any);
   receive({ type: 'cards_updated', cards: [] });
   receive({ type: 'set_active_chat', chatId: snap.chatId, characterId: snap.characterId });
-  receive({ type: 'display_snapshot', snapshot: snap });
+  const { chatId, characterId, screenWidth, screenHeight, legacyMediaFindings, togglePreferences, presetToggles } = snap;
+  const update = { chatId, characterId, screenWidth, screenHeight, legacyMediaFindings, togglePreferences, presetToggles,
+    configVersion: 1, cardVersion: 1 };
+  Object.assign(snap, update, { configVersion: 2 });
+  receive({ type: 'display_update', snapshot: update });
   while (!getDisplaySnapshot(snap.chatId)) await frame();
   const mount = document.createElement('div'); document.body.append(mount);
   const root = createRoot(mount);
@@ -141,7 +145,7 @@ env.__runDisplayHost = async () => {
     const click = { ...(await drain()), bodyCalls: bodyCalls - beforeClick, ms: performance.now() - clickStart };
     pendingWrites.length = 0;
     const beforeReload = bodyCalls;
-    receive({ type: 'display_snapshot', snapshot: clone(getDisplaySnapshot(snap.chatId)), reason: 'gui-reload' });
+    receive({ type: 'display_update', snapshot: { ...update, configVersion: 3 }, reason: 'gui-reload' });
     await settle();
     return { opening, click, reloadCalls: bodyCalls - beforeReload, requests,
       outputs: [...outputs], finalVars: clone(getDisplaySnapshot(snap.chatId)!.vars.local) };

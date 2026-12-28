@@ -32,6 +32,7 @@ async function fixture(code: string, configure?: (state: RuntimeStateDto) => voi
   configure?.(state);
   const events = new Map<string, (value: unknown, metadata?: { stateRevision: StateRevision }) => void>();
   const calls: RuntimeServiceCall[] = [];
+  const snapshotRequests: string[] = [];
   const failures: unknown[] = [];
   const entered = Promise.withResolvers<void>();
   const resolver = createDisplayResolver();
@@ -46,6 +47,8 @@ async function fixture(code: string, configure?: (state: RuntimeStateDto) => voi
     getActiveChat: () => activeChat,
     events: { on(name: string, handler: (value: unknown, metadata?: { stateRevision: StateRevision }) => void) { events.set(name, handler); return () => events.delete(name); } },
     sendToBackend(raw: unknown) {
+      const msg = raw as { type: string; chatId: string };
+      if (msg.type === 'request_variables_snapshot') { snapshotRequests.push(msg.chatId); return; }
       const call = structuredClone(raw) as RuntimeServiceCall | FrontendLuaReply;
       if (call.type === 'lua_reply') {
         if (call.ok) bootstrapReply.resolve(); else bootstrapReply.reject(new Error(call.error));
@@ -79,8 +82,250 @@ async function fixture(code: string, configure?: (state: RuntimeStateDto) => voi
       chatId: config.chatId, characterId: config.characterId, operation: bootstrap.operation });
     await bootstrapReply.promise;
   } else await runtime.snapshot(config);
-  return { runtime, config, state, calls, events, failures, resolver, refreshes, invalidations, reloads, activeChat, ctx, entered: entered.promise };
+  return { runtime, config, state, calls, snapshotRequests, events, failures, resolver, refreshes, invalidations, reloads, activeChat, ctx, entered: entered.promise };
 }
+
+test('a chat switched just before disconnect requests its missing first snapshot after authentication', async () => {
+  const { events, activeChat, snapshotRequests, runtime, config, resolver, state } = await fixture('');
+  activeChat.chatId = 'next';
+  events.get('__ws_close')!({});
+  events.get('__ws_open')!({});
+  events.get('CONNECTED')!({});
+  expect(snapshotRequests).toEqual([]);
+  events.get('CONNECTED')!({ userId: 'owner' });
+  events.get('CONNECTED')!({ userId: 'owner' });
+  expect(snapshotRequests).toEqual(['next']);
+  state.chat.id = activeChat.chatId;
+  config.chatId = activeChat.chatId;
+  await runtime.snapshot({ ...config, chatId: 'next' });
+  expect(resolver.ready('next')).toBe(true);
+});
+
+test('a queued manual trigger uses the card edited during its state read', async () => {
+  const code = (v: string) => `function check(id) setChatVar(id, 'seen', '${v}') end`;
+  const { ctx, runtime, config, events, state } = await fixture(code('old'));
+  const send = ctx.sendToBackend;
+  const held = Promise.withResolvers<RuntimeServiceCall>();
+  ctx.sendToBackend = raw => {
+    const call = raw as RuntimeServiceCall;
+    if (call.request.kind === 'state.read') held.resolve(call);
+    else send(raw);
+  };
+  events.get('SPINDLE_BATCH_CHANGED')!({}, { stateRevision: { epoch: 'host', sequence: 2 } });
+  const { requestId } = await held.promise;
+  const manual = runtime.manual(config.chatId, { kind: 'manual', name: 'check' });
+  await Bun.sleep(0);
+  const next = snapshot(code('new'));
+  next.luaTriggers[0]!.source.effect[0] = { type: 'triggerlua', code: code('new') };
+  const edit = runtime.snapshot({ ...next, configVersion: 2 });
+  runtime.receive({ type: 'lua_service_reply', requestId, ok: true, value: state });
+  await Promise.all([edit, manual]);
+  expect(getDisplaySnapshot(config.chatId)?.vars.local.seen).toBe('new');
+});
+
+test('the first render during a card edit runs and persists only the replacement script', async () => {
+  const code = (name: string) => `listenEdit('editDisplay', function(id, text)
+    setChatVar(id, 'rendered', '${name}')
+    return text .. '|${name}'
+  end)`;
+  const { ctx, runtime, config, resolver, calls } = await fixture(code('old'));
+  const send = ctx.sendToBackend;
+  const pending = Promise.withResolvers<RuntimeServiceCall>();
+  ctx.sendToBackend = raw => {
+    const call = raw as RuntimeServiceCall;
+    if (call.request.kind === 'config.read') pending.resolve(call);
+    else send(raw);
+  };
+  const update = { chatId: config.chatId, characterId: config.characterId, cardVersion: 2, configVersion: 2,
+    screenWidth: 100, screenHeight: 200, legacyMediaFindings: false, togglePreferences: null, presetToggles: {} };
+  const edit = runtime.snapshot(update);
+  const { requestId } = await pending.promise;
+  const rendering = resolver.resolveBody({ content: 'Hello', context });
+  await Bun.sleep(0);
+  const replacement = { ...snapshot(code('new')), ...update, configVersion: 3 };
+  replacement.luaTriggers[0]!.source.effect[0] = { type: 'triggerlua', code: code('new') };
+  runtime.receive({ type: 'lua_service_reply', requestId, ok: true, value: replacement });
+  await edit;
+  expect((await rendering)?.content.trim()).toBe('Hello|new');
+  expect(calls.filter(c => c.request.kind === 'state.write').map(c => c.request)).toMatchObject([
+    { command: { values: { rendered: 'new' } } },
+  ]);
+});
+
+test.each(['resync', 'failure', 'timeout'])('pending edits release display reads on %s', async reason => {
+  const { runtime, events, config, resolver, ctx, calls } = await fixture('');
+  const send = ctx.sendToBackend;
+  const pending = Promise.withResolvers<RuntimeServiceCall>();
+  const attempts: string[] = [];
+  ctx.sendToBackend = raw => {
+    const call = raw as RuntimeServiceCall;
+    if (call.request.kind !== 'config.read') return send(raw);
+    attempts.push(call.requestId);
+    pending.resolve(call);
+    if (reason === 'failure') queueMicrotask(() => runtime.receive({
+      type: 'lua_service_reply', requestId: call.requestId, ok: false, error: 'offline',
+    }));
+  };
+  const update = { chatId: config.chatId, characterId: config.characterId, cardVersion: 2, configVersion: 2,
+    screenWidth: 100, screenHeight: 200, legacyMediaFindings: false, togglePreferences: null, presetToggles: {} };
+  const edit = runtime.snapshot(update).then(() => false, () => true);
+  const { requestId } = await pending.promise;
+  Object.assign(config, { ...update, cardVersion: 3, configVersion: 4, scriptstateDefaults: { v: 'current' } });
+  if (reason === 'resync') events.get('MESSAGE_EDITED')!({ chatId: config.chatId });
+  if (reason === 'failure') {
+    const newer = runtime.snapshot({ ...update, cardVersion: 3, configVersion: 3 });
+    await newer;
+  }
+  expect(await edit).toBe(reason !== 'resync');
+  await Bun.sleep(5);
+  runtime.receive({ type: 'lua_service_reply', requestId, ok: true, value: { ...config, scriptstateDefaults: { v: 'stale' } } });
+  expect(attempts).toHaveLength(reason === 'failure' ? 2 : 1);
+  expect(calls.filter(call => call.request.kind === 'bootstrap')).toHaveLength(2);
+  expect((await resolver.resolveBody({ content: 'value={{getvar::v}}', context }))?.content).toContain('value=current');
+}, 5500);
+
+test('a reconnect render waits for the edit announced during bootstrap', async () => {
+  const { runtime, events, config, resolver, ctx } = await fixture('');
+  events.get('__ws_close')!({});
+  events.get('__ws_open')!({});
+  const pending = Promise.withResolvers<RuntimeServiceCall>();
+  const send = ctx.sendToBackend;
+  ctx.sendToBackend = raw => {
+    const call = raw as RuntimeServiceCall;
+    if (call.request.kind === 'config.read') pending.resolve(call);
+    else send(raw);
+  };
+  events.get('CONNECTED')!({ userId: 'owner' });
+  const update = { chatId: config.chatId, characterId: config.characterId, cardVersion: 2, configVersion: 2,
+    screenWidth: 100, screenHeight: 200, legacyMediaFindings: false, togglePreferences: null, presetToggles: {} };
+  const edit = runtime.snapshot(update);
+  const shown = resolver.resolveBody({ content: 'value={{getvar::v}}', context });
+  const { requestId } = await pending.promise;
+  await Bun.sleep(5);
+  runtime.receive({ type: 'lua_service_reply', requestId, ok: true,
+    value: { ...config, ...update, configVersion: 3, scriptstateDefaults: { v: 'new' } } });
+  await edit;
+  expect((await shown)?.content).toContain('value=new');
+});
+
+test('a failed state read resynchronizes before another display operation', async () => {
+  const { runtime, events, config, resolver, ctx, calls, failures } = await fixture('');
+  const send = ctx.sendToBackend;
+  ctx.sendToBackend = raw => {
+    const call = raw as RuntimeServiceCall;
+    if (call.request.kind === 'state.read') {
+      queueMicrotask(() => runtime.receive({ type: 'lua_service_reply', requestId: call.requestId, ok: false, error: 'offline' }));
+    } else send(raw);
+  };
+  events.get('SPINDLE_BATCH_CHANGED')!({}, { stateRevision: { epoch: 'host', sequence: 2 } });
+  await expect(Promise.all([
+    resolver.resolveBody({ content: 'before', context }),
+    resolver.resolveTemplates({ templates: { name: '{{char}}' }, context }),
+    resolver.applyScripts({ content: 'before', scripts: [], context }),
+  ])).resolves.toEqual([null, null, null]);
+  await Bun.sleep(5);
+  expect((await resolver.resolveBody({ content: 'recovered', context }))?.content).toContain('recovered');
+  expect(failures).toHaveLength(1);
+  expect(calls.filter(call => call.request.kind === 'bootstrap')).toHaveLength(2);
+  expect(resolver.ready(config.chatId)).toBe(true);
+});
+
+test('an epoch change queued during initialization retries the visible chat without another broadcast', async () => {
+  const { events, calls, config, state, resolver, failures } = await fixture('');
+  events.get('__ws_close')!({});
+  events.get('__ws_open')!({});
+  events.get('CONNECTED')!({ userId: 'owner' });
+  events.get('MESSAGE_SENT')!({ chatId: config.chatId, message: state.messages[1] },
+    { stateRevision: { epoch: 'changed', sequence: 1 } });
+  await Bun.sleep(0);
+  expect(failures).toHaveLength(1);
+  expect(calls.map(call => call.request.kind)).toEqual(['bootstrap', 'bootstrap', 'bootstrap']);
+  expect(resolver.ready(config.chatId)).toBe(true);
+});
+
+test.each(['hydrating', 'retries exhausted'])('an unchanged snapshot restores a missing runtime after %s', async reason => {
+  const { events, calls, config, activeChat, runtime, ctx, resolver } = await fixture('');
+  const stale = () => events.get('MESSAGE_SENT')!({ chatId: config.chatId, message: { id: 'late' } },
+    { stateRevision: { epoch: 'other', sequence: 1 } });
+  const send = ctx.sendToBackend;
+  if (reason === 'hydrating') Object.assign(activeChat, { characterId: null });
+  else ctx.sendToBackend = raw => { send(raw); queueMicrotask(stale); };
+  stale();
+  await Bun.sleep(0);
+  ctx.sendToBackend = send;
+  activeChat.characterId = config.characterId;
+  expect(resolver.ready(config.chatId)).toBe(false);
+  const count = calls.length;
+  const notice = { type: 'display_snapshot_available', chatId: config.chatId, characterId: config.characterId };
+  runtime.receive({ ...notice, chatId: 'hidden' });
+  runtime.receive(notice);
+  runtime.receive(notice);
+  await Bun.sleep(0);
+  runtime.receive(notice);
+  expect(resolver.ready(config.chatId)).toBe(true);
+  expect(calls.slice(count).map(call => call.request.kind)).toEqual(['bootstrap']);
+});
+
+test.each(['update', 'notice', 'still stale'])('display delivery during the last bootstrap retry recovers once for %s', async mode => {
+  const { runtime, ctx, config, state, events } = await fixture('');
+  const pending: RuntimeServiceCall[] = [];
+  ctx.sendToBackend = raw => { pending.push(raw as RuntimeServiceCall); };
+  const { chatId, characterId } = config;
+  const edit = () => events.get('MESSAGE_EDITED')!({ chatId });
+  const reply = async (i: number) => {
+    runtime.receive({ type: 'lua_service_reply', requestId: pending[i]!.requestId, ok: true,
+      value: { snapshot: config, state, settings: DEFAULT_SETTINGS, compiled: [] } });
+    await Bun.sleep(0);
+  };
+  edit();
+  edit();
+  await reply(0);
+  edit();
+  const note = { type: 'display_snapshot_available', chatId, characterId };
+  const update = mode === 'update' ? runtime.snapshot({ chatId, characterId, cardVersion: 2, configVersion: 3,
+    screenWidth: 123, screenHeight: 200, legacyMediaFindings: false, togglePreferences: null, presetToggles: {} })
+    .then(() => true, () => false) : undefined;
+  if (!update) { runtime.receive(note); runtime.receive(note); }
+  await reply(1);
+  expect(pending.map(call => call.request.kind)).toEqual(['bootstrap', 'bootstrap', 'bootstrap']);
+  if (mode === 'still stale') edit();
+  Object.assign(config, { cardVersion: 2, configVersion: 2 });
+  await reply(2);
+  expect(pending).toHaveLength(3);
+  expect(runtime.owns(chatId)).toBe(mode !== 'still stale');
+  expect(!!getDisplaySnapshot(chatId)).toBe(mode !== 'still stale');
+  if (update) {
+    expect(await update).toBe(true);
+    expect(getDisplaySnapshot(chatId)?.configVersion).toBe(3);
+  }
+});
+
+test('a revisionless edit during recovery invalidates the in-flight bootstrap', async () => {
+  const { state, config, events, calls, runtime } = await fixture('');
+  const edit = (text: string) => {
+    state.messages[1]!.content = text;
+    events.get('MESSAGE_EDITED')!({ chatId: config.chatId, message: state.messages[1] });
+  };
+  edit('First');
+  queueMicrotask(() => edit('Second'));
+  await Bun.sleep(0);
+  runtime.receive({ type: 'display_snapshot_available', chatId: config.chatId, characterId: config.characterId });
+  await Bun.sleep(0);
+  expect(getDisplaySnapshot(config.chatId)?.chat.lastMessage).toBe('Second');
+  expect(calls.map(call => call.request.kind)).toEqual(['bootstrap', 'bootstrap', 'bootstrap']);
+});
+
+test.each(['missing', 'different epoch'])('a %s state revision restores the visible display from a fresh bootstrap', async failure => {
+  const { config, calls, events, failures, resolver, state } = await fixture('');
+  state.messages[1]!.content = 'Resynced';
+  const metadata = failure === 'missing' ? undefined : { stateRevision: { epoch: 'changed', sequence: 1 } };
+  events.get('MESSAGE_SENT')!({ chatId: config.chatId, message: state.messages[1] }, metadata);
+  await Bun.sleep(0);
+  expect(failures).toHaveLength(1);
+  expect(calls.map(call => call.request.kind)).toEqual(['bootstrap', 'bootstrap']);
+  expect(resolver.ready(config.chatId)).toBe(true);
+  expect(getDisplaySnapshot(config.chatId)?.chat.lastMessage).toBe('Resynced');
+});
 
 test.each([
   { edited: false, failedAttempts: 0 },

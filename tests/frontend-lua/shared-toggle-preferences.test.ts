@@ -10,12 +10,12 @@ import { snapshot } from '../helpers/display-lua-fixture';
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
 
-async function fixture(openSecond = true) {
+async function fixture(openSecond = true, failConfigOnce = false) {
   const configs = new Map<string, RuntimeConfig>();
   const states = new Map<string, RuntimeStateDto>();
   for (const chatId of ['a', 'b']) {
     const code = `function readToggle(id) setChatVar(id,'seen',getGlobalVar(id,'toggle_mode')) end`;
-    const config = { ...snapshot(code), chatId, characterId: `character-${chatId}`, configVersion: 1,
+    const config = { ...snapshot(code), chatId, characterId: `character-${chatId}`, configVersion: 1, cardVersion: 1,
       togglePreferences: { toggle_mode: '0' }, presetToggles: { toggle_preset: chatId } };
     config.luaTriggers[0]!.source.effect[0] = { type: 'triggerlua', code };
     configs.set(chatId, config);
@@ -38,6 +38,14 @@ async function fixture(openSecond = true) {
         const state = states.get(call.chatId)!;
         let value: unknown;
         if (call.request.kind === 'bootstrap') value = { state, snapshot: configs.get(call.chatId), settings: DEFAULT_SETTINGS };
+        else if (call.request.kind === 'config.read') {
+          if (failConfigOnce) {
+            failConfigOnce = false;
+            runtime.receive({ type: 'lua_service_reply', requestId: call.requestId, ok: false, error: 'read failed' });
+            return;
+          }
+          value = configs.get(call.chatId);
+        }
         else if (call.request.kind === 'state.write' && call.request.command.kind === 'chat.variables') {
           state.chat.metadata.chat_variables = { ...state.chat.metadata.chat_variables as object, ...call.request.command.values };
           state.revision = { ...state.revision, sequence: state.revision.sequence + 1 };
@@ -54,6 +62,37 @@ async function fixture(openSecond = true) {
   invalidations.length = 0;
   return { runtime, configs, states, calls, errors, invalidations, events, ctx };
 }
+
+test('display updates reuse the card, order edits and share one config read per tab', async () => {
+  const f = await fixture();
+  const a = f.configs.get('a')!;
+  const update = { chatId: 'a', characterId: a.characterId, configVersion: 2, cardVersion: 1,
+    screenWidth: 850, screenHeight: 500, legacyMediaFindings: true, togglePreferences: { toggle_mode: '1' }, presetToggles: {} };
+  const assets = getDisplaySnapshot('a')!.character.additionalAssets;
+  f.runtime.receive({ type: 'display_update', snapshot: update });
+  await f.runtime.snapshot(update);
+  expect(getDisplaySnapshot('a')!.character.additionalAssets).toBe(assets);
+  expect(getDisplaySnapshot('a')!.screenWidth).toBe(850);
+  expect(getDisplaySnapshot('b')!.vars.global.toggle_mode).toBe('1');
+  expect(f.calls).toHaveLength(2);
+
+  const edit = { ...update, cardVersion: 2, configVersion: 3 };
+  f.configs.set('a', { ...a, ...edit, configVersion: 5, scriptstateDefaults: { edited: 'yes' } });
+  await Promise.all([f.runtime.snapshot(edit), f.runtime.snapshot({ ...edit, configVersion: 4 })]);
+  await f.runtime.snapshot(update);
+  expect(getDisplaySnapshot('a')!.scriptstateDefaults).toEqual({ edited: 'yes' });
+  expect(f.calls.map(c => c.request.kind)).toEqual(['bootstrap', 'bootstrap', 'config.read']);
+});
+
+test('a transient card read failure recovers without another broadcast', async () => {
+  const f = await fixture(false, true);
+  const edit = { chatId: 'a', characterId: 'character-a', configVersion: 2, cardVersion: 2,
+    screenWidth: 850, screenHeight: 500, legacyMediaFindings: true, togglePreferences: {}, presetToggles: {} };
+  f.configs.set('a', { ...f.configs.get('a')!, ...edit, configVersion: 3, scriptstateDefaults: { edited: 'yes' } });
+  await f.runtime.snapshot(edit);
+  expect(getDisplaySnapshot('a')!.scriptstateDefaults).toEqual({ edited: 'yes' });
+  expect(f.calls.map(c => c.request.kind)).toEqual(['bootstrap', 'config.read', 'config.read']);
+});
 
 test('a preference broadcast for an unopened chat updates cached Lua without loading that chat', async () => {
   const f = await fixture();

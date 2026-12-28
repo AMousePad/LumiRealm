@@ -100,7 +100,7 @@ export function mergeEffectiveGlobals<T extends string | null>(
 
 /** Uncached read of the persisted preferences. `null` = never initialized. */
 export async function readTogglePreferences(userId: string): Promise<Record<string, string> | null> {
-  return read(userId);
+  return exclusive(userId, () => read(userId));
 }
 
 export async function readEffectiveGlobals<T extends string | null>(

@@ -51,6 +51,15 @@ export function buildDisplayChatState(
   return buildDisplayChatStateFromView(buildRisuChatView({ messages: messagesHost }));
 }
 
+export function displayInputs(deps: RuntimeConfigDeps, active: ActiveCard, chatId: string, userId: string) {
+  const dims = getScreenDims(userId);
+  return {
+    chatId, characterId: active.card.character_id,
+    screenWidth: dims?.width ?? 0, screenHeight: dims?.height ?? 0,
+    legacyMediaFindings: deps.legacyMediaFindings(userId),
+  };
+}
+
 export function assembleRuntimeConfig(deps: RuntimeConfigDeps, active: ActiveCard, chatId: string, userId: string): Omit<RuntimeConfig, 'togglePreferences' | 'presetToggles'> {
   const triggers = active.card.risuPayload.triggers as readonly TriggerScript[];
   const luaScripts = active.card.risuPayload.lua_scripts;
@@ -61,20 +70,14 @@ export function assembleRuntimeConfig(deps: RuntimeConfigDeps, active: ActiveCar
     luaCode: luaScripts[i] ?? '',
   }));
 
-  const dims = getScreenDims(userId);
-
   return {
-    chatId,
-    characterId: active.card.character_id,
+    ...displayInputs(deps, active, chatId, userId),
     character: {
       jailbreakPrompt: '', globalNote: '', authorsNote: '',
       additionalAssets: active.card.asset_index,
       emotionImages: active.card.emotion_index,
     },
     scriptstateDefaults: active.card.risuPayload.scriptstate_defaults,
-    screenWidth: dims?.width ?? 0,
-    screenHeight: dims?.height ?? 0,
-    legacyMediaFindings: deps.legacyMediaFindings(userId),
     // Risu's getModuleLorebooks includes global modules, whose books are not on the character.
     moduleLorebooks: moduleLorebooksForCard(active.card),
     attachedModuleWorldBookIds: Object.values(active.lumirealm.user_overrides.attached_module_world_books ?? {}),

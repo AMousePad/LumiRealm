@@ -12,7 +12,12 @@ for (const match of frontend.matchAll(/import \{([^}]+)\} from '(\.\/(?:ui|bghtm
 }
 const modules: Record<string, string> = {
   '@/store': 'export const useStore = selector => selector(globalThis.__hostState);',
-  '@/lib/spindle/display-resolver-registry': 'export const isDisplayChatOwned = () => true; export const getDisplayResolverForChat = () => globalThis.__hostResolver;',
+  '@/lib/spindle/display-resolver-registry': `
+    export const isDisplayChatOwned = () => true;
+    export const getDisplayResolverForChat = () => globalThis.__hostResolver;
+    export const getDisplayResolverKey = chatId => chatId;
+    export const subscribeDisplayFormatting = () => () => {};
+  `,
   '@/lib/chatDisplaySettle': 'export const trackInitialDisplayResolve = promise => promise;',
   '@/api/macros': 'export const resolveMacrosBatch = () => { throw Error("Unexpected macro transport"); };',
   '@/api/regex': 'export const regexApi = {reportPerformance(){throw Error("Unexpected regex transport")}};',

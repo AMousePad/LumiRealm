@@ -11,13 +11,20 @@ export type RuntimeServiceReply = { type: 'lua_service_reply'; requestId: string
 export function createRuntimeServices(send: (request: RuntimeServiceCall) => void) {
   const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
   return {
-    call<T>(chatId: string, characterId: string, request: RuntimeService): Promise<T> {
+    call<T>(chatId: string, characterId: string, request: RuntimeService, signal?: AbortSignal): Promise<T> {
+      const requestId = newUuid();
+      const cancel = () => {
+        const call = pending.get(requestId);
+        pending.delete(requestId);
+        call?.reject(new FrontendLuaUnavailableError('The runtime read expired or was cancelled'));
+      };
       return new Promise<T>((resolve, reject) => {
-        const requestId = newUuid();
+        signal?.throwIfAborted();
+        signal?.addEventListener('abort', cancel, { once: true });
         pending.set(requestId, { resolve: value => resolve(value as T), reject });
         try { send({ type: 'lua_service', requestId, chatId, characterId, request }); }
         catch (error) { pending.delete(requestId); reject(error); }
-      });
+      }).finally(() => signal?.removeEventListener('abort', cancel));
     },
     receive(reply: RuntimeServiceReply): void {
       const request = pending.get(reply.requestId);

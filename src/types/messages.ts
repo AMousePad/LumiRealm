@@ -4,7 +4,7 @@ import type {
   RealmFrontendToBackend,
   RealmBackendToFrontend,
 } from '../realm/messages.js';
-import type { RuntimeConfig } from '../frontend-lua/state-contract.js';
+import type { DisplayUpdate, RuntimeConfig } from '../frontend-lua/state-contract.js';
 import type { HostBuildReport } from '../util/version-check.js';
 
 /** One-entry-per-imported-card summary. Backend composes from `StoredRisuCard`
@@ -564,11 +564,9 @@ export type BackendToFrontend =
        *  when chatId is null OR the chat belongs to a non-lumirealm character. */
       characterId?: string | null;
     }
-  // Pushed on every state-tick. `defaults` is character-level `defaultVariables`
-  // (Risu's `getChatVar` fallback when key unset).
-  // Full display-resolution snapshot for the FE engine (P2). Pushed at chat-open
-  // and on state-tick events. Carries everything runPipeline needs minus the
-  // per-message template and dynamic chat_index/role.
+  | { type: 'display_snapshot_available'; chatId: string; characterId: string }
+  // Only the session that needs a new card fetches its asset index and scripts.
+  | { type: 'display_update'; snapshot: DisplayUpdate; reason?: 'gui-reload' }
   | {
       type: 'display_snapshot';
       snapshot: RuntimeConfig;

@@ -27681,7 +27681,7 @@ function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}) {
   };
 }
 async function readTogglePreferences(userId) {
-  return read(userId);
+  return exclusive(userId, () => read(userId));
 }
 async function readEffectiveGlobals(userId, legacy, presetToggles = {}) {
   return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles));
@@ -31411,6 +31411,16 @@ function buildDisplayChatStateFromView(view) {
 function buildDisplayChatState(messagesHost) {
   return buildDisplayChatStateFromView(buildRisuChatView({ messages: messagesHost }));
 }
+function displayInputs(deps, active, chatId, userId) {
+  const dims = getScreenDims(userId);
+  return {
+    chatId,
+    characterId: active.card.character_id,
+    screenWidth: dims?.width ?? 0,
+    screenHeight: dims?.height ?? 0,
+    legacyMediaFindings: deps.legacyMediaFindings(userId)
+  };
+}
 function assembleRuntimeConfig(deps, active, chatId, userId) {
   const triggers = active.card.risuPayload.triggers;
   const luaScripts = active.card.risuPayload.lua_scripts;
@@ -31420,10 +31430,8 @@ function assembleRuntimeConfig(deps, active, chatId, userId) {
     source: t,
     luaCode: luaScripts[i] ?? ""
   }));
-  const dims = getScreenDims(userId);
   return {
-    chatId,
-    characterId: active.card.character_id,
+    ...displayInputs(deps, active, chatId, userId),
     character: {
       jailbreakPrompt: "",
       globalNote: "",
@@ -31432,9 +31440,6 @@ function assembleRuntimeConfig(deps, active, chatId, userId) {
       emotionImages: active.card.emotion_index
     },
     scriptstateDefaults: active.card.risuPayload.scriptstate_defaults,
-    screenWidth: dims?.width ?? 0,
-    screenHeight: dims?.height ?? 0,
-    legacyMediaFindings: deps.legacyMediaFindings(userId),
     moduleLorebooks: moduleLorebooksForCard(active.card),
     attachedModuleWorldBookIds: Object.values(active.lumirealm.user_overrides.attached_module_world_books ?? {}),
     modulesByNamespace: deps.modulesByNamespaceFromCard(active.card) ?? {},
@@ -31452,7 +31457,7 @@ var init_display_snapshot_assembly = __esm(() => {
 });
 
 // src/frontend-lua/backend.ts
-function createFrontendLuaBackend(host, bootstrap) {
+function createFrontendLuaBackend(host, bootstrap, onConfigFailure) {
   for (const capability of ["frontend-session-routing-v1", "runtime-state-v1", "required-context-handlers-v1", "required-interceptors-v1"]) {
     if (!host.host?.capabilities?.[capability])
       throw new FrontendLuaUnavailableError(`Frontend Lua requires Lumiverse capability: ${capability}`);
@@ -31501,6 +31506,10 @@ function createFrontendLuaBackend(host, bootstrap) {
             value = { ...config, state: await readState(call.chatId, call.characterId, userId) };
             break;
           }
+          case "config.read":
+            await host.runtimeState.read(call.chatId, call.characterId, userId);
+            value = (await bootstrap(call.chatId, call.characterId, userId)).snapshot;
+            break;
           case "state.read":
             value = await readState(call.chatId, call.characterId, userId);
             break;
@@ -31558,6 +31567,8 @@ function createFrontendLuaBackend(host, bootstrap) {
         }
         reply = { type: "lua_service_reply", requestId: call.requestId, ok: true, value };
       } catch (error) {
+        if (call.request?.kind === "bootstrap" || call.request?.kind === "config.read")
+          onConfigFailure?.(userId);
         reply = { type: "lua_service_reply", requestId: call.requestId, ok: false, error: error instanceof Error ? error.message : String(error) };
       }
       host.sendToFrontend(reply, userId, { frontendSessionId: sessionId });
@@ -33212,6 +33223,13 @@ function createActiveCardLoader(deps) {
       firePromptOnNeedsReimport: true
     });
   }
+  const pending = new Map;
+  function invalidatePending(characterId, userId) {
+    for (const [chatId, load] of pending) {
+      if (load.characterId === characterId && load.userId === userId)
+        pending.delete(chatId);
+    }
+  }
   async function ensureActiveCardForChat(chatId, characterId, userId) {
     const tEnter = Date.now();
     if (userId === undefined) {
@@ -33219,6 +33237,12 @@ function createActiveCardLoader(deps) {
       return null;
     }
     const cached = activeCardByChat.get(chatId);
+    const loading = pending.get(chatId);
+    if (loading && loading.active === cached) {
+      if (loading.userId !== userId || characterId && loading.characterId !== characterId)
+        return null;
+      return loading.promise;
+    }
     if (cached) {
       if (cached.ownerUserId !== userId) {
         log.warn(`ensureActiveCardForChat: cache-hit owner mismatch chatId=${chatId} cachedOwner=${cached.ownerUserId} requester=${userId},refusing`);
@@ -33229,10 +33253,14 @@ function createActiveCardLoader(deps) {
         try {
           const wbIds = worldBookIdsByCharacter.get(hitCharId) ?? [];
           const lore = await fetchLorebookForCharacter(wbIds, userId, moduleLorebooksForCard(cached.card));
+          if (activeCardByChat.get(chatId) !== cached)
+            return ensureActiveCardForChat(chatId, null, userId);
           setActiveLorebook(chatId, hitCharId, lore);
           log.debug(`ensureActiveCardForChat: lorebook set (hit-fetch) chat=${chatId} char=${hitCharId} books=${wbIds.length} entries=${lore.character.length + lore.modules.length}`);
         } catch (err) {
           log.warn(`ensureActiveCardForChat: lorebook fetch (cache-hit) failed char=${hitCharId}: ${errMsg(err)}`);
+          if (activeCardByChat.get(chatId) !== cached)
+            return ensureActiveCardForChat(chatId, null, userId);
           setActiveLorebook(chatId, hitCharId, { character: [], modules: [] });
         }
       } else {
@@ -33263,9 +33291,28 @@ function createActiveCardLoader(deps) {
       log.info(`ensureActiveCardForChat: no characterId for chatId=${chatId} (chat may be group/deleted),skip`);
       return null;
     }
+    if (pending.get(chatId) !== loading || activeCardByChat.has(chatId)) {
+      return ensureActiveCardForChat(chatId, characterId, userId);
+    }
+    const load = {
+      characterId,
+      userId,
+      promise: loadCard(chatId, characterId, userId, tEnter, tChatsGet, () => pending.get(chatId) === load)
+    };
+    pending.set(chatId, load);
+    try {
+      return await load.promise;
+    } finally {
+      if (pending.get(chatId) === load)
+        pending.delete(chatId);
+    }
+  }
+  async function loadCard(chatId, characterId, userId, tEnter, tChatsGet, current) {
     log.info(`ensureActiveCardForChat: cache miss chatId=${chatId} characterId=${characterId},fetching extensions`);
     const tReadLumi0 = Date.now();
     const fetched = await readLumirealm(characterId, userId);
+    if (!current())
+      return ensureActiveCardForChat(chatId, characterId, userId);
     const tReadLumi = Date.now() - tReadLumi0;
     if (!fetched) {
       log.info(`ensureActiveCardForChat: character not found id=${characterId} (group chat or deleted)`);
@@ -33291,6 +33338,8 @@ function createActiveCardLoader(deps) {
     const attachedIds = resolveEffectiveModuleIds(getGlobalModuleIds(userId), fetched.data.user_overrides.attached_module_ids);
     const tModules0 = Date.now();
     const attachedForRuntime = attachedIds.length > 0 ? await loadAttachedModulesForRuntime(userId, attachedIds) : [];
+    if (!current())
+      return ensureActiveCardForChat(chatId, characterId, userId);
     const tModules = Date.now() - tModules0;
     const tBuild0 = Date.now();
     const card = buildSyntheticStoredCard(characterId, fetched.data, fetched.risuai, attachedForRuntime);
@@ -33308,19 +33357,23 @@ function createActiveCardLoader(deps) {
         }
       }
     };
-    activeCardByChat.set(chatId, active);
     const allWbIds = (fetched.character.world_book_ids ?? []).filter((id) => typeof id === "string" && id.length > 0);
     const moduleWbIdSet = new Set(Object.values(fetched.data.user_overrides.attached_module_world_books ?? {}).filter((id) => typeof id === "string" && id.length > 0));
     const characterOwnedWbIds = allWbIds.filter((id) => !moduleWbIdSet.has(id));
+    pending.get(chatId).active = active;
+    activeCardByChat.set(chatId, active);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
+    let loreEntries;
     try {
-      const loreEntries = await fetchLorebookForCharacter(allWbIds, userId, moduleLorebooksForCard(card));
-      setActiveLorebook(chatId, characterId, loreEntries);
+      loreEntries = await fetchLorebookForCharacter(allWbIds, userId, moduleLorebooksForCard(card));
       log.debug(`ensureActiveCardForChat: lorebook set (miss) chat=${chatId} char=${characterId} books=${allWbIds.length} entries=${loreEntries.character.length + loreEntries.modules.length}`);
     } catch (err) {
       log.warn(`ensureActiveCardForChat: lorebook fetch failed char=${characterId}: ${errMsg(err)}`);
-      setActiveLorebook(chatId, characterId, { character: [], modules: [] });
+      loreEntries = { character: [], modules: [] };
     }
+    if (activeCardByChat.get(chatId) !== active)
+      return ensureActiveCardForChat(chatId, null, userId);
+    setActiveLorebook(chatId, characterId, loreEntries);
     backfillImageJournalIfMissing(characterId, fetched.character.image_id ?? null, { asset_index: fetched.data.asset_index, emotion_index: fetched.data.emotion_index }, userId);
     setActiveAssetIndexes(chatId, {
       assets: card.asset_index,
@@ -33334,7 +33387,7 @@ function createActiveCardLoader(deps) {
     log.info(`ensureActiveCardForChat: DONE chatId=${chatId} characterId=${characterId} total=${Date.now() - tEnter}ms`);
     return active;
   }
-  return { ensureActiveCardForChat, maybeMigrateCharacterTranslator };
+  return { ensureActiveCardForChat, invalidatePending, maybeMigrateCharacterTranslator };
 }
 var init_active_card = __esm(() => {
   init_modules_store();
@@ -33809,7 +33862,7 @@ function createVariablesTogglesService(deps) {
     } else {
       log.debug(`variables.refresh: unchanged chat=${chatId} seq=${result.entry.seq}`);
     }
-    deps.pushDisplaySnapshot?.(active, chatId, userId, scopes, opts?.guiReload ? { guiReload: true } : undefined);
+    deps.pushDisplaySnapshot?.(active, chatId, userId, scopes, opts);
   }
   async function writeLocalVariable(chatId, key, value, userId) {
     const trimmedKey = key.trim();
@@ -33951,6 +34004,95 @@ var init_variables_toggles = __esm(() => {
   init_macro_interceptor_cache();
   init_toggle_preferences();
   init_preset_toggle_values();
+});
+
+// src/frontend-lua/ordered-state.ts
+function sameStateValue(left, right) {
+  if (Object.is(left, right))
+    return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
+    return false;
+  if (Array.isArray(left) !== Array.isArray(right))
+    return false;
+  if (Array.isArray(left) && left.length !== right.length)
+    return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length)
+    return false;
+  return keys.every((key) => Object.hasOwn(right, key) && sameStateValue(left[key], right[key]));
+}
+var init_ordered_state = () => {};
+
+// src/state/display-delivery.ts
+function createDisplayDelivery(deps) {
+  const versions = new WeakMap;
+  let nextCard = 0, sequence = 0;
+  const last = new Map;
+  function inputs(active, togglePreferences) {
+    const { chatId, ownerUserId } = active;
+    let cardVersion = versions.get(active);
+    if (cardVersion === undefined)
+      versions.set(active, cardVersion = ++nextCard);
+    return {
+      ...displayInputs(deps, active, chatId, ownerUserId),
+      cardVersion,
+      togglePreferences,
+      presetToggles: presetToggleValues(chatId, ownerUserId)
+    };
+  }
+  function measure(kind, snapshot) {
+    if (!deps.debugEnabled())
+      return;
+    const bytes = new TextEncoder().encode(JSON.stringify(snapshot)).byteLength;
+    deps.debug(`display ${kind} version=${snapshot.configVersion} configBytes=${bytes}`);
+  }
+  return {
+    forget(userId) {
+      last.delete(userId);
+    },
+    async full(chatId, characterId, userId) {
+      const preferences = await readTogglePreferences(userId);
+      const active = deps.activeCards.get(chatId);
+      if (!active || active.chatId !== chatId || active.ownerUserId !== userId || active.card.character_id !== characterId) {
+        throw new Error("The active display card changed during initialization");
+      }
+      const current = inputs(active, preferences);
+      if (!sameStateValue(last.get(userId), current))
+        last.delete(userId);
+      const snapshot = { ...assembleRuntimeConfig(deps, active, chatId, userId), ...current, configVersion: ++sequence };
+      measure("full", snapshot);
+      return snapshot;
+    },
+    async push(active, chatId, userId, opts) {
+      if (active.chatId !== chatId || active.ownerUserId !== userId)
+        return;
+      let preferences = await readTogglePreferences(userId);
+      if ((opts?.force || opts?.guiReload) && !deps.activeCards.has(chatId)) {
+        await deps.reactivate(chatId, userId);
+        preferences = await readTogglePreferences(userId);
+      }
+      const mapped = deps.activeCards.get(chatId);
+      if (!mapped || mapped.chatId !== chatId || mapped.ownerUserId !== userId || mapped.card.character_id !== active.card.character_id)
+        return;
+      const current = inputs(mapped, preferences);
+      if (!opts?.force && !opts?.guiReload && sameStateValue(last.get(userId), current)) {
+        deps.send({ type: "display_snapshot_available", chatId, characterId: current.characterId }, userId);
+        if (deps.debugEnabled())
+          deps.debug("display unchanged configBytes=0");
+        return;
+      }
+      const snapshot = { ...current, configVersion: ++sequence };
+      measure("update", snapshot);
+      deps.send({ type: "display_update", snapshot, ...opts?.guiReload ? { reason: "gui-reload" } : {} }, userId);
+      last.set(userId, current);
+    }
+  };
+}
+var init_display_delivery = __esm(() => {
+  init_ordered_state();
+  init_display_snapshot_assembly();
+  init_preset_toggle_values();
+  init_toggle_preferences();
 });
 
 // src/state/settings-service.ts
@@ -34741,6 +34883,7 @@ function createCharacterModuleAttach(deps) {
       log.warn(`invalidateActiveForCharacter: skipped char=${characterId} (no userId)`);
       return;
     }
+    deps.invalidatePending(characterId, userId);
     let evicted = 0;
     const evictedChats = [];
     for (const [chatId, active] of activeCardByChat) {
@@ -36657,23 +36800,6 @@ function sendSetActiveChat(activeChatId, activeCharacterId, userId) {
     syncPromptRegexOwnedChats();
   }
 }
-async function assembleRuntimeSnapshot(active, chatId, userId) {
-  const configVersion = ++runtimeConfigVersion;
-  const snapshot = await assembleRuntimeConfig({
-    modulesByNamespaceFromCard,
-    legacyMediaFindings: (uid) => getCachedSettingsSync(uid).legacyMediaFindings,
-    getCompiledLibraries: (active) => {
-      const id = active.card.character_id;
-      let compiled = compiledByCharacter.get(id);
-      if (!compiled) {
-        compiled = prepareTriggers(active.card.risuPayload, id);
-        compiledByCharacter.set(id, compiled);
-      }
-      return compiled.filter((entry) => entry.type === "library");
-    }
-  }, active, chatId, userId);
-  return { ...snapshot, configVersion, togglePreferences: await readTogglePreferences(userId), presetToggles: presetToggleValues(chatId, userId) };
-}
 async function refreshMessagesCache(chatId, _userId) {
   if (!chatId)
     return;
@@ -36746,7 +36872,7 @@ var runtimeVersionInfo, EXTENSION_VERSION, log7, bridgeAccounts, pendingProbes, 
     throw new Error("frontend regex cleanup did not complete");
   }
   return result.deleted;
-}, captureUserId, markFrontendReady, scanRepairTargets = (userId) => orphanOrchestrator.scanRepairTargets(userId), pendingImportCompletions, assetUploadsInFlight = 0, importCardOrchestrator, importCardFromBytes, repairInFlightByUser, translatorMigrationChecked, logStateLoadedFor, lastSentBgHtmlByChat, promptRegexRunnerClient, promptRegexOwnedByUser, promptRegexOwnedSnapshot = "", recencyWriteChain, nudgeGc, refreshPersonaImage, seedAuthorsNoteFromDepthPrompt, maybeFinalizeImport, activeCardLoader, ensureActiveCardForChat, readonlyResolver, resolveReadonly, resolveReadonlyMany, bgHtmlRefresher, refreshBgHtml, applySvgRasterIndex, TRANSLATE_TARGET_LANG = "en", runtimeConfigVersion = 0, variablesTogglesService, refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, frontendLua, triggerDispatcher, runBinding, dispatchManualTrigger, dispatchButtonClick, messagesCacheInflight, messageVarPass, lifecycleHandlers, registerBridge = (account) => registerLumiagentPhoneline(spindle, account, moduleStorage, (msg) => spindle.log.info(msg), async (env, userId) => {
+}, captureUserId, markFrontendReady, scanRepairTargets = (userId) => orphanOrchestrator.scanRepairTargets(userId), pendingImportCompletions, assetUploadsInFlight = 0, importCardOrchestrator, importCardFromBytes, repairInFlightByUser, translatorMigrationChecked, logStateLoadedFor, lastSentBgHtmlByChat, promptRegexRunnerClient, promptRegexOwnedByUser, promptRegexOwnedSnapshot = "", recencyWriteChain, nudgeGc, refreshPersonaImage, seedAuthorsNoteFromDepthPrompt, maybeFinalizeImport, activeCardLoader, ensureActiveCardForChat, readonlyResolver, resolveReadonly, resolveReadonlyMany, bgHtmlRefresher, refreshBgHtml, applySvgRasterIndex, TRANSLATE_TARGET_LANG = "en", displayDelivery, variablesTogglesService, refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, frontendLua, triggerDispatcher, runBinding, dispatchManualTrigger, dispatchButtonClick, messagesCacheInflight, messageVarPass, lifecycleHandlers, registerBridge = (account) => registerLumiagentPhoneline(spindle, account, moduleStorage, (msg) => spindle.log.info(msg), async (env, userId) => {
   const attached = await charactersAttachedTo(env.id, userId);
   for (const charId of attached)
     invalidateActiveForCharacter(charId, userId);
@@ -36868,9 +36994,7 @@ var init_backend4 = __esm(() => {
   init_svg_raster_apply();
   init_misc2();
   init_variables_toggles();
-  init_display_snapshot_assembly();
-  init_toggle_preferences();
-  init_preset_toggle_values();
+  init_display_delivery();
   init_settings_service();
   init_import_card();
   init_world_book_ops();
@@ -37191,6 +37315,24 @@ var init_backend4 = __esm(() => {
     log: log7,
     errMsg
   });
+  displayDelivery = createDisplayDelivery({
+    reactivate: (chatId, userId) => ensureActiveCardForChat(chatId, null, userId),
+    activeCards: activeCardByChat,
+    send,
+    debugEnabled: () => logStore.shouldEmit("debug", logUid()),
+    debug: log7.debug,
+    modulesByNamespaceFromCard,
+    legacyMediaFindings: (uid) => getCachedSettingsSync(uid).legacyMediaFindings,
+    getCompiledLibraries: (active) => {
+      const id = active.card.character_id;
+      let compiled = compiledByCharacter.get(id);
+      if (!compiled) {
+        compiled = prepareTriggers(active.card.risuPayload, id);
+        compiledByCharacter.set(id, compiled);
+      }
+      return compiled.filter((entry) => entry.type === "library");
+    }
+  });
   variablesTogglesService = createVariablesTogglesService({
     visibleChatForUser: (userId) => lastActiveChatByUser.get(userId),
     invalidateUserToggleReaders: (userId) => {
@@ -37211,15 +37353,7 @@ var init_backend4 = __esm(() => {
     refreshBgHtml,
     send,
     pushDisplaySnapshot: (active, chatId, userId, _vars, opts) => {
-      assembleRuntimeSnapshot(active, chatId, userId).then((snapshot) => {
-        send({
-          type: "display_snapshot",
-          snapshot,
-          ...opts?.guiReload ? { reason: "gui-reload" } : {}
-        }, userId);
-      }).catch((err) => {
-        log7.warn(`pushDisplaySnapshot: assemble failed chat=${chatId}: ${errMsg(err)}`);
-      });
+      displayDelivery.push(active, chatId, userId, opts).catch((err) => log7.warn(`Display update failed: ${errMsg(err)}`));
     },
     log: log7,
     errMsg
@@ -37232,13 +37366,15 @@ var init_backend4 = __esm(() => {
     const active = await ensureActiveCardForChat(chatId, characterId, userId);
     if (!active)
       throw new Error("The chat has no active Risu runtime");
-    const snapshot = await assembleRuntimeSnapshot(active, chatId, userId);
+    const snapshot = await displayDelivery.full(chatId, characterId, userId);
     return { snapshot, settings: getCachedSettingsSync(userId) };
-  });
+  }, displayDelivery.forget);
   spindle.on("FRONTEND_SESSION_CLOSED", userScoped(async (raw, userId) => {
     const sessionId = raw?.frontendSessionId;
-    if (userId && sessionId)
+    if (userId && sessionId) {
+      displayDelivery.forget(userId);
       frontendLua.disconnect(userId, sessionId);
+    }
   }));
   triggerDispatcher = createTriggerDispatcher({
     execute: frontendLua.call,
@@ -37468,6 +37604,7 @@ var init_backend4 = __esm(() => {
     removeWorldBookFromCharacter: (charId, wbId, userId) => worldBookOps.removeWorldBookFromCharacter(charId, wbId, userId),
     dispatchModuleArtifactInstall: (charId, env, userId) => worldBookOps.dispatchModuleArtifactInstall(charId, env, userId),
     refreshRisuAssetMap,
+    invalidatePending: activeCardLoader.invalidatePending,
     activeCardByChat,
     compiledByCharacter,
     lastSentBgHtmlByChat,

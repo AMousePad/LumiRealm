@@ -127,6 +127,11 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     auxDebug?.handleBackendMessage({ type: 'aux_debug_capture', id: ++auxCaptureId, ts: Date.now(), chatId, ...event });
   });
   cleanups.push(() => frontendLua.dispose());
+  cleanups.push(ctx.events.on('__ws_close', raw => {
+    const close = raw as { code?: number; reason?: string } | null;
+    const reason = close?.reason === 'WebSocket subscriber too slow' ? 'slow subscriber' : 'other';
+    flog.debug(`Display connection closed code=${Number(close?.code)} reason=${reason}`);
+  }));
   const displayResolver = createDisplayResolver(
     (chatId, vars) => {
       // Mirror editDisplay writes into the local snapshot so init-once guards
@@ -422,7 +427,8 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     if ((raw as { type?: string })?.type === 'host_service_reply') return;
     if (frontendLua.receive(raw)) return;
     const msg = raw as BackendToFrontend;
-    if (!isLogTransportNoise(msg.type)) flog.trace(`frontend recv: ${msg.type}`, msg);
+    if (msg.type === 'display_snapshot' || msg.type === 'display_update') flog.trace(`frontend recv: ${msg.type}`);
+    else if (!isLogTransportNoise(msg.type)) flog.trace(`frontend recv: ${msg.type}`, msg);
     if (msg.type === 'log_state_pushed') {
       const level: LogThreshold = isLogThreshold(msg.level) ? msg.level : DEFAULT_LOG_LEVEL;
       logStore.setState({ enabled: msg.enabled, includeChatData: msg.includeChatData, level });
@@ -478,7 +484,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       })();
       return;
     }
-    if (msg.type === 'display_snapshot') {
+    if (msg.type === 'display_snapshot' || msg.type === 'display_update') {
       if (!isVisibleChat(msg.snapshot.chatId) && !frontendLua.owns(msg.snapshot.chatId)) return;
       void frontendLua.snapshot(msg.snapshot).then(() => {
         if (msg.reason === 'gui-reload') {

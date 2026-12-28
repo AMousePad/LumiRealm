@@ -100,6 +100,7 @@ export interface ActiveCardLoaderDeps {
 }
 
 export interface ActiveCardLoader {
+  invalidatePending(characterId: string, userId: string): void;
   readonly ensureActiveCardForChat: (
     chatId: string,
     characterId: string | null,
@@ -172,6 +173,15 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
     });
   }
 
+  type Load = { characterId: string; userId: string; promise: Promise<ActiveCard | null>; active?: ActiveCard };
+  const pending = new Map<string, Load>();
+
+  function invalidatePending(characterId: string, userId: string) {
+    for (const [chatId, load] of pending) {
+      if (load.characterId === characterId && load.userId === userId) pending.delete(chatId);
+    }
+  }
+
   async function ensureActiveCardForChat(
     chatId: string,
     characterId: string | null,
@@ -183,6 +193,11 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
       return null;
     }
     const cached = activeCardByChat.get(chatId);
+    const loading = pending.get(chatId);
+    if (loading && loading.active === cached) {
+      if (loading.userId !== userId || (characterId && loading.characterId !== characterId)) return null;
+      return loading.promise;
+    }
     if (cached) {
       if (cached.ownerUserId !== userId) {
         log.warn(`ensureActiveCardForChat: cache-hit owner mismatch chatId=${chatId} cachedOwner=${cached.ownerUserId} requester=${userId},refusing`);
@@ -198,10 +213,12 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
         try {
           const wbIds = worldBookIdsByCharacter.get(hitCharId) ?? [];
           const lore = await fetchLorebookForCharacter(wbIds, userId, moduleLorebooksForCard(cached.card));
+          if (activeCardByChat.get(chatId) !== cached) return ensureActiveCardForChat(chatId, null, userId);
           setActiveLorebook(chatId, hitCharId, lore);
           log.debug(`ensureActiveCardForChat: lorebook set (hit-fetch) chat=${chatId} char=${hitCharId} books=${wbIds.length} entries=${lore.character.length + lore.modules.length}`);
         } catch (err) {
           log.warn(`ensureActiveCardForChat: lorebook fetch (cache-hit) failed char=${hitCharId}: ${errMsg(err)}`);
+          if (activeCardByChat.get(chatId) !== cached) return ensureActiveCardForChat(chatId, null, userId);
           setActiveLorebook(chatId, hitCharId, { character: [], modules: [] });
         }
       } else {
@@ -232,9 +249,27 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
       log.info(`ensureActiveCardForChat: no characterId for chatId=${chatId} (chat may be group/deleted),skip`);
       return null;
     }
+    if (pending.get(chatId) !== loading || activeCardByChat.has(chatId)) {
+      return ensureActiveCardForChat(chatId, characterId, userId);
+    }
+    const load: Load = {
+      characterId, userId,
+      promise: loadCard(chatId, characterId, userId, tEnter, tChatsGet, () => pending.get(chatId) === load),
+    };
+    pending.set(chatId, load);
+    try {
+      return await load.promise;
+    } finally {
+      if (pending.get(chatId) === load) pending.delete(chatId);
+    }
+  }
+
+  async function loadCard(chatId: string, characterId: string, userId: string, tEnter: number, tChatsGet: number,
+    current: () => boolean): Promise<ActiveCard | null> {
     log.info(`ensureActiveCardForChat: cache miss chatId=${chatId} characterId=${characterId},fetching extensions`);
     const tReadLumi0 = Date.now();
     const fetched = await readLumirealm(characterId, userId);
+    if (!current()) return ensureActiveCardForChat(chatId, characterId, userId);
     const tReadLumi = Date.now() - tReadLumi0;
     if (!fetched) {
       log.info(`ensureActiveCardForChat: character not found id=${characterId} (group chat or deleted)`);
@@ -268,6 +303,7 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
     const attachedForRuntime = attachedIds.length > 0
       ? await loadAttachedModulesForRuntime(userId, attachedIds)
       : [];
+    if (!current()) return ensureActiveCardForChat(chatId, characterId, userId);
     const tModules = Date.now() - tModules0;
     const tBuild0 = Date.now();
     const card = buildSyntheticStoredCard(
@@ -305,7 +341,6 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
         },
       },
     };
-    activeCardByChat.set(chatId, active);
     const allWbIds = (fetched.character.world_book_ids ?? []).filter(
       (id): id is string => typeof id === 'string' && id.length > 0,
     );
@@ -314,18 +349,23 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
         .filter((id): id is string => typeof id === 'string' && id.length > 0),
     );
     const characterOwnedWbIds = allWbIds.filter((id) => !moduleWbIdSet.has(id));
+    // World-book invalidation finds affected chats through this map during the fetch.
+    pending.get(chatId)!.active = active;
+    activeCardByChat.set(chatId, active);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
     // Risu's {{lorebook}} = characterLore + chatLore + moduleLore: feed all
     // attached books. Awaited so the cache is warm before the macroInterceptor
     // (which awaits ensureActiveCardForChat) resolves {{lorebook}}.
+    let loreEntries;
     try {
-      const loreEntries = await fetchLorebookForCharacter(allWbIds, userId, moduleLorebooksForCard(card));
-      setActiveLorebook(chatId, characterId, loreEntries);
+      loreEntries = await fetchLorebookForCharacter(allWbIds, userId, moduleLorebooksForCard(card));
       log.debug(`ensureActiveCardForChat: lorebook set (miss) chat=${chatId} char=${characterId} books=${allWbIds.length} entries=${loreEntries.character.length + loreEntries.modules.length}`);
     } catch (err) {
       log.warn(`ensureActiveCardForChat: lorebook fetch failed char=${characterId}: ${errMsg(err)}`);
-      setActiveLorebook(chatId, characterId, { character: [], modules: [] });
+      loreEntries = { character: [], modules: [] };
     }
+    if (activeCardByChat.get(chatId) !== active) return ensureActiveCardForChat(chatId, null, userId);
+    setActiveLorebook(chatId, characterId, loreEntries);
     // The character's OWN indexes, not `card`: the synthetic card folds attached
     // modules' asset_index in, which would journal module-owned image ids against
     // this character and make them deletion candidates when it is removed.
@@ -358,5 +398,5 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
     return active;
   }
 
-  return { ensureActiveCardForChat, maybeMigrateCharacterTranslator };
+  return { ensureActiveCardForChat, invalidatePending, maybeMigrateCharacterTranslator };
 }
