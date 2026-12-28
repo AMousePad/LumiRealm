@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
+import { luaMessageFields } from '../../src/util/lua-message-data.js';
 import { setupFrontendLua } from '../../src/frontend-lua/frontend.js';
 import { snapshot, context } from '../helpers/display-lua-fixture.js';
 import { createDisplayResolver } from '../../src/display/resolver.js';
@@ -521,6 +522,26 @@ test('named onButtonClick receives the default string argument', async () => {
     setChatVar(id,'data',type(value)..'|'..tostring(value)) end`)]);
   await runtime.manual(config.chatId, { kind: 'manual', name: 'onButtonClick' });
   expect(getDisplaySnapshot(config.chatId)?.vars.local.data).toBe('string|');
+});
+
+test('reading structured Lua data leaves the display cache valid', async () => {
+  const { runtime, config, invalidations } = await fixture('function check(id) getChat(id, 0) end', state => {
+    const { content, luaData } = luaMessageFields({ items: ['first'] });
+    Object.assign(state.messages[1]!, { content, ownMetadata: { luaData } });
+  });
+  invalidations.length = 0;
+  await runtime.manual(config.chatId, { kind: 'manual', name: 'check' });
+  expect(invalidations).toEqual([]);
+});
+
+test('uncopyable Lua values leave the previous message available to the next call', async () => {
+  const { runtime, config } = await fixture(`
+    function broken(id) setChat(id, 0, function() return 1 end) end
+    function check(id) setChatVar(id, 'readback', getChat(id, 0).data) end
+  `);
+  await expect(runtime.manual(config.chatId, { kind: 'manual', name: 'broken' })).rejects.toThrow();
+  await runtime.manual(config.chatId, { kind: 'manual', name: 'check' });
+  expect(getDisplaySnapshot(config.chatId)?.vars.local.readback).toBe('Hello');
 });
 
 test('an empty manual name selects declarative manual triggers', async () => {

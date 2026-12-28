@@ -15976,6 +15976,157 @@ function primaryFlagAction(actions) {
 var log2 = makeSafeLogger("macro-interceptor-cache");
 var cache = new Map;
 
+// src/frontend-lua/ordered-state.ts
+function sameStateValue(left, right) {
+  if (Object.is(left, right))
+    return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
+    return false;
+  if (Array.isArray(left) !== Array.isArray(right))
+    return false;
+  if (Array.isArray(left) && left.length !== right.length)
+    return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length)
+    return false;
+  return keys.every((key) => Object.hasOwn(right, key) && sameStateValue(left[key], right[key]));
+}
+
+class RuntimeStateEpochError extends Error {
+  constructor() {
+    super("The runtime state belongs to a previous host connection");
+    this.name = "RuntimeStateEpochError";
+  }
+}
+
+class OrderedRuntimeState {
+  changed;
+  confirmed = new Map;
+  visible = new Map;
+  revisions = new Map;
+  pending = new Map;
+  pendingByKey = new Map;
+  epoch;
+  initialSequence;
+  constructor(revision, initial, changed) {
+    this.changed = changed;
+    this.epoch = revision.epoch;
+    this.initialSequence = revision.sequence;
+    for (const [key, value] of initial) {
+      this.confirmed.set(key, value);
+      this.visible.set(key, value);
+    }
+  }
+  get(key) {
+    return this.visible.get(key);
+  }
+  confirmedValue(key) {
+    return this.confirmed.get(key);
+  }
+  keys() {
+    return [...this.visible.keys()];
+  }
+  publish(keys) {
+    const changed = [];
+    for (const key of keys) {
+      let value = this.confirmed.get(key);
+      const pending = this.pendingByKey.get(key);
+      if (pending?.last)
+        value = pending.last.value;
+      if (!sameStateValue(this.visible.get(key), value)) {
+        this.visible.set(key, value);
+        changed.push(key);
+      }
+    }
+    if (changed.length)
+      this.changed(changed);
+  }
+  apply(revision, patch) {
+    if (revision.epoch !== this.epoch)
+      throw new RuntimeStateEpochError;
+    const changed = [];
+    for (const [key, value] of patch) {
+      if (revision.sequence < (this.revisions.get(key) ?? this.initialSequence))
+        continue;
+      this.revisions.set(key, revision.sequence);
+      this.confirmed.set(key, value);
+      changed.push(key);
+    }
+    if (changed.length)
+      this.publish(changed);
+  }
+  begin(patch) {
+    const id = Symbol();
+    this.pending.set(id, new Map(patch));
+    for (const [key, value] of patch) {
+      const pending = this.pendingByKey.get(key) ?? { values: new Map };
+      const node = { value, previous: pending.last };
+      if (pending.last)
+        pending.last.next = node;
+      pending.last = node;
+      pending.values.set(id, node);
+      this.pendingByKey.set(key, pending);
+    }
+    try {
+      this.publish(patch.keys());
+    } catch (error) {
+      this.discard(id);
+      throw error;
+    }
+    return id;
+  }
+  settle(id, revision, patch) {
+    this.settleMany([id], revision, patch);
+  }
+  settleMany(ids, revision, patch, partialId) {
+    if (ids.some((id) => !this.pending.has(id)))
+      throw new Error("Unknown runtime state mutation");
+    if (revision.epoch !== this.epoch)
+      throw new RuntimeStateEpochError;
+    for (const [key, value] of patch) {
+      if (revision.sequence < (this.revisions.get(key) ?? this.initialSequence))
+        continue;
+      this.revisions.set(key, revision.sequence);
+      this.confirmed.set(key, value);
+    }
+    const changed = new Set([...ids.flatMap((id) => [...this.pending.get(id).keys()]), ...patch.keys()]);
+    for (const id of ids)
+      this.remove(id);
+    if (partialId && this.pending.has(partialId))
+      this.remove(partialId, patch.keys());
+    this.publish(changed);
+  }
+  discard(id) {
+    const patch = this.pending.get(id);
+    if (patch) {
+      const keys = [...patch.keys()];
+      this.remove(id);
+      this.publish(keys);
+    }
+  }
+  remove(id, keys) {
+    const patch = this.pending.get(id);
+    for (const key of keys ?? patch.keys()) {
+      if (!patch.has(key))
+        continue;
+      const pending = this.pendingByKey.get(key);
+      const node = pending.values.get(id);
+      if (node.previous)
+        node.previous.next = node.next;
+      if (node.next)
+        node.next.previous = node.previous;
+      else
+        pending.last = node.previous;
+      pending.values.delete(id);
+      if (!pending.values.size)
+        this.pendingByKey.delete(key);
+      patch.delete(key);
+    }
+    if (!keys)
+      this.pending.delete(id);
+  }
+}
+
 // src/display/snapshot.ts
 var snapshots = new Map;
 var snapshotWaiters = new Map;
@@ -16036,7 +16187,7 @@ function diffSnapshotVars(prev, next) {
 function snapshotMessagesChanged(prev, next) {
   return prev.messagesHost.length !== next.messagesHost.length || prev.messagesHost.some((message, index) => {
     const other = next.messagesHost[index];
-    return message.content !== other.content || message.role !== other.role || message.createdAt !== other.createdAt || luaMessageData(message) !== luaMessageData(other);
+    return message.content !== other.content || message.role !== other.role || message.createdAt !== other.createdAt || !sameStateValue(luaMessageData(message), luaMessageData(other));
   });
 }
 function isDisplayResolutionReady(chatId) {
@@ -22982,152 +23133,6 @@ function createRuntimeServices(send) {
   };
 }
 
-// src/frontend-lua/ordered-state.ts
-function sameStateValue(left, right) {
-  if (Object.is(left, right))
-    return true;
-  if (left === null || right === null || typeof left !== "object" || typeof right !== "object")
-    return false;
-  if (Array.isArray(left) !== Array.isArray(right))
-    return false;
-  if (Array.isArray(left) && left.length !== right.length)
-    return false;
-  const keys = Object.keys(left);
-  if (keys.length !== Object.keys(right).length)
-    return false;
-  return keys.every((key) => Object.hasOwn(right, key) && sameStateValue(left[key], right[key]));
-}
-
-class RuntimeStateEpochError extends Error {
-  constructor() {
-    super("The runtime state belongs to a previous host connection");
-    this.name = "RuntimeStateEpochError";
-  }
-}
-
-class OrderedRuntimeState {
-  changed;
-  confirmed = new Map;
-  visible = new Map;
-  revisions = new Map;
-  pending = new Map;
-  pendingByKey = new Map;
-  epoch;
-  initialSequence;
-  constructor(revision, initial, changed) {
-    this.changed = changed;
-    this.epoch = revision.epoch;
-    this.initialSequence = revision.sequence;
-    for (const [key, value] of initial) {
-      this.confirmed.set(key, value);
-      this.visible.set(key, value);
-    }
-  }
-  get(key) {
-    return this.visible.get(key);
-  }
-  confirmedValue(key) {
-    return this.confirmed.get(key);
-  }
-  keys() {
-    return [...this.visible.keys()];
-  }
-  publish(keys) {
-    const changed = [];
-    for (const key of keys) {
-      let value = this.confirmed.get(key);
-      const pending = this.pendingByKey.get(key);
-      if (pending?.last)
-        value = pending.last.value;
-      if (!sameStateValue(this.visible.get(key), value)) {
-        this.visible.set(key, value);
-        changed.push(key);
-      }
-    }
-    if (changed.length)
-      this.changed(changed);
-  }
-  apply(revision, patch) {
-    if (revision.epoch !== this.epoch)
-      throw new RuntimeStateEpochError;
-    const changed = [];
-    for (const [key, value] of patch) {
-      if (revision.sequence < (this.revisions.get(key) ?? this.initialSequence))
-        continue;
-      this.revisions.set(key, revision.sequence);
-      this.confirmed.set(key, value);
-      changed.push(key);
-    }
-    if (changed.length)
-      this.publish(changed);
-  }
-  begin(patch) {
-    const id = Symbol();
-    this.pending.set(id, new Map(patch));
-    for (const [key, value] of patch) {
-      const pending = this.pendingByKey.get(key) ?? { values: new Map };
-      const node = { value, previous: pending.last };
-      if (pending.last)
-        pending.last.next = node;
-      pending.last = node;
-      pending.values.set(id, node);
-      this.pendingByKey.set(key, pending);
-    }
-    this.publish(patch.keys());
-    return id;
-  }
-  settle(id, revision, patch) {
-    this.settleMany([id], revision, patch);
-  }
-  settleMany(ids, revision, patch, partialId) {
-    if (ids.some((id) => !this.pending.has(id)))
-      throw new Error("Unknown runtime state mutation");
-    if (revision.epoch !== this.epoch)
-      throw new RuntimeStateEpochError;
-    for (const [key, value] of patch) {
-      if (revision.sequence < (this.revisions.get(key) ?? this.initialSequence))
-        continue;
-      this.revisions.set(key, revision.sequence);
-      this.confirmed.set(key, value);
-    }
-    const changed = new Set([...ids.flatMap((id) => [...this.pending.get(id).keys()]), ...patch.keys()]);
-    for (const id of ids)
-      this.remove(id);
-    if (partialId && this.pending.has(partialId))
-      this.remove(partialId, patch.keys());
-    this.publish(changed);
-  }
-  discard(id) {
-    const patch = this.pending.get(id);
-    if (patch) {
-      const keys = [...patch.keys()];
-      this.remove(id);
-      this.publish(keys);
-    }
-  }
-  remove(id, keys) {
-    const patch = this.pending.get(id);
-    for (const key of keys ?? patch.keys()) {
-      if (!patch.has(key))
-        continue;
-      const pending = this.pendingByKey.get(key);
-      const node = pending.values.get(id);
-      if (node.previous)
-        node.previous.next = node.next;
-      if (node.next)
-        node.next.previous = node.previous;
-      else
-        pending.last = node.previous;
-      pending.values.delete(id);
-      if (!pending.values.size)
-        this.pendingByKey.delete(key);
-      patch.delete(key);
-    }
-    if (!keys)
-      this.pending.delete(id);
-  }
-}
-
 // src/util/message-time.ts
 function hostMessageTime(message) {
   const override = hostLuaOwnMetadata(message).createdAt;
@@ -23181,6 +23186,13 @@ function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}) {
 
 // src/frontend-lua/state.ts
 var key = (group, id, field) => JSON.stringify([group, id, field]);
+function copyRow(row) {
+  for (const field in row) {
+    if (row[field] !== null && typeof row[field] === "object")
+      return structuredClone(row);
+  }
+  return { ...row };
+}
 
 class FrontendRuntimeState {
   persist;
@@ -23193,6 +23205,8 @@ class FrontendRuntimeState {
   messageIds = new Set;
   scriptEmptyIds = new Set;
   loreIds = new Set;
+  cachedMessages;
+  cachedLore;
   fieldNames = new Map;
   observedMessages = [];
   tail = Promise.resolve();
@@ -23277,7 +23291,10 @@ class FrontendRuntimeState {
     return patch;
   }
   publish(keys) {
+    if (keys.some((key) => key.startsWith('["lore",')))
+      this.cachedLore = undefined;
     if (keys.some((key) => key.startsWith('["message",'))) {
+      this.cachedMessages = undefined;
       const view = this.chatView(this.hostMessages());
       this.messages.splice(0, this.messages.length, ...view.messages);
       this.observedMessages = this.messages.map((message) => ({ ...message }));
@@ -23320,7 +23337,8 @@ class FrontendRuntimeState {
     return buildRisuChatView({ messages, scriptEmptyIds: this.scriptEmptyIds });
   }
   hostMessages() {
-    return [...this.messageIds].map((id) => this.object("message", id)).filter((value) => value.present).sort((a, b) => Number(a.index) - Number(b.index)).map(({ index: _index, present: _present, ...value }) => value);
+    this.cachedMessages ??= [...this.messageIds].map((id) => this.object("message", id)).filter((value) => value.present).sort((a, b) => Number(a.index) - Number(b.index)).map(({ index: _index, present: _present, ...value }) => value);
+    return this.cachedMessages.map(copyRow);
   }
   insertionContext(excludeId) {
     let firstIndex = Infinity, lastContentIndex = -Infinity;
@@ -23377,7 +23395,8 @@ class FrontendRuntimeState {
     this.stagedVariables.set(this.state.begin(patch), Object.keys(values));
   }
   lore() {
-    return [...this.loreIds].map((id) => this.object("lore", id)).filter((value) => value.present);
+    this.cachedLore ??= [...this.loreIds].map((id) => this.object("lore", id)).filter((value) => value.present);
+    return this.cachedLore.map(copyRow);
   }
   optimistic(command) {
     const patch = new Map;
