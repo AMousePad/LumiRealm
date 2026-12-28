@@ -58,13 +58,6 @@ register("position", (ctx, args, raw) => {
   return map[name] ?? "";
 }, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
 
-const DOC_ONLY: Array<[string, string]> = [
-  ["slot", "{{slot::VAR}} inside a scoped block. Resolved by #each/#func/call handlers."],
-];
-for (const [name, desc] of DOC_ONLY) {
-  register(name, () => "", desc);
-}
-
 // The scanner owns the output-buffer rewind; these leaf handlers are the
 // registry fallback for direct handler calls.
 register("bkspc", () => "",
