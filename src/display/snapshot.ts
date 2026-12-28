@@ -4,6 +4,7 @@ import type { HostMessage, HostWorldInfoEntry } from '../interpreter/host.js';
 import type { RuntimeAtAtAction } from '../interpreter/at-actions-runtime.js';
 import type { CompiledTriggerEntry } from '../interpreter/dispatcher.js';
 import type { TriggerScript } from '../core/schemas/triggerscript.js';
+import { sameStateValue } from '../frontend-lua/ordered-state.js';
 import { luaMessageData } from '../util/lua-message-data.js';
 
 export interface DisplayLuaTrigger {
@@ -145,7 +146,7 @@ export function snapshotMessagesChanged(prev: DisplaySnapshot, next: DisplaySnap
   return prev.messagesHost.length !== next.messagesHost.length || prev.messagesHost.some((message, index) => {
     const other = next.messagesHost[index]!;
     return message.content !== other.content || message.role !== other.role || message.createdAt !== other.createdAt
-      || luaMessageData(message) !== luaMessageData(other);
+      || !sameStateValue(luaMessageData(message), luaMessageData(other));
   });
 }
 

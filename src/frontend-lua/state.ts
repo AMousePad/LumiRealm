@@ -11,6 +11,13 @@ import { mergeEffectiveGlobals } from '../state/toggle-preferences.js';
 type Fields = Record<string, unknown>;
 const key = (group: string, id: string, field: string) => JSON.stringify([group, id, field]);
 
+function copyRow<T extends object>(row: T): T {
+  for (const field in row) {
+    if (row[field] !== null && typeof row[field] === 'object') return structuredClone(row);
+  }
+  return { ...row };
+}
+
 export class FrontendRuntimeState {
   readonly localLoreSelection: import('../interpreter/runtime/local-lore.js').LocalLoreSelection = { current: null };
   readonly chatId: string;
@@ -137,7 +144,7 @@ export class FrontendRuntimeState {
   hostMessages(): HostMessage[] {
     this.cachedMessages ??= [...this.messageIds].map(id => this.object('message', id)).filter(value => value.present)
       .sort((a, b) => Number(a.index) - Number(b.index)).map(({ index: _index, present: _present, ...value }) => value as unknown as HostMessage);
-    return this.cachedMessages.map(message => ({ ...message }));
+    return this.cachedMessages.map(copyRow);
   }
 
   insertionContext(excludeId?: string): { firstIndex: number; trailing: { id: string; index: number }[] } {
@@ -179,7 +186,7 @@ export class FrontendRuntimeState {
   }
   lore(): HostWorldInfoEntry[] {
     this.cachedLore ??= [...this.loreIds].map(id => this.object('lore', id)).filter(value => value.present) as unknown as HostWorldInfoEntry[];
-    return this.cachedLore.map(entry => ({ ...entry }));
+    return this.cachedLore.map(copyRow);
   }
 
   private optimistic(command: RuntimeStateCommand): StatePatch {

@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
+import { luaMessageFields } from '../../src/util/lua-message-data.js';
 import { OrderedRuntimeState } from '../../src/frontend-lua/ordered-state.js';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state.js';
 import type { RuntimeStateDto, RuntimeStateWrite } from '../../src/frontend-lua/state-contract.js';
@@ -60,6 +61,20 @@ test('warm reads reuse rows across unrelated updates and return independent copi
     expect(state.hostMessages()[1]!.content).toBe('edited');
     expect(read).not.toHaveBeenCalled();
   } finally { read.mockRestore(); }
+});
+
+test('nested Lua data and lore keys cannot mutate a cached view', () => {
+  const data = initial();
+  const { content, luaData } = luaMessageFields({ items: ['first'] });
+  Object.assign(data.messages[1]!, { content, ownMetadata: { luaData } });
+  data.lore.push({ id: 'book', key: ['alpha'], extensions: { nested: [1] } });
+  const state = new FrontendRuntimeState(data, async () => { throw Error('Unexpected write'); }, () => {});
+  const row = state.lore()[0]!;
+  (row.key as string[]).push('beta');
+  (row.extensions as { nested: number[] }).nested.push(2);
+  (state.hostMessages()[1]!.luaData!.value as { items: string[] }).items.pop();
+  expect(state.lore()[0]).toMatchObject({ key: ['alpha'], extensions: { nested: [1] } });
+  expect(state.hostMessages()[1]!.luaData!.value).toEqual({ items: ['first'] });
 });
 
 test('observers see current history and lore during insert, deletion and replacement', () => {

@@ -81,7 +81,13 @@ export class OrderedRuntimeState {
       pending.values.set(id, node);
       this.pendingByKey.set(key, pending);
     }
-    this.publish(patch.keys());
+    try {
+      this.publish(patch.keys());
+    } catch (error) {
+      // The caller cannot roll back an optimistic write until it receives the token.
+      this.discard(id);
+      throw error;
+    }
     return id;
   }
 
