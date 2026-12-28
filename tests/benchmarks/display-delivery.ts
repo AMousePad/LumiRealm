@@ -23,7 +23,7 @@ for (const padding of [0, 275, 515]) {
       globals.spindle = { userStorage: { getJson: async () => ({ toggle_mode: pref }) } };
       const send = (message: unknown) => { total += bytes(message); sent++; };
       const deps = { modulesByNamespaceFromCard: () => null, legacyMediaFindings: () => false, getCompiledLibraries: () => [] };
-      const delivery = createDisplayDelivery({ ...deps, activeCards: new Map([['test', active]]),
+      const delivery = createDisplayDelivery({ ...deps, reactivate: async () => {}, activeCards: new Map([['test', active]]),
         debugEnabled: () => false, debug() {}, send });
       const guiReload = mode === 'reload';
       const tick = async (configVersion: number) => {

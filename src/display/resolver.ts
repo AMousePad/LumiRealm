@@ -33,7 +33,7 @@ import { applyRegexScriptsCore, formatRuleTimings, type RegexCoreScript } from '
 import { logStore } from '../log/store.js';
 import { decorateNativeRegexActions } from './regex-actions.js';
 import { createNativeVariableMacros, type NativePresetVariables } from './native-variable-macros.js';
-import { runEditDisplayChain, runEditDisplayAtActions } from './lua-runner.js';
+import { runEditDisplayChain, runEditDisplayAtActions, waitForDisplayUpdates } from './lua-runner.js';
 import { runDisplayTriggerChain } from './trigger-runner.js';
 import {
   withCurrentDisplayMessage,
@@ -69,10 +69,16 @@ export type DisplayWritebackSink = (chatId: string, vars: Record<string, string>
 const SNAPSHOT_WAIT_MS = 4000;
 
 async function getSnapshotOrWait(chatId: string): Promise<DisplaySnapshot | undefined> {
-  const existing = getDisplaySnapshot(chatId);
-  if (existing) return existing;
-  const ok = await waitForSnapshot(chatId, SNAPSHOT_WAIT_MS);
-  if (ok) return getDisplaySnapshot(chatId);
+  // Select the script only after an edited card has finished loading.
+  if (getDisplaySnapshot(chatId) || await waitForSnapshot(chatId, SNAPSHOT_WAIT_MS)) {
+    try {
+      await waitForDisplayUpdates(chatId);
+      return getDisplaySnapshot(chatId);
+    } catch {
+      log.error('Display refresh failed while preparing to render');
+      return undefined;
+    }
+  }
   log.error(
     `[FE-DISPLAY] snapshot did not arrive for owned chat=${chatId} within ${SNAPSHOT_WAIT_MS}ms — ` +
       `failing LOUD (raw content shown). The host must NOT fall back to backend resolution for an owned chat.`,

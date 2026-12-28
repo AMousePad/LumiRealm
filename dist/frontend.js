@@ -22306,8 +22306,13 @@ async function runFrontendLuaOperation(operation, env, signal) {
 setWasmoonExecutor(executeWasmoon);
 var varLog = makeSafeLogger("runtime.setVar");
 var environment;
-function setDisplayLuaEnvironment(provider) {
+var pendingUpdates;
+function setDisplayLuaEnvironment(provider, pending) {
   environment = provider;
+  pendingUpdates = pending;
+}
+function waitForDisplayUpdates(chatId) {
+  return pendingUpdates?.(chatId);
 }
 function getDisplayLuaEnvironment(snapshot) {
   if (!environment)
@@ -22678,12 +22683,15 @@ function dbgMarks(s) {
 }
 var SNAPSHOT_WAIT_MS = 4000;
 async function getSnapshotOrWait(chatId) {
-  const existing = getDisplaySnapshot(chatId);
-  if (existing)
-    return existing;
-  const ok = await waitForSnapshot(chatId, SNAPSHOT_WAIT_MS);
-  if (ok)
-    return getDisplaySnapshot(chatId);
+  if (getDisplaySnapshot(chatId) || await waitForSnapshot(chatId, SNAPSHOT_WAIT_MS)) {
+    try {
+      await waitForDisplayUpdates(chatId);
+      return getDisplaySnapshot(chatId);
+    } catch {
+      log6.error("Display refresh failed while preparing to render");
+      return;
+    }
+  }
   log6.error(`[FE-DISPLAY] snapshot did not arrive for owned chat=${chatId} within ${SNAPSHOT_WAIT_MS}ms — ` + `failing LOUD (raw content shown). The host must NOT fall back to backend resolution for an owned chat.`);
   return;
 }
@@ -23103,9 +23111,16 @@ function createFrontendLuaReceiver(sessionId, run, send) {
 function createRuntimeServices(send) {
   const pending = new Map;
   return {
-    call(chatId, characterId, request) {
+    call(chatId, characterId, request, signal) {
+      const requestId = newUuid();
+      const cancel = () => {
+        const call = pending.get(requestId);
+        pending.delete(requestId);
+        call?.reject(new FrontendLuaUnavailableError("The runtime read expired or was cancelled"));
+      };
       return new Promise((resolve, reject) => {
-        const requestId = newUuid();
+        signal?.throwIfAborted();
+        signal?.addEventListener("abort", cancel, { once: true });
         pending.set(requestId, { resolve: (value) => resolve(value), reject });
         try {
           send({ type: "lua_service", requestId, chatId, characterId, request });
@@ -23113,7 +23128,7 @@ function createRuntimeServices(send) {
           pending.delete(requestId);
           reject(error);
         }
-      });
+      }).finally(() => signal?.removeEventListener("abort", cancel));
     },
     receive(reply) {
       const request = pending.get(reply.requestId);
@@ -24051,6 +24066,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
   if (!sessionId)
     throw new FrontendLuaUnavailableError("Frontend Lua requires Lumiverse browser session routing");
   const services = createRuntimeServices((request) => ctx.sendToBackend(request));
+  const refreshing = new Map;
   const entries = new Map;
   const loading = new Map;
   const cleanups = [];
@@ -24064,8 +24080,16 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
   let sharedPreferences;
   function remove(entry, reason) {
     entry.lifetime.abort(new FrontendLuaUnavailableError(reason));
+    refreshing.delete(entry.state.chatId);
     entries.delete(entry.state.chatId);
     clearDisplaySnapshot(entry.state.chatId);
+  }
+  function resync(entry, reason) {
+    remove(entry, reason);
+    const { chatId, characterId } = ctx.getActiveChat();
+    if (chatId === entry.state.chatId && characterId === entry.state.characterId) {
+      ensure(chatId, characterId).catch(report);
+    }
   }
   function publish(entry, keys) {
     if (entries.get(entry.state.chatId) !== entry)
@@ -24105,12 +24129,71 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       }
     return sharedPreferences.values;
   }
+  function ensureDisplay(chatId, characterId) {
+    const pending = loading.get(chatId);
+    if (pending?.characterId !== characterId)
+      return ensure(chatId, characterId);
+    const generation = connectionGeneration;
+    return pending.promise.catch((error) => {
+      const active = ctx.getActiveChat();
+      if (generation !== connectionGeneration || active.chatId !== chatId || active.characterId && active.characterId !== characterId)
+        throw error;
+      return ensure(chatId, characterId, false);
+    });
+  }
+  async function applySnapshot(value, retry = true) {
+    const generation = connectionGeneration;
+    const current = entries.get(value.chatId);
+    const entry = current?.state.characterId === value.characterId ? current : await ensureDisplay(value.chatId, value.characterId);
+    entry.updates = entry.updates.then(async () => {
+      entry.lifetime.signal.throwIfAborted();
+      if ((value.configVersion ?? 0) < (entry.config.configVersion ?? 0))
+        return;
+      let config;
+      if ("character" in value)
+        config = value;
+      else if (entry.config.cardVersion === value.cardVersion)
+        config = { ...entry.config, ...value };
+      else {
+        const signal = AbortSignal.any([entry.lifetime.signal, AbortSignal.timeout(4000)]);
+        const read2 = () => services.call(value.chatId, value.characterId, { kind: "config.read" }, signal);
+        try {
+          config = await read2();
+        } catch (error) {
+          if (signal.aborted)
+            throw error;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          entry.lifetime.signal.throwIfAborted();
+          config = await read2();
+        }
+        entry.lifetime.signal.throwIfAborted();
+      }
+      entry.config = config;
+      entry.state.setToggles(updateSharedPreferences(config), config.presetToggles);
+      publish(entry);
+    });
+    try {
+      await entry.updates;
+    } catch (error) {
+      if (entries.get(value.chatId) === entry)
+        resync(entry, "The Lua configuration could not be synchronized");
+      else if (retry && generation === connectionGeneration && (loading.has(value.chatId) || entries.has(value.chatId))) {
+        return applySnapshot(value, false);
+      }
+      throw error;
+    }
+  }
   function reload(entry) {
     entry.updates = entry.updates.then(async () => {
-      const value = await services.call(entry.state.chatId, entry.state.characterId, { kind: "state.read" });
+      const value = await services.call(entry.state.chatId, entry.state.characterId, { kind: "state.read" }, AbortSignal.any([entry.lifetime.signal, AbortSignal.timeout(4000)]));
       entry.state.replace(value);
     });
-    entry.updates.catch(report);
+    entry.updates.catch((error) => {
+      if (entries.get(entry.state.chatId) !== entry)
+        return;
+      resync(entry, "The Lua state could not be synchronized");
+      report(error);
+    });
   }
   function observe(entry, { event, payload, revision, mutationId }) {
     const apply = (patch) => entry.state.apply(revision, patch, mutationId);
@@ -24169,7 +24252,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       remove(entry, "The Lua character was deleted");
     }
   }
-  async function ensure(chatId, characterId) {
+  async function ensure(chatId, characterId, retryReplay = true) {
     if (!connected)
       throw new FrontendLuaUnavailableError("The frontend Lua connection is unavailable");
     const existing = entries.get(chatId);
@@ -24185,7 +24268,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       remove(existing, "The Lua character changed");
     const generation = connectionGeneration;
     const events = [];
-    const promise = services.call(chatId, characterId, { kind: "bootstrap" }).then((value) => {
+    const promise = services.call(chatId, characterId, { kind: "bootstrap" }, AbortSignal.timeout(30000)).then((value) => {
       if (!connected || generation !== connectionGeneration)
         throw new FrontendLuaUnavailableError("The frontend Lua connection closed during initialization");
       let entry;
@@ -24194,10 +24277,24 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
           publish(entry, keys);
       });
       entry = { config: value.snapshot, settings: value.settings, state, updates: Promise.resolve(), lifetime: new AbortController };
-      state.setToggles(updateSharedPreferences(value.snapshot), value.snapshot.presetToggles);
-      entries.set(chatId, entry);
-      for (const event of events)
-        observe(entry, event);
+      const invalidated = loading.get(chatId)?.invalidated;
+      try {
+        if (invalidated)
+          throw invalidated;
+        state.setToggles(updateSharedPreferences(value.snapshot), value.snapshot.presetToggles);
+        entries.set(chatId, entry);
+        for (const event of events)
+          observe(entry, event);
+      } catch (error) {
+        remove(entry, "The Lua state could not be synchronized");
+        const active = ctx.getActiveChat();
+        if (!retryReplay || active.chatId !== chatId || active.characterId !== characterId)
+          throw error;
+        if (error !== invalidated)
+          report(error);
+        loading.delete(chatId);
+        return ensure(chatId, characterId, false);
+      }
       publish(entry);
       return entry;
     }).finally(() => {
@@ -24248,6 +24345,17 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       ...capture ? { capture: (event) => capture(chatId, event) } : {}
     }, entry.config.attachedModuleWorldBookIds);
   }
+  async function synchronize(chatId) {
+    const latest = () => refreshing.get(chatId) ?? entries.get(chatId)?.updates;
+    let pending = latest();
+    while (pending) {
+      await pending;
+      const next = latest();
+      if (pending === next)
+        return;
+      pending = next;
+    }
+  }
   setDisplayLuaEnvironment((snapshot) => {
     const entry = entries.get(snapshot.chatId);
     if (!entry)
@@ -24273,11 +24381,11 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
         }
       }
     };
-  });
+  }, synchronize);
   async function run(chatId, characterId, operation, signal) {
     const entry = await ensure(chatId, characterId);
     signal = AbortSignal.any([signal, entry.lifetime.signal]);
-    await entry.updates;
+    await synchronize(chatId);
     signal.throwIfAborted();
     const host = environment(entry, signal);
     try {
@@ -24315,9 +24423,12 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
   for (const event of eventNames)
     cleanups.push(ctx.events.on(event, (raw, metadata) => {
       if (!metadata?.stateRevision) {
+        const error = new FrontendLuaUnavailableError("The host state event is missing its revision");
+        for (const pending of loading.values())
+          pending.invalidated = error;
         for (const entry of entries.values())
-          remove(entry, "The host state event is missing its revision");
-        report(new FrontendLuaUnavailableError("The host state event is missing its revision"));
+          resync(entry, error.message);
+        report(error);
         return;
       }
       const value = {
@@ -24332,7 +24443,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
         try {
           observe(entry, value);
         } catch (error) {
-          remove(entry, "The Lua state could not be synchronized");
+          resync(entry, "The Lua state could not be synchronized");
           report(error);
         }
       }
@@ -24349,21 +24460,22 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
     sharedPreferences = undefined;
     connectionGeneration++;
     loading.clear();
+    refreshing.clear();
     for (const controller of localCalls)
       controller.abort(new FrontendLuaUnavailableError("The frontend Lua connection closed"));
     for (const entry of entries.values())
       remove(entry, "The frontend Lua connection closed");
   }
   function reconnect() {
-    if (!socketAuthenticated || !workerAvailable)
+    if (connected || !socketAuthenticated || !workerAvailable)
       return;
-    if (!connected) {
-      connected = true;
-      receiver = createReceiver();
-    }
+    connected = true;
+    receiver = createReceiver();
     const active = ctx.getActiveChat();
     if (reconnectChat?.chatId === active.chatId && reconnectChat?.characterId === active.characterId) {
       ensure(reconnectChat.chatId, reconnectChat.characterId).catch(report);
+    } else if (active.chatId && !entries.has(active.chatId) && !loading.has(active.chatId)) {
+      ctx.sendToBackend({ type: "request_variables_snapshot", chatId: active.chatId });
     }
     reconnectChat = undefined;
   }
@@ -24406,46 +24518,25 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
         receiver.receive(raw).catch(report);
         return true;
       }
+      if (message?.type === "display_snapshot_available") {
+        const { chatId, characterId } = raw;
+        if (connected && !entries.has(chatId) && ctx.getActiveChat().chatId === chatId) {
+          ensureDisplay(chatId, characterId).catch(report);
+        }
+        return true;
+      }
       if (connected && (message?.type === "display_snapshot" || message?.type === "display_update")) {
         updateSharedPreferences(raw.snapshot);
       }
       return false;
     },
-    async snapshot(value) {
-      const entry = await ensure(value.chatId, value.characterId);
-      entry.updates = entry.updates.then(async () => {
-        entry.lifetime.signal.throwIfAborted();
-        if ((value.configVersion ?? 0) < (entry.config.configVersion ?? 0))
-          return;
-        let config;
-        if ("character" in value)
-          config = value;
-        else if (entry.config.cardVersion === value.cardVersion)
-          config = { ...entry.config, ...value };
-        else {
-          const read2 = () => services.call(value.chatId, value.characterId, { kind: "config.read" });
-          try {
-            config = await read2();
-          } catch (error) {
-            if (entry.lifetime.signal.aborted)
-              throw error;
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            entry.lifetime.signal.throwIfAborted();
-            config = await read2();
-          }
-          entry.lifetime.signal.throwIfAborted();
-        }
-        entry.config = config;
-        entry.state.setToggles(updateSharedPreferences(config), config.presetToggles);
-        publish(entry);
+    snapshot(value) {
+      const update = applySnapshot(value).finally(() => {
+        if (refreshing.get(value.chatId) === update)
+          refreshing.delete(value.chatId);
       });
-      try {
-        await entry.updates;
-      } catch (error) {
-        if (entries.get(value.chatId) === entry)
-          remove(entry, "The Lua configuration could not be synchronized");
-        throw error;
-      }
+      refreshing.set(value.chatId, update);
+      return update;
     },
     settings(value) {
       for (const entry of entries.values())
@@ -24477,6 +24568,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       connected = false;
       connectionGeneration++;
       loading.clear();
+      refreshing.clear();
       for (const controller of localCalls)
         controller.abort(new FrontendLuaUnavailableError("The frontend Lua runtime stopped"));
       for (const entry of entries.values())

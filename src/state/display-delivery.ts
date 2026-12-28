@@ -6,10 +6,11 @@ import { assembleRuntimeConfig, displayInputs, type RuntimeConfigDeps } from './
 import { presetToggleValues } from './preset-toggle-values.js';
 import { readTogglePreferences } from './toggle-preferences.js';
 
-type UpdateMessage = Extract<BackendToFrontend, { type: 'display_update' }>;
+type UpdateMessage = Extract<BackendToFrontend, { type: 'display_update' | 'display_snapshot_available' }>;
 
 export function createDisplayDelivery(deps: RuntimeConfigDeps & {
   activeCards: ReadonlyMap<string, ActiveCard>;
+  reactivate(chatId: string, userId: string): Promise<unknown>;
   send(message: UpdateMessage, userId: string): void;
   debugEnabled(): boolean;
   debug(message: string): void;
@@ -50,13 +51,20 @@ export function createDisplayDelivery(deps: RuntimeConfigDeps & {
       return snapshot;
     },
     async push(active: ActiveCard, chatId: string, userId: string, opts?: { force?: boolean; guiReload?: boolean }) {
-      const preferences = await readTogglePreferences(userId);
+      if (active.chatId !== chatId || active.ownerUserId !== userId) return;
+      let preferences = await readTogglePreferences(userId);
+      if ((opts?.force || opts?.guiReload) && !deps.activeCards.has(chatId)) {
+        await deps.reactivate(chatId, userId);
+        preferences = await readTogglePreferences(userId);
+      }
       // A concurrent cold load can replace the card without scheduling its own refresh.
       const mapped = deps.activeCards.get(chatId);
-      if (!mapped || mapped.chatId !== chatId || active.chatId !== chatId || active.ownerUserId !== userId
+      if (!mapped || mapped.chatId !== chatId
         || mapped.ownerUserId !== userId || mapped.card.character_id !== active.card.character_id) return;
       const current = inputs(mapped, preferences);
       if (!opts?.force && !opts?.guiReload && sameStateValue(last.get(userId), current)) {
+        // Another tab can miss the initial broadcast while connecting.
+        deps.send({ type: 'display_snapshot_available', chatId, characterId: current.characterId }, userId);
         if (deps.debugEnabled()) deps.debug('display unchanged configBytes=0');
         return;
       }

@@ -564,6 +564,7 @@ export type BackendToFrontend =
        *  when chatId is null OR the chat belongs to a non-lumirealm character. */
       characterId?: string | null;
     }
+  | { type: 'display_snapshot_available'; chatId: string; characterId: string }
   // Only the session that needs a new card fetches its asset index and scripts.
   | { type: 'display_update'; snapshot: DisplayUpdate; reason?: 'gui-reload' }
   | {

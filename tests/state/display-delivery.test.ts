@@ -22,17 +22,18 @@ function fixture() {
   const a = card('a'), b = card('b');
   const activeCards = new Map([['a', a], ['b', b]]);
   const sent: Extract<BackendToFrontend, { type: 'display_update' }>[] = [], logs: string[] = [];
+  const notices: BackendToFrontend[] = [];
   const state = { legacy: false, toggle: '0', fail: false, builds: 0 };
   globals.spindle = { userStorage: { getJson: async () => ({ toggle_mode: state.toggle }) } };
   const delivery = createDisplayDelivery({
-    activeCards, legacyMediaFindings: () => state.legacy, modulesByNamespaceFromCard: () => null,
+    activeCards, reactivate: async () => { activeCards.set('a', { ...a }); }, legacyMediaFindings: () => state.legacy, modulesByNamespaceFromCard: () => null,
     getCompiledLibraries: () => { state.builds++; return []; },
-    send: message => { if (state.fail) throw Error('offline'); sent.push(message); },
+    send: message => { if (state.fail) throw Error('offline'); if (message.type === 'display_update') sent.push(message); else notices.push(message); },
     debugEnabled: () => true, debug: message => logs.push(message),
   });
   const push = (active = a, opts?: { force?: boolean; guiReload?: boolean }) =>
     delivery.push(active, active.chatId, 'owner', opts);
-  return { a, b, activeCards, state, sent, logs, push, delivery };
+  return { a, b, activeCards, state, sent, logs, push, delivery, notices };
 }
 
 test('unchanged refreshes never build or serialize card data and explicit reloads still arrive', async () => {
@@ -53,6 +54,24 @@ test('unchanged refreshes never build or serialize card data and explicit reload
   delivery.forget('owner');
   await push();
   expect(sent).toHaveLength(4);
+});
+
+test('an unchanged refresh gives tabs without a runtime a recovery signal', async () => {
+  const { push, notices } = fixture();
+  await push();
+  await push();
+  expect(notices).toEqual([{ type: 'display_snapshot_available', chatId: 'a', characterId: 'character' }]);
+});
+
+test('an explicit GUI reload survives replacement while preferences are being read', async () => {
+  const { push, a, activeCards, sent } = fixture();
+  await push();
+  const pending = push(a, { guiReload: true });
+  activeCards.delete('a');
+  await pending;
+  expect(sent).toHaveLength(2);
+  expect(sent[1]!.reason).toBe('gui-reload');
+  expect(sent[1]!.snapshot.cardVersion).not.toBe(sent[0]!.snapshot.cardVersion);
 });
 
 test('settings, dimensions, presets, cross-chat preferences and card replacements invalidate delivery', async () => {

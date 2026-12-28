@@ -897,6 +897,7 @@ const applySvgRasterIndex = createApplySvgRasterIndex({
 const TRANSLATE_TARGET_LANG = 'en';
 
 const displayDelivery = createDisplayDelivery({
+  reactivate: (chatId, userId) => ensureActiveCardForChat(chatId, null, userId),
   activeCards: activeCardByChat, send, debugEnabled: () => logStore.shouldEmit('debug', logUid()), debug: log.debug,
   modulesByNamespaceFromCard,
   legacyMediaFindings: uid => getCachedSettingsSync(uid).legacyMediaFindings,
@@ -1302,6 +1303,7 @@ const characterModuleAttach = createCharacterModuleAttach({
   removeWorldBookFromCharacter: (charId, wbId, userId) => worldBookOps.removeWorldBookFromCharacter(charId, wbId, userId),
   dispatchModuleArtifactInstall: (charId, env, userId) => worldBookOps.dispatchModuleArtifactInstall(charId, env, userId),
   refreshRisuAssetMap,
+  invalidatePending: activeCardLoader.invalidatePending,
   activeCardByChat,
   compiledByCharacter,
   lastSentBgHtmlByChat,

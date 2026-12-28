@@ -46,7 +46,7 @@ test('module invalidation publishes changed lore for the visible owner chat', as
     readLumirealm: unexpected, updateLumirealm: unexpected, readModuleEnvelope: unexpected,
     listLumirealmCharacters: unexpected, addWorldBookToCharacter: unexpected, removeWorldBookFromCharacter: unexpected,
     dispatchModuleArtifactInstall: unexpected, refreshRisuAssetMap: unexpected,
-    activeCardByChat: cache, compiledByCharacter: new Map(), lastSentBgHtmlByChat: new Map(), variableState, toggleState,
+    invalidatePending() {}, activeCardByChat: cache, compiledByCharacter: new Map(), lastSentBgHtmlByChat: new Map(), variableState, toggleState,
     ensureActiveCardForChat, refreshToggleDefinitions: variables.refreshToggleDefinitions,
     refreshVariables: variables.refreshVariables,
     refreshBgHtml: async () => { finished.resolve(); },

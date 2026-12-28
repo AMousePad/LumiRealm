@@ -33223,6 +33223,13 @@ function createActiveCardLoader(deps) {
       firePromptOnNeedsReimport: true
     });
   }
+  const pending = new Map;
+  function invalidatePending(characterId, userId) {
+    for (const [chatId, load] of pending) {
+      if (load.characterId === characterId && load.userId === userId)
+        pending.delete(chatId);
+    }
+  }
   async function ensureActiveCardForChat(chatId, characterId, userId) {
     const tEnter = Date.now();
     if (userId === undefined) {
@@ -33230,6 +33237,12 @@ function createActiveCardLoader(deps) {
       return null;
     }
     const cached = activeCardByChat.get(chatId);
+    const loading = pending.get(chatId);
+    if (loading && loading.active === cached) {
+      if (loading.userId !== userId || characterId && loading.characterId !== characterId)
+        return null;
+      return loading.promise;
+    }
     if (cached) {
       if (cached.ownerUserId !== userId) {
         log.warn(`ensureActiveCardForChat: cache-hit owner mismatch chatId=${chatId} cachedOwner=${cached.ownerUserId} requester=${userId},refusing`);
@@ -33240,10 +33253,14 @@ function createActiveCardLoader(deps) {
         try {
           const wbIds = worldBookIdsByCharacter.get(hitCharId) ?? [];
           const lore = await fetchLorebookForCharacter(wbIds, userId, moduleLorebooksForCard(cached.card));
+          if (activeCardByChat.get(chatId) !== cached)
+            return ensureActiveCardForChat(chatId, null, userId);
           setActiveLorebook(chatId, hitCharId, lore);
           log.debug(`ensureActiveCardForChat: lorebook set (hit-fetch) chat=${chatId} char=${hitCharId} books=${wbIds.length} entries=${lore.character.length + lore.modules.length}`);
         } catch (err) {
           log.warn(`ensureActiveCardForChat: lorebook fetch (cache-hit) failed char=${hitCharId}: ${errMsg(err)}`);
+          if (activeCardByChat.get(chatId) !== cached)
+            return ensureActiveCardForChat(chatId, null, userId);
           setActiveLorebook(chatId, hitCharId, { character: [], modules: [] });
         }
       } else {
@@ -33274,9 +33291,28 @@ function createActiveCardLoader(deps) {
       log.info(`ensureActiveCardForChat: no characterId for chatId=${chatId} (chat may be group/deleted),skip`);
       return null;
     }
+    if (pending.get(chatId) !== loading || activeCardByChat.has(chatId)) {
+      return ensureActiveCardForChat(chatId, characterId, userId);
+    }
+    const load = {
+      characterId,
+      userId,
+      promise: loadCard(chatId, characterId, userId, tEnter, tChatsGet, () => pending.get(chatId) === load)
+    };
+    pending.set(chatId, load);
+    try {
+      return await load.promise;
+    } finally {
+      if (pending.get(chatId) === load)
+        pending.delete(chatId);
+    }
+  }
+  async function loadCard(chatId, characterId, userId, tEnter, tChatsGet, current) {
     log.info(`ensureActiveCardForChat: cache miss chatId=${chatId} characterId=${characterId},fetching extensions`);
     const tReadLumi0 = Date.now();
     const fetched = await readLumirealm(characterId, userId);
+    if (!current())
+      return ensureActiveCardForChat(chatId, characterId, userId);
     const tReadLumi = Date.now() - tReadLumi0;
     if (!fetched) {
       log.info(`ensureActiveCardForChat: character not found id=${characterId} (group chat or deleted)`);
@@ -33302,6 +33338,8 @@ function createActiveCardLoader(deps) {
     const attachedIds = resolveEffectiveModuleIds(getGlobalModuleIds(userId), fetched.data.user_overrides.attached_module_ids);
     const tModules0 = Date.now();
     const attachedForRuntime = attachedIds.length > 0 ? await loadAttachedModulesForRuntime(userId, attachedIds) : [];
+    if (!current())
+      return ensureActiveCardForChat(chatId, characterId, userId);
     const tModules = Date.now() - tModules0;
     const tBuild0 = Date.now();
     const card = buildSyntheticStoredCard(characterId, fetched.data, fetched.risuai, attachedForRuntime);
@@ -33319,19 +33357,23 @@ function createActiveCardLoader(deps) {
         }
       }
     };
-    activeCardByChat.set(chatId, active);
     const allWbIds = (fetched.character.world_book_ids ?? []).filter((id) => typeof id === "string" && id.length > 0);
     const moduleWbIdSet = new Set(Object.values(fetched.data.user_overrides.attached_module_world_books ?? {}).filter((id) => typeof id === "string" && id.length > 0));
     const characterOwnedWbIds = allWbIds.filter((id) => !moduleWbIdSet.has(id));
+    pending.get(chatId).active = active;
+    activeCardByChat.set(chatId, active);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
+    let loreEntries;
     try {
-      const loreEntries = await fetchLorebookForCharacter(allWbIds, userId, moduleLorebooksForCard(card));
-      setActiveLorebook(chatId, characterId, loreEntries);
+      loreEntries = await fetchLorebookForCharacter(allWbIds, userId, moduleLorebooksForCard(card));
       log.debug(`ensureActiveCardForChat: lorebook set (miss) chat=${chatId} char=${characterId} books=${allWbIds.length} entries=${loreEntries.character.length + loreEntries.modules.length}`);
     } catch (err) {
       log.warn(`ensureActiveCardForChat: lorebook fetch failed char=${characterId}: ${errMsg(err)}`);
-      setActiveLorebook(chatId, characterId, { character: [], modules: [] });
+      loreEntries = { character: [], modules: [] };
     }
+    if (activeCardByChat.get(chatId) !== active)
+      return ensureActiveCardForChat(chatId, null, userId);
+    setActiveLorebook(chatId, characterId, loreEntries);
     backfillImageJournalIfMissing(characterId, fetched.character.image_id ?? null, { asset_index: fetched.data.asset_index, emotion_index: fetched.data.emotion_index }, userId);
     setActiveAssetIndexes(chatId, {
       assets: card.asset_index,
@@ -33345,7 +33387,7 @@ function createActiveCardLoader(deps) {
     log.info(`ensureActiveCardForChat: DONE chatId=${chatId} characterId=${characterId} total=${Date.now() - tEnter}ms`);
     return active;
   }
-  return { ensureActiveCardForChat, maybeMigrateCharacterTranslator };
+  return { ensureActiveCardForChat, invalidatePending, maybeMigrateCharacterTranslator };
 }
 var init_active_card = __esm(() => {
   init_modules_store();
@@ -34022,12 +34064,19 @@ function createDisplayDelivery(deps) {
       return snapshot;
     },
     async push(active, chatId, userId, opts) {
-      const preferences = await readTogglePreferences(userId);
+      if (active.chatId !== chatId || active.ownerUserId !== userId)
+        return;
+      let preferences = await readTogglePreferences(userId);
+      if ((opts?.force || opts?.guiReload) && !deps.activeCards.has(chatId)) {
+        await deps.reactivate(chatId, userId);
+        preferences = await readTogglePreferences(userId);
+      }
       const mapped = deps.activeCards.get(chatId);
-      if (!mapped || mapped.chatId !== chatId || active.chatId !== chatId || active.ownerUserId !== userId || mapped.ownerUserId !== userId || mapped.card.character_id !== active.card.character_id)
+      if (!mapped || mapped.chatId !== chatId || mapped.ownerUserId !== userId || mapped.card.character_id !== active.card.character_id)
         return;
       const current = inputs(mapped, preferences);
       if (!opts?.force && !opts?.guiReload && sameStateValue(last.get(userId), current)) {
+        deps.send({ type: "display_snapshot_available", chatId, characterId: current.characterId }, userId);
         if (deps.debugEnabled())
           deps.debug("display unchanged configBytes=0");
         return;
@@ -34834,6 +34883,7 @@ function createCharacterModuleAttach(deps) {
       log.warn(`invalidateActiveForCharacter: skipped char=${characterId} (no userId)`);
       return;
     }
+    deps.invalidatePending(characterId, userId);
     let evicted = 0;
     const evictedChats = [];
     for (const [chatId, active] of activeCardByChat) {
@@ -37266,6 +37316,7 @@ var init_backend4 = __esm(() => {
     errMsg
   });
   displayDelivery = createDisplayDelivery({
+    reactivate: (chatId, userId) => ensureActiveCardForChat(chatId, null, userId),
     activeCards: activeCardByChat,
     send,
     debugEnabled: () => logStore.shouldEmit("debug", logUid()),
@@ -37553,6 +37604,7 @@ var init_backend4 = __esm(() => {
     removeWorldBookFromCharacter: (charId, wbId, userId) => worldBookOps.removeWorldBookFromCharacter(charId, wbId, userId),
     dispatchModuleArtifactInstall: (charId, env, userId) => worldBookOps.dispatchModuleArtifactInstall(charId, env, userId),
     refreshRisuAssetMap,
+    invalidatePending: activeCardLoader.invalidatePending,
     activeCardByChat,
     compiledByCharacter,
     lastSentBgHtmlByChat,

@@ -45,6 +45,7 @@ export interface CharacterModuleAttachDeps {
     userId: string | undefined,
   ) => Promise<void>;
   readonly refreshRisuAssetMap: (characterId: string, userId: string) => Promise<void>;
+  invalidatePending(characterId: string, userId: string): void;
   readonly activeCardByChat: Map<string, ActiveCard>;
   readonly compiledByCharacter: Map<string, unknown>;
   readonly lastSentBgHtmlByChat: Map<string, string>;
@@ -121,6 +122,7 @@ export function createCharacterModuleAttach(deps: CharacterModuleAttachDeps): Ch
       log.warn(`invalidateActiveForCharacter: skipped char=${characterId} (no userId)`);
       return;
     }
+    deps.invalidatePending(characterId, userId);
     let evicted = 0;
     const evictedChats: string[] = [];
     for (const [chatId, active] of activeCardByChat) {
