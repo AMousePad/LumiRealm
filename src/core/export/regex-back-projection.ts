@@ -29,6 +29,8 @@ interface RisuMeta {
   readonly origin?: unknown;
   readonly order_index?: unknown;
   readonly at_action?: unknown;
+  readonly flag_actions?: unknown;
+  readonly order_flag?: unknown;
   readonly source_type?: unknown;
   readonly module_id?: unknown;
   readonly imported_regex?: unknown;
@@ -93,12 +95,17 @@ function isStandaloneImport(row: LiveRegexRow): boolean {
 function toCustomScript(row: LiveRegexRow): CustomScript {
   const meta = risuMeta(row);
   const phase = typeof meta?.phase === "string" ? meta.phase : "editdisplay";
+  const moves = meta?.at_action === "move_top" || meta?.at_action === "move_bottom";
+  const tags = [
+    ...(Array.isArray(meta?.flag_actions) ? meta.flag_actions : []),
+    ...(typeof meta?.order_flag === "number" ? [`order ${meta.order_flag}`] : []),
+  ];
   return {
     comment: typeof row.name === "string" ? row.name : "",
     in: String(row.find_regex ?? ""),
-    out: String(row.replace_string ?? ""),
+    out: `${moves ? `@@${meta.at_action} ` : ""}${String(row.replace_string ?? "")}`,
     type: row.disabled === true ? "disabled" : phase,
-    flag: typeof row.flags === "string" ? row.flags : "g",
+    flag: `${tags.length > 0 ? `<${tags.join(",")}>` : ""}${typeof row.flags === "string" ? row.flags : "g"}`,
     ableFlag: true,
   } as unknown as CustomScript;
 }
