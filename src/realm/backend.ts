@@ -32,7 +32,7 @@ export interface RealmBackendDeps {
   /** Global regex surface the imported preset's rules are created through. */
   readonly regexApi: Pick<SpindleAPI['regex_scripts'], 'create' | 'delete'>;
   readonly notifyImportProgress?: (progress: { type: 'import_progress'; phase: string; message: string; fraction: number | null; error?: string | null }, userId?: string) => void;
-  readonly toast?: (msg: string, kind?: 'info' | 'error' | 'warning' | 'success') => void;
+  readonly toast?: (msg: string, kind: 'info' | 'error' | 'warning' | 'success', userId: string) => void;
 }
 
 /** A preset whose regex rules cannot all be installed is not imported. */
@@ -182,7 +182,7 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
 
     await runPresetRegexExclusive(userId, () => installPresetRegex(created, regexScripts, userId));
 
-    deps.toast?.(`Preset "${created.name}" imported (${created.prompt_order?.length ?? 0} blocks${regexScripts.length > 0 ? `, ${regexScripts.length} regex` : ''})`, 'success');
+    deps.toast?.(`Preset "${created.name}" imported (${created.prompt_order?.length ?? 0} blocks${regexScripts.length > 0 ? `, ${regexScripts.length} regex` : ''})`, 'success', userId);
     deps.notifyImportProgress?.({ type: 'import_progress', phase: 'done', message: `Preset "${created.name}" imported successfully`, fraction: 1.0, error: null }, userId);
   }
 

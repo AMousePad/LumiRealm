@@ -33117,7 +33117,7 @@ function setupRealmBackend(deps) {
     const created = await deps.createPreset(presetInput, userId);
     log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}"`);
     await runPresetRegexExclusive(userId, () => installPresetRegex(created, regexScripts, userId));
-    deps.toast?.(`Preset "${created.name}" imported (${created.prompt_order?.length ?? 0} blocks${regexScripts.length > 0 ? `, ${regexScripts.length} regex` : ""})`, "success");
+    deps.toast?.(`Preset "${created.name}" imported (${created.prompt_order?.length ?? 0} blocks${regexScripts.length > 0 ? `, ${regexScripts.length} regex` : ""})`, "success", userId);
     deps.notifyImportProgress?.({ type: "import_progress", phase: "done", message: `Preset "${created.name}" imported successfully`, fraction: 1, error: null }, userId);
   }
   async function installPresetRegex(preset, rules, userId) {
@@ -38419,14 +38419,7 @@ var init_backend4 = __esm(() => {
     translatePresetLabels: (preset, opts) => translatePresetLabels(preset, opts, { generate: generatePresetLabels }),
     regexApi: spindle.regex_scripts,
     notifyImportProgress: (progress, uid) => send(progress, uid),
-    toast: (msg, kind) => {
-      if (kind === "error")
-        spindle.toast?.error(msg);
-      else if (kind === "warning")
-        spindle.toast?.warning(msg);
-      else
-        spindle.toast?.success(msg);
-    }
+    toast: (msg, kind, userId) => toastFor(userId, kind, msg)
   });
   assetsHandlerDeps = {
     blockedByRepair,

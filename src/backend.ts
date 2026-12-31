@@ -935,11 +935,7 @@ const realm = setupRealmBackend({
   translatePresetLabels: (preset, opts) => translatePresetLabels(preset, opts, { generate: generatePresetLabels }),
   regexApi: spindle.regex_scripts,
   notifyImportProgress: (progress, uid) => send(progress as never, uid),
-  toast: (msg, kind) => {
-    if (kind === 'error') spindle.toast?.error(msg);
-    else if (kind === 'warning') spindle.toast?.warning(msg);
-    else spindle.toast?.success(msg);
-  },
+  toast: (msg, kind, userId) => toastFor(userId, kind, msg),
 });
 
 const assetsHandlerDeps: AssetsHandlerDeps = {
