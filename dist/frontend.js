@@ -23452,6 +23452,9 @@ class FrontendRuntimeState {
       this.cachedLore = undefined;
     if (keys.some((key) => key.startsWith('["message",'))) {
       this.cachedMessages = undefined;
+      for (const id of this.scriptEmptyIds)
+        if (this.state.get(key("message", id, "content")))
+          this.scriptEmptyIds.delete(id);
       const view = this.chatView(this.hostMessages());
       this.messages.splice(0, this.messages.length, ...view.messages);
       this.observedMessages = this.messages.map((message) => ({ ...message }));

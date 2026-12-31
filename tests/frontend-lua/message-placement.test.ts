@@ -77,6 +77,16 @@ test('ordinary trigger adoption also preserves roles and insertion order', async
   expect(f.writes.map(command => command.kind)).toEqual(['message.edit', 'message.create']);
 });
 
+test('a filled script row that the host blanks for a swipe is a placeholder again', async () => {
+  const f = frontendRuntime();
+  await f.run("listenEdit('editInput',function(id,text) addChat(id,'char','');setChat(id,-1,'Scene');return text end)");
+  const row = f.dto.messages.at(-1)!;
+  expect(row.content).toBe('Scene');
+  f.event({ message: { ...row, content: '' } });
+  expect(await f.run("listenEdit('editInput',function(id,text) return getChatLength(id)..'|'..getChat(id,-1).data end)"))
+    .toBe('2|Welcome');
+});
+
 test.each(['edit', 'binding'] as const)('rows written around a script-empty reply persist in order through %s', async path => {
   const f = frontendRuntime();
   const body = "setChat(id,-1,'');addChat(id,'user','After');addChat(id,'char','')";
