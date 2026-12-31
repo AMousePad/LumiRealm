@@ -27079,7 +27079,8 @@ function registerInterceptor(deps) {
         if (authorsNote.length > 0)
           slotText["authornote"] = authorsNote;
         await Promise.resolve().then(() => init_lorebook_decorator_runtime());
-        const applyResult = applyInjectAtToMessages(out, buffers.injectAt, slotText);
+        const contents = await deps.resolveReadonlyMany(buffers.injectAt.map((plan) => plan.content), chatId, active.card.character_id, userId);
+        const applyResult = applyInjectAtToMessages(out, buffers.injectAt.map((plan, i) => ({ ...plan, content: contents[i] })), slotText);
         out = applyResult.messages.slice();
         if (applyResult.mutationCount > 0 || applyResult.synthesizedCount > 0 || applyResult.fallbackAppendCount > 0) {
           log.info(`[decorators] injectAt applied chat=${chatId} mutations=${applyResult.mutationCount}/${buffers.injectAt.length} synthesized=${applyResult.synthesizedCount} fallback_append=${applyResult.fallbackAppendCount}`);
