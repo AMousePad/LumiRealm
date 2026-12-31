@@ -9273,7 +9273,7 @@ function mapRegex(scripts, opts) {
 `;
     const repeatPosition = matchActions.includes("repeat_back") ? baseReplace.split(" ", 2)[1] : undefined;
     const preTransformed = s[TRANSFORMED_FLAG] === true;
-    baseReplace = effectivePhase.target === "display" ? normalizeMatchActionDisplayReplaceString(baseReplace, matchActions, action, preTransformed) : normalizeReplaceStringForSanitizer(action === "move_top" ? baseReplace.replace("@@move_top ", "") : action === "move_bottom" ? baseReplace.replace("@@move_bottom ", "") : baseReplace);
+    baseReplace = effectivePhase.target === "display" ? normalizeMatchActionDisplayReplaceString(baseReplace, matchActions, action, preTransformed) : action === "move_top" ? baseReplace.replace("@@move_top ", "") : action === "move_bottom" ? baseReplace.replace("@@move_bottom ", "") : baseReplace;
     const baseSubstitute = movesMatch ? "none" : pickSubstituteMacroMode(baseReplace, false);
     const substituteMacros = resolveFindCbs && baseSubstitute === "none" ? "find" : baseSubstitute;
     const baseName = nonEmpty(s.comment, `risu_${effectivePhase.target}_${i}`);

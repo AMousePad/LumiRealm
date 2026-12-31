@@ -260,13 +260,11 @@ export function mapRegex(
           action,
           preTransformed,
         )
-      : normalizeReplaceStringForSanitizer(
-          action === "move_top"
-            ? baseReplace.replace("@@move_top ", "")
-            : action === "move_bottom"
-              ? baseReplace.replace("@@move_bottom ", "")
-              : baseReplace,
-        );
+      : action === "move_top"
+        ? baseReplace.replace("@@move_top ", "")
+        : action === "move_bottom"
+          ? baseReplace.replace("@@move_bottom ", "")
+          : baseReplace;
 
     const baseSubstitute: LumiRegexMacroMode = movesMatch
       ? "none"
