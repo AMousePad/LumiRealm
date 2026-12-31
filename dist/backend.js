@@ -36101,13 +36101,14 @@ function createSettingsService(deps) {
   return {
     getSettingsForUser,
     getCachedSettingsSync,
-    applySettingsPatch,
+    applySettingsPatch: (userId, patch) => runChatMetadataExclusive(`settings:${userId}`, () => applySettingsPatch(userId, patch)),
     makeAuxDebugCapture,
     listConnectionsForUser
   };
 }
 var init_settings_service = __esm(() => {
   init_settings_store();
+  init_chat_metadata_queue();
 });
 
 // src/state/variables/toggle-state.ts

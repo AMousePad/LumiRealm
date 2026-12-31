@@ -8,6 +8,7 @@ import {
   mergeSettings,
   type RisuCompatSettings,
 } from './settings-store.js';
+import { runChatMetadataExclusive as runExclusive } from '../chat/chat-metadata-queue.js';
 interface SafeConnectionDTO {
   readonly id: string;
   readonly name: string;
@@ -127,7 +128,7 @@ export function createSettingsService(deps: SettingsServiceDeps): SettingsServic
   return {
     getSettingsForUser,
     getCachedSettingsSync,
-    applySettingsPatch,
+    applySettingsPatch: (userId, patch) => runExclusive(`settings:${userId}`, () => applySettingsPatch(userId, patch)),
     makeAuxDebugCapture,
     listConnectionsForUser,
   };

@@ -164,7 +164,7 @@ export const DEFAULT_SETTINGS: RisuCompatSettings = {
   naiSettings: DEFAULT_NAI_SETTINGS,
 };
 
-const SETTINGS_PATH = "lumirealm/settings.json";
+export const SETTINGS_PATH = "lumirealm/settings.json";
 
 export function isStoredSettings(v: unknown): v is RisuCompatSettings {
   if (!v || typeof v !== "object") return false;
