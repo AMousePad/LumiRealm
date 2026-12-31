@@ -156,7 +156,8 @@ export class FrontendRuntimeState {
       if (id === excludeId || !this.state.get(key('message', id, 'present'))) continue;
       const index = Number(this.state.get(key('message', id, 'index')));
       firstIndex = Math.min(firstIndex, index);
-      if (this.state.get(key('message', id, 'role')) === 'assistant' && this.state.get(key('message', id, 'content')) === '') empty.push({ id, index });
+      if (this.state.get(key('message', id, 'role')) === 'assistant' && this.state.get(key('message', id, 'content')) === ''
+        && !this.scriptEmptyIds.has(id)) empty.push({ id, index });
       else lastContentIndex = Math.max(lastContentIndex, index);
     }
     return { firstIndex, trailing: empty.filter(message => message.index > lastContentIndex).sort((a, b) => a.index - b.index) };
@@ -209,6 +210,7 @@ export class FrontendRuntimeState {
       case 'character.update': this.record(patch, 'character', '', command.patch); break;
       case 'persona.update': this.record(patch, 'persona', '', command.patch); break;
       case 'message.edit': {
+        if (command.content === '') this.scriptEmptyIds.add(command.id);
         const own = readLuaOwnMetadata(command.ownMetadata);
         this.record(patch, 'message', command.id, {
           ...(command.content !== undefined ? { content: command.content, luaData: undefined } : {}), ...(command.role !== undefined ? { role: command.role } : {}),
@@ -219,6 +221,7 @@ export class FrontendRuntimeState {
       case 'message.delete': this.record(patch, 'message', command.id, { present: false }); break;
       case 'message.create': {
         this.messageIds.add(command.id);
+        if (command.content === '') this.scriptEmptyIds.add(command.id);
         const index = command.beforeId ? Number(this.object('message', command.beforeId).index)
           : Math.max(-1, ...[...this.messageIds].map(id => Number(this.object('message', id).index ?? -1))) + 1;
         if (!Number.isFinite(index)) throw new Error('Insertion target unavailable');

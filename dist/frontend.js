@@ -23505,7 +23505,7 @@ class FrontendRuntimeState {
         continue;
       const index = Number(this.state.get(key("message", id, "index")));
       firstIndex = Math.min(firstIndex, index);
-      if (this.state.get(key("message", id, "role")) === "assistant" && this.state.get(key("message", id, "content")) === "")
+      if (this.state.get(key("message", id, "role")) === "assistant" && this.state.get(key("message", id, "content")) === "" && !this.scriptEmptyIds.has(id))
         empty.push({ id, index });
       else
         lastContentIndex = Math.max(lastContentIndex, index);
@@ -23581,6 +23581,8 @@ class FrontendRuntimeState {
         this.record(patch, "persona", "", command.patch);
         break;
       case "message.edit": {
+        if (command.content === "")
+          this.scriptEmptyIds.add(command.id);
         const own = readLuaOwnMetadata(command.ownMetadata);
         this.record(patch, "message", command.id, {
           ...command.content !== undefined ? { content: command.content, luaData: undefined } : {},
@@ -23594,6 +23596,8 @@ class FrontendRuntimeState {
         break;
       case "message.create": {
         this.messageIds.add(command.id);
+        if (command.content === "")
+          this.scriptEmptyIds.add(command.id);
         const index = command.beforeId ? Number(this.object("message", command.beforeId).index) : Math.max(-1, ...[...this.messageIds].map((id) => Number(this.object("message", id).index ?? -1))) + 1;
         if (!Number.isFinite(index))
           throw new Error("Insertion target unavailable");

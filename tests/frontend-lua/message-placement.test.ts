@@ -76,3 +76,12 @@ test('ordinary trigger adoption also preserves roles and insertion order', async
   ]);
   expect(f.writes.map(command => command.kind)).toEqual(['message.edit', 'message.create']);
 });
+
+test.each(['edit', 'binding'] as const)('rows written around a script-empty reply persist in order through %s', async path => {
+  const f = frontendRuntime();
+  const body = "setChat(id,-1,'');addChat(id,'user','After');addChat(id,'char','')";
+  if (path === 'edit') await f.run(`listenEdit('editInput',function(id,text) ${body};return text end)`);
+  else await f.run(`function onInput(id) ${body} end`, { kind: 'binding', binding: 'input' });
+  expect(f.dto.messages.map(message => message.content)).toEqual(['Greeting', 'Hello', '', 'After', '']);
+  expect(f.state.messages.map(message => message.content)).toEqual(['Hello', '', 'After', '']);
+});
