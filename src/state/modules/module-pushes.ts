@@ -14,7 +14,6 @@ import { coerceAtActionsFromScripts } from '../../interpreter/at-actions-runtime
 import { reconcileLoreEntries, type LiveLoreEntry } from '../../core/export/lore-back-projection.js';
 import type { LoreBook } from '../../core/schemas/lorebook.js';
 import { mergeLangBlock } from '../viewer/translation-merge.js';
-import { expectCharacterEdit } from '../characters/own-character-edit.js';
 import { setGlobalModuleIdsCache } from './global-modules-cache.js';
 import { runModuleExclusive, type ModuleEnvelope, type ModuleIndexEntry } from './modules-store.js';
 
@@ -226,7 +225,6 @@ export function createModulePushes(deps: ModulePushesDeps): ModulePushes {
         [lang]: nextLang,
       },
     };
-    expectCharacterEdit(msg.characterId);
     await writeLumirealm(msg.characterId, nextData, userId);
     if (nameChanged) {
       pushCards(await listCards(userId), userId);

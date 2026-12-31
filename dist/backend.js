@@ -35437,7 +35437,6 @@ function createModulePushes(deps) {
         [lang]: nextLang
       }
     };
-    expectCharacterEdit(msg.characterId);
     await writeLumirealm(msg.characterId, nextData, userId);
     if (nameChanged) {
       pushCards(await listCards(userId), userId);
@@ -35590,7 +35589,6 @@ function createModulePushes(deps) {
 var init_module_pushes = __esm(() => {
   init_at_actions_runtime();
   init_lore_back_projection();
-  init_own_character_edit();
   init_global_modules_cache();
   init_modules_store();
 });
