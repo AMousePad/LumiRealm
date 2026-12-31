@@ -10,9 +10,9 @@
 
 import { userIdAls } from '../interpreter/runtime/als.js';
 import type { SpindleAPI, CharacterDTO } from 'lumiverse-spindle-types';
-import { readEnvelope, writeEnvelope, listModules, type ModuleEnvelope, type UserStorageLike } from '../state/modules/modules-store.js';
 import { parseBridgePermissionError } from './bridge-permissions.js';
 import { DOCS_HINT, DOCS_SURFACE, listDocs, readDoc } from './agent-docs.js';
+import { readEnvelope, writeEnvelope, listModules, runModuleExclusive, type ModuleEnvelope, type UserStorageLike } from '../state/modules/modules-store.js';
 
 interface SurfaceDescriptor {
   id: string;
@@ -806,7 +806,8 @@ export function registerLumiagentPhoneline(
         if (req.op === 'read_item') return readDoc(req.itemId, req.field);
         return { ok: false, error: 'LumiRealm docs are read-only.' };
       }
-      return dispatchModuleSurface(spindle, moduleStorage, req, onModuleEnvelopeWritten, log);
+      const dispatch = () => dispatchModuleSurface(spindle, moduleStorage, req, onModuleEnvelopeWritten, log);
+      return req.op === 'write_field' ? runModuleExclusive(req.userId, req.itemId, dispatch) : dispatch();
     }
     if (req.op === 'grep_items') {
       return doGrepItems(spindle, moduleStorage, req);

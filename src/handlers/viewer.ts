@@ -3,13 +3,13 @@ import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { SpindleCharactersApi } from '../state/characters/lumirealm-character.js';
 import type { ViewerPushDeps } from '../state/viewer/viewer-push.js';
 import type { ViewerAssembly } from '../state/viewer/viewer-assembly.js';
-import type { ModuleEnvelope } from '../state/modules/modules-store.js';
 import { pushViewerData } from '../state/viewer/viewer-push.js';
 import {
   extractCardSideBackgroundHtml,
   prepareBackgroundHtmlForRuntime,
 } from '../core/mappers/background-html.js';
 import type { Handler } from './types.js';
+import { runModuleExclusive, type ModuleEnvelope } from '../state/modules/modules-store.js';
 
 type SetTriggerLuaMsg = Extract<FrontendToBackend, { type: 'set_trigger_lua' }>;
 type ViewerSourceRef = Extract<FrontendToBackend, { type: 'request_viewer_data' }>['source'];
@@ -180,13 +180,17 @@ export function createViewerHandlers(deps: ViewerHandlerDeps): {
       if (deps.blockedByRepair(ctx.userId, msg.type)) return;
       const moduleId = msg.moduleId;
       const raw = typeof msg.html === 'string' ? msg.html : '';
-      const env = await deps.readModuleEnvelope(ctx.userId, moduleId);
-      if (!env) {
+      const found = await runModuleExclusive(ctx.userId, moduleId, async () => {
+        const env = await deps.readModuleEnvelope(ctx.userId, moduleId);
+        if (!env) return false;
+        const nextModule = { ...env.module, backgroundEmbedding: raw };
+        await deps.writeModuleEnvelope(ctx.userId, { ...env, module: nextModule });
+        return true;
+      });
+      if (!found) {
         ctx.send({ type: 'error', message: 'set_module_background_embedding: module not found' }, ctx.userId);
         return;
       }
-      const nextModule = { ...env.module, backgroundEmbedding: raw };
-      await deps.writeModuleEnvelope(ctx.userId, { ...env, module: nextModule });
       const attached = await deps.charactersAttachedTo(moduleId, ctx.userId);
       for (const charId of attached) {
         deps.invalidateActiveForCharacter(charId, ctx.userId);

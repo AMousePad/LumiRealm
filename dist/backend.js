@@ -1446,6 +1446,17 @@ async function writeIndex(storage, userId, index) {
     ...userId === undefined ? {} : { userId }
   });
 }
+function updateIndex(storage, userId, mutate) {
+  return runChatMetadataExclusive(`module-index:${userId ?? ""}`, async () => {
+    const index = await readIndex(storage, userId);
+    const next = mutate(index);
+    if (next !== index)
+      await writeIndex(storage, userId, next);
+  });
+}
+function runModuleExclusive(userId, moduleId, fn) {
+  return runChatMetadataExclusive(`module:${userId}:${moduleId}`, fn);
+}
 async function readEnvelope(storage, userId, moduleId) {
   try {
     const env = await storage.getJson(envelopePath(moduleId), {
@@ -1466,23 +1477,20 @@ async function writeEnvelope(storage, userId, envelope) {
     indent: 2,
     ...userId === undefined ? {} : { userId }
   });
-  const index = await readIndex(storage, userId);
   const entry = summarizeEnvelope(envelope);
-  await writeIndex(storage, userId, upsertIndex(index, entry));
+  await updateIndex(storage, userId, (index) => upsertIndex(index, entry));
   return entry;
 }
 async function deleteModule(storage, userId, moduleId) {
   try {
     await storage.delete(envelopePath(moduleId), userId);
   } catch {}
-  const index = await readIndex(storage, userId);
-  const next = removeFromIndex(index, moduleId);
-  const globals = next.global_module_ids ?? [];
-  const prunedGlobals = globals.filter((id) => id !== moduleId);
-  const withGlobals = prunedGlobals.length === globals.length ? next : { ...next, global_module_ids: prunedGlobals };
-  if (withGlobals !== index) {
-    await writeIndex(storage, userId, withGlobals);
-  }
+  await updateIndex(storage, userId, (index) => {
+    const next = removeFromIndex(index, moduleId);
+    const globals = next.global_module_ids ?? [];
+    const prunedGlobals = globals.filter((id) => id !== moduleId);
+    return prunedGlobals.length === globals.length ? next : { ...next, global_module_ids: prunedGlobals };
+  });
 }
 async function readGlobalModuleIds(storage, userId) {
   const index = await readIndex(storage, userId);
@@ -1493,19 +1501,21 @@ async function readGlobalModuleIds(storage, userId) {
   return ids.filter((id) => typeof id === "string" && known.has(id));
 }
 async function writeGlobalModuleIds(storage, userId, ids) {
-  const index = await readIndex(storage, userId);
-  const known = new Set(index.entries.map((e) => e.id));
   const seen = new Set;
   const next = [];
-  for (const id of ids) {
-    if (typeof id !== "string" || !known.has(id) || seen.has(id))
-      continue;
-    seen.add(id);
-    next.push(id);
-  }
-  const prev = index.global_module_ids ?? [];
+  let prev = [];
+  await updateIndex(storage, userId, (index) => {
+    const known = new Set(index.entries.map((e) => e.id));
+    for (const id of ids) {
+      if (typeof id !== "string" || !known.has(id) || seen.has(id))
+        continue;
+      seen.add(id);
+      next.push(id);
+    }
+    prev = index.global_module_ids ?? [];
+    return { ...index, global_module_ids: next };
+  });
   const prevSet = new Set(prev);
-  await writeIndex(storage, userId, { ...index, global_module_ids: next });
   return {
     applied: next,
     added: next.filter((id) => !prevSet.has(id)),
@@ -1520,25 +1530,26 @@ async function readGlobalModuleArtifacts(storage, userId, moduleId) {
   };
 }
 async function writeGlobalModuleArtifacts(storage, userId, moduleId, artifacts) {
-  const index = await readIndex(storage, userId);
-  const regexMap = { ...index.global_module_regex_script_ids ?? {} };
-  const wbMap = { ...index.global_module_world_books ?? {} };
-  if (artifacts.regexScriptIds !== undefined) {
-    if (artifacts.regexScriptIds.length === 0)
-      delete regexMap[moduleId];
-    else
-      regexMap[moduleId] = [...artifacts.regexScriptIds];
-  }
-  if (artifacts.worldBookId !== undefined) {
-    if (artifacts.worldBookId === null)
-      delete wbMap[moduleId];
-    else
-      wbMap[moduleId] = artifacts.worldBookId;
-  }
-  await writeIndex(storage, userId, {
-    ...index,
-    global_module_regex_script_ids: regexMap,
-    global_module_world_books: wbMap
+  await updateIndex(storage, userId, (index) => {
+    const regexMap = { ...index.global_module_regex_script_ids ?? {} };
+    const wbMap = { ...index.global_module_world_books ?? {} };
+    if (artifacts.regexScriptIds !== undefined) {
+      if (artifacts.regexScriptIds.length === 0)
+        delete regexMap[moduleId];
+      else
+        regexMap[moduleId] = [...artifacts.regexScriptIds];
+    }
+    if (artifacts.worldBookId !== undefined) {
+      if (artifacts.worldBookId === null)
+        delete wbMap[moduleId];
+      else
+        wbMap[moduleId] = artifacts.worldBookId;
+    }
+    return {
+      ...index,
+      global_module_regex_script_ids: regexMap,
+      global_module_world_books: wbMap
+    };
   });
 }
 async function listModules(storage, userId) {
@@ -1567,6 +1578,7 @@ function pairModuleAssetsForUpload(manifest, bytesList, bytesToBase64, mimeFor) 
 }
 var MODULES_DIR = "lumirealm/modules", INDEX_PATH, MODULE_SCHEMA_VERSION = 1, EMPTY_INDEX;
 var init_modules_store = __esm(() => {
+  init_chat_metadata_queue();
   INDEX_PATH = `${MODULES_DIR}/index.json`;
   EMPTY_INDEX = {
     schema_version: MODULE_SCHEMA_VERSION,
@@ -2388,7 +2400,8 @@ function registerLumiagentPhoneline(spindle2, account, moduleStorage, log = () =
           return readDoc(req.itemId, req.field);
         return { ok: false, error: "LumiRealm docs are read-only." };
       }
-      return dispatchModuleSurface(spindle2, moduleStorage, req, onModuleEnvelopeWritten, log);
+      const dispatch = () => dispatchModuleSurface(spindle2, moduleStorage, req, onModuleEnvelopeWritten, log);
+      return req.op === "write_field" ? runModuleExclusive(req.userId, req.itemId, dispatch) : dispatch();
     }
     if (req.op === "grep_items") {
       return doGrepItems(spindle2, moduleStorage, req);
@@ -2404,9 +2417,9 @@ function registerLumiagentPhoneline(spindle2, account, moduleStorage, log = () =
 var EXCLUDE_FROM_SEARCH, MANIFEST, CANONICAL_MIRROR_FIELDS, COUPLING_REMINDER = "REMEMBER: card content is deeply coupled across surfaces. A change here may propagate to UI (bg-html, status panels, portals), Lore (world book entries that key on names or phrases), Prose (greetings, mes_example, persona-facing fields), and Regex (find_regex patterns that anchor on shape, replace_string content that injects HTML or text). After ANY edit, scan for collisions with: regex find_regex patterns, world book key arrays, alternate_greetings parallel forms, payload.additional_assets references, portal_candidates, and any in-bg CSS classes referenced by regex display rules.", AUTHORING_HINT = "Edit canonical char/rx/wb fields, payload.background_html_source, triggers and scriptstate_defaults; never frozen source, derived mirrors or user_overrides. Use dedicated asset/module/state tools for mutations. Check coupled names/keys/buttons before renaming; translations change visible literals, not code or IDs.", MODULE_LOREBOOK_REDIRECT, ALLOWED_CALLERS;
 var init_phoneline = __esm(() => {
   init_als();
-  init_modules_store();
   init_bridge_permissions();
   init_agent_docs();
+  init_modules_store();
   EXCLUDE_FROM_SEARCH = [
     "lumirealm.source",
     "lumirealm.regex_scripts",
@@ -19091,13 +19104,18 @@ function createViewerHandlers(deps) {
         return;
       const moduleId = msg.moduleId;
       const raw = typeof msg.html === "string" ? msg.html : "";
-      const env = await deps.readModuleEnvelope(ctx.userId, moduleId);
-      if (!env) {
+      const found = await runModuleExclusive(ctx.userId, moduleId, async () => {
+        const env = await deps.readModuleEnvelope(ctx.userId, moduleId);
+        if (!env)
+          return false;
+        const nextModule = { ...env.module, backgroundEmbedding: raw };
+        await deps.writeModuleEnvelope(ctx.userId, { ...env, module: nextModule });
+        return true;
+      });
+      if (!found) {
         ctx.send({ type: "error", message: "set_module_background_embedding: module not found" }, ctx.userId);
         return;
       }
-      const nextModule = { ...env.module, backgroundEmbedding: raw };
-      await deps.writeModuleEnvelope(ctx.userId, { ...env, module: nextModule });
       const attached = await deps.charactersAttachedTo(moduleId, ctx.userId);
       for (const charId of attached) {
         deps.invalidateActiveForCharacter(charId, ctx.userId);
@@ -19163,6 +19181,7 @@ function createViewerHandlers(deps) {
 }
 var init_viewer = __esm(() => {
   init_background_html();
+  init_modules_store();
 });
 
 // src/handlers/registry.ts
@@ -35544,7 +35563,7 @@ function createModulePushes(deps) {
   return {
     pushModules,
     pushAttachedForCharacter,
-    persistModuleTranslation,
+    persistModuleTranslation: (userId, msg) => runModuleExclusive(userId, msg.moduleId, () => persistModuleTranslation(userId, msg)),
     persistCharacterTranslation,
     readAttachedModuleEnvelopes,
     loadAttachedModulesForRuntime
@@ -35555,6 +35574,7 @@ var init_module_pushes = __esm(() => {
   init_lore_back_projection();
   init_own_character_edit();
   init_global_modules_cache();
+  init_modules_store();
 });
 
 // src/state/modules/module-upload.ts
@@ -36911,12 +36931,17 @@ function createAssetTriggerMutate(deps) {
     await pushModules(userId);
     return { ok: true };
   }
-  return { refreshRisuAssetMap, mutateAssetIndex, mutateTriggerLua };
+  const exclusive = (fn) => (msg, userId) => msg.source.kind === "module" ? runModuleExclusive(userId, msg.source.moduleId, () => fn(msg, userId)) : fn(msg, userId);
+  return {
+    refreshRisuAssetMap,
+    mutateAssetIndex: exclusive(mutateAssetIndex),
+    mutateTriggerLua: exclusive(mutateTriggerLua)
+  };
 }
 var init_asset_trigger_mutate = __esm(() => {
   init_own_character_edit();
-  init_modules_store();
   init_global_modules_cache();
+  init_modules_store();
 });
 
 // src/state/viewer/viewer-effects.ts

@@ -9,7 +9,6 @@ import type {
   AssetIndexEntry,
   LumirealmCharacterData,
 } from '../../core/payload/types.js';
-import type { ModuleEnvelope, ModuleIndexEntry } from './modules-store.js';
 import type { AttachedModuleForRuntime } from '../characters/lumirealm-character.js';
 import { coerceAtActionsFromScripts } from '../../interpreter/at-actions-runtime.js';
 import { reconcileLoreEntries, type LiveLoreEntry } from '../../core/export/lore-back-projection.js';
@@ -17,6 +16,7 @@ import type { LoreBook } from '../../core/schemas/lorebook.js';
 import { mergeLangBlock } from '../viewer/translation-merge.js';
 import { expectCharacterEdit } from '../characters/own-character-edit.js';
 import { setGlobalModuleIdsCache } from './global-modules-cache.js';
+import { runModuleExclusive, type ModuleEnvelope, type ModuleIndexEntry } from './modules-store.js';
 
 export interface ModulePushesDeps {
   readonly listWorldBookEntries: (
@@ -427,7 +427,8 @@ export function createModulePushes(deps: ModulePushesDeps): ModulePushes {
   return {
     pushModules,
     pushAttachedForCharacter,
-    persistModuleTranslation,
+    persistModuleTranslation: (userId, msg) =>
+      runModuleExclusive(userId, msg.moduleId, () => persistModuleTranslation(userId, msg)),
     persistCharacterTranslation,
     readAttachedModuleEnvelopes,
     loadAttachedModulesForRuntime,

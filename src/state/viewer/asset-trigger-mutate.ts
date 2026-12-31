@@ -19,8 +19,8 @@ import {
   replaceTriggerLuaInArray,
 } from './trigger-lua-mutate.js';
 import { expectCharacterEdit } from '../characters/own-character-edit.js';
-import { resolveEffectiveModuleIds } from '../modules/modules-store.js';
 import { getGlobalModuleIds } from '../modules/global-modules-cache.js';
+import { resolveEffectiveModuleIds, runModuleExclusive } from '../modules/modules-store.js';
 
 function assetStem(name: string): string {
   const base = name.split('/').pop() || name;
@@ -341,5 +341,15 @@ export function createAssetTriggerMutate(deps: AssetTriggerMutateDeps): AssetTri
     return { ok: true };
   }
 
-  return { refreshRisuAssetMap, mutateAssetIndex, mutateTriggerLua };
+  const exclusive = <M extends { source: AssetMutationMessage['source'] }, R>(
+    fn: (msg: M, userId: string) => Promise<R>,
+  ) => (msg: M, userId: string): Promise<R> => msg.source.kind === 'module'
+    ? runModuleExclusive(userId, msg.source.moduleId, () => fn(msg, userId))
+    : fn(msg, userId);
+
+  return {
+    refreshRisuAssetMap,
+    mutateAssetIndex: exclusive(mutateAssetIndex),
+    mutateTriggerLua: exclusive(mutateTriggerLua),
+  };
 }

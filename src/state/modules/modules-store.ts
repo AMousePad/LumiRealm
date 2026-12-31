@@ -2,6 +2,7 @@
 // index.json caches a summary list so listModules avoids opening every envelope.
 
 import type { RisuModule } from '../../core/schemas/module.js';
+import { runChatMetadataExclusive as runExclusive } from '../chat/chat-metadata-queue.js';
 
 const MODULES_DIR = 'lumirealm/modules';
 const INDEX_PATH = `${MODULES_DIR}/index.json`;
@@ -206,6 +207,24 @@ export async function writeIndex(
   });
 }
 
+/** Every index change rewrites the whole file, so overlapping changes would drop entries. */
+function updateIndex(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  mutate: (index: ModuleIndex) => ModuleIndex,
+): Promise<void> {
+  return runExclusive(`module-index:${userId ?? ''}`, async () => {
+    const index = await readIndex(storage, userId);
+    const next = mutate(index);
+    if (next !== index) await writeIndex(storage, userId, next);
+  });
+}
+
+/** Wrap any read-modify-write of one envelope. Not reentrant. */
+export function runModuleExclusive<T>(userId: string, moduleId: string, fn: () => Promise<T>): Promise<T> {
+  return runExclusive(`module:${userId}:${moduleId}`, fn);
+}
+
 export async function readEnvelope(
   storage: UserStorageLike,
   userId: string | undefined,
@@ -234,9 +253,8 @@ export async function writeEnvelope(
     indent: 2,
     ...(userId === undefined ? {} : { userId }),
   });
-  const index = await readIndex(storage, userId);
   const entry = summarizeEnvelope(envelope);
-  await writeIndex(storage, userId, upsertIndex(index, entry));
+  await updateIndex(storage, userId, (index) => upsertIndex(index, entry));
   return entry;
 }
 
@@ -251,18 +269,16 @@ export async function deleteModule(
   } catch {
     // may not exist
   }
-  const index = await readIndex(storage, userId);
-  const next = removeFromIndex(index, moduleId);
-  const globals = next.global_module_ids ?? [];
-  // A deleted module must not linger as a global, or it silently fails to
-  // resolve on every character forever.
-  const prunedGlobals = globals.filter((id) => id !== moduleId);
-  const withGlobals = prunedGlobals.length === globals.length
-    ? next
-    : { ...next, global_module_ids: prunedGlobals };
-  if (withGlobals !== index) {
-    await writeIndex(storage, userId, withGlobals);
-  }
+  await updateIndex(storage, userId, (index) => {
+    const next = removeFromIndex(index, moduleId);
+    const globals = next.global_module_ids ?? [];
+    // A deleted module must not linger as a global, or it silently fails to
+    // resolve on every character forever.
+    const prunedGlobals = globals.filter((id) => id !== moduleId);
+    return prunedGlobals.length === globals.length
+      ? next
+      : { ...next, global_module_ids: prunedGlobals };
+  });
 }
 
 export async function readGlobalModuleIds(
@@ -281,18 +297,20 @@ export async function writeGlobalModuleIds(
   userId: string | undefined,
   ids: readonly string[],
 ): Promise<{ applied: readonly string[]; added: readonly string[]; removed: readonly string[] }> {
-  const index = await readIndex(storage, userId);
-  const known = new Set(index.entries.map((e) => e.id));
   const seen = new Set<string>();
   const next: string[] = [];
-  for (const id of ids) {
-    if (typeof id !== 'string' || !known.has(id) || seen.has(id)) continue;
-    seen.add(id);
-    next.push(id);
-  }
-  const prev = index.global_module_ids ?? [];
+  let prev: readonly string[] = [];
+  await updateIndex(storage, userId, (index) => {
+    const known = new Set(index.entries.map((e) => e.id));
+    for (const id of ids) {
+      if (typeof id !== 'string' || !known.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      next.push(id);
+    }
+    prev = index.global_module_ids ?? [];
+    return { ...index, global_module_ids: next };
+  });
   const prevSet = new Set(prev);
-  await writeIndex(storage, userId, { ...index, global_module_ids: next });
   return {
     applied: next,
     added: next.filter((id) => !prevSet.has(id)),
@@ -318,21 +336,22 @@ export async function writeGlobalModuleArtifacts(
   moduleId: string,
   artifacts: { regexScriptIds?: readonly string[]; worldBookId?: string | null },
 ): Promise<void> {
-  const index = await readIndex(storage, userId);
-  const regexMap: Record<string, readonly string[]> = { ...(index.global_module_regex_script_ids ?? {}) };
-  const wbMap: Record<string, string> = { ...(index.global_module_world_books ?? {}) };
-  if (artifacts.regexScriptIds !== undefined) {
-    if (artifacts.regexScriptIds.length === 0) delete regexMap[moduleId];
-    else regexMap[moduleId] = [...artifacts.regexScriptIds];
-  }
-  if (artifacts.worldBookId !== undefined) {
-    if (artifacts.worldBookId === null) delete wbMap[moduleId];
-    else wbMap[moduleId] = artifacts.worldBookId;
-  }
-  await writeIndex(storage, userId, {
-    ...index,
-    global_module_regex_script_ids: regexMap,
-    global_module_world_books: wbMap,
+  await updateIndex(storage, userId, (index) => {
+    const regexMap: Record<string, readonly string[]> = { ...(index.global_module_regex_script_ids ?? {}) };
+    const wbMap: Record<string, string> = { ...(index.global_module_world_books ?? {}) };
+    if (artifacts.regexScriptIds !== undefined) {
+      if (artifacts.regexScriptIds.length === 0) delete regexMap[moduleId];
+      else regexMap[moduleId] = [...artifacts.regexScriptIds];
+    }
+    if (artifacts.worldBookId !== undefined) {
+      if (artifacts.worldBookId === null) delete wbMap[moduleId];
+      else wbMap[moduleId] = artifacts.worldBookId;
+    }
+    return {
+      ...index,
+      global_module_regex_script_ids: regexMap,
+      global_module_world_books: wbMap,
+    };
   });
 }
 
