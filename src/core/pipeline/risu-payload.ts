@@ -139,6 +139,8 @@ export function parseScriptstateDefaults(
     if (!key) continue;
     let value = line.slice(eq + 1);
     if (value.endsWith("\r")) value = value.slice(0, -1);
+    // Risu skips empty values and resolves duplicate names to the first line.
+    if (!value || Object.hasOwn(out, key)) continue;
     out[key] = value;
   }
   return out;

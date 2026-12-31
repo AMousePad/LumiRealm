@@ -36,6 +36,14 @@ describe("parseScriptstateDefaults", () => {
     });
   });
 
+  test("the first of two duplicate names wins", () => {
+    expect(parseScriptstateDefaults("hp=100\nhp=5")).toEqual({ hp: "100" });
+  });
+
+  test("a name without a value has no default", () => {
+    expect(parseScriptstateDefaults("hp=\nmp=3")).toEqual({ mp: "3" });
+  });
+
   test("null / empty / non-string returns {}", () => {
     expect(parseScriptstateDefaults(null)).toEqual({});
     expect(parseScriptstateDefaults("")).toEqual({});

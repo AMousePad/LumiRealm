@@ -662,6 +662,8 @@ function parseScriptstateDefaults(text) {
     let value = line.slice(eq + 1);
     if (value.endsWith("\r"))
       value = value.slice(0, -1);
+    if (!value || Object.hasOwn(out, key))
+      continue;
     out[key] = value;
   }
   return out;
