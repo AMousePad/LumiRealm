@@ -941,6 +941,27 @@ var init_safe_log = __esm(() => {
   init_store();
 });
 
+// src/state/chat/chat-metadata-queue.ts
+function runChatMetadataExclusive(chatId, fn) {
+  const prev = chains.get(chatId) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(() => {
+    return;
+  }, () => {
+    return;
+  });
+  chains.set(chatId, tail);
+  tail.then(() => {
+    if (chains.get(chatId) === tail)
+      chains.delete(chatId);
+  });
+  return run;
+}
+var chains;
+var init_chat_metadata_queue = __esm(() => {
+  chains = new Map;
+});
+
 // src/state/characters/lumirealm-character.ts
 async function readLumirealm(api, characterId, userId) {
   const t0 = Date.now();
@@ -982,15 +1003,20 @@ async function writeLumirealm(api, characterId, data, userId) {
     throw err;
   }
 }
+function runCharacterExclusive(characterId, userId, fn) {
+  return runChatMetadataExclusive(`character:${userId ?? ""}:${characterId}`, fn);
+}
 async function updateLumirealm(api, characterId, userId, mutator) {
-  const fetched = await readLumirealm(api, characterId, userId);
-  if (!fetched || !fetched.data) {
-    logWarn(`updateLumirealm: skipping \u2014 not a lumirealm character id=${characterId}`);
-    return null;
-  }
-  const next = mutator(fetched.data);
-  await writeLumirealm(api, characterId, next, userId);
-  return next;
+  return runCharacterExclusive(characterId, userId, async () => {
+    const fetched = await readLumirealm(api, characterId, userId);
+    if (!fetched || !fetched.data) {
+      logWarn(`updateLumirealm: skipping \u2014 not a lumirealm character id=${characterId}`);
+      return null;
+    }
+    const next = mutator(fetched.data);
+    await writeLumirealm(api, characterId, next, userId);
+    return next;
+  });
 }
 async function clearLumirealm(api, characterId, userId) {
   expectCharacterEdit(characterId);
@@ -1268,6 +1294,7 @@ var init_lumirealm_character = __esm(() => {
   init_risu_payload();
   init_own_character_edit();
   init_safe_log();
+  init_chat_metadata_queue();
   logger = makeSafeLogger("lumirealm:character");
 });
 
@@ -15004,17 +15031,17 @@ var init_rpc = __esm(() => {
 function exclusive(userId, fn) {
   if (!userId)
     throw new TypeError("Toggle preferences require a user ID");
-  const previous = chains.get(userId) ?? Promise.resolve();
+  const previous = chains2.get(userId) ?? Promise.resolve();
   const run = previous.then(fn, fn);
   const tail = run.then(() => {
     return;
   }, () => {
     return;
   });
-  chains.set(userId, tail);
+  chains2.set(userId, tail);
   tail.then(() => {
-    if (chains.get(userId) === tail)
-      chains.delete(userId);
+    if (chains2.get(userId) === tail)
+      chains2.delete(userId);
   });
   return run;
 }
@@ -15094,9 +15121,9 @@ async function writeTogglePreference(userId, key, value, legacy) {
     await spindle.userStorage.setJson(PATH2, preferences, { userId });
   });
 }
-var PATH2 = "lumirealm/toggle-preferences.json", chains, TogglePreferencesError;
+var PATH2 = "lumirealm/toggle-preferences.json", chains2, TogglePreferencesError;
 var init_toggle_preferences = __esm(() => {
-  chains = new Map;
+  chains2 = new Map;
   TogglePreferencesError = class TogglePreferencesError extends TypeError {
     constructor(cause) {
       super(`Toggle preferences could not be read: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
@@ -17186,27 +17213,6 @@ function createDispatchHandlers(deps) {
     }
   };
 }
-
-// src/state/chat/chat-metadata-queue.ts
-function runChatMetadataExclusive(chatId, fn) {
-  const prev = chains2.get(chatId) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  const tail = run.then(() => {
-    return;
-  }, () => {
-    return;
-  });
-  chains2.set(chatId, tail);
-  tail.then(() => {
-    if (chains2.get(chatId) === tail)
-      chains2.delete(chatId);
-  });
-  return run;
-}
-var chains2;
-var init_chat_metadata_queue = __esm(() => {
-  chains2 = new Map;
-});
 
 // src/handlers/display-writeback.ts
 function createDisplayWritebackHandlers() {
@@ -29766,24 +29772,28 @@ function createWorldBookOps(deps) {
     return wb.id;
   }
   async function addWorldBookToCharacter(characterId, worldBookId, userId) {
-    const c = await spindle.characters.get(characterId, userId);
-    if (!c)
-      return;
-    const ids = (c.world_book_ids ?? []).filter((x) => typeof x === "string");
-    if (ids.includes(worldBookId))
-      return;
-    expectCharacterEdit(characterId);
-    await spindle.characters.update(characterId, { world_book_ids: [...ids, worldBookId] }, userId);
+    await runCharacterExclusive(characterId, userId, async () => {
+      const c = await spindle.characters.get(characterId, userId);
+      if (!c)
+        return;
+      const ids = (c.world_book_ids ?? []).filter((x) => typeof x === "string");
+      if (ids.includes(worldBookId))
+        return;
+      expectCharacterEdit(characterId);
+      await spindle.characters.update(characterId, { world_book_ids: [...ids, worldBookId] }, userId);
+    });
   }
   async function removeWorldBookFromCharacter(characterId, worldBookId, userId) {
-    const c = await spindle.characters.get(characterId, userId);
-    if (!c)
-      return;
-    const ids = (c.world_book_ids ?? []).filter((x) => typeof x === "string");
-    if (!ids.includes(worldBookId))
-      return;
-    expectCharacterEdit(characterId);
-    await spindle.characters.update(characterId, { world_book_ids: ids.filter((id) => id !== worldBookId) }, userId);
+    await runCharacterExclusive(characterId, userId, async () => {
+      const c = await spindle.characters.get(characterId, userId);
+      if (!c)
+        return;
+      const ids = (c.world_book_ids ?? []).filter((x) => typeof x === "string");
+      if (!ids.includes(worldBookId))
+        return;
+      expectCharacterEdit(characterId);
+      await spindle.characters.update(characterId, { world_book_ids: ids.filter((id) => id !== worldBookId) }, userId);
+    });
   }
   function moduleRegex(env, characterId, options) {
     const m = env.module;
@@ -29872,6 +29882,7 @@ var init_world_book_ops = __esm(() => {
   init_lorebook();
   init_module_artifact_project();
   init_own_character_edit();
+  init_lumirealm_character();
 });
 
 // src/migrations/module.ts

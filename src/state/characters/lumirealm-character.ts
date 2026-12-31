@@ -18,6 +18,7 @@ import { readActiveOnboarding } from '../../core/onboarding.js';
 import { toggleDefaults } from '../../core/toggle-syntax.js';
 import { expectCharacterEdit } from './own-character-edit.js';
 import { makeSafeLogger } from '../../log/safe-log.js';
+import { runChatMetadataExclusive as runExclusive } from '../chat/chat-metadata-queue.js';
 
 const logger = makeSafeLogger('lumirealm:character');
 const logInfo = (msg: string): void => logger.info(msg);
@@ -149,20 +150,27 @@ export async function writeLumirealm(
   }
 }
 
+/** The host merges only top-level extension keys, so overlapping read-modify-writes of one character drop an edit. */
+export function runCharacterExclusive<T>(characterId: string, userId: string | undefined, fn: () => Promise<T>): Promise<T> {
+  return runExclusive(`character:${userId ?? ''}:${characterId}`, fn);
+}
+
 export async function updateLumirealm(
   api: SpindleCharactersApi,
   characterId: string,
   userId: string | undefined,
   mutator: (current: LumirealmCharacterData) => LumirealmCharacterData,
 ): Promise<LumirealmCharacterData | null> {
-  const fetched = await readLumirealm(api, characterId, userId);
-  if (!fetched || !fetched.data) {
-    logWarn(`updateLumirealm: skipping — not a lumirealm character id=${characterId}`);
-    return null;
-  }
-  const next = mutator(fetched.data);
-  await writeLumirealm(api, characterId, next, userId);
-  return next;
+  return runCharacterExclusive(characterId, userId, async () => {
+    const fetched = await readLumirealm(api, characterId, userId);
+    if (!fetched || !fetched.data) {
+      logWarn(`updateLumirealm: skipping — not a lumirealm character id=${characterId}`);
+      return null;
+    }
+    const next = mutator(fetched.data);
+    await writeLumirealm(api, characterId, next, userId);
+    return next;
+  });
 }
 
 export async function clearLumirealm(

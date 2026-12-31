@@ -9,6 +9,7 @@ import { loreBookSchema, type LoreBook } from '../../core/schemas/lorebook.js';
 import { projectModuleRegexEntries } from '../modules/module-artifact-project.js';
 import { expectCharacterEdit } from '../characters/own-character-edit.js';
 import { ensureRegexOwnership } from '../regex/regex-ownership.js';
+import { runCharacterExclusive } from '../characters/lumirealm-character.js';
 
 export interface ModuleArtifactInstallOptions {
   readonly requestId?: string;
@@ -159,16 +160,18 @@ export function createWorldBookOps(deps: WorldBookOpsDeps): WorldBookOps {
     worldBookId: string,
     userId: string,
   ): Promise<void> {
-    const c = await spindle.characters.get(characterId, userId);
-    if (!c) return;
-    const ids = (c.world_book_ids ?? []).filter((x): x is string => typeof x === 'string');
-    if (ids.includes(worldBookId)) return;
-    expectCharacterEdit(characterId);
-    await spindle.characters.update(
-      characterId,
-      { world_book_ids: [...ids, worldBookId] } as never,
-      userId,
-    );
+    await runCharacterExclusive(characterId, userId, async () => {
+      const c = await spindle.characters.get(characterId, userId);
+      if (!c) return;
+      const ids = (c.world_book_ids ?? []).filter((x): x is string => typeof x === 'string');
+      if (ids.includes(worldBookId)) return;
+      expectCharacterEdit(characterId);
+      await spindle.characters.update(
+        characterId,
+        { world_book_ids: [...ids, worldBookId] } as never,
+        userId,
+      );
+    });
   }
 
   async function removeWorldBookFromCharacter(
@@ -176,16 +179,18 @@ export function createWorldBookOps(deps: WorldBookOpsDeps): WorldBookOps {
     worldBookId: string,
     userId: string,
   ): Promise<void> {
-    const c = await spindle.characters.get(characterId, userId);
-    if (!c) return;
-    const ids = (c.world_book_ids ?? []).filter((x): x is string => typeof x === 'string');
-    if (!ids.includes(worldBookId)) return;
-    expectCharacterEdit(characterId);
-    await spindle.characters.update(
-      characterId,
-      { world_book_ids: ids.filter((id) => id !== worldBookId) } as never,
-      userId,
-    );
+    await runCharacterExclusive(characterId, userId, async () => {
+      const c = await spindle.characters.get(characterId, userId);
+      if (!c) return;
+      const ids = (c.world_book_ids ?? []).filter((x): x is string => typeof x === 'string');
+      if (!ids.includes(worldBookId)) return;
+      expectCharacterEdit(characterId);
+      await spindle.characters.update(
+        characterId,
+        { world_book_ids: ids.filter((id) => id !== worldBookId) } as never,
+        userId,
+      );
+    });
   }
 
   function moduleRegex(env: ModuleEnvelope, characterId: string | null, options?: ModuleArtifactInstallOptions) {
