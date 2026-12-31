@@ -1017,7 +1017,7 @@ async function listLumirealmCharacters(api, userId, opts) {
       page = await api.list({ limit, offset, ...userId === undefined ? {} : { userId } });
     } catch (err) {
       logError(`listLumirealmCharacters: list({ limit:${limit}, offset:${offset} }) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
-      break;
+      throw err;
     }
     for (const character of page.data) {
       const ext = character.extensions ?? {};

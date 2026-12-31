@@ -210,7 +210,8 @@ export async function listLumirealmCharacters(
       page = await api.list({ limit, offset, ...(userId === undefined ? {} : { userId }) });
     } catch (err) {
       logError(`listLumirealmCharacters: list({ limit:${limit}, offset:${offset} }) threw — ${err instanceof Error ? err.message : String(err)}`);
-      break;
+      // Image cleanup and migrations treat a missing character as deleted, so a partial list must not look complete.
+      throw err;
     }
     for (const character of page.data) {
       const ext = (character.extensions ?? {}) as Record<string, unknown>;
