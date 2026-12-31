@@ -9640,7 +9640,7 @@ var init_trigger_interpreter = __esm(() => {
       if (!ctx.lowLevelAccess)
         return;
       const e = op;
-      ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming)));
+      ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming), "null"));
     },
     v2GetAlertInput: async (op, ctx) => {
       if (ctx.displayMode)

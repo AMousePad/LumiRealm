@@ -345,9 +345,9 @@ export async function makeRisuTriggerRuntime(
     return unsupported('alertSelect', 'requires api.ui.pick');
   }
 
-  async function runLLM(value: unknown, model: string, streaming?: boolean): Promise<string> {
+  async function runLLM(value: unknown, model: string, streaming?: boolean, failureText?: string): Promise<string> {
     await prepareTemplates();
-    return _runLLM(api, { ...routing, parseTemplate: text => resolve(text, 'value') }, value, model, streaming);
+    return _runLLM(api, { ...routing, parseTemplate: text => resolve(text, 'value') }, value, model, streaming, failureText);
   }
 
   async function checkSimilarity(value: unknown, source: unknown): Promise<never> {

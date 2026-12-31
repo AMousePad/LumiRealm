@@ -59,7 +59,7 @@ export interface RisuTriggerRuntime {
   showAlert(type: unknown, value: unknown, inputVar: string | null): Promise<void>;
   alertInput(display: unknown): Promise<string>;
   alertSelect(display: unknown, options: unknown): Promise<string>;
-  runLLM(value: unknown, model: string, streaming?: boolean): Promise<string>;
+  runLLM(value: unknown, model: string, streaming?: boolean, failureText?: string): Promise<string>;
   checkSimilarity(value: unknown, source: unknown): Promise<never>;
   runImgGen(value: unknown, neg: unknown): Promise<never>;
   runTrigger(name: unknown): Promise<void>;

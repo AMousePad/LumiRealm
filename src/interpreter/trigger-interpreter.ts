@@ -227,7 +227,7 @@ const LEAVES: Readonly<Record<string, LeafHandler>> = {
   v2RunLLM: async (op, ctx) => {
     if (!ctx.lowLevelAccess) return;
     const e = op as Any;
-    ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming)));
+    ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming), 'null'));
   },
   v2GetAlertInput: async (op, ctx) => {
     if (ctx.displayMode) return 'return';

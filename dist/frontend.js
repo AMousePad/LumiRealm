@@ -19417,7 +19417,7 @@ function parseChatML(data) {
     };
   });
 }
-async function runLLM(api, routing, value, model, _streaming) {
+async function runLLM(api, routing, value, model, _streaming, failureText) {
   if (!api.llm)
     return "Error: api.llm not available";
   const useSubmodel = model === "submodel";
@@ -19477,7 +19477,8 @@ async function runLLM(api, routing, value, model, _streaming) {
         });
       } catch {}
     }
-    return "Error: " + message;
+    _log2.warn(`channel=${model} failed: ${message}`);
+    return failureText ?? "Error: " + message;
   }
 }
 var AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
@@ -20152,9 +20153,9 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     }
     return unsupported("alertSelect", "requires api.ui.pick");
   }
-  async function runLLM2(value, model, streaming) {
+  async function runLLM2(value, model, streaming, failureText) {
     await prepareTemplates();
-    return runLLM(api, { ...routing, parseTemplate: (text) => resolve(text, "value") }, value, model, streaming);
+    return runLLM(api, { ...routing, parseTemplate: (text) => resolve(text, "value") }, value, model, streaming, failureText);
   }
   async function checkSimilarity(value, source) {
     return unsupported("checkSimilarity", "requires HypaProcessor / vector-store equivalent; corpus usage = 0 effects");
@@ -21254,7 +21255,7 @@ var LEAVES = {
     if (!ctx.lowLevelAccess)
       return;
     const e = op;
-    ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming)));
+    ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming), "null"));
   },
   v2GetAlertInput: async (op, ctx) => {
     if (ctx.displayMode)

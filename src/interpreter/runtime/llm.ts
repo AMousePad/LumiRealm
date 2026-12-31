@@ -44,6 +44,7 @@ export async function runLLM(
   value: unknown,
   model: string,
   _streaming?: boolean,
+  failureText?: string,
 ): Promise<string> {
   void _streaming;
   if (!api.llm) return 'Error: api.llm not available';
@@ -118,7 +119,8 @@ export async function runLLM(
         });
       } catch { /* */ }
     }
-    return 'Error: ' + message;
+    _log.warn(`channel=${model} failed: ${message}`);
+    return failureText ?? 'Error: ' + message;
   }
 }
 
