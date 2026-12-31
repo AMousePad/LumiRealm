@@ -9,7 +9,7 @@ export function legacyBlockMatcher(p1: string): string | null {
   const statement = logic.split(" ", 2);
 
   if (statement[0] === "if") {
-    if (["", "0", "-1"].includes(statement[1] ?? "")) return "";
+    if (["", "0", "-1"].includes(statement[1]!)) return "";
     return content.trim();
   }
   return null;

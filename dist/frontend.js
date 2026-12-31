@@ -5728,7 +5728,7 @@ function legacyBlockMatcher(p1) {
   const content = p1.substring(bn + 1);
   const statement = logic.split(" ", 2);
   if (statement[0] === "if") {
-    if (["", "0", "-1"].includes(statement[1] ?? ""))
+    if (["", "0", "-1"].includes(statement[1]))
       return "";
     return content.trim();
   }
