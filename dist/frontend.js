@@ -15242,13 +15242,16 @@ function freshParserContext(base) {
     }
   };
   const out = { ...base, vars, tempVars: {}, functions: makeFunctionRegistry() };
-  out.evaluate = (text) => {
+  out.evaluate = function(text) {
     if (typeof text !== "string" || text.length === 0)
       return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0)
       return text;
     const nested = out.visualize === true ? { ...out, visualize: false } : out;
-    return evaluate(text, nested, out.callStack !== undefined ? { callStack: out.callStack } : {});
+    const callStack = this.callStack ?? 0;
+    if (callStack > 1)
+      this.callStack = callStack + 1;
+    return evaluate(text, nested, { callStack });
   };
   return out;
 }

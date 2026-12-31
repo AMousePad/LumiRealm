@@ -444,11 +444,14 @@ export function freshParserContext(base: Omit<EvaluatorCtx, 'functions' | 'tempV
   };
   const out: EvaluatorCtx = { ...base, vars, tempVars: {}, functions: makeFunctionRegistry() };
   // Risu field/history reparses receive matcherArg.displaying, not visualize.
-  (out as { evaluate?: (text: string) => string }).evaluate = (text: string) => {
+  (out as { evaluate?: (text: string) => string }).evaluate = function (this: { callStack?: number }, text: string) {
     if (typeof text !== "string" || text.length === 0) return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0) return text;
     const nested = out.visualize === true ? { ...out, visualize: false } : out;
-    return evaluate(text, nested, out.callStack !== undefined ? { callStack: out.callStack } : {});
+    const callStack = this.callStack ?? 0;
+    // Siblings inside a reparse share the limit like Risu's matcherObj, or self-references branch exponentially.
+    if (callStack > 1) this.callStack = callStack + 1;
+    return evaluate(text, nested, { callStack });
   };
   return out;
 }
