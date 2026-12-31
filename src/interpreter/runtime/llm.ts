@@ -4,6 +4,7 @@ import { toStr } from '../../util/coerce.js';
 import { makeSafeLogger } from '../../log/safe-log.js';
 import type { HostApi } from '../host.js';
 import type { AuxDebugCaptureEvent } from './dispatch-context.js';
+import { normalizeRoleToLumi } from '../../util/role-coerce.js';
 
 const _log = makeSafeLogger('runtime.runLLM');
 
@@ -142,10 +143,9 @@ export function parseLuaPromptArg(promptStr: unknown): { role: string; content: 
   if (Array.isArray(parsed)) {
     return parsed.map((m) => {
       const o = m as { role?: unknown; content?: unknown };
-      return {
-        role: typeof o.role === 'string' ? o.role : 'user',
-        content: typeof o.content === 'string' ? o.content : '',
-      };
+      // Risu's LLMMain sends every role it does not recognise, including a missing one, as the assistant.
+      const role = typeof o.role === 'string' ? normalizeRoleToLumi(o.role) : null;
+      return { role: role ?? 'assistant', content: toStr(o.content) };
     });
   }
   return [{ role: 'user', content: JSON.stringify(parsed) }];

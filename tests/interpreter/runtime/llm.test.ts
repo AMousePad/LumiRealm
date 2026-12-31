@@ -105,13 +105,19 @@ describe('parseLuaPromptArg', () => {
     ]);
   });
 
-  test('array entries with missing role default to user', () => {
+  test('array entries with a missing or unknown role are sent as the assistant', () => {
     const r = parseLuaPromptArg(JSON.stringify([
       { content: 'no-role' },
-      { role: 'user', content: 'has-role' },
+      { role: 'narrator', content: 'unknown' },
+      { role: 'sys', content: 'alias' },
+      { role: 'user', content: 5 },
     ]));
-    expect(r[0]?.role).toBe('user');
-    expect(r[1]?.role).toBe('user');
+    expect(r).toEqual([
+      { role: 'assistant', content: 'no-role' },
+      { role: 'assistant', content: 'unknown' },
+      { role: 'system', content: 'alias' },
+      { role: 'user', content: '5' },
+    ]);
   });
 
   test('array entries with missing content default to empty string', () => {

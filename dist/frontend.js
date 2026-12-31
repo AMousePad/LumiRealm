@@ -19506,10 +19506,8 @@ function parseLuaPromptArg(promptStr) {
   if (Array.isArray(parsed)) {
     return parsed.map((m) => {
       const o = m;
-      return {
-        role: typeof o.role === "string" ? o.role : "user",
-        content: typeof o.content === "string" ? o.content : ""
-      };
+      const role = typeof o.role === "string" ? normalizeRoleToLumi(o.role) : null;
+      return { role: role ?? "assistant", content: toStr(o.content) };
     });
   }
   return [{ role: "user", content: JSON.stringify(parsed) }];
