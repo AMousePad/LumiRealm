@@ -19371,6 +19371,8 @@ function normalizeMacroName(raw) {
     const c = raw.charCodeAt(i);
     if (c === 32 || c === 95 || c === 45)
       continue;
+    if (c >= 9 && c <= 13 || c > 127 && raw[i].trim() === "")
+      continue;
     if (c >= 65 && c <= 90)
       out += String.fromCharCode(c + 32);
     else
