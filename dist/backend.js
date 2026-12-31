@@ -20303,7 +20303,7 @@ var init_context_reads = __esm(() => {
     return formatDuration(ctx.clock.now() - last.createdAt);
   }, "Returns HH:MM:SS since the most recent message.");
   register("messageidleduration", (ctx) => {
-    if (ctx.currentMessageIndex === null)
+    if (ctx.currentMessageIndex === null || ctx.currentMessageIndex === -1)
       return "[Cannot get time]";
     const msgs = ctx.messages.all();
     let pointer = ctx.currentMessageIndex;

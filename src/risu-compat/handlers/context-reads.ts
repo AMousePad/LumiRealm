@@ -146,7 +146,7 @@ register("idleduration", (ctx) => {
 
 // cbs.ts.
 register("messageidleduration", (ctx) => {
-  if (ctx.currentMessageIndex === null) return "[Cannot get time]";
+  if (ctx.currentMessageIndex === null || ctx.currentMessageIndex === -1) return "[Cannot get time]";
   const msgs = ctx.messages.all();
   let pointer = ctx.currentMessageIndex;
   let message: (typeof msgs)[number] | undefined;
