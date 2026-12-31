@@ -249,11 +249,12 @@ describe('chat.modifyChat', () => {
     expect(h.state.messagesCache[1]?.content).toBe('replaced');
   });
 
-  test('negative index → from end', async () => {
+  test('negative index → no-op, like Risu chat.message[index]', async () => {
     const h = newChat();
-    await h.chat.modifyChat(-1, 'last-edit');
-    expect(h.fake.edits[0]?.id).toBe('m4');
-    expect(h.state.messagesCache[3]?.content).toBe('last-edit');
+    const before = structuredClone(h.state.messagesCache);
+    await h.chat.modifyChat(-1, 'never-applied');
+    expect(h.fake.edits).toEqual([]);
+    expect(h.state.messagesCache).toEqual(before);
   });
 
   test('out of range → no-op', async () => {

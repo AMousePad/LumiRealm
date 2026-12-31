@@ -18151,8 +18151,7 @@ function makeChatApi(api, state, notifyStateChanged) {
   }
   async function modifyChat(index, value) {
     try {
-      const n = Number(index);
-      const realIdx = n >= 0 ? n : state.messagesCache.length + n;
+      const realIdx = Number(index);
       const pick = state.messagesCache[realIdx];
       if (pick) {
         await api.chat.editMessage(pick.id, toStr(value), luaPlainTextEditOptions(pick));

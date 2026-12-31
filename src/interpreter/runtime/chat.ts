@@ -150,8 +150,8 @@ export function makeChatApi(
 
   async function modifyChat(index: unknown, value: unknown): Promise<void> {
     try {
-      const n = Number(index);
-      const realIdx = n >= 0 ? n : state.messagesCache.length + n;
+      // Risu indexes chat.message directly here, so a negative index matches nothing.
+      const realIdx = Number(index);
       const pick = state.messagesCache[realIdx];
       if (pick) {
         await api.chat.editMessage(pick.id, toStr(value), luaPlainTextEditOptions(pick));
