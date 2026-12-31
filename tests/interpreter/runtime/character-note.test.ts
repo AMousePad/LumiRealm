@@ -113,7 +113,7 @@ describe('character-note.replaceGlobalNote', () => {
     const fake = makeFake();
     const vars = newVars();
     const api = makeCharacterNoteApi(fake.api, { characterId: null, data: {} }, vars);
-    expect(await api.getReplaceGlobalNote()).toBe('null'); // missing → Risu default
+    expect(await api.getReplaceGlobalNote()).toBe('');
     await api.setReplaceGlobalNote('global stuff');
     expect(await api.getReplaceGlobalNote()).toBe('global stuff');
     expect(vars.getVar('__risu_global_note__')).toBe('global stuff');
@@ -180,6 +180,15 @@ describe('character-note.authorNote', () => {
     await api.setAuthorNote('updated');
     expect((fake.metadata.authors_note as { role: string }).role).toBe('system');
   });
+});
+
+test('getReplaceGlobalNote returns the authored card note until a script replaces it', async () => {
+  const fake = makeFake();
+  fake.api.characters.get = async id => ({ id, post_history_instructions: 'authored' });
+  const api = makeCharacterNoteApi(fake.api, { characterId: 'c1', data: {} }, newVars());
+  expect(await api.getReplaceGlobalNote()).toBe('authored');
+  await api.setReplaceGlobalNote('');
+  expect(await api.getReplaceGlobalNote()).toBe('');
 });
 
 test('a chat without an author note reads as empty, like Risu chat.note', async () => {

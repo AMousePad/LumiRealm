@@ -61,7 +61,13 @@ export function makeCharacterNoteApi(
         }
       } catch { /* */ }
     },
-    async getReplaceGlobalNote(): Promise<string> { return toStr(vars.getVar('__risu_global_note__')); },
+    async getReplaceGlobalNote(): Promise<string> {
+      const written = vars.getVar('__risu_global_note__');
+      if (written !== 'null') return written;
+      // Until a script writes one, Risu returns the note authored on the card, or an empty string.
+      const cid = state.characterId || state.data.characterId;
+      return toStr(cid ? (await api.characters.get(cid))?.['post_history_instructions'] : '');
+    },
     async setReplaceGlobalNote(value: unknown): Promise<void> { vars.setVar('__risu_global_note__', toStr(value)); await afterCharacterSave?.(); },
     async getAuthorNote(): Promise<string> {
       try {

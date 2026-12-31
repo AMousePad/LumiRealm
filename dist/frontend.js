@@ -18251,7 +18251,11 @@ function makeCharacterNoteApi(api, state, vars, afterCharacterSave) {
       } catch {}
     },
     async getReplaceGlobalNote() {
-      return toStr(vars.getVar("__risu_global_note__"));
+      const written = vars.getVar("__risu_global_note__");
+      if (written !== "null")
+        return written;
+      const cid = state.characterId || state.data.characterId;
+      return toStr(cid ? (await api.characters.get(cid))?.["post_history_instructions"] : "");
     },
     async setReplaceGlobalNote(value) {
       vars.setVar("__risu_global_note__", toStr(value));
