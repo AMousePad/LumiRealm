@@ -25194,7 +25194,7 @@ function indexToCharacterAssets(index) {
 function buildEvaluatorContext(input) {
   const { chatId, commit, character: card, chat, variables } = input;
   const persistVars = commit && input.suppressVarPersist !== true;
-  const overlay = !commit ? null : input.suppressVarPersist === true ? makeEphemeralOverlay() : chatId ? getOverlay(chatId) : null;
+  const overlay = !commit ? null : input.suppressVarPersist === true || input.localVarSink ? makeEphemeralOverlay() : chatId ? getOverlay(chatId) : null;
   const envLocal = variables.local ?? {};
   const envGlobal = variables.global ?? {};
   const envChat = variables.chat ?? {};

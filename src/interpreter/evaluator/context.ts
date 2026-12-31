@@ -205,7 +205,8 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
   // promptRegexLiteralVars gate below — so this overlay normally stays empty.)
   const overlay = !commit
     ? null
-    : input.suppressVarPersist === true
+    // The sink owner persists its writes, a shared copy would shadow later trigger and Lua writes.
+    : input.suppressVarPersist === true || input.localVarSink
       ? makeEphemeralOverlay()
       : chatId
         ? getOverlay(chatId)
