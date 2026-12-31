@@ -93,6 +93,7 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
         entries: ctx.entries.map((e) => ({
           id: e.id,
           disabled: e.disabled,
+          constant: e.constant,
           comment: typeof e.comment === 'string' ? e.comment : '',
           key: Array.isArray(e.key) ? e.key : [],
           keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],

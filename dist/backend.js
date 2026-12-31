@@ -26592,7 +26592,10 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
   const decorators = readDecorators(entry);
   if (decorators.length === 0)
     return { keep: true };
-  let force = false;
+  const latch = decorators.filter((dec) => dec.name === "keep_activate_after_match" && getStickyState(ctx.chatMetadata, "ka", stickyIdentity(entry)) || dec.name === "dont_activate_after_match" && getStickyState(ctx.chatMetadata, "da", stickyIdentity(entry))).at(-1);
+  if (latch) {
+    return latch.name === "keep_activate_after_match" ? keepActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry)) : dontActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry));
+  }
   for (const dec of decorators) {
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name))
       continue;
@@ -26606,12 +26609,6 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
         break;
       case "activate_only_every":
         result = activateOnlyEveryPredicate(dec.args, ctx);
-        break;
-      case "dont_activate_after_match":
-        result = dontActivateAfterMatchPredicate(dec.args, ctx, stickyIdentity(entry));
-        break;
-      case "keep_activate_after_match":
-        result = keepActivateAfterMatchPredicate(dec.args, ctx, stickyIdentity(entry));
         break;
       case "exclude_keys":
         result = excludeKeysPredicate(dec.args, ctx);
@@ -26627,10 +26624,8 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
     }
     if (!result.keep)
       return result;
-    if (result.force)
-      force = true;
   }
-  return force ? { keep: true, force: true, reason: "keep_activate_after_match:sticky" } : { keep: true };
+  return { keep: true };
 }
 function computeStickyWrites(entry, ctx) {
   const decorators = readDecorators(entry);
@@ -26645,8 +26640,7 @@ function computeStickyWrites(entry, ctx) {
   const daSet = wantsDa ? getStickyState(ctx.chatMetadata, "da", stateId) : true;
   if (kaSet && daSet)
     return [];
-  const matched = entryMatchedScanWindow(entry, ctx);
-  if (!matched)
+  if (entry.constant !== true && !entryMatchedScanWindow(entry, ctx))
     return [];
   const out = [];
   if (wantsKa && !kaSet) {
@@ -26831,9 +26825,10 @@ function runWorldInfoInterceptor(ctx, verbose) {
       disabled.push(entry.id);
       const decoratorName = (result.reason ?? "").split(":")[0] ?? "unknown";
       reasonCounts[decoratorName] = (reasonCounts[decoratorName] ?? 0) + 1;
-    } else if (result.force) {
-      forced.push(entry.id);
+      continue;
     }
+    if (result.force)
+      forced.push(entry.id);
     const writes = computeStickyWrites(entry, ctx);
     if (writes.length > 0)
       stickyWrites.push(...writes);
@@ -27902,6 +27897,7 @@ function registerWorldInfoInterceptor(deps) {
       entries: ctx.entries.map((e) => ({
         id: e.id,
         disabled: e.disabled,
+        constant: e.constant,
         comment: typeof e.comment === "string" ? e.comment : "",
         key: Array.isArray(e.key) ? e.key : [],
         keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],

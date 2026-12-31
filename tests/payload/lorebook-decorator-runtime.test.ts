@@ -388,7 +388,7 @@ describe("evaluatePreActivationGates — multi-decorator entries", () => {
     expect(r.force).toBe(true);
   });
 
-  test("disable beats force — failing gate cancels the force vote", () => {
+  test("a latched keep_activate survives a failing gate", () => {
     const e = entry({
       id: "abc",
       extensions: {
@@ -402,7 +402,37 @@ describe("evaluatePreActivationGates — multi-decorator entries", () => {
       chatMetadata: { chat_variables: { __internal_ka_abc: "1" } },
       messages: [{ role: "user", content: "hi" }],
     }));
-    expect(r.keep).toBe(false);
+    expect(r).toMatchObject({ keep: true, force: true });
+  });
+
+  test("the last latched decorator wins", () => {
+    const latched = (...names: string[]) => evaluatePreActivationGates(
+      entry({ id: "abc", extensions: { _risu_decorators: names.map((name) => ({ name, args: [] })) } }),
+      ctx({ chatMetadata: { chat_variables: { __internal_ka_abc: "1", __internal_da_abc: "1" } } }),
+    ).keep;
+    expect(latched("keep_activate_after_match", "dont_activate_after_match")).toBe(false);
+    expect(latched("dont_activate_after_match", "keep_activate_after_match")).toBe(true);
+  });
+
+  test("an always-active entry latches off after its first activation", () => {
+    const r = runWorldInfoInterceptor(ctx({
+      entries: [{ ...entry({ id: "abc", content: "@@dont_activate_after_match\nbody" }), constant: true }],
+    }));
+    expect(r.disabled).toEqual([]);
+    expect(r.stickyWrites.map((write) => write.varName)).toEqual(["__internal_da_abc"]);
+  });
+
+  test("a gated entry does not latch", () => {
+    const r = runWorldInfoInterceptor(ctx({
+      entries: [entry({
+        id: "abc",
+        key: ["dragon"],
+        content: "@@activate_only_after 10\n@@keep_activate_after_match\nbody",
+      })],
+      messages: [{ role: "user", content: "a dragon" }],
+    }));
+    expect(r.disabled).toEqual(["abc"]);
+    expect(r.stickyWrites).toEqual([]);
   });
 
   test("Tier-1 stash markers ignored — only Tier-2 gates fire", () => {
