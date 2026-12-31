@@ -13012,7 +13012,7 @@ function makeRefreshPersonaImage(deps) {
   };
 }
 function makeSeedAuthorsNoteFromDepthPrompt(deps) {
-  return async (chatId, userId, characterExtensions) => {
+  return (chatId, userId, characterExtensions) => runChatMetadataExclusive(chatId, async () => {
     let chat;
     try {
       chat = await spindle.chats.get(chatId, userId);
@@ -13031,7 +13031,7 @@ function makeSeedAuthorsNoteFromDepthPrompt(deps) {
     } catch (err) {
       deps.log.warn(`seedAuthorsNoteFromDepthPrompt: chats.update failed chat=${chatId}: ${deps.errMsg(err)}`);
     }
-  };
+  });
 }
 function makeMaybeFinalizeImport(deps) {
   const { pendingImportCompletions, send, listCards, pushCards, log, errMsg } = deps;
@@ -13062,6 +13062,7 @@ function makeMaybeFinalizeImport(deps) {
 var init_misc = __esm(() => {
   init_own_chat_change();
   init_image_cache();
+  init_chat_metadata_queue();
 });
 
 // src/boot/svg-raster-apply.ts
@@ -36403,28 +36404,33 @@ function createVariablesTogglesService(deps) {
     if (!active) {
       return { ok: false, reason: "not a Risu-imported chat" };
     }
-    let chat;
-    try {
-      chat = await spindle.chats.get(chatId, userId);
-    } catch (err) {
-      return { ok: false, reason: `chats.get failed: ${errMsg(err)}` };
-    }
-    const meta = chat?.metadata ?? {};
-    const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
-    if (value === null) {
-      if (!Object.prototype.hasOwnProperty.call(cv, trimmedKey)) {
-        return { ok: true };
+    const early = await runChatMetadataExclusive(chatId, async () => {
+      let chat;
+      try {
+        chat = await spindle.chats.get(chatId, userId);
+      } catch (err) {
+        return { ok: false, reason: `chats.get failed: ${errMsg(err)}` };
       }
-      delete cv[trimmedKey];
-    } else {
-      cv[trimmedKey] = String(value);
-    }
-    try {
-      expectChatChange(chatId);
-      await spindle.chats.update(chatId, { metadata: { ...meta, chat_variables: cv } }, userId);
-    } catch (err) {
-      return { ok: false, reason: `chats.update failed: ${errMsg(err)}` };
-    }
+      const meta = chat?.metadata ?? {};
+      const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
+      if (value === null) {
+        if (!Object.prototype.hasOwnProperty.call(cv, trimmedKey)) {
+          return { ok: true };
+        }
+        delete cv[trimmedKey];
+      } else {
+        cv[trimmedKey] = String(value);
+      }
+      try {
+        expectChatChange(chatId);
+        await spindle.chats.update(chatId, { metadata: { ...meta, chat_variables: cv } }, userId);
+      } catch (err) {
+        return { ok: false, reason: `chats.update failed: ${errMsg(err)}` };
+      }
+      return null;
+    });
+    if (early)
+      return early;
     invalidateMacroInterceptorForChat(chatId);
     invalidateRecentFlush(chatId);
     await refreshBgHtml(active, chatId, userId);
@@ -36586,6 +36592,7 @@ var init_variables_toggles = __esm(() => {
   init_toggle_preferences();
   init_preset_toggle_values();
   init_local_toggles();
+  init_chat_metadata_queue();
 });
 
 // src/state/images/asset-index-mutate.ts

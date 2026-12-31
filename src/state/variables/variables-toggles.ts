@@ -20,6 +20,7 @@ import type { ToggleStateStore } from './toggle-state.js';
 import { initializeTogglePreferences, readEffectiveGlobals, writeTogglePreference } from './toggle-preferences.js';
 import { presetToggleValues } from './preset-toggle-values.js';
 import { LOCAL_TOGGLES_KEY, loadLocalToggles, localToggles, pinnedToggleValues, recordLocalToggles, withoutPin, type LocalToggles } from './local-toggles.js';
+import { runChatMetadataExclusive } from '../chat/chat-metadata-queue.js';
 
 function sanitizeVarMap(raw: unknown): Record<string, string | null> {
   if (!raw || typeof raw !== 'object') return {};
@@ -262,37 +263,41 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
       return { ok: false, reason: 'not a Risu-imported chat' };
     }
 
-    let chat: { metadata?: unknown } | null;
-    try {
-      chat = (await spindle.chats.get(chatId, userId)) as { metadata?: unknown } | null;
-    } catch (err) {
-      return { ok: false, reason: `chats.get failed: ${errMsg(err)}` };
-    }
-    const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-    const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
-      ? { ...(meta['chat_variables'] as Record<string, unknown>) }
-      : {}) as Record<string, unknown>;
-
-    if (value === null) {
-      if (!Object.prototype.hasOwnProperty.call(cv, trimmedKey)) {
-        return { ok: true };
+    const early = await runChatMetadataExclusive(chatId, async (): Promise<{ ok: boolean; reason?: string } | null> => {
+      let chat: { metadata?: unknown } | null;
+      try {
+        chat = (await spindle.chats.get(chatId, userId)) as { metadata?: unknown } | null;
+      } catch (err) {
+        return { ok: false, reason: `chats.get failed: ${errMsg(err)}` };
       }
-      delete cv[trimmedKey];
-    } else {
-      // Coerce to string. Empty string is allowed (matches `setvar X ""`).
-      cv[trimmedKey] = String(value);
-    }
+      const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
+      const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
+        ? { ...(meta['chat_variables'] as Record<string, unknown>) }
+        : {}) as Record<string, unknown>;
 
-    try {
-      expectChatChange(chatId);
-      await spindle.chats.update(
-        chatId,
-        { metadata: { ...meta, chat_variables: cv } as never },
-        userId,
-      );
-    } catch (err) {
-      return { ok: false, reason: `chats.update failed: ${errMsg(err)}` };
-    }
+      if (value === null) {
+        if (!Object.prototype.hasOwnProperty.call(cv, trimmedKey)) {
+          return { ok: true };
+        }
+        delete cv[trimmedKey];
+      } else {
+        // Coerce to string. Empty string is allowed (matches `setvar X ""`).
+        cv[trimmedKey] = String(value);
+      }
+
+      try {
+        expectChatChange(chatId);
+        await spindle.chats.update(
+          chatId,
+          { metadata: { ...meta, chat_variables: cv } as never },
+          userId,
+        );
+      } catch (err) {
+        return { ok: false, reason: `chats.update failed: ${errMsg(err)}` };
+      }
+      return null;
+    });
+    if (early) return early;
 
     invalidateMacroInterceptorForChat(chatId);
     invalidateRecentFlush(chatId);

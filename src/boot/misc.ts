@@ -5,6 +5,7 @@ import type { PendingImportCompletion } from '../handlers/import.js';
 import { computeDepthPromptSeed } from '../state/characters/depth-prompt-seed.js';
 import { expectChatChange } from '../state/chat/own-chat-change.js';
 import { setActivePersonaImage, imageUrlFromId } from '../interpreter/image-cache.js';
+import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
 
 // Force a synchronous GC pass after large uploads. JSC's incremental GC otherwise leaves upload-pipeline garbage rooted for minutes without slack.
 export function makeNudgeGc(log: { info(m: string): void; warn(m: string): void }, errMsg: (e: unknown) => string): (reason: string) => void {
@@ -52,7 +53,7 @@ export interface SeedAuthorsNoteDeps {
 export function makeSeedAuthorsNoteFromDepthPrompt(
   deps: SeedAuthorsNoteDeps,
 ): (chatId: string, userId: string, characterExtensions: Readonly<Record<string, unknown>>) => Promise<void> {
-  return async (chatId, userId, characterExtensions) => {
+  return (chatId, userId, characterExtensions) => runChatMetadataExclusive(chatId, async () => {
     let chat: { metadata?: unknown } | null;
     try {
       chat = (await spindle.chats.get(chatId, userId)) as { metadata?: unknown } | null;
@@ -75,7 +76,7 @@ export function makeSeedAuthorsNoteFromDepthPrompt(
     } catch (err) {
       deps.log.warn(`seedAuthorsNoteFromDepthPrompt: chats.update failed chat=${chatId}: ${deps.errMsg(err)}`);
     }
-  };
+  });
 }
 
 export interface MaybeFinalizeImportDeps {
