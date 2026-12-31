@@ -641,7 +641,7 @@ export function computeInjectAndPositionPlans(
       entryId: c.entry.id,
       loc: c.plan.location,
       operation: c.plan.operation,
-      content: c.entry.content,
+      content: getStrippedContent(c.entry),
       param: c.plan.param,
     });
   }
