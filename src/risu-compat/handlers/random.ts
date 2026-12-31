@@ -80,7 +80,7 @@ register("rollp", (ctx, a) => {
 }, "Hash-deterministic dice roll. Same chat position returns the same outcome.");
 
 register("dice", (ctx, a) => {
-  const notation = (a[0] ?? "").split("d");
+  const notation = a[0]!.split("d");
   const num = Number(notation[0]);
   const sides = Number(notation[1]);
   if (isNaN(num) || isNaN(sides)) return "NaN";
@@ -98,6 +98,6 @@ register("randint", (ctx, a) => {
 
 register("hash", (_c, a) => {
   // cbs.ts.
-  const v = pickHashRand(0, a[0] ?? "");
+  const v = pickHashRand(0, a[0]!);
   return ((v * 10000000) + 1).toFixed(0).padStart(7, "0");
 }, "Returns a deterministic 7-digit hash of the input string.");

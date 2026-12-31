@@ -32,12 +32,7 @@ register("prefillsupported", (ctx) => {
 register("file", (ctx, a) => {
   const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
   if (visualize) return `<br><div class="x-risu-risu-file">${a[0] ?? ""}</div><br>`;
-  const content = a[1] ?? "";
-  try {
-    return base64ToUtf8(content);
-  } catch {
-    return "";
-  }
+  return base64ToUtf8(a[1]!);
 }, "Shows the filename when visualization is enabled; otherwise decodes base64 content to UTF-8.");
 
 // cbs.ts.

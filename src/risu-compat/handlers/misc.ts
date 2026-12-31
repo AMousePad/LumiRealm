@@ -31,7 +31,7 @@ register("xor", (_c, a) => {
 }, "XOR-encrypts a string with 0xFF and base64-encodes.");
 
 register("xordecrypt", (_c, a) => {
-  const bytes = base64ToBytes(a[0] ?? "");
+  const bytes = base64ToBytes(a[0]!);
   for (let i = 0; i < bytes.length; i++) bytes[i]! ^= 0xFF;
   return new TextDecoder().decode(bytes);
 }, "Decrypts an XOR-encrypted base64 string.");
@@ -92,7 +92,7 @@ register("tex", (_c, a) => `$$${a[0] ?? ""}$$`,
 register("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`,
   "Ruby (furigana) HTML wrapper.");
 register("codeblock", (_c, a) => {
-  const code = (a[a.length - 1] ?? "")
+  const code = a[a.length - 1]!
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;")
     .replace(/</g, "&lt;").replace(/>/g, "&gt;");
   if (a.length > 1) return `<pre-hljs-placeholder lang="${a[0]}">${code}</pre-hljs-placeholder>`;

@@ -20604,7 +20604,7 @@ var init_random = __esm(() => {
     return total.toString();
   }, "Hash-deterministic dice roll. Same chat position returns the same outcome.");
   register6("dice", (ctx, a) => {
-    const notation = (a[0] ?? "").split("d");
+    const notation = a[0].split("d");
     const num = Number(notation[0]);
     const sides = Number(notation[1]);
     if (isNaN(num) || isNaN(sides))
@@ -20622,7 +20622,7 @@ var init_random = __esm(() => {
     return (Math.floor(ctx.rng.random() * (max - min + 1)) + min).toString();
   }, "Uniform random integer in [min, max] (inclusive).");
   register6("hash", (_c, a) => {
-    const v = pickHashRand(0, a[0] ?? "");
+    const v = pickHashRand(0, a[0]);
     return (v * 1e7 + 1).toFixed(0).padStart(7, "0");
   }, "Returns a deterministic 7-digit hash of the input string.");
 });
@@ -20732,7 +20732,7 @@ var init_misc2 = __esm(() => {
     return bytesToBase64(bytes);
   }, "XOR-encrypts a string with 0xFF and base64-encodes.");
   register8("xordecrypt", (_c, a) => {
-    const bytes = base64ToBytes(a[0] ?? "");
+    const bytes = base64ToBytes(a[0]);
     for (let i = 0;i < bytes.length; i++)
       bytes[i] ^= 255;
     return new TextDecoder().decode(bytes);
@@ -20787,7 +20787,7 @@ var init_misc2 = __esm(() => {
   register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
   register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
   register8("codeblock", (_c, a) => {
-    const code = (a[a.length - 1] ?? "").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const code = a[a.length - 1].replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     if (a.length > 1)
       return `<pre-hljs-placeholder lang="${a[0]}">${code}</pre-hljs-placeholder>`;
     return `<pre><code>${code}</code></pre>`;
@@ -21043,12 +21043,7 @@ var init_metadata = __esm(() => {
     const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
     if (visualize)
       return `<br><div class="x-risu-risu-file">${a[0] ?? ""}</div><br>`;
-    const content = a[1] ?? "";
-    try {
-      return base64ToUtf8(content);
-    } catch {
-      return "";
-    }
+    return base64ToUtf8(a[1]);
   }, "Shows the filename when visualization is enabled; otherwise decodes base64 content to UTF-8.");
   register11("chardisplayasset", (ctx) => {
     if (!ctx.character.prebuiltAssetCommand)
