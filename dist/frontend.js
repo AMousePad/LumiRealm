@@ -17166,14 +17166,14 @@ function makeVarsApi(state) {
   }
   function setVar(name, value) {
     const n = toStr(name);
-    const v = toStr(value);
+    const v = value === null ? null : toStr(value);
     if (state.tempVars) {
-      state.tempVars[n] = v;
+      state.tempVars[n] = v ?? "null";
       return;
     }
     const local = localScope(n, currentIndent.value);
     if (local) {
-      local.set(n, v);
+      local.set(n, v ?? "null");
       return;
     }
     if (state.varsCache["$" + n] === v)
@@ -17181,7 +17181,7 @@ function makeVarsApi(state) {
     state.varsCache["$" + n] = v;
     state.onStoredWrite?.();
     state.dirty.value = true;
-    _log.info(`$${n}=${JSON.stringify(v.slice(0, 80))}`);
+    _log.info(`$${n}=${JSON.stringify(v?.slice(0, 80) ?? null)}`);
   }
   function resolve(value, kind) {
     const text = toStr(value);
@@ -20366,7 +20366,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     }
     function writeVariable(key, value) {
       const name = toStr(key);
-      const text = toStr(value);
+      const text = value == null ? null : toStr(value);
       if (opts.luaVariables)
         return opts.luaVariables.set(name, text) === true ? true : undefined;
       if (varsCache["$" + name] === text)
@@ -22509,15 +22509,17 @@ async function runEditDisplayChain(snap, content, context, resolveTemplate, onVa
           vars = { ...current, local: { ...current.local, [name]: value } };
           applyVarDelta(snap.chatId, "local", { [name]: value });
           written.add(name);
-          varLog.info(`$${name}=${JSON.stringify(value.slice(0, 80))}`);
+          varLog.info(`$${name}=${JSON.stringify(value?.slice(0, 80) ?? null)}`);
           return true;
         },
         flush() {
           const current = currentVars().local;
           const delta = {};
-          for (const key of written)
-            if (typeof current[key] === "string")
-              delta[key] = current[key];
+          for (const key of written) {
+            const value = current[key];
+            if (value !== undefined)
+              delta[key] = value;
+          }
           written.clear();
           if (Object.keys(delta).length)
             onVarWrite(delta);

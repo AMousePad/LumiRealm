@@ -94,19 +94,20 @@ export function makeVarsApi(state: VarsState): VarsApi {
 
   function setVar(name: string, value: unknown): void {
     const n = toStr(name);
-    const v = toStr(value);
+    // Risu stores a Lua nil as-is, so later reads fall back to the default or "null".
+    const v = value === null ? null : toStr(value);
     if (state.tempVars) {
-      state.tempVars[n] = v;
+      state.tempVars[n] = v ?? 'null';
       return;
     }
     const local = localScope(n, currentIndent.value);
-    if (local) { local.set(n, v); return; }
+    if (local) { local.set(n, v ?? 'null'); return; }
     // Risu runTrigger only marks stored state as changed when the value differs.
     if (state.varsCache['$' + n] === v) return;
     state.varsCache['$' + n] = v;
     state.onStoredWrite?.();
     state.dirty.value = true;
-    _log.info(`$${n}=${JSON.stringify(v.slice(0, 80))}`);
+    _log.info(`$${n}=${JSON.stringify(v?.slice(0, 80) ?? null)}`);
   }
 
   function resolve(value: unknown, kind: string): string {

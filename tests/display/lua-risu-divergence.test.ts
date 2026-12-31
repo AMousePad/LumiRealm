@@ -73,7 +73,7 @@ describe('Risu Lua frontend boundaries', () => {
   });
 
   test('display variable writes still produce a local delta and are readable in the same listener', async () => {
-    const writes: Record<string, string>[] = [];
+    const writes: Record<string, string | null>[] = [];
     const snap = snapshot(`listenEdit('editDisplay', function(id, text)
       setChatVar(id, 'x', '7')
       return getChatVar(id, 'x')

@@ -64,7 +64,7 @@ function dbgMarks(s: string): string {
   return DBG_MARKS.filter((m) => s.includes(m)).join(',');
 }
 
-export type DisplayWritebackSink = (chatId: string, vars: Record<string, string>) => void;
+export type DisplayWritebackSink = (chatId: string, vars: Record<string, string | null>) => void;
 
 const SNAPSHOT_WAIT_MS = 4000;
 

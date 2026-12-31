@@ -153,7 +153,7 @@ export interface TriggerRuntimeOpts {
   /** Frontend display hooks use live chat state, as in Risu's runScripted. */
   readonly luaVariables?: {
     get(name: string, scope: 'chat' | 'global'): string;
-    set(name: string, value: string): boolean | void;
+    set(name: string, value: string | null): boolean | void;
     flush(): void | Promise<void>;
   };
   readonly localState?: TriggerLocalState;

@@ -77,6 +77,14 @@ test('ordinary trigger adoption also preserves roles and insertion order', async
   expect(f.writes.map(command => command.kind)).toEqual(['message.edit', 'message.create']);
 });
 
+test.each(['edit', 'binding'] as const)('a nil variable write reads back as unset, like Risu scriptstate: %s', async path => {
+  const f = frontendRuntime();
+  const body = "setChatVar(id,'x',nil);setChatVar(id,'__s',nil);setChatVar(id,'out',getChatVar(id,'x')..'|'..type(getState(id,'s')))";
+  if (path === 'edit') await f.run(`listenEdit('editInput',function(id,text) ${body};return text end)`);
+  else await f.run(`function onInput(id) ${body} end`, { kind: 'binding', binding: 'input' });
+  expect(f.dto.chat.metadata.chat_variables).toEqual({ x: null, __s: null, out: 'null|nil' });
+});
+
 test('a filled script row that the host blanks for a swipe is a placeholder again', async () => {
   const f = frontendRuntime();
   await f.run("listenEdit('editInput',function(id,text) addChat(id,'char','');setChat(id,-1,'Scene');return text end)");

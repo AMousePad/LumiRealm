@@ -392,7 +392,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       return update;
     },
     settings(value: RuntimeSettings): void { for (const entry of entries.values()) entry.settings = value; },
-    writeback(chatId: string, values: Record<string, string>): void {
+    writeback(chatId: string, values: Record<string, string | null>): void {
       const entry = entries.get(chatId);
       if (!entry) throw new FrontendLuaUnavailableError('The display Lua runtime is not ready');
       entry.state.stageVariables(values);

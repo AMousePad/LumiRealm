@@ -550,7 +550,7 @@ export async function makeRisuTriggerRuntime(
     }
     function writeVariable(key: unknown, value: unknown): true | undefined {
       const name = toStr(key);
-      const text = toStr(value);
+      const text = value == null ? null : toStr(value);
       if (opts.luaVariables) return opts.luaVariables.set(name, text) === true ? true : undefined;
       if (varsCache['$' + name] === text) return;
       setVar(name, text);

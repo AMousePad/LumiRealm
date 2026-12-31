@@ -16,7 +16,7 @@ export async function checkDisplay() {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Display mismatch: ${JSON.stringify({ actual, expected })}`);
   }
   try {
-    const writes: Record<string, string>[] = [];
+    const writes: Record<string, string | null>[] = [];
     const effects: unknown[] = [];
     const resolver = createDisplayResolver((_id, values) => { writes.push(values); }, effect => { effects.push(effect); });
     setDisplaySnapshot(snapshot(`listenEdit('editDisplay', function(id, text, meta)

@@ -134,4 +134,4 @@ export function buildPreloaded(snap: DisplaySnapshot): TriggerRuntimePreloaded {
   };
 }
 
-export type DisplayVarWriteback = (vars: Record<string, string>) => void;
+export type DisplayVarWriteback = (vars: Record<string, string | null>) => void;

@@ -87,15 +87,15 @@ export async function runEditDisplayChain(
           vars = { ...current, local: { ...current.local, [name]: value } };
           applyVarDelta(snap.chatId, 'local', { [name]: value });
           written.add(name);
-          varLog.info(`$${name}=${JSON.stringify(value.slice(0, 80))}`);
+          varLog.info(`$${name}=${JSON.stringify(value?.slice(0, 80) ?? null)}`);
           return true;
         },
         flush() {
           // A later queued hook can already have written; persist its current value.
           // Only authored keys belong in the delta, never the preloaded variable bag.
           const current = currentVars().local;
-          const delta: Record<string, string> = {};
-          for (const key of written) if (typeof current[key] === 'string') delta[key] = current[key];
+          const delta: Record<string, string | null> = {};
+          for (const key of written) { const value = current[key]; if (value !== undefined) delta[key] = value; }
           written.clear();
           if (Object.keys(delta).length) onVarWrite(delta);
         },

@@ -78,12 +78,13 @@ describe('vars.setVar', () => {
     expect(state.varsCache['$obj']).toBe('[object Object]');
   });
 
-  test('null/undefined values become empty string', () => {
+  test('null stays null and reads as unset, undefined becomes empty string', () => {
     const state = makeState();
     const api = makeVarsApi(state);
     api.setVar('a', null);
     api.setVar('b', undefined);
-    expect(state.varsCache['$a']).toBe('');
+    expect(state.varsCache['$a']).toBeNull();
+    expect(api.getVar('a')).toBe('null');
     expect(state.varsCache['$b']).toBe('');
   });
 
