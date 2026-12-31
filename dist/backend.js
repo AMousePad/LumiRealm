@@ -30377,6 +30377,14 @@ var init_character_regex_install = __esm(() => {
 });
 
 // src/migrations/runner.ts
+function applyChanges(live, before, after) {
+  const out = { ...live };
+  for (const key of Object.keys(after)) {
+    if (after[key] !== before[key])
+      out[key] = after[key];
+  }
+  return out;
+}
 function stableIdToken(raw) {
   const normalized = raw.toLowerCase().replace(/[^a-z0-9]+/g, "_");
   if (normalized.length <= 32)
@@ -30489,7 +30497,6 @@ function createMigrationsRunner(deps) {
     dispatchModuleArtifactInstall,
     dispatchGlobalModuleArtifactInstall,
     isGlobalModule,
-    writeLumirealm,
     deleteRegexRows,
     invalidateActiveForCharacter,
     toastFor,
@@ -30498,6 +30505,7 @@ function createMigrationsRunner(deps) {
     errMsg
   } = deps;
   async function runCharacterMigration(characterId, characterName, userId, envelope, opts) {
+    let written = envelope;
     const migrationDeps = {
       extensionVersion,
       log,
@@ -30539,7 +30547,14 @@ function createMigrationsRunner(deps) {
         }, userId);
       },
       writeEnvelope: async (charId, data, uid) => {
-        await writeLumirealm(charId, data, uid);
+        const before = written;
+        const updated = await deps.updateLumirealm(charId, uid, (live) => ({
+          ...applyChanges(live, before, data),
+          payload: applyChanges(live.payload, before.payload, data.payload)
+        }));
+        if (!updated)
+          throw new Error("character was removed during migration");
+        written = data;
       },
       getAvatarImageId: async (charId, uid) => {
         try {
@@ -30680,6 +30695,7 @@ function createMigrationsRunner(deps) {
       }
       return aliases;
     };
+    let written = env;
     const moduleDeps = {
       applyModuleRegexReplaceStringTransform: async (mid, transform) => {
         return applyRegexReplaceStringTransform((row) => isModuleRowFor(mid, row), userId, transform, log, errMsg);
@@ -30795,7 +30811,11 @@ function createMigrationsRunner(deps) {
         return { repaired, refreshed };
       },
       writeEnvelope: async (next) => {
-        await writeModuleEnvelope(userId, next);
+        const live = await readModuleEnvelope(userId, moduleId);
+        if (!live)
+          throw new Error("module was removed during migration");
+        await writeModuleEnvelope(userId, applyChanges(live, written, next));
+        written = next;
       },
       log
     };
@@ -38152,7 +38172,6 @@ var init_backend4 = __esm(() => {
     dispatchModuleArtifactInstall: worldBookOps.dispatchModuleArtifactInstall,
     dispatchGlobalModuleArtifactInstall: worldBookOps.dispatchGlobalModuleArtifactInstall,
     isGlobalModule: async (moduleId, userId) => (await moduleStore.readGlobalIds(userId)).includes(moduleId),
-    writeLumirealm: characterStore.write,
     updateLumirealm: characterStore.update,
     invalidateActiveForCharacter,
     toastFor,

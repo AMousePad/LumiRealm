@@ -43,11 +43,6 @@ export interface MigrationsFactoryDeps {
     options?: ModuleArtifactInstallOptions,
   ) => Promise<{ worldBookId: string | null }>;
   readonly isGlobalModule: (moduleId: string, userId: string) => Promise<boolean>;
-  readonly writeLumirealm: (
-    characterId: string,
-    data: LumirealmCharacterData,
-    userId: string,
-  ) => Promise<unknown>;
   readonly updateLumirealm: (
     characterId: string,
     userId: string,
@@ -87,6 +82,15 @@ export interface MigrationsRunner {
     moduleId: string,
     userId: string,
   ) => Promise<{ ok: boolean }>;
+}
+
+/** Migrations work from a snapshot, so only the fields a step changed may replace what is stored now. */
+function applyChanges<T extends object>(live: T, before: T, after: T): T {
+  const out = { ...live };
+  for (const key of Object.keys(after) as (keyof T)[]) {
+    if (after[key] !== before[key]) out[key] = after[key];
+  }
+  return out;
 }
 
 function stableIdToken(raw: string): string {
@@ -212,7 +216,6 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
     dispatchModuleArtifactInstall,
     dispatchGlobalModuleArtifactInstall,
     isGlobalModule,
-    writeLumirealm,
     deleteRegexRows,
     invalidateActiveForCharacter,
     toastFor,
@@ -228,6 +231,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
     envelope: LumirealmCharacterData,
     opts?: { firePromptOnNeedsReimport?: boolean; silent?: boolean },
   ): Promise<MigrationResult['kind']> {
+    let written = envelope;
     const migrationDeps: MigrationDeps = {
       extensionVersion,
       log,
@@ -274,7 +278,13 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         }, userId);
       },
       writeEnvelope: async (charId, data, uid) => {
-        await writeLumirealm(charId, data, uid);
+        const before = written;
+        const updated = await deps.updateLumirealm(charId, uid, (live) => ({
+          ...applyChanges(live, before, data),
+          payload: applyChanges(live.payload, before.payload, data.payload),
+        }));
+        if (!updated) throw new Error('character was removed during migration');
+        written = data;
       },
       getAvatarImageId: async (charId, uid) => {
         try {
@@ -455,6 +465,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
       }
       return aliases;
     };
+    let written = env;
     const moduleDeps: ModuleMigrationDeps = {
       applyModuleRegexReplaceStringTransform: async (mid, transform) => {
         return applyRegexReplaceStringTransform(
@@ -611,7 +622,10 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         return { repaired, refreshed };
       },
       writeEnvelope: async (next) => {
-        await writeModuleEnvelope(userId, next);
+        const live = await readModuleEnvelope(userId, moduleId);
+        if (!live) throw new Error('module was removed during migration');
+        await writeModuleEnvelope(userId, applyChanges(live, written, next));
+        written = next;
       },
       log,
     };

@@ -721,7 +721,6 @@ const { runCharacterMigration, runModuleMigration } = createMigrationsRunner({
   dispatchModuleArtifactInstall: worldBookOps.dispatchModuleArtifactInstall,
   dispatchGlobalModuleArtifactInstall: worldBookOps.dispatchGlobalModuleArtifactInstall,
   isGlobalModule: async (moduleId, userId) => (await moduleStore.readGlobalIds(userId)).includes(moduleId),
-  writeLumirealm: characterStore.write,
   updateLumirealm: characterStore.update,
   invalidateActiveForCharacter,
   toastFor,
