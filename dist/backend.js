@@ -31180,13 +31180,13 @@ function convertPngCardToCharx(bytes) {
   const assets = [];
   for (const c of chunks) {
     if (c.key === "chara") {
-      if (charaText.length === 0 && c.text.length < 5 * 1024 * 1024) {
+      if (charaText.length < CARD_CHUNK_LIMIT) {
         charaText = c.text;
       }
       continue;
     }
     if (c.key === "ccv3") {
-      if (ccv3Text.length === 0 && c.text.length < 5 * 1024 * 1024) {
+      if (ccv3Text.length < CARD_CHUNK_LIMIT) {
         ccv3Text = c.text;
       }
       continue;
@@ -31235,11 +31235,12 @@ function convertPngCardToCharx(bytes) {
     hasV3: ccv3Text.length > 0
   };
 }
-var ASSET_KEY_PREFIX = "chara-ext-asset_";
+var ASSET_KEY_PREFIX = "chara-ext-asset_", CARD_CHUNK_LIMIT;
 var init_png_card = __esm(() => {
   init_png_chunks();
   init_base64();
   init_zip_writer();
+  CARD_CHUNK_LIMIT = 5 * 1024 * 1024;
 });
 
 // src/core/import-formats/json-card.ts
