@@ -19891,8 +19891,6 @@ function blockEndMatcher(p1, type) {
             return "\f";
           case "v":
             return "\v";
-          case "a":
-            return "\x07";
           case "x":
             return "\x00";
           default:

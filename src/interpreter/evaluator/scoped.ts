@@ -243,7 +243,6 @@ export function blockEndMatcher(
             case "b": return "\b";
             case "f": return "\f";
             case "v": return "\v";
-            case "a": return "\x07";
             case "x": return "\x00";
             default: return p;
           }
