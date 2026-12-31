@@ -40,6 +40,7 @@ import { risuModuleSchema } from './core/schemas/module.js';
 import { createLifecycleEventHandlers } from './events/lifecycle.js';
 import { buildStagedArchive } from './export/staged-archive.js';
 import { createFrontendLuaBackend, type FrontendLuaHostContract } from './frontend-lua/backend.js';
+import { applyAssetMutation, type AssetsHandlerDeps } from './handlers/assets.js';
 import type { PendingImportCompletion } from './handlers/import.js';
 import { createHandlerRegistry } from './handlers/registry.js';
 import type { Handler, HandlerCallCtx } from './handlers/types.js';
@@ -207,7 +208,7 @@ const bridge = createBridge({
   pushCharacterViewer: (characterId, context, userId) =>
     pushViewerData({ source: { kind: 'character', characterId }, context, userId }, viewerPushDeps),
   mutations: {
-    mutateAssetIndex: (msg, userId) => mutateAssetIndex(msg as never, userId),
+    mutateAssetIndex: (msg, userId) => applyAssetMutation(msg as never, userId, assetsHandlerDeps),
     attachModuleToCharacter: (cid, mid, uid) => attachModuleToCharacter(cid, mid, uid),
     detachModuleFromCharacter: (cid, mid, uid) => detachModuleFromCharacter(cid, mid, uid),
     writeToggleValue: (cid, key, val, uid) => writeToggleValue(cid, key, val, uid),
@@ -947,6 +948,16 @@ const realm = setupRealmBackend({
   },
 });
 
+const assetsHandlerDeps: AssetsHandlerDeps = {
+  blockedByRepair,
+  mutateAssetIndex,
+  viewerPushDeps,
+  charactersAttachedTo,
+  invalidateActiveForCharacter,
+  refreshRisuAssetMap,
+  log,
+  errMsg,
+};
 const handlers = createHandlerRegistry({
   // Import
   pendingImportCompletions,

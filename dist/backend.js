@@ -17056,6 +17056,60 @@ var init_backend = __esm(() => {
   init_macro_interceptor_cache();
 });
 
+// src/state/viewer/viewer-push.ts
+async function pushViewerData(args, deps) {
+  const { source, context, userId } = args;
+  try {
+    const data = source.kind === "character" ? await deps.assembleCharacter(source.characterId, userId) : await deps.assembleModule(source.moduleId, userId);
+    if (data)
+      deps.send({ type: "viewer_data_pushed", data }, userId);
+  } catch (err) {
+    deps.warn(`${context}: viewer re-push failed: ${deps.errMsg(err)}`);
+  }
+}
+
+// src/handlers/assets.ts
+async function applyAssetMutation(msg, userId, deps) {
+  const result = await deps.mutateAssetIndex(msg, userId);
+  if (!result.ok)
+    return result;
+  await pushViewerData({ source: msg.source, context: msg.type, userId }, deps.viewerPushDeps);
+  if (msg.source.kind === "module") {
+    const attached = await deps.charactersAttachedTo(msg.source.moduleId, userId);
+    for (const charId of attached) {
+      deps.invalidateActiveForCharacter(charId, userId);
+      await deps.refreshRisuAssetMap(charId, userId).catch((err) => {
+        deps.log.warn(`${msg.type}: refreshRisuAssetMap failed char=${charId}: ${deps.errMsg(err)}`);
+      });
+    }
+    if (attached.length > 0) {
+      deps.log.info(`${msg.type}: invalidated ${attached.length} attached character(s) for module ${msg.source.moduleId}`);
+    }
+  } else {
+    deps.invalidateActiveForCharacter(msg.source.characterId, userId);
+    await deps.refreshRisuAssetMap(msg.source.characterId, userId).catch((err) => {
+      deps.log.warn(`${msg.type}: refreshRisuAssetMap failed char=${msg.source.kind === "character" ? msg.source.characterId : "?"}: ${deps.errMsg(err)}`);
+    });
+  }
+  return result;
+}
+async function runAssetMutation(msg, ctx, deps) {
+  if (deps.blockedByRepair(ctx.userId, msg.type))
+    return;
+  const result = await applyAssetMutation(msg, ctx.userId, deps);
+  if (!result.ok) {
+    ctx.send({ type: "error", message: `${msg.type}: ${result.reason ?? "failed"}` }, ctx.userId);
+  }
+}
+function createAssetsHandlers(deps) {
+  return {
+    add_assets: (msg, ctx) => runAssetMutation(msg, ctx, deps),
+    rename_asset: (msg, ctx) => runAssetMutation(msg, ctx, deps),
+    delete_assets: (msg, ctx) => runAssetMutation(msg, ctx, deps)
+  };
+}
+var init_assets = () => {};
+
 // src/migrations/install-coordinator.ts
 function awaitRegexInstall(userId, dispatch, timeoutMs = 30000) {
   const requestId = crypto.randomUUID();
@@ -17116,55 +17170,6 @@ var init_install_coordinator = __esm(() => {
   pending3 = new Map;
   pendingDeletes = new Map;
 });
-
-// src/state/viewer/viewer-push.ts
-async function pushViewerData(args, deps) {
-  const { source, context, userId } = args;
-  try {
-    const data = source.kind === "character" ? await deps.assembleCharacter(source.characterId, userId) : await deps.assembleModule(source.moduleId, userId);
-    if (data)
-      deps.send({ type: "viewer_data_pushed", data }, userId);
-  } catch (err) {
-    deps.warn(`${context}: viewer re-push failed: ${deps.errMsg(err)}`);
-  }
-}
-
-// src/handlers/assets.ts
-async function runAssetMutation(msg, ctx, deps) {
-  if (deps.blockedByRepair(ctx.userId, msg.type))
-    return;
-  const result = await deps.mutateAssetIndex(msg, ctx.userId);
-  if (!result.ok) {
-    ctx.send({ type: "error", message: `${msg.type}: ${result.reason ?? "failed"}` }, ctx.userId);
-    return;
-  }
-  await pushViewerData({ source: msg.source, context: msg.type, userId: ctx.userId }, deps.viewerPushDeps);
-  if (msg.source.kind === "module") {
-    const attached = await deps.charactersAttachedTo(msg.source.moduleId, ctx.userId);
-    for (const charId of attached) {
-      deps.invalidateActiveForCharacter(charId, ctx.userId);
-      await deps.refreshRisuAssetMap(charId, ctx.userId).catch((err) => {
-        deps.log.warn(`${msg.type}: refreshRisuAssetMap failed char=${charId}: ${deps.errMsg(err)}`);
-      });
-    }
-    if (attached.length > 0) {
-      deps.log.info(`${msg.type}: invalidated ${attached.length} attached character(s) for module ${msg.source.moduleId}`);
-    }
-  } else {
-    deps.invalidateActiveForCharacter(msg.source.characterId, ctx.userId);
-    await deps.refreshRisuAssetMap(msg.source.characterId, ctx.userId).catch((err) => {
-      deps.log.warn(`${msg.type}: refreshRisuAssetMap failed char=${msg.source.kind === "character" ? msg.source.characterId : "?"}: ${deps.errMsg(err)}`);
-    });
-  }
-}
-function createAssetsHandlers(deps) {
-  return {
-    add_assets: (msg, ctx) => runAssetMutation(msg, ctx, deps),
-    rename_asset: (msg, ctx) => runAssetMutation(msg, ctx, deps),
-    delete_assets: (msg, ctx) => runAssetMutation(msg, ctx, deps)
-  };
-}
-var init_assets = () => {};
 
 // src/handlers/connections.ts
 function createConnectionsHandlers(deps) {
@@ -37634,7 +37639,7 @@ var runtimeVersionInfo, EXTENSION_VERSION, capturedUserIds, activeCardByChat, la
   if (!result.ok)
     throw new Error("frontend regex cleanup did not complete");
   return result.deleted;
-}, captureUserId, markFrontendReady, nudgeGc, refreshPersonaImage, seedAuthorsNoteFromDepthPrompt, maybeFinalizeImport, importCardFromBytes, importPreparedCard, deleteCardByChar, ensureActiveCardForChat, invalidatePending, readonlyResolver, resolveReadonly, refreshBgHtml, applySvgRasterIndex, displayDelivery, refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, setLocalTogglesEnabled, removeLocalToggle, frontendLua, runBinding, dispatchManualTrigger, dispatchButtonClick, messageVarPass, pushModules, pushAttachedForCharacter, persistModuleTranslation, persistCharacterTranslation, readAttachedModuleEnvelopes, loadAttachedModulesForRuntime, viewerAssembly, viewerPushDeps, worldBookOps, refreshRisuAssetMap, mutateAssetIndex, mutateTriggerLua, attachModuleToCharacter, detachModuleFromCharacter, refreshAttachedModule, detachModuleFromAllCharacters, invalidateActiveForCharacter, charactersAttachedTo, setGlobalModules, deleteModuleFromStore, moduleUploader, lorebookImporter, regexImporter, runCharacterMigration, runModuleMigration, massMigrations, applyRepair, lifecycle, realm, handlers, receiveHostService;
+}, captureUserId, markFrontendReady, nudgeGc, refreshPersonaImage, seedAuthorsNoteFromDepthPrompt, maybeFinalizeImport, importCardFromBytes, importPreparedCard, deleteCardByChar, ensureActiveCardForChat, invalidatePending, readonlyResolver, resolveReadonly, refreshBgHtml, applySvgRasterIndex, displayDelivery, refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, setLocalTogglesEnabled, removeLocalToggle, frontendLua, runBinding, dispatchManualTrigger, dispatchButtonClick, messageVarPass, pushModules, pushAttachedForCharacter, persistModuleTranslation, persistCharacterTranslation, readAttachedModuleEnvelopes, loadAttachedModulesForRuntime, viewerAssembly, viewerPushDeps, worldBookOps, refreshRisuAssetMap, mutateAssetIndex, mutateTriggerLua, attachModuleToCharacter, detachModuleFromCharacter, refreshAttachedModule, detachModuleFromAllCharacters, invalidateActiveForCharacter, charactersAttachedTo, setGlobalModules, deleteModuleFromStore, moduleUploader, lorebookImporter, regexImporter, runCharacterMigration, runModuleMigration, massMigrations, applyRepair, lifecycle, realm, assetsHandlerDeps, handlers, receiveHostService;
 var init_backend4 = __esm(() => {
   init_active_chat();
   init_bridge();
@@ -37660,6 +37665,7 @@ var init_backend4 = __esm(() => {
   init_lifecycle();
   init_staged_archive();
   init_backend();
+  init_assets();
   init_registry();
   init_backend2();
   init_lumi_hooks();
@@ -37761,7 +37767,7 @@ var init_backend4 = __esm(() => {
     invalidateActiveForCharacter: (characterId, userId) => invalidateActiveForCharacter(characterId, userId),
     pushCharacterViewer: (characterId, context, userId) => pushViewerData({ source: { kind: "character", characterId }, context, userId }, viewerPushDeps),
     mutations: {
-      mutateAssetIndex: (msg, userId) => mutateAssetIndex(msg, userId),
+      mutateAssetIndex: (msg, userId) => applyAssetMutation(msg, userId, assetsHandlerDeps),
       attachModuleToCharacter: (cid, mid, uid) => attachModuleToCharacter(cid, mid, uid),
       detachModuleFromCharacter: (cid, mid, uid) => detachModuleFromCharacter(cid, mid, uid),
       writeToggleValue: (cid, key, val, uid) => writeToggleValue(cid, key, val, uid),
@@ -38428,6 +38434,16 @@ var init_backend4 = __esm(() => {
         spindle.toast?.success(msg);
     }
   });
+  assetsHandlerDeps = {
+    blockedByRepair,
+    mutateAssetIndex,
+    viewerPushDeps,
+    charactersAttachedTo,
+    invalidateActiveForCharacter,
+    refreshRisuAssetMap,
+    log,
+    errMsg
+  };
   handlers = createHandlerRegistry({
     pendingImportCompletions,
     lastSentBgHtmlByChat,
