@@ -26497,13 +26497,9 @@ function scanKeysMatch(windowMessages, keys, all) {
   return false;
 }
 function chatLengthRisuFrame(messages) {
-  if (messages.length === 0)
-    return 0;
   const first = messages[0];
-  const firstIsGreeting = first.is_greeting === true || first.is_greeting === undefined && first.role !== "user";
-  if (firstIsGreeting)
-    return Math.max(0, messages.length - 1);
-  return messages.length;
+  const firstIsGreeting = first !== undefined && (first.is_greeting === true || first.is_greeting === undefined && first.role !== "user");
+  return firstIsGreeting ? messages.length : messages.length + 1;
 }
 function isGreetingPredicate(args, ctx) {
   const wantRaw = args[0];

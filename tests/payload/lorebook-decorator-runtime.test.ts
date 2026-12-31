@@ -116,11 +116,11 @@ describe("activateOnlyAfterPredicate", () => {
       ],
     }));
     expect(r.keep).toBe(false);
-    expect(r.reason).toContain("1<3");
+    expect(r.reason).toContain("2<3");
   });
 
-  test("chat at min → keep", () => {
-    const r = activateOnlyAfterPredicate(["2"], ctx({
+  test("chat at min, greeting included → keep", () => {
+    const r = activateOnlyAfterPredicate(["3"], ctx({
       messages: [
         { role: "assistant", content: "g" },
         { role: "user", content: "u1" },
@@ -132,14 +132,22 @@ describe("activateOnlyAfterPredicate", () => {
 });
 
 describe("activateOnlyEveryPredicate", () => {
-  test("Risu-frame chat length 0 % anything === 0 → keep on greeting-only", () => {
+  test("greeting-only chat has length 1 → drop", () => {
     expect(activateOnlyEveryPredicate(["3"], ctx({
       messages: [{ role: "assistant", content: "g" }],
+    })).keep).toBe(false);
+  });
+
+  test("a chat without a greeting row counts the same as one with it", () => {
+    const turns = [{ role: "user" as const, content: "u1" }, { role: "assistant" as const, content: "a1" }];
+    expect(activateOnlyEveryPredicate(["3"], ctx({ messages: turns })).keep).toBe(true);
+    expect(activateOnlyEveryPredicate(["3"], ctx({
+      messages: [{ role: "assistant", content: "g", is_greeting: true }, ...turns],
     })).keep).toBe(true);
   });
 
-  test("len=2, every=3 → drop", () => {
-    const r = activateOnlyEveryPredicate(["3"], ctx({
+  test("len=3, every=2 → drop", () => {
+    const r = activateOnlyEveryPredicate(["2"], ctx({
       messages: [
         { role: "assistant", content: "g" },
         { role: "user", content: "u1" },
@@ -147,7 +155,7 @@ describe("activateOnlyEveryPredicate", () => {
       ],
     }));
     expect(r.keep).toBe(false);
-    expect(r.reason).toContain("2%3!=0");
+    expect(r.reason).toContain("3%2!=0");
   });
 
   test("zero or negative every → no-op (keep)", () => {
