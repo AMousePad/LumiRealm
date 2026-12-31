@@ -87,7 +87,7 @@ register("isfirstmsg", (ctx) => {
 
 
 // cbs.ts.
-register("unixtime", (ctx) => Math.floor(ctx.clock.now() / 1000).toString(),
+register("unixtime", (ctx) => (ctx.clock.now() / 1000).toFixed(0),
   "Returns the current unix timestamp in seconds.");
 
 // cbs.ts. Local time, unpadded.

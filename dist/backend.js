@@ -20252,7 +20252,7 @@ var init_context_reads = __esm(() => {
     }
     return ctx.isFirstMessage ? "1" : "0";
   }, "Returns '1' if the current context is the first (greeting) message, '0' otherwise.");
-  register("unixtime", (ctx) => Math.floor(ctx.clock.now() / 1000).toString(), "Returns the current unix timestamp in seconds.");
+  register("unixtime", (ctx) => (ctx.clock.now() / 1000).toFixed(0), "Returns the current unix timestamp in seconds.");
   register("time", (ctx, args) => {
     if (args.length > 0)
       return formatDateTimeArgs(args, () => ctx.clock.now());
