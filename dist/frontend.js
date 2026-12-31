@@ -6921,10 +6921,9 @@ function trimAssetKey(s) {
   for (const e of TRIMMER_EXTS) {
     if (out.endsWith("." + e)) {
       out = out.substring(0, out.length - e.length - 1);
-      break;
     }
   }
-  return out.trim().replace(/[_ \-.]/g, "");
+  return out.trim().replace(/[_ -.]/g, "");
 }
 function getDistance(a, b) {
   const h = a.length + 1;

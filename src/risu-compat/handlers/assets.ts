@@ -29,10 +29,9 @@ function trimAssetKey(s: string): string {
   for (const e of TRIMMER_EXTS) {
     if (out.endsWith('.' + e)) {
       out = out.substring(0, out.length - e.length - 1);
-      break;
     }
   }
-  return out.trim().replace(/[_ \-.]/g, '');
+  return out.trim().replace(/[_ -.]/g, '');
 }
 
 /** parser.svelte.ts. 1D Int16Array DP table. */
