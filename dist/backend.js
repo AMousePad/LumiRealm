@@ -17805,7 +17805,7 @@ function buildCharacterArchivePlan(input) {
     if (type === "icon" && name === "main")
       continue;
     const uri = typeof a["uri"] === "string" ? a["uri"] : "";
-    const path = uri.startsWith("embeded://") ? uri.slice("embeded://".length) : uri;
+    const path = uri.replace(/^(?:embeded:\/\/|__asset:)/, "");
     const imageId = pathToImageId[path];
     if (!imageId) {
       if (name)

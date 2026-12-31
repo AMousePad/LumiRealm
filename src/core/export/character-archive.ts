@@ -264,7 +264,7 @@ export function buildCharacterArchivePlan(input: BuildCharacterArchiveInput): Ar
     if (type === "emotion" || type === "x-risu-asset") continue;
     if (type === "icon" && name === "main") continue;
     const uri = typeof a["uri"] === "string" ? a["uri"] : "";
-    const path = uri.startsWith("embeded://") ? uri.slice("embeded://".length) : uri;
+    const path = uri.replace(/^(?:embeded:\/\/|__asset:)/, "");
     const imageId = pathToImageId[path];
     if (!imageId) { if (name) missingAssets.push(name); continue; }
     const ext = typeof a["ext"] === "string" ? a["ext"] : "";
