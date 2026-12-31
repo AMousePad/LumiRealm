@@ -86,7 +86,7 @@ function rebuildContentWithStashedDecorators(
   if (hasFallback) return rawContent;
   const appliedSet = new Set(applied);
   const kept = decorators.filter((d) => !appliedSet.has(d));
-  const lines = rawContent.split("\n");
+  const lines = rawContent.trim().split("\n");
   let cutoff = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? "").trim();

@@ -55,7 +55,7 @@ function sourceIndexOf(entry: LiveLoreEntry): number | null {
  *  everything above the first non-decorator line is the decorator set. */
 function leadingDecoratorLines(content: string): string[] {
   const out: string[] = [];
-  for (const line of content.split("\n")) {
+  for (const line of content.trim().split("\n")) {
     const t = line.trim();
     if (!t.startsWith("@@")) break;
     out.push(t);

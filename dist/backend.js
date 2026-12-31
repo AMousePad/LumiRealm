@@ -8382,7 +8382,7 @@ var init_character = __esm(() => {
 
 // src/core/mappers/lorebook-decorators.ts
 function parseDecorators(content) {
-  const lines = content.split(`
+  const lines = content.trim().split(`
 `);
   const decorators = [];
   for (let i = 0;i < lines.length; i++) {
@@ -8780,7 +8780,7 @@ function rebuildContentWithStashedDecorators(rawContent, decorators, applied) {
     return rawContent;
   const appliedSet = new Set(applied);
   const kept = decorators.filter((d) => !appliedSet.has(d));
-  const lines = rawContent.split(`
+  const lines = rawContent.trim().split(`
 `);
   let cutoff = 0;
   for (let i = 0;i < lines.length; i++) {
@@ -17275,7 +17275,7 @@ function sourceIndexOf(entry) {
 }
 function leadingDecoratorLines(content) {
   const out = [];
-  for (const line of content.split(`
+  for (const line of content.trim().split(`
 `)) {
     const t = line.trim();
     if (!t.startsWith("@@"))
@@ -26375,10 +26375,10 @@ function readDecorators(entry) {
   return parseInlineDecorators(entry.content).decorators;
 }
 function parseInlineDecorators(content) {
-  if (typeof content !== "string" || content.length === 0 || !content.startsWith("@@")) {
+  const trimmed = content.trim();
+  if (!trimmed.startsWith("@@"))
     return { decorators: [], remainingContent: content };
-  }
-  const lines = content.split(`
+  const lines = trimmed.split(`
 `);
   const decorators = [];
   let cutoffIdx = 0;

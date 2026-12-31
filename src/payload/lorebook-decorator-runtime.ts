@@ -164,10 +164,9 @@ function parseInlineDecorators(content: string): {
   readonly decorators: readonly DecoratorRecord[];
   readonly remainingContent: string;
 } {
-  if (typeof content !== 'string' || content.length === 0 || !content.startsWith('@@')) {
-    return { decorators: [], remainingContent: content };
-  }
-  const lines = content.split('\n');
+  const trimmed = content.trim();
+  if (!trimmed.startsWith('@@')) return { decorators: [], remainingContent: content };
+  const lines = trimmed.split('\n');
   const decorators: DecoratorRecord[] = [];
   let cutoffIdx = 0;
   for (let i = 0; i < lines.length; i++) {

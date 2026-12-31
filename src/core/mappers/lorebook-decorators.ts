@@ -32,7 +32,7 @@ export interface DecoratorParseResult {
  * content. Caller filters @@@ fallbacks based on which decorators suspended.
  */
 export function parseDecorators(content: string): DecoratorParseResult {
-  const lines = content.split("\n");
+  const lines = content.trim().split("\n");
   const decorators: ParsedDecorator[] = [];
   // Keep every @@@ line at parse time, marked isFallback. Caller decides
   // which fired based on which prior decorators suspended.
