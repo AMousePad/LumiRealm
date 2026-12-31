@@ -19994,10 +19994,11 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
   });
   api = opts.invocationState ? invocationHostApi(invocation) : invocation.live.api;
   const _tMsgs = _msgsSrc === "preloaded" ? 0 : Date.now() - _tMsgsStart;
+  const preloadedLore = preloaded?.lorebook;
   const { lorebook, timing: loreTiming } = await loadRuntimeLorebook(api, {
     characterId: characterId || data?.characterId,
-    preloaded: preloaded?.lorebook,
-    moduleLorebooks: opts.moduleLorebooks ?? (preloaded?.lorebook ? undefined : dispatchCtx.moduleLorebooks)
+    preloaded: preloadedLore,
+    moduleLorebooks: opts.moduleLorebooks ?? (preloadedLore ? undefined : dispatchCtx.moduleLorebooks)
   });
   const _factoryTotal = Date.now() - _factoryStart;
   _logMake.info(`factory.timing total=${_factoryTotal}ms vars=${_tVars}ms (src=${_varsSrc}) ` + `msgs=${_tMsgs}ms (n=${_msgsCount} src=${_msgsSrc}) chars.get=${loreTiming.characterMs}ms ` + `lore=${loreTiming.loreMs}ms (books=${loreTiming.books} entries=${loreTiming.entries} src=${loreTiming.source}) ` + `inherited=${isInheritedVarsCache} chatId=${portalChatId ?? "<none>"} ` + `binding=${binding} characterId=${characterId ?? "<none>"}`);
@@ -23967,9 +23968,11 @@ function createFrontendHost(state, snapshot, settings, services, attachedModuleW
           globalVars: state.globalVariables(),
           scriptstateDefaults: snap.scriptstateDefaults,
           messagesRaw: state.hostMessages(),
-          lorebook: {
-            entries: withModuleLorebooks(sortLorebookEntriesBySourceOrder(state.lore()), snap.lorebookHost, state.character().worldBookIds),
-            primaryBookId: state.character().worldBookIds?.find((id) => !attachedModuleWorldBookIds.includes(id)) ?? null
+          get lorebook() {
+            return {
+              entries: withModuleLorebooks(sortLorebookEntriesBySourceOrder(state.lore()), snap.lorebookHost, state.character().worldBookIds),
+              primaryBookId: state.character().worldBookIds?.find((id) => !attachedModuleWorldBookIds.includes(id)) ?? null
+            };
           },
           luaState: {
             get character() {

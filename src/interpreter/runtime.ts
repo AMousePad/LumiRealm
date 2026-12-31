@@ -193,12 +193,13 @@ export async function makeRisuTriggerRuntime(
   api = opts.invocationState ? invocationHostApi(invocation) : invocation.live!.api;
   const _tMsgs = _msgsSrc === 'preloaded' ? 0 : Date.now() - _tMsgsStart;
 
+  const preloadedLore = preloaded?.lorebook;
   const { lorebook, timing: loreTiming } = await loadRuntimeLorebook(api, {
     characterId: characterId || data?.characterId,
-    preloaded: preloaded?.lorebook,
+    preloaded: preloadedLore,
     // A preloaded snapshot carries only the character's own books, so listenEdit
     // chains pass their module lore through opts instead of the dispatch context.
-    moduleLorebooks: opts.moduleLorebooks ?? (preloaded?.lorebook ? undefined : dispatchCtx.moduleLorebooks),
+    moduleLorebooks: opts.moduleLorebooks ?? (preloadedLore ? undefined : dispatchCtx.moduleLorebooks),
   });
   const _factoryTotal = Date.now() - _factoryStart;
   // Always emit so we capture per-trigger factory cost in editDisplay chains.

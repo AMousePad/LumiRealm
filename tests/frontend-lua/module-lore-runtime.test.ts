@@ -49,6 +49,10 @@ async function fixture(characterBook: 'absent' | 'empty' | 'populated', attached
       { type: 'v2CreateLorebook', name: 'Created', nameType: 'value', key: 'created', keyType: 'value',
         content: 'created content', contentType: 'value', insertOrder: '100', insertOrderType: 'value', indent: 0 },
     ] },
+    ...[0, 1].map((): TriggerScript => ({ type: 'manual', comment: 'deleteTwice', conditions: [], effect: [
+      { type: 'v2DeleteLorebookByIndex', index: '0', indexType: 'value', indent: 0 },
+      { type: 'v2RunTrigger', target: 'readCharacter', indent: 0 },
+    ] })),
   ];
   const card = { lumirealm: { user_overrides: {
     attached_module_world_books: attachedModule ? { attached: 'attached-book' } : {},
@@ -159,6 +163,14 @@ test.each(['absent', 'empty', 'populated'] as const)('global module lore stays s
   const loreWrites = f.calls.flatMap(call => call.request.kind === 'state.write' && call.request.command.kind.startsWith('lore.') ? [call.request.command] : []);
   expect(loreWrites.map(command => [command.kind, 'id' in command ? command.id : undefined]))
     .toEqual(characterBook === 'populated' ? [['lore.update', 'character-entry'], ['lore.delete', 'character-entry']] : []);
+  expect(f.failures).toEqual([]);
+});
+
+test('sibling and nested triggers of one dispatch see earlier lorebook writes', async () => {
+  const f = await fixture('populated');
+  await f.run('deleteTwice');
+  expect(f.vars()).toMatchObject({ count: '0', entry: 'null' });
+  expect(f.calls.filter(call => call.request.kind === 'state.write' && call.request.command.kind === 'lore.delete')).toHaveLength(1);
   expect(f.failures).toEqual([]);
 });
 
