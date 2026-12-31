@@ -181,3 +181,9 @@ describe('character-note.authorNote', () => {
     expect((fake.metadata.authors_note as { role: string }).role).toBe('system');
   });
 });
+
+test('a chat without an author note reads as empty, like Risu chat.note', async () => {
+  const fake = makeFake();
+  const api = makeCharacterNoteApi(fake.api, { characterId: null, data: {} }, newVars());
+  expect(await api.getAuthorNote()).toBe('');
+});

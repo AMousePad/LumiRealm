@@ -73,7 +73,9 @@ export function makeCharacterNoteApi(
           return an.content;
         }
       } catch { /* */ }
-      return toStr(vars.getVar('__risu_author_note__'));
+      // getVar spells a missing variable "null", while Risu reads a chat without a note as empty.
+      const legacy = vars.getVar('__risu_author_note__');
+      return legacy === 'null' ? '' : legacy;
     },
     async setAuthorNote(value: unknown): Promise<void> {
       const v = toStr(value);

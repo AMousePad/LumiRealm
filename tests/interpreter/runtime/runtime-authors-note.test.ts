@@ -192,17 +192,14 @@ describe('runtime.getAuthorNote — Lumi authors_note read', () => {
     expect(await rt.getAuthorNote()).toBe('legacy value');
   });
 
-  test('returns Risu null-sentinel when neither surface has content', async () => {
-    // Risu convention: missing chat vars resolve to literal "null" string,
-    // not "" — cards branch on `{{getvar::X}} != null`. The legacy chat-var
-    // fallback at the end of getAuthorNote preserves that sentinel.
+  test('returns an empty note when neither surface has content', async () => {
     const state: MockState = { metadata: {} };
     const rt = await makeRisuTriggerRuntime(
       makeMockHostApi(state),
       dispatchData,
       makeMockScriptNS(),
     );
-    expect(await rt.getAuthorNote()).toBe('null');
+    expect(await rt.getAuthorNote()).toBe('');
   });
 
   test('treats authors_note with empty content as missing (falls back)', async () => {

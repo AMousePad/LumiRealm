@@ -18264,7 +18264,8 @@ function makeCharacterNoteApi(api, state, vars, afterCharacterSave) {
           return an.content;
         }
       } catch {}
-      return toStr(vars.getVar("__risu_author_note__"));
+      const legacy = vars.getVar("__risu_author_note__");
+      return legacy === "null" ? "" : legacy;
     },
     async setAuthorNote(value) {
       const v = toStr(value);
