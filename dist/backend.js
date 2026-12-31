@@ -8250,14 +8250,9 @@ function risuV2AdditionalAssetsAsV3(risuai) {
       continue;
     const fileName = typeof t[2] === "string" ? t[2] : "";
     let ext;
-    if (fileName.length > 0) {
-      const dot = fileName.lastIndexOf(".");
-      if (dot >= 0 && dot < fileName.length - 1) {
-        const candidate = fileName.slice(dot + 1).toLowerCase();
-        if (/^[a-z0-9]{1,6}$/.test(candidate))
-          ext = candidate;
-      }
-    }
+    const candidate = fileName.slice(fileName.lastIndexOf(".") + 1).toLowerCase();
+    if (/^[a-z0-9]{1,6}$/.test(candidate))
+      ext = candidate;
     out.push({ type: "x-risu-asset", name, uri, ...ext ? { ext } : {} });
   }
   return out;

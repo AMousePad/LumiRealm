@@ -54,7 +54,7 @@ function unknownArray(v: unknown): readonly unknown[] {
   return v;
 }
 
-// Normalize CCSv2 `[name, src, fileName?]` tuples to v3 `{type, name, uri, ext?}` shape.
+// Normalize CCSv2 `[name, src, ext or fileName?]` tuples to v3 `{type, name, uri, ext?}` shape.
 function risuV2AdditionalAssetsAsV3(risuai: Record<string, unknown>): readonly unknown[] {
   const raw = risuai["additionalAssets"];
   if (!Array.isArray(raw)) return [];
@@ -66,13 +66,8 @@ function risuV2AdditionalAssetsAsV3(risuai: Record<string, unknown>): readonly u
     if (!name || !uri) continue;
     const fileName = typeof t[2] === "string" ? (t[2] as string) : "";
     let ext: string | undefined;
-    if (fileName.length > 0) {
-      const dot = fileName.lastIndexOf(".");
-      if (dot >= 0 && dot < fileName.length - 1) {
-        const candidate = fileName.slice(dot + 1).toLowerCase();
-        if (/^[a-z0-9]{1,6}$/.test(candidate)) ext = candidate;
-      }
-    }
+    const candidate = fileName.slice(fileName.lastIndexOf(".") + 1).toLowerCase();
+    if (/^[a-z0-9]{1,6}$/.test(candidate)) ext = candidate;
     out.push({ type: "x-risu-asset", name, uri, ...(ext ? { ext } : {}) });
   }
   return out;

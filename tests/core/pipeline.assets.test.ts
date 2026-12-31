@@ -310,6 +310,11 @@ describe("mapCharacter — CCSv2 risuai.additionalAssets normalization", () => {
     ]);
   });
 
+  test("CCSv2 tuple with a bare extension keeps it", () => {
+    const m = mapCharacter(v2Card([["clip", "__asset:0", "mp4"]]));
+    expect(extractAdditionalAssets(m.extracted.assets)).toEqual([{ name: "clip", path: "0", ext: "mp4" }]);
+  });
+
   test("CCSv2 tuples flow through extractAdditionalAssets after normalization", () => {
     const m = mapCharacter(v2Card([
       ["asset1", "__asset:5", "asset1.webp"],
