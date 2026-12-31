@@ -678,7 +678,7 @@ export async function makeRisuTriggerRuntime(
       getLoreBooksMain: (_id: unknown, search: unknown) => JSON.stringify(
         [...localLore!.get(), ...lorebook.entries].filter(entry => entry.comment === search).map(entry => ({
           ...entry,
-          content: toStr(entry.content).includes('{{') ? luaCbs(entry.content) : toStr(entry.content),
+          content: hasTriggerTemplate(toStr(entry.content)) ? luaCbs(entry.content) : toStr(entry.content),
           key: Array.isArray(entry.key) ? entry.key.join(', ') : toStr(entry.key),
           insertorder: entry.orderValue ?? entry.insertorder ?? 100,
           alwaysActive: entry.constant ?? entry.alwaysActive ?? false,
