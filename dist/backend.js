@@ -20823,7 +20823,7 @@ var init_misc2 = __esm(() => {
     if (!map)
       return "";
     const list = map[ns];
-    if (!list || list.length === 0)
+    if (!list)
       return "";
     return makeArray(list);
   }, "Returns a JSON array of asset names for the specified module namespace. Returns empty string if namespace not found.");
