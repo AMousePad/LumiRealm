@@ -250,6 +250,17 @@ test('standalone real writes before and between child calls keep the host baseli
   expect(messages[0]?.content).toBe('changed');
 });
 
+test('a finished child that wrote variables replaces what its aborted child left live', async () => {
+  const sources = [
+    trigger('outer', [call, set('seen', '{{getvar::n}}')]),
+    trigger('child', [set('own', '1'), { type: 'v2RunTrigger', target: 'grandchild', indent: 0 }]),
+    trigger('grandchild', [set('n', 'aborted'), abort]),
+  ];
+  expect((await run(sources, { n: 'kept' })).saved).toEqual({ n: 'kept', own: '1', seen: 'kept' });
+  const aborted = [trigger('outer', [call, abort]), ...sources.slice(1)];
+  expect((await run(aborted, { n: 'kept' })).saved).toEqual({ n: 'kept', own: '1' });
+});
+
 test('nested calls without low level access stop after ten, like Risu recursiveCount', async () => {
   const count: TriggerEffect = { type: 'v2SetVar', var: 'n', value: '1', valueType: 'value', operator: '+=', indent: 0 };
   const recursive = await run([trigger('outer', [count, { type: 'v2RunTrigger', target: 'outer', indent: 0 }])]);

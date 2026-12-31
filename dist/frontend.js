@@ -18762,7 +18762,9 @@ function adoptInvocation(parent, child) {
   Object.assign(parent.varsCache, child.varsCache);
   parent.messagesCache.splice(0, parent.messagesCache.length, ...child.messagesCache);
   parent.stopSending = child.stopSending;
-  if (parent.live.varsCache === child.varsCache)
+  if (child.varChanged && parent.live.varsCache !== child.varsCache)
+    parent.live.dirty.value = true;
+  if (child.varChanged || parent.live.varsCache === child.varsCache)
     parent.live.varsCache = parent.varsCache;
 }
 async function commitInvocation(state, chatId, injectPrompts = false, adoptLocalChat = true) {
@@ -20051,6 +20053,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     storedVars: () => invocation.live.varsCache,
     onStoredWrite: () => {
       invocation.live.varsCache = varsCache;
+      invocation.varChanged = true;
     },
     characterId,
     parseTemplate: (text) => {

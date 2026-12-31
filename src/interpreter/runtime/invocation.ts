@@ -14,6 +14,8 @@ export interface TriggerInvocationState {
   stopSending: boolean;
   /** Risu's arg.recursiveCount: calls made by this frame plus those of its callers. */
   recursiveCount?: number;
+  /** Risu's varChanged: this frame wrote a stored variable, so finishing it makes its map the live one. */
+  varChanged?: boolean;
   live?: {
     varsCache: Variables;
     messagesCache?: HostMessage[];
@@ -111,7 +113,8 @@ export function adoptInvocation(parent: TriggerInvocationState, child: TriggerIn
   Object.assign(parent.varsCache!, child.varsCache);
   parent.messagesCache!.splice(0, parent.messagesCache!.length, ...child.messagesCache!);
   parent.stopSending = child.stopSending;
-  if (parent.live!.varsCache === child.varsCache) parent.live!.varsCache = parent.varsCache!;
+  if (child.varChanged && parent.live!.varsCache !== child.varsCache) parent.live!.dirty.value = true;
+  if (child.varChanged || parent.live!.varsCache === child.varsCache) parent.live!.varsCache = parent.varsCache!;
 }
 
 export async function commitInvocation(state: TriggerInvocationState, chatId?: string, injectPrompts = false, adoptLocalChat = true): Promise<void> {

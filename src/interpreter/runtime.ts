@@ -247,7 +247,7 @@ export async function makeRisuTriggerRuntime(
     ...localState,
     dirty,
     storedVars: () => invocation.live!.varsCache,
-    onStoredWrite: () => { invocation.live!.varsCache = varsCache; },
+    onStoredWrite: () => { invocation.live!.varsCache = varsCache; invocation.varChanged = true; },
     characterId,
     parseTemplate: text => {
       if (!hasTriggerTemplate(text)) return text;
