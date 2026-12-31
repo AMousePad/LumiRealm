@@ -17621,7 +17621,7 @@ function reconcileRegexScripts(sourceScripts, liveRows, characterId, uuid) {
     if (findChanged)
       next["in"] = liveFind;
     if (replaceChanged) {
-      const prefix = /^@@[a-z_]+\s*/i.exec(String(source.out ?? ""))?.[0];
+      const prefix = /^@@move_(?:top|bottom) /.exec(String(source.out ?? ""))?.[0];
       next["out"] = prefix ? `${prefix}${liveRepl}` : liveRepl;
       next[TRANSFORMED_FLAG] = true;
     }
