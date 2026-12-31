@@ -10,7 +10,7 @@ import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
 export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
-  /** Always-active entries latch without a key match. */
+  /** Always-active entries skip every key query and latch without a key match. */
   readonly constant?: boolean;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
@@ -121,6 +121,7 @@ export const TIER2_PRE_ACTIVATION_GATES = new Set<string>([
   'activate_only_every',
   'dont_activate_after_match',
   'keep_activate_after_match',
+  'additional_keys',
   'exclude_keys',
   'exclude_keys_all',
 ]);
@@ -360,6 +361,15 @@ export function keepActivateAfterMatchPredicate(
   return { keep: true };
 }
 
+/** Risu searches these as a query of their own, so they narrow the main keys. */
+export function additionalKeysPredicate(
+  args: readonly string[],
+  ctx: WorldInfoCtx,
+): DecoratorEvalResult {
+  const matched = scanKeysMatch(buildScanWindow(ctx.messages, ctx.defaultScanDepth), args, /* all */ false);
+  return matched ? { keep: true } : { keep: false, reason: 'additional_keys:unmatched' };
+}
+
 export function excludeKeysPredicate(
   args: readonly string[],
   ctx: WorldInfoCtx,
@@ -427,6 +437,9 @@ export function evaluatePreActivationGates(
         break;
       case 'activate_only_every':
         result = activateOnlyEveryPredicate(dec.args, ctx);
+        break;
+      case 'additional_keys':
+        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, ctx);
         break;
       case 'exclude_keys':
         result = excludeKeysPredicate(dec.args, ctx);

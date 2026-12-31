@@ -8416,7 +8416,6 @@ function serializeDecorator(d) {
 }
 function applyDecoratorsToEntry(entry, decorators) {
   const state = {
-    additional_keys: [],
     reverse_depth_seen: false
   };
   const applied = [];
@@ -8464,9 +8463,6 @@ function applyDecoratorsToEntry(entry, decorators) {
     patch.constant = state.constant;
   if (state.disabled !== undefined)
     patch.disabled = state.disabled;
-  if (state.additional_keys.length > 0) {
-    patch.key = [...entry.key, ...state.additional_keys];
-  }
   if (state.reverse_depth_seen) {
     const ext = { ...entry.extensions };
     ext["_risu_reverse_depth_note"] = "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
@@ -8572,13 +8568,6 @@ function applyOne(dec, state) {
       state.use_probability = true;
       return { kind: "applied" };
     }
-    case "additional_keys": {
-      if (args.length === 0)
-        return { kind: "applied" };
-      for (const k of args)
-        state.additional_keys.push(k);
-      return { kind: "applied" };
-    }
     case "match_full_word": {
       state.match_whole_words = true;
       return { kind: "applied" };
@@ -8631,7 +8620,6 @@ var init_lorebook_decorators = __esm(() => {
     "priority",
     "probability",
     "ignore_on_max_context",
-    "additional_keys",
     "match_full_word",
     "match_partial_word",
     "unrecursive",
@@ -8655,6 +8643,7 @@ var init_lorebook_decorators = __esm(() => {
     "activate_only_every",
     "keep_activate_after_match",
     "dont_activate_after_match",
+    "additional_keys",
     "exclude_keys",
     "exclude_keys_all",
     "disable_ui_prompt",
@@ -26559,6 +26548,10 @@ function keepActivateAfterMatchPredicate(args, ctx, entryId) {
     return { keep: true, force: true, reason: "keep_activate_after_match:sticky" };
   return { keep: true };
 }
+function additionalKeysPredicate(args, ctx) {
+  const matched = scanKeysMatch(buildScanWindow(ctx.messages, ctx.defaultScanDepth), args, false);
+  return matched ? { keep: true } : { keep: false, reason: "additional_keys:unmatched" };
+}
 function excludeKeysPredicate(args, ctx) {
   if (args.length === 0)
     return { keep: true };
@@ -26609,6 +26602,9 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
         break;
       case "activate_only_every":
         result = activateOnlyEveryPredicate(dec.args, ctx);
+        break;
+      case "additional_keys":
+        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, ctx);
         break;
       case "exclude_keys":
         result = excludeKeysPredicate(dec.args, ctx);
@@ -26936,6 +26932,7 @@ var init_lorebook_decorator_runtime = __esm(() => {
     "activate_only_every",
     "dont_activate_after_match",
     "keep_activate_after_match",
+    "additional_keys",
     "exclude_keys",
     "exclude_keys_all"
   ]);

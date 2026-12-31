@@ -82,7 +82,6 @@ const TIER1_DECORATOR_NAMES: ReadonlySet<string> = new Set([
   "priority",
   "probability",
   "ignore_on_max_context",
-  "additional_keys",
   "match_full_word",
   "match_partial_word",
   "unrecursive",
@@ -125,7 +124,6 @@ interface MutableState {
   exclude_recursion?: boolean;
   constant?: boolean;
   disabled?: boolean;
-  additional_keys: string[];
   reverse_depth_seen: boolean;
 }
 
@@ -139,7 +137,6 @@ export function applyDecoratorsToEntry(
   decorators: readonly ParsedDecorator[],
 ): ApplyDecoratorsResult {
   const state: MutableState = {
-    additional_keys: [],
     reverse_depth_seen: false,
   };
   const applied: ParsedDecorator[] = [];
@@ -185,9 +182,6 @@ export function applyDecoratorsToEntry(
   if (state.exclude_recursion !== undefined) patch.exclude_recursion = state.exclude_recursion;
   if (state.constant !== undefined) patch.constant = state.constant;
   if (state.disabled !== undefined) patch.disabled = state.disabled;
-  if (state.additional_keys.length > 0) {
-    patch.key = [...entry.key, ...state.additional_keys];
-  }
 
   // Tier 2/3 decorators stay inline in content. Runtime worldInfoInterceptor
   // re-parses entry.content per activation, so no extension stash is needed.
@@ -310,11 +304,6 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
       state.use_probability = true;
       return { kind: "applied" };
     }
-    case "additional_keys": {
-      if (args.length === 0) return { kind: "applied" };
-      for (const k of args) state.additional_keys.push(k);
-      return { kind: "applied" };
-    }
     case "match_full_word": {
       state.match_whole_words = true;
       return { kind: "applied" };
@@ -371,6 +360,7 @@ const TIER2_DECORATOR_NAMES: ReadonlySet<string> = new Set([
   "activate_only_every",
   "keep_activate_after_match",
   "dont_activate_after_match",
+  "additional_keys",
   "exclude_keys",
   "exclude_keys_all",
   "disable_ui_prompt",

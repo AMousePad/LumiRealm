@@ -251,20 +251,10 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
 
   // ─── @@additional_keys ──────────────────────────────────────────────
 
-  test("@@additional_keys foo, bar → key[] = original + [foo, bar]", () => {
+  test("@@additional_keys stays inline as a runtime gate", () => {
     const r = applyDecoratorsToEntry(draftEntry({ key: ["apple"] }), parseDecorators("@@additional_keys foo, bar\nbody").decorators);
-    expect(r.patch.key).toEqual(["apple", "foo", "bar"]);
-  });
-
-  test("multiple @@additional_keys lines accumulate", () => {
-    const r = applyDecoratorsToEntry(draftEntry({ key: ["x"] }), parseDecorators("@@additional_keys a\n@@additional_keys b, c\nbody").decorators);
-    expect(r.patch.key).toEqual(["x", "a", "b", "c"]);
-  });
-
-  test("@@additional_keys with no args → no-op (no key change, applied)", () => {
-    const r = applyDecoratorsToEntry(draftEntry({ key: ["x"] }), parseDecorators("@@additional_keys\nbody").decorators);
     expect(r.patch.key).toBeUndefined();
-    expect(r.applied).toHaveLength(1);
+    expect(r.stashed).toHaveLength(1);
   });
 
   // ─── @@match_full_word / @@match_partial_word ───────────────────────
@@ -447,12 +437,11 @@ describe("applyDecoratorsToEntry — composition", () => {
       position: 1,
       role: "assistant",
       priority: 10,
-      key: ["x", "foo", "bar"],
       constant: true,
     });
-    expect(r.applied).toHaveLength(5);
+    expect(r.applied).toHaveLength(4);
     expect(r.dropped).toHaveLength(0);
-    expect(r.stashed).toHaveLength(0);
+    expect(r.stashed).toHaveLength(1);
   });
 
   test("@@depth then @@position after_desc — last position wins", () => {

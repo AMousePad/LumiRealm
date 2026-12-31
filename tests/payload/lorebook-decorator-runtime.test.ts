@@ -48,10 +48,11 @@ function entry(overrides: Partial<WorldInfoEntryView> = {}): WorldInfoEntryView 
 }
 
 describe("TIER2_PRE_ACTIVATION_GATES set", () => {
-  test("contains the seven supported gates", () => {
+  test("contains the supported gates", () => {
     expect([...TIER2_PRE_ACTIVATION_GATES].sort()).toEqual([
       "activate_only_after",
       "activate_only_every",
+      "additional_keys",
       "dont_activate_after_match",
       "exclude_keys",
       "exclude_keys_all",
@@ -221,6 +222,23 @@ describe("keepActivateAfterMatchPredicate (READ side)", () => {
       chatMetadata: { chat_variables: { __internal_ka_a: "1" } },
     }), "b");
     expect(r.force).toBeUndefined();
+  });
+});
+
+describe("additional_keys gate", () => {
+  const gated = (constant: boolean, text: string) => evaluatePreActivationGates(
+    { ...entry({ key: ["dragon"], content: "@@additional_keys red, blue\n@@additional_keys wing\nbody" }), constant },
+    ctx({ messages: [{ role: "user", content: text }] }),
+  ).keep;
+
+  test("every line needs one of its keys in the scan window", () => {
+    expect(gated(false, "a dragon")).toBe(false);
+    expect(gated(false, "a red dragon")).toBe(false);
+    expect(gated(false, "a red dragon wing")).toBe(true);
+  });
+
+  test("an always-active entry ignores it", () => {
+    expect(gated(true, "nothing")).toBe(true);
   });
 });
 

@@ -204,8 +204,8 @@ describe("mapLoreBookEntry — field mapping", () => {
     );
     expect(out.position).toBe(1); // after_desc
     expect(out.role).toBe("assistant");
-    expect(out.key).toEqual(["apple", "cherry", "durian"]);
-    expect(out.content).toBe("@@is_greeting 0\nactual entry body here\nsecond line");
+    expect(out.key).toEqual(["apple"]);
+    expect(out.content).toBe("@@additional_keys cherry, durian\n@@is_greeting 0\nactual entry body here\nsecond line");
     expect(out.extensions["_risu_decorators"]).toBeUndefined();
   });
 
