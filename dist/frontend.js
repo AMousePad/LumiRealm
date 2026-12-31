@@ -31488,8 +31488,16 @@ function rewriteClassValue(value) {
     return value;
   return value.split(/\s+/).filter((t) => t.length > 0).map((t) => shouldSkipHtmlClassToken(t) ? t : CLASS_PREFIX + t).join(" ");
 }
+var HTML_TAG_RE = /<[a-z](?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
+var CLASS_ATTR_RE = /(?<=[\s"'/])class\s*=\s*(?:("[^"]*"|'[^']*')|([^\s"'>]+))|"[^"]*"|'[^']*'/gi;
 function rewriteHtmlClasses(html) {
-  return html.replace(/\bclass\s*=\s*(["'])([\s\S]*?)\1/g, (_match, quote, value) => `class=${quote}${rewriteClassValue(value)}${quote}`);
+  return html.replace(HTML_TAG_RE, (tag) => tag.replace(CLASS_ATTR_RE, (match, quoted, bare) => {
+    if (bare !== undefined)
+      return `class="${rewriteClassValue(bare)}"`;
+    if (quoted === undefined)
+      return match;
+    return `class=${quoted[0]}${rewriteClassValue(quoted.slice(1, -1))}${quoted[0]}`;
+  }));
 }
 function unprefixHtmlClassValue(value) {
   if (!value)

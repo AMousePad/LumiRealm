@@ -25,12 +25,19 @@ export function rewriteClassValue(value: string): string {
     .join(" ");
 }
 
+const HTML_TAG_RE = /<[a-z](?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
+// The trailing alternatives consume other quoted values so a `class=` inside them is not rewritten.
+const CLASS_ATTR_RE = /(?<=[\s"'/])class\s*=\s*(?:("[^"]*"|'[^']*')|([^\s"'>]+))|"[^"]*"|'[^']*'/gi;
+
 export function rewriteHtmlClasses(html: string): string {
-  return html.replace(
-    /\bclass\s*=\s*(["'])([\s\S]*?)\1/g,
-    (_match, quote: string, value: string) =>
-      `class=${quote}${rewriteClassValue(value)}${quote}`,
-  );
+  return html.replace(HTML_TAG_RE, (tag) => tag.replace(
+    CLASS_ATTR_RE,
+    (match, quoted: string | undefined, bare: string | undefined) => {
+      if (bare !== undefined) return `class="${rewriteClassValue(bare)}"`;
+      if (quoted === undefined) return match;
+      return `class=${quoted[0]}${rewriteClassValue(quoted.slice(1, -1))}${quoted[0]}`;
+    },
+  ));
 }
 
 // Symmetric to unprefixCssClassSelectors, atomic per-attribute. The
