@@ -1,4 +1,5 @@
 import { readCharx } from "../charx/reader.js";
+import { convertCharacterBook } from "../charx/module.js";
 import { base64ToBytes } from "../../util/base64.js";
 import { parseRisuModule } from "../schemas/parse.js";
 import { mapCharacter } from "../mappers/character.js";
@@ -8,7 +9,7 @@ import { analyzeTriggers } from "../mappers/triggers.js";
 import { newUuid, nowMs } from "../mappers/util.js";
 import { customscriptSchema, type CustomScript } from "../schemas/customscript.js";
 import { triggerscriptSchema, type TriggerScript } from "../schemas/triggerscript.js";
-import type { LoreBook } from "../schemas/lorebook.js";
+import { loreBookSchema, type LoreBook } from "../schemas/lorebook.js";
 import type { LumiRegexScript, LumiWorldBook, LumiWorldBookEntry } from "../lumiverse/types.js";
 import type { LumiBundle, TranslationManifest, UntranslatedSummary } from "./types.js";
 import { TranslationError } from "../errors.js";
@@ -572,7 +573,7 @@ function inferMimeFromExt(ext: string, uri: string): string {
   }
 }
 
-function extractCharacterBookEntries(
+export function extractCharacterBookEntries(
   raw: unknown,
   issues: { path: string; message: string }[],
 ): LoreBook[] {
@@ -585,26 +586,9 @@ function extractCharacterBookEntries(
       issues.push({ path: `character_book.entries[${i}]`, message: "entry is not an object" });
       return;
     }
-    const obj = e as Record<string, unknown>;
-    const keysField = obj["keys"];
-    const keySecField = obj["secondary_keys"];
-    const key = Array.isArray(keysField) ? keysField.filter((k) => typeof k === "string").join(",") : "";
-    const secondkey = Array.isArray(keySecField) ? keySecField.filter((k) => typeof k === "string").join(",") : "";
-    const mapped: Record<string, unknown> = {
-      key,
-      secondkey,
-      insertorder: typeof obj["insertion_order"] === "number" ? obj["insertion_order"] : 0,
-      comment: typeof obj["comment"] === "string" ? obj["comment"] : (typeof obj["name"] === "string" ? obj["name"] : ""),
-      content: typeof obj["content"] === "string" ? obj["content"] : "",
-      mode: obj["constant"] === true ? "constant" : "normal",
-      alwaysActive: obj["constant"] === true,
-      selective: obj["selective"] === true,
-    };
-    if (typeof obj["id"] === "string") mapped["id"] = obj["id"];
-    if (typeof obj["case_sensitive"] === "boolean") {
-      mapped["extentions"] = { risu_case_sensitive: obj["case_sensitive"] };
-    }
-    out.push(mapped as LoreBook);
+    const parsed = loreBookSchema.safeParse(convertCharacterBook({ entries: [e] })[0]);
+    if (parsed.success) out.push(parsed.data);
+    else issues.push({ path: `character_book.entries[${i}]`, message: parsed.error.issues[0]?.message ?? "invalid" });
   });
   return out;
 }

@@ -166,7 +166,7 @@ export function convertCharacterBook(raw: unknown): unknown[] {
       selective,
       extentions: {
         ...extensions,
-        risu_case_sensitive: source["case_sensitive"],
+        risu_case_sensitive: source["case_sensitive"] ?? undefined,
       },
       activationPercent: extensions["risu_activationPercent"],
       loreCache: extensions["risu_loreCache"] ?? null,

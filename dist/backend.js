@@ -3682,6 +3682,326 @@ var init_base64 = __esm(() => {
   DECODE[95] = 63;
 });
 
+// src/core/charx/module.ts
+function record(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function string(value) {
+  return typeof value === "string" ? value : "";
+}
+function array(value) {
+  return Array.isArray(value) ? value : [];
+}
+function decodeDataUri(uri) {
+  const comma = uri.indexOf(",");
+  if (comma < 0)
+    return null;
+  const header = uri.slice(0, comma);
+  const body = uri.slice(comma + 1);
+  try {
+    return header.includes(";base64") ? base64ToBytes(body) : new TextEncoder().encode(decodeURIComponent(body));
+  } catch {
+    return null;
+  }
+}
+function resolveEmbeddedAsset(uri, assets) {
+  let path = null;
+  if (uri.startsWith("embeded://")) {
+    path = uri.slice("embeded://".length);
+  } else if (uri.startsWith("__asset:")) {
+    path = uri.slice("__asset:".length);
+  }
+  if (path !== null) {
+    const found = assets.get(path);
+    if (!found) {
+      throw new TranslationError("module_charx/missing_asset", `referenced CharX asset "${path}" is missing`);
+    }
+    return new Uint8Array(found);
+  }
+  if (uri.startsWith("data:")) {
+    const decoded = decodeDataUri(uri);
+    return decoded && decoded.byteLength < 50 * 1024 * 1024 ? decoded : null;
+  }
+  return null;
+}
+function convertCharacterBook(raw) {
+  const charbook = record(raw);
+  const entries = charbook ? array(charbook["entries"]) : [];
+  const lorebook = [];
+  for (const rawEntry of entries) {
+    const source = structuredClone(record(rawEntry) ?? {});
+    const keys = array(source["keys"]);
+    const secondaryKeys = array(source["secondary_keys"]);
+    let content = string(source["content"]);
+    let useRegex = source["use_regex"] ?? false;
+    let selective = source["selective"] ?? false;
+    if (useRegex && !(typeof keys[0] === "string" && keys[0].startsWith("/"))) {
+      useRegex = false;
+    }
+    const extensions = structuredClone(record(source["extensions"]) ?? {});
+    if (extensions["useProbability"] && extensions["probability"] !== undefined && extensions["probability"] !== 100) {
+      content = `@@probability ${String(extensions["probability"])}
+${content}`;
+      delete extensions["useProbability"];
+      delete extensions["probability"];
+    }
+    if (extensions["position"] === 4 && typeof extensions["depth"] === "number" && typeof extensions["role"] === "number") {
+      const role = ["system", "user", "assistant"][extensions["role"]];
+      content = `@@depth ${extensions["depth"]}
+@@role ${String(role)}
+${content}`;
+      delete extensions["position"];
+      delete extensions["depth"];
+      delete extensions["role"];
+    }
+    if (typeof extensions["selectiveLogic"] === "number" && secondaryKeys.length > 0) {
+      switch (extensions["selectiveLogic"]) {
+        case 0:
+          if (secondaryKeys.length === 0)
+            selective = false;
+          break;
+        case 1:
+          selective = false;
+          content = `@@exclude_keys_all ${secondaryKeys.join(",")}
+${content}`;
+          break;
+        case 2:
+          selective = false;
+          for (const key of secondaryKeys) {
+            content = `@@exclude_keys ${key}
+${content}`;
+          }
+          break;
+        case 3:
+          selective = false;
+          for (const key of secondaryKeys) {
+            content = `@@additional_keys ${key}
+${content}`;
+          }
+          break;
+      }
+    }
+    if (typeof extensions["delay"] === "number" && extensions["delay"] > 0) {
+      content = `@@activate_only_after ${extensions["delay"]}
+${content}`;
+      delete extensions["delay"];
+    }
+    if (extensions["match_whole_words"] === true) {
+      content = `@@match_full_word
+${content}`;
+      delete extensions["match_whole_words"];
+    }
+    if (extensions["match_whole_words"] === false) {
+      content = `@@match_partial_word
+${content}`;
+      delete extensions["match_whole_words"];
+    }
+    lorebook.push({
+      key: keys.join(", "),
+      secondkey: secondaryKeys.join(", "),
+      insertorder: typeof source["insertion_order"] === "number" ? source["insertion_order"] : 0,
+      comment: typeof source["name"] === "string" ? source["name"] : source["name"] ?? source["comment"] ?? "",
+      content,
+      mode: source["mode"] ?? "normal",
+      alwaysActive: source["constant"] ?? false,
+      selective,
+      extentions: {
+        ...extensions,
+        risu_case_sensitive: source["case_sensitive"] ?? undefined
+      },
+      activationPercent: extensions["risu_activationPercent"],
+      loreCache: extensions["risu_loreCache"] ?? null,
+      useRegex,
+      folder: source["folder"]
+    });
+  }
+  return lorebook;
+}
+function indicatorLore(data) {
+  const out = [];
+  const description = string(data["description"]);
+  if (description) {
+    out.push({
+      key: "",
+      secondkey: "",
+      insertorder: 0,
+      comment: "From Character Description",
+      content: `@@indicator character_desc
+
+${description}`,
+      mode: "constant",
+      alwaysActive: true,
+      selective: false
+    });
+  }
+  const firstMessage = string(data["first_mes"]);
+  const alternateGreetings = array(data["alternate_greetings"]).filter((v) => typeof v === "string");
+  if (firstMessage || alternateGreetings.length > 0) {
+    let firstMessages = `<FM>
+${firstMessage}
+</FM>`;
+    for (const greeting of alternateGreetings) {
+      firstMessages += `
+<FM_alt>
+${greeting}
+</FM_alt>`;
+    }
+    out.push({
+      key: "",
+      secondkey: "",
+      insertorder: 0,
+      comment: "From First Messages",
+      content: `@@indicator character_first_message
+
+${firstMessages}`,
+      mode: "constant",
+      alwaysActive: false,
+      selective: false
+    });
+  }
+  const globalNote = string(data["post_history_instructions"]);
+  if (globalNote) {
+    out.push({
+      key: "",
+      secondkey: "",
+      insertorder: 0,
+      comment: "From Global Note Replacement",
+      content: `@@indicator replace_global_note
+
+${globalNote}`,
+      mode: "constant",
+      alwaysActive: true,
+      selective: false
+    });
+  }
+  return out;
+}
+function restoreModuleFromSidecar(bundle) {
+  const sidecar = bundle.sidecar;
+  if (!sidecar || sidecar.kind !== "module" || !sidecar.module)
+    return null;
+  const payload = sidecar.module;
+  const module = record(payload.module);
+  if (!module) {
+    throw new TranslationError("module_charx/bad_sidecar", "lumirealm.json module payload is not an object");
+  }
+  const assetBytes = [];
+  const kept = [];
+  for (const ref of payload.assets ?? []) {
+    const bytes = bundle.assets.get(ref.path);
+    if (!bytes) {
+      throw new TranslationError("module_charx/missing_asset", `sidecar references "${ref.path}" but the archive has no such entry`);
+    }
+    kept.push([ref.name, "", ref.ext ?? ""]);
+    assetBytes.push(new Uint8Array(bytes));
+  }
+  let icon;
+  const iconRef = payload.icon;
+  if (iconRef) {
+    const bytes = bundle.assets.get(iconRef.path);
+    if (bytes)
+      icon = { data: new Uint8Array(bytes), ext: iconRef.ext ?? "png" };
+  }
+  return {
+    module: structuredClone({ ...module, assets: kept, icon: "" }),
+    assets: assetBytes,
+    ...icon ? { icon } : {}
+  };
+}
+function convertModuleCharxBundle(bundle) {
+  const restored = restoreModuleFromSidecar(bundle);
+  if (restored)
+    return restored;
+  const card = record(bundle.card);
+  if (!card) {
+    throw new TranslationError("module_charx/missing_card", "module CharX does not contain a readable card.json");
+  }
+  if (card["spec"] !== "chara_card_v3") {
+    throw new TranslationError("module_charx/bad_spec", `module CharX must contain a chara_card_v3 card, got ${String(card["spec"])}`);
+  }
+  const data = record(card["data"]);
+  if (!data) {
+    throw new TranslationError("module_charx/missing_data", "module CharX card.json is missing its data object");
+  }
+  if (bundle.moduleBytes && !bundle.moduleEnvelope) {
+    throw new TranslationError("module_charx/bad_embedded_module", "module CharX contains module.risum but it could not be decoded");
+  }
+  const extensions = record(data["extensions"]) ?? {};
+  const risu = record(extensions["risuai"]) ?? {};
+  const embedded = bundle.moduleEnvelope ? record(bundle.moduleEnvelope.module) : null;
+  if (bundle.moduleEnvelope && !embedded) {
+    throw new TranslationError("module_charx/bad_embedded_module", "module CharX module.risum payload is not an object");
+  }
+  let lorebook = convertCharacterBook(data["character_book"]);
+  let regex = risu["customScripts"] ?? [];
+  let trigger = risu["triggerscript"] ?? [];
+  if (embedded) {
+    regex = embedded["regex"] ?? [];
+    trigger = embedded["trigger"] ?? [];
+    if (embedded["lorebook"]) {
+      lorebook = structuredClone(embedded["lorebook"]);
+    }
+  }
+  if (!Array.isArray(lorebook)) {
+    throw new TranslationError("module_charx/bad_lorebook", "module CharX lorebook is not an array");
+  }
+  lorebook.push(...indicatorLore(data));
+  const moduleAssets = [];
+  const assetBytes = [];
+  let icon;
+  for (const rawAsset of array(data["assets"])) {
+    const asset = record(rawAsset);
+    if (!asset)
+      continue;
+    const type = string(asset["type"]);
+    const name = string(asset["name"]);
+    const uri = string(asset["uri"]);
+    const ext = typeof asset["ext"] === "string" ? asset["ext"] : "unknown";
+    if (type !== "x-risu-asset" && !(type === "icon" && name === "main")) {
+      continue;
+    }
+    const bytes = resolveEmbeddedAsset(uri, bundle.assets);
+    if (!bytes)
+      continue;
+    if (type === "x-risu-asset") {
+      moduleAssets.push([name, "", ext]);
+      assetBytes.push(bytes);
+    } else {
+      icon = { data: bytes, ext };
+    }
+  }
+  const sourceId = embedded && typeof embedded["id"] === "string" && embedded["id"].length > 0 ? embedded["id"] : "charx-import";
+  const toggles = typeof risu["toggles"] === "string" ? risu["toggles"] : "";
+  const module = structuredClone({
+    name: string(data["name"]),
+    description: string(data["creator_notes"]),
+    lorebook,
+    regex,
+    trigger,
+    lowLevelAccess: risu["lowLevelAccess"] ?? false,
+    hideIcon: risu["hideChatIcon"] ?? false,
+    backgroundEmbedding: risu["backgroundHTML"] ?? "",
+    assets: moduleAssets,
+    customModuleToggle: toggles,
+    ...typeof risu["moduleNamespace"] === "string" ? { namespace: risu["moduleNamespace"] } : {},
+    id: sourceId,
+    icon: ""
+  });
+  return {
+    module,
+    assets: assetBytes,
+    ...icon ? { icon } : {}
+  };
+}
+function decodeModuleCharx(bytes) {
+  return convertModuleCharxBundle(readCharx(bytes));
+}
+var init_module = __esm(() => {
+  init_base64();
+  init_errors();
+  init_reader();
+});
+
 // node_modules/zod/v3/helpers/util.js
 var util, objectUtil, ZodParsedType, getParsedType = (data) => {
   const t = typeof data;
@@ -7744,7 +8064,7 @@ var init_triggerscript = __esm(() => {
 
 // src/core/schemas/module.ts
 var mcpModuleSchema, moduleAssetSchema, nullish = (s) => s.nullish().transform((v) => v ?? undefined), risuModuleSchema;
-var init_module = __esm(() => {
+var init_module2 = __esm(() => {
   init_zod();
   init_customscript();
   init_lorebook();
@@ -7845,7 +8165,7 @@ function parseRisuModule(raw) {
 }
 var init_parse = __esm(() => {
   init_errors();
-  init_module();
+  init_module2();
   init_lorebook();
   init_customscript();
   init_triggerscript();
@@ -10815,27 +11135,11 @@ function extractCharacterBookEntries(raw, issues) {
       issues.push({ path: `character_book.entries[${i}]`, message: "entry is not an object" });
       return;
     }
-    const obj = e;
-    const keysField = obj["keys"];
-    const keySecField = obj["secondary_keys"];
-    const key = Array.isArray(keysField) ? keysField.filter((k) => typeof k === "string").join(",") : "";
-    const secondkey = Array.isArray(keySecField) ? keySecField.filter((k) => typeof k === "string").join(",") : "";
-    const mapped = {
-      key,
-      secondkey,
-      insertorder: typeof obj["insertion_order"] === "number" ? obj["insertion_order"] : 0,
-      comment: typeof obj["comment"] === "string" ? obj["comment"] : typeof obj["name"] === "string" ? obj["name"] : "",
-      content: typeof obj["content"] === "string" ? obj["content"] : "",
-      mode: obj["constant"] === true ? "constant" : "normal",
-      alwaysActive: obj["constant"] === true,
-      selective: obj["selective"] === true
-    };
-    if (typeof obj["id"] === "string")
-      mapped["id"] = obj["id"];
-    if (typeof obj["case_sensitive"] === "boolean") {
-      mapped["extentions"] = { risu_case_sensitive: obj["case_sensitive"] };
-    }
-    out.push(mapped);
+    const parsed = loreBookSchema.safeParse(convertCharacterBook({ entries: [e] })[0]);
+    if (parsed.success)
+      out.push(parsed.data);
+    else
+      issues.push({ path: `character_book.entries[${i}]`, message: parsed.error.issues[0]?.message ?? "invalid" });
   });
   return out;
 }
@@ -10870,6 +11174,7 @@ function detectMacrosInText(c) {
 var TRANSLATOR_VERSION = "0.1.0", RISU_SPEC_VERSION = "risu-1", SYNTHETIC_DATA_URI_PREFIX = "__data_uri_";
 var init_translate = __esm(() => {
   init_reader();
+  init_module();
   init_base64();
   init_parse();
   init_character();
@@ -10878,6 +11183,7 @@ var init_translate = __esm(() => {
   init_triggers();
   init_customscript();
   init_triggerscript();
+  init_lorebook();
   init_errors();
   init_risu_payload();
   init_background_html();
@@ -13191,331 +13497,11 @@ function createApplySvgRasterIndex(deps) {
 }
 var init_svg_raster_apply = () => {};
 
-// src/core/charx/module.ts
-function record(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-}
-function string(value) {
-  return typeof value === "string" ? value : "";
-}
-function array(value) {
-  return Array.isArray(value) ? value : [];
-}
-function decodeDataUri(uri) {
-  const comma = uri.indexOf(",");
-  if (comma < 0)
-    return null;
-  const header = uri.slice(0, comma);
-  const body = uri.slice(comma + 1);
-  try {
-    return header.includes(";base64") ? base64ToBytes(body) : new TextEncoder().encode(decodeURIComponent(body));
-  } catch {
-    return null;
-  }
-}
-function resolveEmbeddedAsset(uri, assets) {
-  let path = null;
-  if (uri.startsWith("embeded://")) {
-    path = uri.slice("embeded://".length);
-  } else if (uri.startsWith("__asset:")) {
-    path = uri.slice("__asset:".length);
-  }
-  if (path !== null) {
-    const found = assets.get(path);
-    if (!found) {
-      throw new TranslationError("module_charx/missing_asset", `referenced CharX asset "${path}" is missing`);
-    }
-    return new Uint8Array(found);
-  }
-  if (uri.startsWith("data:")) {
-    const decoded = decodeDataUri(uri);
-    return decoded && decoded.byteLength < 50 * 1024 * 1024 ? decoded : null;
-  }
-  return null;
-}
-function convertCharacterBook(raw) {
-  const charbook = record(raw);
-  const entries = charbook ? array(charbook["entries"]) : [];
-  const lorebook = [];
-  for (const rawEntry of entries) {
-    const source = structuredClone(record(rawEntry) ?? {});
-    const keys = array(source["keys"]);
-    const secondaryKeys = array(source["secondary_keys"]);
-    let content = string(source["content"]);
-    let useRegex = source["use_regex"] ?? false;
-    let selective = source["selective"] ?? false;
-    if (useRegex && !(typeof keys[0] === "string" && keys[0].startsWith("/"))) {
-      useRegex = false;
-    }
-    const extensions = structuredClone(record(source["extensions"]) ?? {});
-    if (extensions["useProbability"] && extensions["probability"] !== undefined && extensions["probability"] !== 100) {
-      content = `@@probability ${String(extensions["probability"])}
-${content}`;
-      delete extensions["useProbability"];
-      delete extensions["probability"];
-    }
-    if (extensions["position"] === 4 && typeof extensions["depth"] === "number" && typeof extensions["role"] === "number") {
-      const role = ["system", "user", "assistant"][extensions["role"]];
-      content = `@@depth ${extensions["depth"]}
-@@role ${String(role)}
-${content}`;
-      delete extensions["position"];
-      delete extensions["depth"];
-      delete extensions["role"];
-    }
-    if (typeof extensions["selectiveLogic"] === "number" && secondaryKeys.length > 0) {
-      switch (extensions["selectiveLogic"]) {
-        case 0:
-          if (secondaryKeys.length === 0)
-            selective = false;
-          break;
-        case 1:
-          selective = false;
-          content = `@@exclude_keys_all ${secondaryKeys.join(",")}
-${content}`;
-          break;
-        case 2:
-          selective = false;
-          for (const key of secondaryKeys) {
-            content = `@@exclude_keys ${key}
-${content}`;
-          }
-          break;
-        case 3:
-          selective = false;
-          for (const key of secondaryKeys) {
-            content = `@@additional_keys ${key}
-${content}`;
-          }
-          break;
-      }
-    }
-    if (typeof extensions["delay"] === "number" && extensions["delay"] > 0) {
-      content = `@@activate_only_after ${extensions["delay"]}
-${content}`;
-      delete extensions["delay"];
-    }
-    if (extensions["match_whole_words"] === true) {
-      content = `@@match_full_word
-${content}`;
-      delete extensions["match_whole_words"];
-    }
-    if (extensions["match_whole_words"] === false) {
-      content = `@@match_partial_word
-${content}`;
-      delete extensions["match_whole_words"];
-    }
-    lorebook.push({
-      key: keys.join(", "),
-      secondkey: secondaryKeys.join(", "),
-      insertorder: typeof source["insertion_order"] === "number" ? source["insertion_order"] : 0,
-      comment: typeof source["name"] === "string" ? source["name"] : source["name"] ?? source["comment"] ?? "",
-      content,
-      mode: source["mode"] ?? "normal",
-      alwaysActive: source["constant"] ?? false,
-      selective,
-      extentions: {
-        ...extensions,
-        risu_case_sensitive: source["case_sensitive"]
-      },
-      activationPercent: extensions["risu_activationPercent"],
-      loreCache: extensions["risu_loreCache"] ?? null,
-      useRegex,
-      folder: source["folder"]
-    });
-  }
-  return lorebook;
-}
-function indicatorLore(data) {
-  const out = [];
-  const description = string(data["description"]);
-  if (description) {
-    out.push({
-      key: "",
-      secondkey: "",
-      insertorder: 0,
-      comment: "From Character Description",
-      content: `@@indicator character_desc
-
-${description}`,
-      mode: "constant",
-      alwaysActive: true,
-      selective: false
-    });
-  }
-  const firstMessage = string(data["first_mes"]);
-  const alternateGreetings = array(data["alternate_greetings"]).filter((v) => typeof v === "string");
-  if (firstMessage || alternateGreetings.length > 0) {
-    let firstMessages = `<FM>
-${firstMessage}
-</FM>`;
-    for (const greeting of alternateGreetings) {
-      firstMessages += `
-<FM_alt>
-${greeting}
-</FM_alt>`;
-    }
-    out.push({
-      key: "",
-      secondkey: "",
-      insertorder: 0,
-      comment: "From First Messages",
-      content: `@@indicator character_first_message
-
-${firstMessages}`,
-      mode: "constant",
-      alwaysActive: false,
-      selective: false
-    });
-  }
-  const globalNote = string(data["post_history_instructions"]);
-  if (globalNote) {
-    out.push({
-      key: "",
-      secondkey: "",
-      insertorder: 0,
-      comment: "From Global Note Replacement",
-      content: `@@indicator replace_global_note
-
-${globalNote}`,
-      mode: "constant",
-      alwaysActive: true,
-      selective: false
-    });
-  }
-  return out;
-}
-function restoreModuleFromSidecar(bundle) {
-  const sidecar = bundle.sidecar;
-  if (!sidecar || sidecar.kind !== "module" || !sidecar.module)
-    return null;
-  const payload = sidecar.module;
-  const module = record(payload.module);
-  if (!module) {
-    throw new TranslationError("module_charx/bad_sidecar", "lumirealm.json module payload is not an object");
-  }
-  const assetBytes = [];
-  const kept = [];
-  for (const ref of payload.assets ?? []) {
-    const bytes = bundle.assets.get(ref.path);
-    if (!bytes) {
-      throw new TranslationError("module_charx/missing_asset", `sidecar references "${ref.path}" but the archive has no such entry`);
-    }
-    kept.push([ref.name, "", ref.ext ?? ""]);
-    assetBytes.push(new Uint8Array(bytes));
-  }
-  let icon;
-  const iconRef = payload.icon;
-  if (iconRef) {
-    const bytes = bundle.assets.get(iconRef.path);
-    if (bytes)
-      icon = { data: new Uint8Array(bytes), ext: iconRef.ext ?? "png" };
-  }
-  return {
-    module: structuredClone({ ...module, assets: kept, icon: "" }),
-    assets: assetBytes,
-    ...icon ? { icon } : {}
-  };
-}
-function convertModuleCharxBundle(bundle) {
-  const restored = restoreModuleFromSidecar(bundle);
-  if (restored)
-    return restored;
-  const card = record(bundle.card);
-  if (!card) {
-    throw new TranslationError("module_charx/missing_card", "module CharX does not contain a readable card.json");
-  }
-  if (card["spec"] !== "chara_card_v3") {
-    throw new TranslationError("module_charx/bad_spec", `module CharX must contain a chara_card_v3 card, got ${String(card["spec"])}`);
-  }
-  const data = record(card["data"]);
-  if (!data) {
-    throw new TranslationError("module_charx/missing_data", "module CharX card.json is missing its data object");
-  }
-  if (bundle.moduleBytes && !bundle.moduleEnvelope) {
-    throw new TranslationError("module_charx/bad_embedded_module", "module CharX contains module.risum but it could not be decoded");
-  }
-  const extensions = record(data["extensions"]) ?? {};
-  const risu = record(extensions["risuai"]) ?? {};
-  const embedded = bundle.moduleEnvelope ? record(bundle.moduleEnvelope.module) : null;
-  if (bundle.moduleEnvelope && !embedded) {
-    throw new TranslationError("module_charx/bad_embedded_module", "module CharX module.risum payload is not an object");
-  }
-  let lorebook = convertCharacterBook(data["character_book"]);
-  let regex = risu["customScripts"] ?? [];
-  let trigger = risu["triggerscript"] ?? [];
-  if (embedded) {
-    regex = embedded["regex"] ?? [];
-    trigger = embedded["trigger"] ?? [];
-    if (embedded["lorebook"]) {
-      lorebook = structuredClone(embedded["lorebook"]);
-    }
-  }
-  if (!Array.isArray(lorebook)) {
-    throw new TranslationError("module_charx/bad_lorebook", "module CharX lorebook is not an array");
-  }
-  lorebook.push(...indicatorLore(data));
-  const moduleAssets = [];
-  const assetBytes = [];
-  let icon;
-  for (const rawAsset of array(data["assets"])) {
-    const asset = record(rawAsset);
-    if (!asset)
-      continue;
-    const type = string(asset["type"]);
-    const name = string(asset["name"]);
-    const uri = string(asset["uri"]);
-    const ext = typeof asset["ext"] === "string" ? asset["ext"] : "unknown";
-    if (type !== "x-risu-asset" && !(type === "icon" && name === "main")) {
-      continue;
-    }
-    const bytes = resolveEmbeddedAsset(uri, bundle.assets);
-    if (!bytes)
-      continue;
-    if (type === "x-risu-asset") {
-      moduleAssets.push([name, "", ext]);
-      assetBytes.push(bytes);
-    } else {
-      icon = { data: bytes, ext };
-    }
-  }
-  const sourceId = embedded && typeof embedded["id"] === "string" && embedded["id"].length > 0 ? embedded["id"] : "charx-import";
-  const toggles = typeof risu["toggles"] === "string" ? risu["toggles"] : "";
-  const module = structuredClone({
-    name: string(data["name"]),
-    description: string(data["creator_notes"]),
-    lorebook,
-    regex,
-    trigger,
-    lowLevelAccess: risu["lowLevelAccess"] ?? false,
-    hideIcon: risu["hideChatIcon"] ?? false,
-    backgroundEmbedding: risu["backgroundHTML"] ?? "",
-    assets: moduleAssets,
-    customModuleToggle: toggles,
-    ...typeof risu["moduleNamespace"] === "string" ? { namespace: risu["moduleNamespace"] } : {},
-    id: sourceId,
-    icon: ""
-  });
-  return {
-    module,
-    assets: assetBytes,
-    ...icon ? { icon } : {}
-  };
-}
-function decodeModuleCharx(bytes) {
-  return convertModuleCharxBundle(readCharx(bytes));
-}
-var init_module2 = __esm(() => {
-  init_base64();
-  init_errors();
-  init_reader();
-});
-
 // src/core/charx/index.ts
 var init_charx = __esm(() => {
   init_polyglot();
   init_reader();
-  init_module2();
+  init_module();
 });
 
 // src/core/preset/preset-labels.ts
@@ -17930,29 +17916,12 @@ function resolveSourceLore(input) {
   if (Array.isArray(fromModule) && fromModule.length > 0) {
     return fromModule;
   }
-  const book = record2(record2(record2(input.data.source?.card)?.["data"])?.["character_book"]);
-  const raw = book?.["entries"];
-  if (!Array.isArray(raw))
-    return [];
-  return raw.map((e) => {
-    const o = record2(e) ?? {};
-    const keys = Array.isArray(o["keys"]) ? o["keys"].filter((k) => typeof k === "string") : [];
-    const sec = Array.isArray(o["secondary_keys"]) ? o["secondary_keys"].filter((k) => typeof k === "string") : [];
-    return {
-      key: keys.join(","),
-      secondkey: sec.join(","),
-      insertorder: typeof o["insertion_order"] === "number" ? o["insertion_order"] : 0,
-      comment: typeof o["comment"] === "string" ? o["comment"] : typeof o["name"] === "string" ? o["name"] : "",
-      content: typeof o["content"] === "string" ? o["content"] : "",
-      mode: o["constant"] === true ? "constant" : "normal",
-      alwaysActive: o["constant"] === true,
-      selective: o["selective"] === true
-    };
-  });
+  return extractCharacterBookEntries(record2(record2(input.data.source?.card)?.["data"])?.["character_book"], []);
 }
 var IMPORTER_ADDED_EXTENSION_KEYS;
 var init_character_archive = __esm(() => {
   init_codec2();
+  init_translate();
   init_asset_paths();
   init_module_archive();
   init_lore_back_projection();
@@ -27831,7 +27800,7 @@ function buildRisuWorldInfoChatPlacements(active, entries, localLore = []) {
 }
 var planByActiveCard;
 var init_risu_world_info_depth_placement = __esm(() => {
-  init_module2();
+  init_module();
   init_lorebook2();
   init_lorebook_hash();
   init_lorebook();
@@ -37666,7 +37635,7 @@ var init_backend4 = __esm(() => {
   init_preset_labels2();
   init_risum();
   init_upload_reader();
-  init_module();
+  init_module2();
   init_lifecycle();
   init_staged_archive();
   init_backend();

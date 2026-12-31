@@ -10,6 +10,7 @@
 // where card.json cannot express an edit.
 
 import { encodeRisum } from "../risum/codec.js";
+import { extractCharacterBookEntries } from "../pipeline/translate.js";
 import type { CustomScript } from "../schemas/customscript.js";
 import type { LoreBook } from "../schemas/lorebook.js";
 import { planAssetPath, ZipNameSanitizer } from "./asset-paths.js";
@@ -401,22 +402,5 @@ function resolveSourceLore(input: BuildCharacterArchiveInput): readonly LoreBook
   if (Array.isArray(fromModule) && fromModule.length > 0) {
     return fromModule as readonly LoreBook[];
   }
-  const book = record(record(record(input.data.source?.card)?.["data"])?.["character_book"]);
-  const raw = book?.["entries"];
-  if (!Array.isArray(raw)) return [];
-  return raw.map((e) => {
-    const o = record(e) ?? {};
-    const keys = Array.isArray(o["keys"]) ? (o["keys"] as unknown[]).filter((k): k is string => typeof k === "string") : [];
-    const sec = Array.isArray(o["secondary_keys"]) ? (o["secondary_keys"] as unknown[]).filter((k): k is string => typeof k === "string") : [];
-    return {
-      key: keys.join(","),
-      secondkey: sec.join(","),
-      insertorder: typeof o["insertion_order"] === "number" ? o["insertion_order"] : 0,
-      comment: typeof o["comment"] === "string" ? o["comment"] : (typeof o["name"] === "string" ? o["name"] : ""),
-      content: typeof o["content"] === "string" ? o["content"] : "",
-      mode: o["constant"] === true ? "constant" : "normal",
-      alwaysActive: o["constant"] === true,
-      selective: o["selective"] === true,
-    } as unknown as LoreBook;
-  });
+  return extractCharacterBookEntries(record(record(input.data.source?.card)?.["data"])?.["character_book"], []);
 }
