@@ -99,9 +99,8 @@ export function createLorebookImporter(deps: LorebookImporterDeps): LorebookImpo
         return;
       }
       const existing = fetched.character.world_book_ids ?? [];
-      if (existing.length > 0) {
-        targetBookId = existing[0] ?? null;
-      }
+      const moduleBooks = new Set(Object.values(fetched.data.user_overrides.attached_module_world_books ?? {}));
+      targetBookId = existing.find((id) => !moduleBooks.has(id)) ?? null;
       targetBookName = `${fetched.character.name ?? 'character'}  - lore`;
       if (!targetBookId) {
         try {
