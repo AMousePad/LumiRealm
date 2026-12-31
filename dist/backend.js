@@ -36010,6 +36010,8 @@ function makeDeleteCardByChar(deps) {
       if (userId !== undefined) {
         const ok = await clearLumirealm(characterId, userId);
         log.info(`deleteCardByChar: clearLumirealm ok=${ok}`);
+        if (!ok)
+          throw new Error("the character could not be updated, its LumiRealm data was kept");
       } else {
         log.warn(`deleteCardByChar: soft remove skipped,userId not yet captured for char=${characterId}`);
       }
