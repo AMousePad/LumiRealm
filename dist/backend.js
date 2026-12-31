@@ -14250,8 +14250,17 @@ function createLifecycleEventHandlers(deps) {
       if (!characterId)
         return;
       deps.compiledByCharacter.delete(characterId);
-      const cachedWorldBookIds = deps.worldBookIdsByCharacter.get(characterId) ?? [];
+      const linkedWorldBookIds = deps.worldBookIdsByCharacter.get(characterId) ?? [];
       deps.worldBookIdsByCharacter.delete(characterId);
+      const ownedWorldBookIds = [];
+      for (const id of linkedWorldBookIds) {
+        try {
+          if (uid && await deps.isCharacterOwnedWorldBook(id, characterId, uid))
+            ownedWorldBookIds.push(id);
+        } catch (err) {
+          deps.log.warn(`CHARACTER_DELETED: world book ${id} kept, ownership check failed: ${deps.errMsg(err)}`);
+        }
+      }
       await deps.deleteCardByChar(characterId, uid, "cascade");
       if (uid) {
         const lastChat = deps.lastActiveChatByUser.get(uid);
@@ -14314,7 +14323,7 @@ function createLifecycleEventHandlers(deps) {
       deps.send({
         type: "cleanup_character_artifacts",
         characterId,
-        worldBookIds: cachedWorldBookIds
+        worldBookIds: ownedWorldBookIds
       }, uid);
     },
     CHARACTER_CREATED: async (raw, userId) => {
@@ -38279,6 +38288,10 @@ var init_backend4 = __esm(() => {
     listCards,
     pushCards,
     deleteCardByChar,
+    isCharacterOwnedWorldBook: async (worldBookId, characterId, userId) => {
+      const metadata = (await spindle.world_books.get(worldBookId, userId))?.metadata;
+      return metadata?.auto_managed_by_character === true && (metadata.source_character_id ?? characterId) === characterId;
+    },
     journalStorage,
     readImageJournalFile,
     clearImageJournal,

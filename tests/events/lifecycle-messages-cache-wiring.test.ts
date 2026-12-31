@@ -54,6 +54,7 @@ function makeDeps(log: CallLog): LifecycleEventHandlerDeps {
     listCards: async () => [],
     pushCards: () => {},
     deleteCardByChar: async () => {},
+    isCharacterOwnedWorldBook: async () => false,
     journalStorage: () => ({} as unknown as ReturnType<LifecycleEventHandlerDeps["journalStorage"]>),
     readImageJournalFile: async () => null,
     clearImageJournal: async () => {},

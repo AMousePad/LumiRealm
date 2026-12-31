@@ -102,6 +102,8 @@ export interface LifecycleEventHandlerDeps {
     userId: string | undefined,
     mode: 'soft' | 'cascade',
   ) => Promise<void>;
+  /** True only for a book the import created for this character, never one the user linked. */
+  readonly isCharacterOwnedWorldBook: (worldBookId: string, characterId: string, userId: string) => Promise<boolean>;
   readonly journalStorage: () => JournalStorage;
   readonly readImageJournalFile: (
     storage: JournalStorage,
@@ -587,8 +589,16 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       deps.log.info(`event CHARACTER_DELETED characterId=${characterId ?? '?'}`);
       if (!characterId) return;
       deps.compiledByCharacter.delete(characterId);
-      const cachedWorldBookIds = deps.worldBookIdsByCharacter.get(characterId) ?? [];
+      const linkedWorldBookIds = deps.worldBookIdsByCharacter.get(characterId) ?? [];
       deps.worldBookIdsByCharacter.delete(characterId);
+      const ownedWorldBookIds: string[] = [];
+      for (const id of linkedWorldBookIds) {
+        try {
+          if (uid && await deps.isCharacterOwnedWorldBook(id, characterId, uid)) ownedWorldBookIds.push(id);
+        } catch (err) {
+          deps.log.warn(`CHARACTER_DELETED: world book ${id} kept, ownership check failed: ${deps.errMsg(err)}`);
+        }
+      }
       await deps.deleteCardByChar(characterId, uid, 'cascade');
 
       if (uid) {
@@ -682,7 +692,7 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       deps.send({
         type: 'cleanup_character_artifacts',
         characterId,
-        worldBookIds: cachedWorldBookIds,
+        worldBookIds: ownedWorldBookIds,
       }, uid);
     },
 

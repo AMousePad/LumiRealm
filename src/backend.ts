@@ -882,6 +882,11 @@ const lifecycle = createLifecycleEventHandlers({
   listCards,
   pushCards,
   deleteCardByChar,
+  isCharacterOwnedWorldBook: async (worldBookId, characterId, userId) => {
+    const metadata = (await spindle.world_books.get(worldBookId, userId))?.metadata;
+    return metadata?.auto_managed_by_character === true
+      && (metadata.source_character_id ?? characterId) === characterId;
+  },
   journalStorage,
   readImageJournalFile,
   clearImageJournal,

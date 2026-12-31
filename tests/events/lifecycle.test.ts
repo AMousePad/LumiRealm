@@ -71,6 +71,7 @@ function harness(options: {
     listCards: async () => [],
     pushCards: () => {},
     deleteCardByChar: async () => {},
+    isCharacterOwnedWorldBook: async () => false,
     journalStorage: () => ({}) as never,
     readImageJournalFile: async () => null,
     clearImageJournal: async () => {},
