@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import type { TriggerEffect } from '../../src/core/schemas/triggerscript.js';
-import { runTriggerEffects } from '../helpers/trigger-runtime.js';
+import { basicTriggerContext, runTriggerEffects } from '../helpers/trigger-runtime.js';
 
 const set = (name: string, value: string, kind = 'value', indent = 0): TriggerEffect => ({
   type: 'v2SetVar', var: name, value, valueType: kind, operator: '=', indent,
@@ -83,4 +83,19 @@ for (const execution of ['interpreted', 'compiled'] as const) describe(`trigger 
     ], {}, {}, [], execution);
     expect(saved).toEqual({ identity: 'Character/User', context: 'null/0/{{asset::portrait}}', legacy: 'legacy block' });
   });
+});
+
+test('a leading Lua effect does not stop templates in its conditions or later effects', async () => {
+  const { saved } = await runTriggerEffects([
+    { type: 'triggerlua', code: 'function unused() return "{{char}}" end' },
+    set('out', '{{getvar::expected}}'),
+  ], { current: 'yes', expected: 'yes' }, {}, [{ type: 'var', var: 'current', value: '{{getvar::expected}}', operator: '=' }]);
+  expect(saved.out).toBe('yes');
+});
+
+test('a Lua body alone prepares no template context', async () => {
+  let prepared = 0;
+  await runTriggerEffects([{ type: 'triggerlua', code: 'function unused() return "{{char}}" end' }], {},
+    { luaTemplate: text => text, templateContext: async () => { prepared++; return basicTriggerContext(); } });
+  expect(prepared).toBe(0);
 });

@@ -17807,12 +17807,11 @@ function hasTriggerTemplate(value) {
   return /\{[{#]|<(?:user|char|bot)>/i.test(value);
 }
 function triggerNeedsTemplates(trigger) {
-  const first = trigger.effect[0]?.type;
-  if (first === "triggerlua" || first === "triggercode")
-    return false;
-  if (trigger.conditions.some((condition) => condition.type === "var"))
+  const conditions = trigger.conditions ?? [];
+  const effects = trigger.effect.filter((effect) => effect.type !== "triggerlua" && effect.type !== "triggercode");
+  if (conditions.some((condition) => condition.type === "var"))
     return true;
-  return [...trigger.conditions, ...trigger.effect].some((entry) => Object.values(entry).some((value) => typeof value === "string" && hasTriggerTemplate(value)));
+  return [...conditions, ...effects].some((entry) => Object.values(entry).some((value) => typeof value === "string" && hasTriggerTemplate(value)));
 }
 
 // src/core/triggers/control-flow.ts
