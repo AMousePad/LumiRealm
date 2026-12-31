@@ -281,13 +281,7 @@ const {
   listLumirealmCharacterIds: async (userId) =>
     (await characterStore.list(userId)).filter((e) => e.data !== null).map((e) => e.character.id),
   listModuleIds: async (userId) => (await moduleStore.list(userId)).map((m) => m.id),
-  characterExists: async (userId, id) => {
-    try {
-      return (await spindle.characters.get(id, userId)) !== null;
-    } catch {
-      return false;
-    }
-  },
+  characterExists: async (userId, id) => (await spindle.characters.get(id, userId)) !== null,
   moduleExists: async (userId, id) => {
     try {
       return (await moduleStore.read(userId, id)) !== null;
