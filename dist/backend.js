@@ -8433,6 +8433,7 @@ function applyDecoratorsToEntry(entry, decorators) {
       applied.push(dec);
     } else if (outcome.kind === "stashed") {
       stashed.push(dec);
+      suspended = suspendsInRisu(dec);
     } else {
       dropped.push({ decorator: dec, reason: outcome.reason });
       suspended = true;
@@ -8472,6 +8473,18 @@ function applyDecoratorsToEntry(entry, decorators) {
     patch.extensions = ext;
   }
   return { patch, applied, stashed, dropped };
+}
+function suspendsInRisu({ name, args }) {
+  switch (name) {
+    case "is_greeting":
+    case "activate_only_after":
+    case "activate_only_every":
+      return Number.isNaN(parseInt(args[0] ?? "", 10));
+    case "disable_ui_prompt":
+      return args[0] !== "post_history_instructions" && args[0] !== "system_prompt";
+    default:
+      return SUSPENDING_DECORATORS.has(name);
+  }
 }
 function applyOne(dec, state) {
   const { name, args } = dec;
@@ -8607,7 +8620,7 @@ function applyOne(dec, state) {
     }
   }
 }
-var TIER1_DECORATOR_NAMES, TIER2_DECORATOR_NAMES;
+var TIER1_DECORATOR_NAMES, SUSPENDING_DECORATORS, TIER2_DECORATOR_NAMES;
 var init_lorebook_decorators = __esm(() => {
   TIER1_DECORATOR_NAMES = new Set([
     "position",
@@ -8627,6 +8640,14 @@ var init_lorebook_decorators = __esm(() => {
     "activate",
     "dont_activate",
     "end"
+  ]);
+  SUSPENDING_DECORATORS = new Set([
+    "keep_activate_after_match",
+    "dont_activate_after_match",
+    "instruct_depth",
+    "reverse_instruct_depth",
+    "instruct_scan_depth",
+    "is_user_icon"
   ]);
   TIER2_DECORATOR_NAMES = new Set([
     "is_greeting",
@@ -26354,6 +26375,15 @@ function mergeLlmText(content, text) {
 
 // src/payload/lorebook-decorator-runtime.ts
 function readDecorators(entry) {
+  const records = readDeclaredDecorators(entry);
+  if (!records.some((record) => record.fallback))
+    return records;
+  const parsed = records.map((record, lineIndex) => ({ ...record, isFallback: record.fallback === true, lineIndex }));
+  const { applied, stashed, dropped } = applyDecoratorsToEntry({ key: [], extensions: {} }, parsed);
+  const reached = new Set([...applied, ...stashed, ...dropped.map((drop) => drop.decorator)]);
+  return parsed.filter((record) => reached.has(record));
+}
+function readDeclaredDecorators(entry) {
   const raw = entry.extensions["_risu_decorators"];
   if (Array.isArray(raw) && raw.length > 0) {
     const out = [];
@@ -26908,6 +26938,7 @@ ${plan.content}` });
 }
 var RISU_FALLBACK_SCAN_DEPTH = 4, TIER2_PRE_ACTIVATION_GATES, INJECT_DECORATOR_NAMES, RISU_SLOT_TOKENS;
 var init_lorebook_decorator_runtime = __esm(() => {
+  init_lorebook_decorators();
   TIER2_PRE_ACTIVATION_GATES = new Set([
     "is_greeting",
     "activate_only_after",

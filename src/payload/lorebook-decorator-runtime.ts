@@ -1,3 +1,4 @@
+import { applyDecoratorsToEntry } from '../core/mappers/lorebook-decorators.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
 
 // Tier 2 + Tier 3 lorebook decorator runtime. Tier 2 are pre-activation gates
@@ -130,7 +131,17 @@ const INJECT_DECORATOR_NAMES = new Set<string>([
   'inject_prepend',
 ]);
 
+/** Drops the @@@ lines Risu would not reach. */
 function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
+  const records = readDeclaredDecorators(entry);
+  if (!records.some((record) => record.fallback)) return records;
+  const parsed = records.map((record, lineIndex) => ({ ...record, isFallback: record.fallback === true, lineIndex }));
+  const { applied, stashed, dropped } = applyDecoratorsToEntry({ key: [], extensions: {} }, parsed);
+  const reached = new Set([...applied, ...stashed, ...dropped.map((drop) => drop.decorator)]);
+  return parsed.filter((record) => reached.has(record));
+}
+
+function readDeclaredDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
   const raw = entry.extensions['_risu_decorators'];
   if (Array.isArray(raw) && raw.length > 0) {
     const out: DecoratorRecord[] = [];

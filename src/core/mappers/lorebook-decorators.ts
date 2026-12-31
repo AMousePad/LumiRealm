@@ -162,7 +162,7 @@ export function applyDecoratorsToEntry(
       applied.push(dec);
     } else if (outcome.kind === "stashed") {
       stashed.push(dec);
-      // Tier 2/3 are recognised by Risu, no suspend.
+      suspended = suspendsInRisu(dec);
     } else {
       // Dropped: Risu would have suspended.
       dropped.push({ decorator: dec, reason: outcome.reason });
@@ -201,6 +201,29 @@ export function applyDecoratorsToEntry(
   return { patch, applied, stashed, dropped };
 }
 
+
+// Risu's decorator callback returns false for these, which arms the next @@@ line.
+const SUSPENDING_DECORATORS: ReadonlySet<string> = new Set([
+  "keep_activate_after_match",
+  "dont_activate_after_match",
+  "instruct_depth",
+  "reverse_instruct_depth",
+  "instruct_scan_depth",
+  "is_user_icon",
+]);
+
+function suspendsInRisu({ name, args }: ParsedDecorator): boolean {
+  switch (name) {
+    case "is_greeting":
+    case "activate_only_after":
+    case "activate_only_every":
+      return Number.isNaN(parseInt(args[0] ?? "", 10));
+    case "disable_ui_prompt":
+      return args[0] !== "post_history_instructions" && args[0] !== "system_prompt";
+    default:
+      return SUSPENDING_DECORATORS.has(name);
+  }
+}
 
 type ApplyOutcome =
   | { kind: "applied" }
