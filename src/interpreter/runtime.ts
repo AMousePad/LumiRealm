@@ -346,7 +346,8 @@ export async function makeRisuTriggerRuntime(
   }
 
   async function runLLM(value: unknown, model: string, streaming?: boolean): Promise<string> {
-    return _runLLM(api, routing, value, model, streaming);
+    await prepareTemplates();
+    return _runLLM(api, { ...routing, parseTemplate: text => resolve(text, 'value') }, value, model, streaming);
   }
 
   async function checkSimilarity(value: unknown, source: unknown): Promise<never> {

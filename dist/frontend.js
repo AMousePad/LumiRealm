@@ -19404,6 +19404,19 @@ function createLuaImages({ api, lowLevelAccess, characterId, routing }) {
 
 // src/interpreter/runtime/llm.ts
 var _log2 = makeSafeLogger("runtime.runLLM");
+function parseChatML(data) {
+  const text = data.trim();
+  if (!text.startsWith("<|im_start|>"))
+    return null;
+  return text.split("<|im_start|>").filter((part) => part !== "").map((part) => {
+    const header = part.match(/^(user|system|assistant)(?:<\|im_sep\|>|[ \n])/);
+    const body = (header ? part.slice(header[0].length) : part).trim();
+    return {
+      role: header?.[1] ?? "user",
+      content: (body.endsWith("<|im_end|>") ? body.slice(0, -"<|im_end|>".length) : body).replace(/<Thoughts>(.+)<\/Thoughts>/gms, "")
+    };
+  });
+}
 async function runLLM(api, routing, value, model, _streaming) {
   if (!api.llm)
     return "Error: api.llm not available";
@@ -19413,7 +19426,7 @@ async function runLLM(api, routing, value, model, _streaming) {
   const paramsWire = useSubmodel ? routing.submodelParamsWire : null;
   const prefillCompat = useSubmodel ? routing.submodelPrefillCompat : routing.auxPrefillCompat;
   const req = {
-    messages: [{ role: "user", content: toStr(value) }],
+    messages: parseChatML(toStr(value))?.map((message) => ({ ...message, content: routing.parseTemplate?.(message.content) ?? message.content })) ?? [{ role: "user", content: toStr(value) }],
     ...connId ? { connectionId: connId } : {},
     ...modelOverride ? { model: modelOverride } : {},
     ...paramsWire ? { parameters: paramsWire } : {},
@@ -20140,7 +20153,8 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     return unsupported("alertSelect", "requires api.ui.pick");
   }
   async function runLLM2(value, model, streaming) {
-    return runLLM(api, routing, value, model, streaming);
+    await prepareTemplates();
+    return runLLM(api, { ...routing, parseTemplate: (text) => resolve(text, "value") }, value, model, streaming);
   }
   async function checkSimilarity(value, source) {
     return unsupported("checkSimilarity", "requires HypaProcessor / vector-store equivalent; corpus usage = 0 effects");

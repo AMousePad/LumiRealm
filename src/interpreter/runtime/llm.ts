@@ -18,6 +18,23 @@ export interface SubmodelRouting {
   readonly auxDebugCapture?: ((event: AuxDebugCaptureEvent) => void) | undefined;
   readonly submodelPrefillCompat?: boolean;
   readonly auxPrefillCompat?: boolean;
+  /** Evaluates each ChatML body, which Risu's parseChatML does after splitting. */
+  readonly parseTemplate?: (text: string) => string;
+}
+
+// Risu's parseChatML. Returns null when the text does not open with a ChatML marker.
+function parseChatML(data: string): { role: string; content: string }[] | null {
+  const text = data.trim();
+  if (!text.startsWith('<|im_start|>')) return null;
+  return text.split('<|im_start|>').filter(part => part !== '').map(part => {
+    const header = part.match(/^(user|system|assistant)(?:<\|im_sep\|>|[ \n])/);
+    const body = (header ? part.slice(header[0].length) : part).trim();
+    return {
+      role: header?.[1] ?? 'user',
+      content: (body.endsWith('<|im_end|>') ? body.slice(0, -'<|im_end|>'.length) : body)
+        .replace(/<Thoughts>(.+)<\/Thoughts>/gms, ''),
+    };
+  });
 }
 
 // model is a CHANNEL keyword ('model' | 'submodel'), not a model name.
@@ -42,7 +59,8 @@ export async function runLLM(
     parameters?: Record<string, number>;
     prefillCompat?: boolean;
   } = {
-    messages: [{ role: 'user', content: toStr(value) }],
+    messages: parseChatML(toStr(value))?.map(message => ({ ...message, content: routing.parseTemplate?.(message.content) ?? message.content }))
+      ?? [{ role: 'user', content: toStr(value) }],
     ...(connId ? { connectionId: connId } : {}),
     ...(modelOverride ? { model: modelOverride } : {}),
     ...(paramsWire ? { parameters: paramsWire } : {}),

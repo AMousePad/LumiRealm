@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { runLLM, parseLuaPromptArg, type SubmodelRouting } from '../../../src/interpreter/runtime/llm.js';
 import type { HostApi } from '../../../src/interpreter/host.js';
+import { makeRisuTriggerRuntime } from '../../../src/interpreter/runtime.js';
+import { makeDispatcherScriptNS } from '../../../src/interpreter/dispatcher.js';
+import { basicTriggerContext } from '../../helpers/trigger-runtime.js';
 
 const NO_ROUTING: SubmodelRouting = {
   submodelConnectionId: null,
@@ -134,4 +137,20 @@ describe('parseLuaPromptArg', () => {
     const r = parseLuaPromptArg(42);
     expect(r).toEqual([{ role: 'user', content: '42' }]);
   });
+});
+
+test('runLLM splits ChatML into roles and evaluates each body, like Risu parseChatML', async () => {
+  const requests: unknown[] = [];
+  const api = {
+    chat: { getMessages: async () => [], getMetadata: async () => null },
+    characters: { get: async () => null },
+    llm: { generate: async (request: { messages: unknown }) => { requests.push(request.messages); return { content: 'ok' }; } },
+  } as unknown as HostApi;
+  const runtime = await makeRisuTriggerRuntime(api, {}, makeDispatcherScriptNS(), { templateContext: basicTriggerContext });
+  await runtime.runLLM('<|im_start|>system\nBe {{user}}<|im_end|>\n<|im_start|>user<|im_sep|>Hi<|im_end|>\n<|im_start|>assistant <Thoughts>t</Thoughts>Yo', 'model');
+  await runtime.runLLM('say <|im_start|>user\nHi', 'model');
+  expect(requests).toEqual([
+    [{ role: 'system', content: 'Be User' }, { role: 'user', content: 'Hi' }, { role: 'assistant', content: 'Yo' }],
+    [{ role: 'user', content: 'say <|im_start|>user\nHi' }],
+  ]);
 });
