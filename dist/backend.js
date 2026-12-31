@@ -19537,9 +19537,11 @@ var init_cbs = __esm(() => {
 
 // src/interpreter/evaluator/strip-setvar.ts
 function hasSetvarFamily(text) {
-  if (!text.includes("{{"))
-    return false;
-  return /\{\{\s*(?:setvar|addvar|setdefaultvar|set_var|add_var|set_default_var)\s*:/i.test(text);
+  for (const [, name] of text.matchAll(/\{\{([^:{}]*):/g)) {
+    if (SETVAR_FAMILY.has(normalizeMacroName(name)))
+      return true;
+  }
+  return false;
 }
 function leafName(inner) {
   const colon = inner.indexOf(":");
