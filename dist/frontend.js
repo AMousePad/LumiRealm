@@ -22801,7 +22801,7 @@ function parseDisplayCaller(input, recorder) {
 }
 
 // src/bghtml/strip-imports.ts
-var IMPORT_RULE_RE = /@import\s+(?:url\(\s*["']?[^)"']*["']?\s*\)|["'][^"']*["'])[^;]*;/gi;
+var IMPORT_RULE_RE = /@import\s*(?:url\(\s*["']?[^)"']*["']?\s*\)|["'][^"']*["'])[^;]*;/gi;
 function stripCssImports(css) {
   if (!css || !/@import/i.test(css))
     return css;

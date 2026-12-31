@@ -19,6 +19,10 @@ describe("stripCssImports", () => {
     expect(out).toContain(".foo");
   });
 
+  test("minified @import without whitespace", () => {
+    expect(stripCssImports('@import"https://x.com/a.css";.bar { }')).toBe(".bar { }");
+  });
+
   test("@import url('...') with quotes", () => {
     const css = `@import url('https://x.com/a.css');\n.bar { }`;
     expect(stripCssImports(css)).not.toContain("@import");

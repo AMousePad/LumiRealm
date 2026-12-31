@@ -1,5 +1,5 @@
 
-const IMPORT_RULE_RE = /@import\s+(?:url\(\s*["']?[^)"']*["']?\s*\)|["'][^"']*["'])[^;]*;/gi;
+const IMPORT_RULE_RE = /@import\s*(?:url\(\s*["']?[^)"']*["']?\s*\)|["'][^"']*["'])[^;]*;/gi;
 
 /** Remove every top-level `@import` rule from `css`. Idempotent. */
 export function stripCssImports(css: string): string {
