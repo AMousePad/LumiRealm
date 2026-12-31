@@ -102,7 +102,8 @@ export function evaluate(
   ctx: EvaluatorCtx,
   opts: EvaluatorOptions = {},
 ): string {
-  const callStack = (opts.callStack ?? ctx.callStack ?? 0) + 1;
+  const calls = opts.calls ?? { count: opts.callStack ?? ctx.callStack ?? 0 };
+  const callStack = ++calls.count;
   if (callStack > CALL_STACK_LIMIT) {
     return "ERROR: Call stack limit reached";
   }
@@ -271,7 +272,7 @@ export function evaluate(
 
         // {{call::name::arg0::arg1}}
         if (dat.startsWith("call::")) {
-          if (callStack > CALL_STACK_LIMIT) {
+          if (calls.count > CALL_STACK_LIMIT) {
             nested[0] += "ERROR: Call stack limit reached";
             break;
           }
@@ -283,7 +284,7 @@ export function evaluate(
             for (let i = 0; i < argData.length; i++) {
               data = data.replaceAll(`{{arg::${i}}}`, argData[i] ?? "");
             }
-            nested[0] += evaluate(data, innerCtx, { callStack });
+            nested[0] += evaluate(data, innerCtx, { calls });
             break;
           }
         }

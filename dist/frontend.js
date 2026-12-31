@@ -14689,7 +14689,8 @@ function rewindLastSentence(root) {
   return trimmed.substring(0, trimPointer).trimEnd();
 }
 function evaluate(template, ctx, opts = {}) {
-  const callStack = (opts.callStack ?? ctx.callStack ?? 0) + 1;
+  const calls = opts.calls ?? { count: opts.callStack ?? ctx.callStack ?? 0 };
+  const callStack = ++calls.count;
   if (callStack > CALL_STACK_LIMIT) {
     return "ERROR: Call stack limit reached";
   }
@@ -14817,7 +14818,7 @@ function evaluate(template, ctx, opts = {}) {
           }
         }
         if (dat.startsWith("call::")) {
-          if (callStack > CALL_STACK_LIMIT) {
+          if (calls.count > CALL_STACK_LIMIT) {
             nested[0] += "ERROR: Call stack limit reached";
             break;
           }
@@ -14829,7 +14830,7 @@ function evaluate(template, ctx, opts = {}) {
             for (let i = 0;i < argData.length; i++) {
               data = data.replaceAll(`{{arg::${i}}}`, argData[i] ?? "");
             }
-            nested[0] += evaluate(data, innerCtx, { callStack });
+            nested[0] += evaluate(data, innerCtx, { calls });
             break;
           }
         }
