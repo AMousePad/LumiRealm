@@ -1393,7 +1393,7 @@ function removeFromIndex(index, id) {
   const next = index.entries.filter((e) => e.id !== id);
   if (next.length === index.entries.length)
     return index;
-  return { schema_version: MODULE_SCHEMA_VERSION, entries: next };
+  return { ...index, schema_version: MODULE_SCHEMA_VERSION, entries: next };
 }
 async function readIndex(storage, userId) {
   try {

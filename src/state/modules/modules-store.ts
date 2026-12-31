@@ -166,7 +166,7 @@ export function upsertIndex(index: ModuleIndex, entry: ModuleIndexEntry): Module
 export function removeFromIndex(index: ModuleIndex, id: string): ModuleIndex {
   const next = index.entries.filter((e) => e.id !== id);
   if (next.length === index.entries.length) return index;
-  return { schema_version: MODULE_SCHEMA_VERSION, entries: next };
+  return { ...index, schema_version: MODULE_SCHEMA_VERSION, entries: next };
 }
 
 const EMPTY_INDEX: ModuleIndex = {
