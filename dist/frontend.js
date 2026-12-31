@@ -7022,7 +7022,7 @@ register12("emotion", (ctx, args) => {
   const name = String(args[0] ?? "");
   if (!name)
     return "";
-  const hit = findAsset(ctx, ctx.character.emotionImages, name, ctx.legacyMediaFindings);
+  const hit = findAsset(ctx, ctx.character.emotionImages, name, true);
   if (!hit)
     return "";
   return imgTag(hit.src);
