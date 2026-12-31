@@ -15249,7 +15249,11 @@ function freshParserContext(base) {
       return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0)
       return text;
-    const nested = out.visualize === true ? { ...out, visualize: false } : out;
+    const nested = {
+      ...out,
+      functions: makeFunctionRegistry(),
+      ...out.visualize === true ? { visualize: false } : {}
+    };
     const callStack = this.callStack ?? 0;
     if (callStack > 1)
       this.callStack = callStack + 1;

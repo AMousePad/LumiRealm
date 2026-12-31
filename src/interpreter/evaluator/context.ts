@@ -448,7 +448,9 @@ export function freshParserContext(base: Omit<EvaluatorCtx, 'functions' | 'tempV
   (out as { evaluate?: (text: string) => string }).evaluate = function (this: { callStack?: number }, text: string) {
     if (typeof text !== "string" || text.length === 0) return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0) return text;
-    const nested = out.visualize === true ? { ...out, visualize: false } : out;
+    const nested = {
+      ...out, functions: makeFunctionRegistry(), ...(out.visualize === true ? { visualize: false } : {}),
+    };
     const callStack = this.callStack ?? 0;
     // Siblings inside a reparse share the limit like Risu's matcherObj, or self-references branch exponentially.
     if (callStack > 1) this.callStack = callStack + 1;
