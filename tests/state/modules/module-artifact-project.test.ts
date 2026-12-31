@@ -39,6 +39,14 @@ describe('projectModuleLorebookEntries', () => {
     expect(out[0]!.key).toEqual(['k']);
   });
 
+  test('constant mode without alwaysActive stays inactive', () => {
+    const out = projectModuleLorebookEntries('mod-X', [
+      { key: '', content: 'x', mode: 'constant', alwaysActive: false },
+      { key: '', content: 'y', mode: 'constant', alwaysActive: true },
+    ]);
+    expect(out.map((entry) => entry.constant)).toEqual([undefined, true]);
+  });
+
   test('forwards key array verbatim', () => {
     const out = projectModuleLorebookEntries('mod-X', [
       { key: ['alice', 'bob'], content: 'hello' },

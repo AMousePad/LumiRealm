@@ -53,7 +53,7 @@ function mapMode(e: LoreBook): { constant: boolean; disabled: boolean; position:
   if (e.mode === "folder") {
     return { constant: false, disabled: true, position: 0 };
   }
-  const constant = e.mode === "constant" || !!e.alwaysActive;
+  const constant = !!e.alwaysActive;
   return { constant, disabled: false, position: 0 };
 }
 

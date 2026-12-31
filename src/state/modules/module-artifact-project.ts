@@ -128,14 +128,10 @@ export function projectModuleLorebookEntries(
         ? [keyRaw]
         : [];
     if (key.length === 0 && content.length === 0) continue;
-    // Risu native shape uses alwaysActive + mode='constant' for the
-    // constant flag and mode='folder' for display headers. See
-    // mappers/lorebook.ts mapMode(). Also accept the CCSv3 shape
-    // (`constant: bool`) for FE-shaped inputs / re-installs.
+    // Only alwaysActive activates in Risu, mode='constant' alone is editor metadata.
     const isConstant =
       eo['constant'] === true ||
-      eo['alwaysActive'] === true ||
-      eo['mode'] === 'constant';
+      eo['alwaysActive'] === true;
     const isFolder = eo['mode'] === 'folder';
     const disabled = isFolder
       ? true

@@ -8762,7 +8762,7 @@ function mapMode(e) {
   if (e.mode === "folder") {
     return { constant: false, disabled: true, position: 0 };
   }
-  const constant = e.mode === "constant" || !!e.alwaysActive;
+  const constant = !!e.alwaysActive;
   return { constant, disabled: false, position: 0 };
 }
 function buildExtensions2(e, idx) {

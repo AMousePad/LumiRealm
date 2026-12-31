@@ -85,12 +85,12 @@ describe("mapLoreBookEntry — field mapping", () => {
     expect(out.depth).toBe(0);
   });
 
-  test("mode='constant' → constant=true, disabled=false", () => {
+  test("mode='constant' alone does not activate the entry", () => {
     const out = mapLoreBookEntry(
       parseLoreBook({ ...baseEntry, mode: "constant" }),
       "wb", new Map(), fakeNow(), fakeUuid,
     );
-    expect(out.constant).toBe(true);
+    expect(out.constant).toBe(false);
     expect(out.disabled).toBe(false);
   });
 
