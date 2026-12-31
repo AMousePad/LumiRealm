@@ -18745,6 +18745,7 @@ function cloneInvocation(state) {
     messagesCache: state.messagesCache.map((message) => ({ ...message })),
     ...state.firstMessage !== undefined ? { firstMessage: state.firstMessage } : {},
     stopSending: state.stopSending,
+    ...state.recursiveCount !== undefined ? { recursiveCount: state.recursiveCount } : {},
     live: state.live
   };
 }
@@ -20148,6 +20149,10 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     return unsupported("runImgGen", "requires Lumiverse-side image-gen pipeline; corpus usage = 0 effects");
   }
   async function runTrigger(name) {
+    const calls = invocation.recursiveCount ?? 0;
+    if (calls >= 10 && !lowLevelAccess)
+      return;
+    invocation.recursiveCount = calls + 1;
     await luaChat.drain();
     const mod = await scriptNs.require("risu-manual-" + toStr(name));
     if (!mod || typeof mod.run !== "function")

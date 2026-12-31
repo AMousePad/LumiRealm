@@ -249,3 +249,17 @@ test('standalone real writes before and between child calls keep the host baseli
   expect(edits).toEqual(['first', 'changed', 'second', 'changed']);
   expect(messages[0]?.content).toBe('changed');
 });
+
+test('nested calls without low level access stop after ten, like Risu recursiveCount', async () => {
+  const count: TriggerEffect = { type: 'v2SetVar', var: 'n', value: '1', valueType: 'value', operator: '+=', indent: 0 };
+  const recursive = await run([trigger('outer', [count, { type: 'v2RunTrigger', target: 'outer', indent: 0 }])]);
+  expect(recursive.saved).toEqual({ n: '11' });
+  const siblings = await run([trigger('outer', Array.from({ length: 12 }, () => call)), trigger('child', [count])]);
+  expect(siblings.saved).toEqual({ n: '10' });
+});
+
+test('low level access lifts the nested call limit', async () => {
+  const count: TriggerEffect = { type: 'v2SetVar', var: 'n', value: '1', valueType: 'value', operator: '+=', indent: 0 };
+  const result = await run([{ ...trigger('outer', Array.from({ length: 12 }, () => call)), lowLevelAccess: true }, trigger('child', [count])]);
+  expect(result.saved).toEqual({ n: '12' });
+});

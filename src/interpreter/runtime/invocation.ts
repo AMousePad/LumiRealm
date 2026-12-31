@@ -12,6 +12,8 @@ export interface TriggerInvocationState {
   messagesCache?: HostMessage[];
   firstMessage?: string;
   stopSending: boolean;
+  /** Risu's arg.recursiveCount: calls made by this frame plus those of its callers. */
+  recursiveCount?: number;
   live?: {
     varsCache: Variables;
     messagesCache?: HostMessage[];
@@ -95,6 +97,7 @@ export function cloneInvocation(state: TriggerInvocationState): TriggerInvocatio
     messagesCache: state.messagesCache!.map(message => ({ ...message })),
     ...(state.firstMessage !== undefined ? { firstMessage: state.firstMessage } : {}),
     stopSending: state.stopSending,
+    ...(state.recursiveCount !== undefined ? { recursiveCount: state.recursiveCount } : {}),
     live: state.live!,
   };
 }

@@ -359,6 +359,9 @@ export async function makeRisuTriggerRuntime(
   }
 
   async function runTrigger(name: unknown): Promise<void> {
+    const calls = invocation.recursiveCount ?? 0;
+    if (calls >= 10 && !lowLevelAccess) return;
+    invocation.recursiveCount = calls + 1;
     await luaChat.drain();
     const mod = await scriptNs.require('risu-manual-' + toStr(name)) as { run?: (ctx: unknown) => Promise<{ aborted?: boolean } | 'abort' | void> } | null;
     if (!mod || typeof mod.run !== 'function') return;
