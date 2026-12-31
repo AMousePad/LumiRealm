@@ -154,7 +154,6 @@ export function createApplySvgRasterIndex(
     for (const [chatId, active] of activeCardByChat) {
       if (active.card.character_id === characterId) {
         activeCardByChat.delete(chatId);
-        onActiveChatEvicted?.(chatId);
         evictedChatIds.push(chatId);
       }
     }
@@ -163,8 +162,9 @@ export function createApplySvgRasterIndex(
         `applySvgRasterIndex: invalidated ${evictedChatIds.length} active-card entries for char=${characterId}`,
       );
       for (const chatId of evictedChatIds) {
+        let reloaded: ActiveCard | null = null;
         try {
-          const reloaded = await ensureActiveCardForChat(chatId, null, userId);
+          reloaded = await ensureActiveCardForChat(chatId, null, userId);
           if (reloaded) {
             invalidateMacroInterceptorForChat(chatId);
             await refreshBgHtml(reloaded, chatId, userId);
@@ -172,6 +172,7 @@ export function createApplySvgRasterIndex(
         } catch (err) {
           log.warn(`applySvgRasterIndex: refresh chat=${chatId} threw: ${errMsg(err)}`);
         }
+        if (!reloaded) onActiveChatEvicted?.(chatId);
       }
     }
   };

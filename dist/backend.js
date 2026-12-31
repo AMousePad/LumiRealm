@@ -13167,15 +13167,15 @@ function createApplySvgRasterIndex(deps) {
     for (const [chatId, active] of activeCardByChat) {
       if (active.card.character_id === characterId) {
         activeCardByChat.delete(chatId);
-        onActiveChatEvicted?.(chatId);
         evictedChatIds.push(chatId);
       }
     }
     if (evictedChatIds.length > 0) {
       log.info(`applySvgRasterIndex: invalidated ${evictedChatIds.length} active-card entries for char=${characterId}`);
       for (const chatId of evictedChatIds) {
+        let reloaded = null;
         try {
-          const reloaded = await ensureActiveCardForChat(chatId, null, userId);
+          reloaded = await ensureActiveCardForChat(chatId, null, userId);
           if (reloaded) {
             invalidateMacroInterceptorForChat(chatId);
             await refreshBgHtml(reloaded, chatId, userId);
@@ -13183,6 +13183,8 @@ function createApplySvgRasterIndex(deps) {
         } catch (err) {
           log.warn(`applySvgRasterIndex: refresh chat=${chatId} threw: ${errMsg(err)}`);
         }
+        if (!reloaded)
+          onActiveChatEvicted?.(chatId);
       }
     }
   };
@@ -35076,7 +35078,6 @@ function createCharacterModuleAttach(deps) {
     for (const [chatId, active] of activeCardByChat) {
       if (active.card.character_id === characterId && active.ownerUserId === userId) {
         activeCardByChat.delete(chatId);
-        onActiveChatEvicted?.(chatId);
         clearActiveAssetIndexes(chatId);
         clearActiveCharacterImage(chatId);
         clearActiveScriptstateDefaults(chatId);
@@ -35092,10 +35093,18 @@ function createCharacterModuleAttach(deps) {
     log.info(`invalidateActiveForCharacter: char=${characterId} evictedChats=${evicted}`);
     const visibleChat = visibleChatForUser(userId);
     for (const chatId of evictedChats) {
-      if (visibleChat !== undefined && chatId !== visibleChat)
+      if (visibleChat !== undefined && chatId !== visibleChat) {
+        onActiveChatEvicted?.(chatId);
         continue;
+      }
       (async () => {
-        const reactivated = await ensureActiveCardForChat(chatId, null, userId);
+        let reactivated = null;
+        try {
+          reactivated = await ensureActiveCardForChat(chatId, null, userId);
+        } finally {
+          if (!reactivated)
+            onActiveChatEvicted?.(chatId);
+        }
         if (reactivated) {
           await refreshToggleDefinitions(reactivated, chatId, userId, { force: true });
           await refreshVariables(reactivated, chatId, userId, { force: true });

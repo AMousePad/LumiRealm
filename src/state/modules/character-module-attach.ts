@@ -128,7 +128,6 @@ export function createCharacterModuleAttach(deps: CharacterModuleAttachDeps): Ch
     for (const [chatId, active] of activeCardByChat) {
       if (active.card.character_id === characterId && active.ownerUserId === userId) {
         activeCardByChat.delete(chatId);
-        onActiveChatEvicted?.(chatId);
         clearActiveAssetIndexes(chatId);
         clearActiveCharacterImage(chatId);
         clearActiveScriptstateDefaults(chatId);
@@ -150,9 +149,18 @@ export function createCharacterModuleAttach(deps: CharacterModuleAttachDeps): Ch
     // as before: skipping every chat would leave the one the user is on stale.
     const visibleChat = visibleChatForUser(userId);
     for (const chatId of evictedChats) {
-      if (visibleChat !== undefined && chatId !== visibleChat) continue;
+      if (visibleChat !== undefined && chatId !== visibleChat) {
+        onActiveChatEvicted?.(chatId);
+        continue;
+      }
       void (async () => {
-        const reactivated = await ensureActiveCardForChat(chatId, null, userId);
+        let reactivated: ActiveCard | null = null;
+        try {
+          reactivated = await ensureActiveCardForChat(chatId, null, userId);
+        } finally {
+          // Nothing claims the chat again until it is reopened, so a reloaded card keeps its claim.
+          if (!reactivated) onActiveChatEvicted?.(chatId);
+        }
         if (reactivated) {
           await refreshToggleDefinitions(reactivated, chatId, userId, { force: true });
           await refreshVariables(reactivated, chatId, userId, { force: true });
