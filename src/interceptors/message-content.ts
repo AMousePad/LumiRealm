@@ -50,9 +50,12 @@ export function registerMessageContentProcessor(deps: CreateLumiInterceptorsDeps
             characterId: active.card.character_id,
             userId: ctx.userId,
           });
+          const messages = await atApi.chat.getMessages();
+          const row = messages.findIndex((message) => message.id === ctx.messageId);
           working = await runAtActionsForPhase(atActions, 'editoutput', working, {
             api: atApi,
-            chatIndex: isGreeting ? -1 : 0,
+            // Actions read and write message chatIndex + 1, and a row being created lands after the last one.
+            chatIndex: isGreeting ? -1 : (row < 0 ? messages.length : row) - 1,
             role: 'assistant',
           });
         } catch (err) {

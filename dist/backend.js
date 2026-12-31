@@ -27447,9 +27447,11 @@ function registerMessageContentProcessor(deps) {
             characterId: active.card.character_id,
             userId: ctx.userId
           });
+          const messages = await atApi.chat.getMessages();
+          const row = messages.findIndex((message) => message.id === ctx.messageId);
           working = await runAtActionsForPhase(atActions, "editoutput", working, {
             api: atApi,
-            chatIndex: isGreeting ? -1 : 0,
+            chatIndex: isGreeting ? -1 : (row < 0 ? messages.length : row) - 1,
             role: "assistant"
           });
         } catch (err) {
