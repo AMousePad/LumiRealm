@@ -17816,12 +17816,14 @@ function buildCharacterArchivePlan(input) {
     sidecarCcAssets.push(pushAsset(name || "asset", ext, type || "other", imageId));
   }
   for (const asset of orderedAssetNames(input.data.payload.additional_assets, input.assetIndex)) {
-    const resolved = resolveFromIndex(input.assetIndex, asset.name);
-    if (!resolved) {
+    const entry = input.assetIndex[asset.name];
+    if (!entry?.imageIds.length) {
       missingAssets.push(asset.name);
       continue;
     }
-    sidecarAssets.push(pushAsset(asset.name, asset.ext ?? resolved.ext ?? "", "x-risu-asset", resolved.imageId));
+    for (const imageId of entry.imageIds) {
+      sidecarAssets.push(pushAsset(asset.name, asset.ext ?? entry.ext ?? "", "x-risu-asset", imageId));
+    }
   }
   for (const emo of orderedAssetNames(input.data.payload.emotion_images, input.emotionIndex)) {
     const resolved = resolveFromIndex(input.emotionIndex, emo.name);

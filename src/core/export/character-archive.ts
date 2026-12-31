@@ -272,11 +272,14 @@ export function buildCharacterArchivePlan(input: BuildCharacterArchiveInput): Ar
   }
 
   for (const asset of orderedAssetNames(input.data.payload.additional_assets, input.assetIndex)) {
-    const resolved = resolveFromIndex(input.assetIndex, asset.name);
-    if (!resolved) { missingAssets.push(asset.name); continue; }
-    sidecarAssets.push(
-      pushAsset(asset.name, asset.ext ?? resolved.ext ?? "", "x-risu-asset", resolved.imageId),
-    );
+    const entry = input.assetIndex[asset.name];
+    if (!entry?.imageIds.length) { missingAssets.push(asset.name); continue; }
+    // Risu picks randomly between same-named assets, so every image has to survive.
+    for (const imageId of entry.imageIds) {
+      sidecarAssets.push(
+        pushAsset(asset.name, asset.ext ?? entry.ext ?? "", "x-risu-asset", imageId),
+      );
+    }
   }
   for (const emo of orderedAssetNames(input.data.payload.emotion_images, input.emotionIndex)) {
     const resolved = resolveFromIndex(input.emotionIndex, emo.name);
