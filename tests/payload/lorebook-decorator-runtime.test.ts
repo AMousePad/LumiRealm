@@ -954,7 +954,24 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
       }),
     ];
     const r = computeInjectAndPositionPlans(entries, new Set());
-    expect(r.positionPt).toEqual([{ name: "LIST", content: "First\nSecond" }]);
+    expect(r.positionPt).toEqual([{ name: "LIST", content: "Second\nFirst" }]);
+  });
+
+  test("slot content runs in ascending insertion order and inject_lore in descending", () => {
+    const at = (id: string, order_value: number, index: number, content: string) =>
+      ({ ...entry({ id, content, extensions: { _risu_array_index: index } }), order_value });
+    const r = computeInjectAndPositionPlans([
+      { ...at("t", 0, 0, "T"), comment: "target" },
+      at("d", 200, 1, "@@inject_at main\nhigh"),
+      at("c", 10, 2, "@@inject_at main\nlow"),
+      at("b", 200, 3, "@@inject_lore target\nhigh"),
+      at("a", 10, 4, "@@inject_lore target\nlow"),
+      at("z", 50, 5, "@@position pt_P\nearly"),
+      at("y", 50, 6, "@@position pt_P\nlate"),
+    ], new Set());
+    expect(r.injectAt.map((plan) => plan.entryId)).toEqual(["c", "d"]);
+    expect(r.mutated).toEqual([{ entryId: "t", content: "T high low" }]);
+    expect(r.positionPt).toEqual([{ name: "P", content: "late\nearly" }]);
   });
 
   test("pt_<NAME> entry excluded when in disabledIds", () => {

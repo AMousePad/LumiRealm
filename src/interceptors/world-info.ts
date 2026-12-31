@@ -100,6 +100,7 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
           keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
           content: typeof e.content === 'string' ? e.content : '',
           priority: typeof e.priority === 'number' ? e.priority : 0,
+          order_value: e.order_value,
           extensions: e.extensions,
         })),
         messages: ctx.messages.map((m) => ({

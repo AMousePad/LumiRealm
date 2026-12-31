@@ -26715,11 +26715,9 @@ function computeInjectAndPositionPlans(entries, disabledIds) {
   const positionPtByName = new Map;
   const addDisabled = [];
   const survivors = entries.filter((e) => !e.disabled && !disabledIds.has(e.id));
-  const sorted = [...survivors].sort((a, b) => {
-    if (b.priority !== a.priority)
-      return b.priority - a.priority;
-    return a.id.localeCompare(b.id);
-  });
+  const orderOf = (entry) => entry.order_value ?? entry.priority;
+  const indexOf = (entry) => Number(entry.extensions["_risu_array_index"] ?? 0);
+  const sorted = [...survivors].sort((a, b) => orderOf(b) - orderOf(a) || indexOf(a) - indexOf(b) || a.id.localeCompare(b.id));
   const classified = sorted.map((entry) => {
     const decorators = readDecorators(entry);
     return {
@@ -26746,6 +26744,7 @@ function computeInjectAndPositionPlans(entries, disabledIds) {
     const merged = applyInjectMerge(current, getStrippedContent(c.entry), c.plan.operation, c.plan.param);
     targetContent.set(target.entry.id, merged);
   }
+  classified.reverse();
   for (const c of classified) {
     if (c.posPt === null)
       continue;
@@ -27893,6 +27892,7 @@ function registerWorldInfoInterceptor(deps) {
         keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
         content: typeof e.content === "string" ? e.content : "",
         priority: typeof e.priority === "number" ? e.priority : 0,
+        order_value: e.order_value,
         extensions: e.extensions
       })),
       messages: ctx.messages.map((m) => ({

@@ -22,8 +22,9 @@ export interface WorldInfoEntryView {
   /** Post-decorator-strip entry content. Used as inject_lore base and
    *  surfaces verbatim into the position pt_* macro. */
   readonly content: string;
-  /** Order for inject_lore application (sort desc). */
   readonly priority: number;
+  /** Risu's insertorder. Priority only ranks the token budget there. */
+  readonly order_value?: number;
   readonly extensions: Readonly<Record<string, unknown>>;
 }
 
@@ -593,11 +594,10 @@ export function computeInjectAndPositionPlans(
 
   const survivors = entries.filter((e) => !e.disabled && !disabledIds.has(e.id));
 
-  // Sort by priority desc, tie-break by id for deterministic order.
-  const sorted = [...survivors].sort((a, b) => {
-    if (b.priority !== a.priority) return b.priority - a.priority;
-    return a.id.localeCompare(b.id);
-  });
+  const orderOf = (entry: WorldInfoEntryView) => entry.order_value ?? entry.priority;
+  const indexOf = (entry: WorldInfoEntryView) => Number(entry.extensions['_risu_array_index'] ?? 0);
+  const sorted = [...survivors].sort((a, b) =>
+    orderOf(b) - orderOf(a) || indexOf(a) - indexOf(b) || a.id.localeCompare(b.id));
 
   // First pass: classify each survivor by inject plan.
   type Classified = {
@@ -648,6 +648,8 @@ export function computeInjectAndPositionPlans(
 
   // pt_*: each pt_<NAME> contributes under NAME. Reads from targetContent
   // so post-merge content surfaces. Injectors carry stripped content.
+  // Risu reverses its list after the inject_lore pass, so pt_* and inject_at run ascending.
+  classified.reverse();
   for (const c of classified) {
     if (c.posPt === null) continue;
     const content = c.plan === null
