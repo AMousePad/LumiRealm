@@ -369,6 +369,7 @@ async function applyV18StripLegacyIslandWrappers(
     const next = stripLegacyIslandWrappers(rs);
     return next === rs ? null : { replace_string: next };
   });
+  if (result.failed > 0) throw new Error(`failed to strip island wrappers from ${result.failed} module regex rows`);
   return {
     nextEnv: args.env,
     notes: [
