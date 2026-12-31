@@ -94,6 +94,7 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
           id: e.id,
           disabled: e.disabled,
           constant: e.constant,
+          scan_depth: e.scan_depth,
           comment: typeof e.comment === 'string' ? e.comment : '',
           key: Array.isArray(e.key) ? e.key : [],
           keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],

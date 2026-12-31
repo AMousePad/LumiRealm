@@ -26462,19 +26462,10 @@ function scanKeysMatch(windowMessages, keys, all) {
     return false;
   const lowered = trimmedKeys.map((k) => k.toLocaleLowerCase().replace(/ /g, ""));
   if (all) {
-    for (const key of lowered) {
-      let hit = false;
-      for (const msg of windowMessages) {
-        const m = msg.toLocaleLowerCase().replace(/ /g, "");
-        if (m.includes(key)) {
-          hit = true;
-          break;
-        }
-      }
-      if (!hit)
-        return false;
-    }
-    return true;
+    return windowMessages.every((msg) => {
+      const m = msg.toLocaleLowerCase().replace(/ /g, "");
+      return lowered.every((key) => m.includes(key));
+    });
   }
   for (const msg of windowMessages) {
     const m = msg.toLocaleLowerCase().replace(/ /g, "");
@@ -26589,6 +26580,7 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
   if (latch) {
     return latch.name === "keep_activate_after_match" ? keepActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry)) : dontActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry));
   }
+  const queryCtx = entry.scan_depth == null ? ctx : { ...ctx, defaultScanDepth: entry.scan_depth };
   for (const dec of decorators) {
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name))
       continue;
@@ -26604,13 +26596,13 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
         result = activateOnlyEveryPredicate(dec.args, ctx);
         break;
       case "additional_keys":
-        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, ctx);
+        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, queryCtx);
         break;
       case "exclude_keys":
-        result = excludeKeysPredicate(dec.args, ctx);
+        result = entry.constant === true ? { keep: true } : excludeKeysPredicate(dec.args, queryCtx);
         break;
       case "exclude_keys_all":
-        result = excludeKeysAllPredicate(dec.args, ctx);
+        result = entry.constant === true ? { keep: true } : excludeKeysAllPredicate(dec.args, queryCtx);
         break;
       default:
         result = { keep: true };
@@ -27895,6 +27887,7 @@ function registerWorldInfoInterceptor(deps) {
         id: e.id,
         disabled: e.disabled,
         constant: e.constant,
+        scan_depth: e.scan_depth,
         comment: typeof e.comment === "string" ? e.comment : "",
         key: Array.isArray(e.key) ? e.key : [],
         keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],

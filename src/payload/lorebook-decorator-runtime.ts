@@ -12,6 +12,8 @@ export interface WorldInfoEntryView {
   readonly disabled: boolean;
   /** Always-active entries skip every key query and latch without a key match. */
   readonly constant?: boolean;
+  /** The entry's own scan window, null for the default. */
+  readonly scan_depth?: number | null;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
   readonly key: readonly string[];
@@ -263,16 +265,12 @@ function scanKeysMatch(
   const trimmedKeys = keys.map((k) => k.trim()).filter((k) => k.length > 0);
   if (trimmedKeys.length === 0) return false;
   const lowered = trimmedKeys.map((k) => k.toLocaleLowerCase().replace(/ /g, ''));
+  // Risu's searchMatch fails "all" as soon as one scanned message lacks one key.
   if (all) {
-    for (const key of lowered) {
-      let hit = false;
-      for (const msg of windowMessages) {
-        const m = msg.toLocaleLowerCase().replace(/ /g, '');
-        if (m.includes(key)) { hit = true; break; }
-      }
-      if (!hit) return false;
-    }
-    return true;
+    return windowMessages.every((msg) => {
+      const m = msg.toLocaleLowerCase().replace(/ /g, '');
+      return lowered.every((key) => m.includes(key));
+    });
   }
   for (const msg of windowMessages) {
     const m = msg.toLocaleLowerCase().replace(/ /g, '');
@@ -425,6 +423,7 @@ export function evaluatePreActivationGates(
       : dontActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry));
   }
 
+  const queryCtx = entry.scan_depth == null ? ctx : { ...ctx, defaultScanDepth: entry.scan_depth };
   for (const dec of decorators) {
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name)) continue;
     let result: DecoratorEvalResult;
@@ -439,13 +438,13 @@ export function evaluatePreActivationGates(
         result = activateOnlyEveryPredicate(dec.args, ctx);
         break;
       case 'additional_keys':
-        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, ctx);
+        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, queryCtx);
         break;
       case 'exclude_keys':
-        result = excludeKeysPredicate(dec.args, ctx);
+        result = entry.constant === true ? { keep: true } : excludeKeysPredicate(dec.args, queryCtx);
         break;
       case 'exclude_keys_all':
-        result = excludeKeysAllPredicate(dec.args, ctx);
+        result = entry.constant === true ? { keep: true } : excludeKeysAllPredicate(dec.args, queryCtx);
         break;
       default:
         result = { keep: true };

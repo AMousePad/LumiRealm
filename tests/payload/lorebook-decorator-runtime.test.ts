@@ -308,15 +308,23 @@ describe("excludeKeysPredicate", () => {
 });
 
 describe("excludeKeysAllPredicate", () => {
-  test("ALL keys must match somewhere", () => {
-    const r = excludeKeysAllPredicate(["spoiler", "secret"], ctx({
-      messages: [
-        { role: "user", content: "spoiler is here" },
-        { role: "assistant", content: "the secret is..." },
-      ],
-    }));
-    expect(r.keep).toBe(false);
-    expect(r.reason).toContain("exclude_keys_all:all_matched");
+  test("every scanned message must hold every key", () => {
+    const keep = (...contents: string[]) => excludeKeysAllPredicate(["spoiler", "secret"], ctx({
+      messages: contents.map((content) => ({ role: "user" as const, content })),
+    })).keep;
+    expect(keep("the secret spoiler")).toBe(false);
+    expect(keep("spoiler is here", "the secret is...")).toBe(true);
+    expect(keep("the secret spoiler", "ok")).toBe(true);
+  });
+
+  test("exclusion follows the entry's scan depth and ignores always-active entries", () => {
+    const keep = (patch: Partial<WorldInfoEntryView>) => evaluatePreActivationGates(
+      entry({ content: "@@exclude_keys foo\nbody", ...patch }),
+      ctx({ messages: [{ role: "user", content: "foo" }, { role: "assistant", content: "dragon" }] }),
+    ).keep;
+    expect(keep({})).toBe(false);
+    expect(keep({ scan_depth: 1 })).toBe(true);
+    expect(keep({ constant: true })).toBe(true);
   });
 
   test("ANY key missing → keep", () => {
