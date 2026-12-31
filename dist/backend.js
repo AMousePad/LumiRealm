@@ -17625,8 +17625,11 @@ function reconcileRegexScripts(sourceScripts, liveRows, characterId, uuid) {
       next["out"] = prefix ? `${prefix}${liveRepl}` : liveRepl;
       next[TRANSFORMED_FLAG] = true;
     }
-    if (flagsChanged)
-      next["flag"] = String(primaryLive.flags ?? "");
+    if (flagsChanged) {
+      const meta = source.ableFlag ? String(source.flag ?? "").match(/<[^>]*>/g)?.join("") ?? "" : "";
+      next["flag"] = `${meta}${String(primaryLive.flags ?? "")}`;
+      next["ableFlag"] = true;
+    }
     if (nameChanged)
       next["comment"] = String(primaryLive.name ?? "");
     const meta = risuMeta(primaryLive);

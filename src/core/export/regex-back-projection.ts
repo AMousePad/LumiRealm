@@ -209,7 +209,12 @@ export function reconcileRegexScripts(
       // Marks the value as post-transform so reimport does not rewrite it again.
       next[TRANSFORMED_FLAG] = true;
     }
-    if (flagsChanged) next["flag"] = String(primaryLive.flags ?? "");
+    if (flagsChanged) {
+      // Row flags carry no Risu meta tags, and Risu ignores `flag` unless ableFlag is set.
+      const meta = source.ableFlag ? String(source.flag ?? "").match(/<[^>]*>/g)?.join("") ?? "" : "";
+      next["flag"] = `${meta}${String(primaryLive.flags ?? "")}`;
+      next["ableFlag"] = true;
+    }
     if (nameChanged) next["comment"] = String(primaryLive.name ?? "");
 
     const meta = risuMeta(primaryLive);
