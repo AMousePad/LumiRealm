@@ -31,3 +31,21 @@ test('the result of the last repair can be asked for again by the same request o
   await ask('r1', 'someone-else');
   expect(sent.slice(2)).toMatchObject([{ error: expect.stringContaining('did not start or was interrupted') }, { error: expect.stringContaining('did not start or was interrupted') }]);
 });
+
+test('refusals and repeated results stay in the tab that asked, and the result of a repair does not', async () => {
+  const sent: unknown[][] = [];
+  const log = { info() {}, warn() {}, error() {} };
+  const tab = (frontendSessionId: string) => ({ userId: 'u', frontendSessionId, send: (msg: BackendToFrontend, _user: string, session?: string) => { sent.push([msg.type, session]); }, log, errMsg: String });
+  let finish = (_: RepairApplyResult): void => {};
+  const handlers = createRepairHandlers({
+    assetUploadsInFlightRef: { current: 0 }, repairInFlightByUser: new Set(),
+    scanRepairTargets: async () => { throw new Error('unused'); },
+    applyRepair: () => new Promise(resolve => { finish = resolve; }), log, errMsg: String,
+  });
+  const running = handlers.apply_repair({ type: 'apply_repair', requestId: 'r1', options: OPTIONS }, tab('a'));
+  await handlers.apply_repair({ type: 'apply_repair', requestId: 'r2', options: OPTIONS }, tab('b'));
+  finish(RESULT);
+  await running;
+  await handlers.request_repair_result({ type: 'request_repair_result', requestId: 'r1' }, tab('a'));
+  expect(sent).toEqual([['repair_apply_result', 'b'], ['repair_apply_result', undefined], ['repair_apply_result', 'a']]);
+});

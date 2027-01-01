@@ -18888,7 +18888,7 @@ function createRepairHandlers(deps) {
           type: "repair_apply_result",
           result: EMPTY_REPAIR_RESULT,
           error: "An import or module upload is in progress. Wait for it to finish before applying."
-        }, ctx.userId);
+        }, ctx.userId, ctx.frontendSessionId);
         return;
       }
       if (deps.repairInFlightByUser.has(ctx.userId)) {
@@ -18896,7 +18896,7 @@ function createRepairHandlers(deps) {
           type: "repair_apply_result",
           result: EMPTY_REPAIR_RESULT,
           error: "A repair is already in progress."
-        }, ctx.userId);
+        }, ctx.userId, ctx.frontendSessionId);
         return;
       }
       const finish = (outcome) => {
@@ -18923,7 +18923,7 @@ function createRepairHandlers(deps) {
         type: "repair_apply_result",
         result: EMPTY_REPAIR_RESULT,
         error: "The repair did not start or was interrupted. Scan again to see what is left."
-      }, ctx.userId);
+      }, ctx.userId, ctx.frontendSessionId);
     }
   };
 }
