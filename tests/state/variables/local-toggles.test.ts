@@ -24,7 +24,7 @@ beforeEach(() => {
     userStorage: { getJson: async () => stored, setJson: async (_path: string, value: Record<string, string>) => { stored = value; } },
   };
 });
-afterEach(() => { delete (globalThis as { spindle?: unknown }).spindle; });
+afterEach(() => { recordLocalToggles(CHAT, USER, readLocalToggles(null)); delete (globalThis as { spindle?: unknown }).spindle; });
 
 function service() {
   const active = { chatId: CHAT, ownerUserId: USER, lumirealm: { user_overrides: {} }, card: { character_id: 'c', risuPayload: { scriptstate_defaults: {} } } } as unknown as ActiveCard;
