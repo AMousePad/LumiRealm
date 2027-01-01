@@ -4,7 +4,7 @@ import { makeRisuTriggerRuntime } from '../../../src/interpreter/runtime.js';
 import { makeDispatcherScriptNS } from '../../../src/interpreter/dispatcher.js';
 import { execute } from '../../helpers/lua-bridge.js';
 import { loadGlobalVars } from '../../../src/interpreter/runtime/chat-state.js';
-import { getRecentFlush, invalidateRecentFlush } from '../../../src/state/recent-flush-cache.js';
+import { getRecentFlush, invalidateRecentFlush } from '../../../src/state/chat/recent-flush-cache.js';
 
 test('failed saves preserve pending variables and do not publish a successful cache entry', async () => {
   let fail = true;

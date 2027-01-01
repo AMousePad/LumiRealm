@@ -5,7 +5,7 @@ import { setupFrontendLua } from '../../src/frontend-lua/frontend.js';
 import { snapshot, context } from '../helpers/display-lua-fixture.js';
 import { createDisplayResolver } from '../../src/display/resolver.js';
 import { mapRegex } from '../../src/core/mappers/regex.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
 import { clearDisplaySnapshot, getDisplaySnapshot } from '../../src/display/snapshot.js';
 import { messageReloadDepKey } from '../../src/display/risu-button-click.js';
 import { getCurrentTriggerId } from '../../src/interpreter/current-trigger-id.js';

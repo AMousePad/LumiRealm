@@ -7,10 +7,10 @@ import {
 } from '../../src/interceptors/lumi-hooks.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import type { StoredRisuCard } from '../../src/core/payload/types.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
-import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
+import { resetMacroInterceptorCache } from '../../src/state/chat/macro-interceptor-cache.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
-import { invalidateLocalLore } from '../../src/state/local-lore.js';
+import { invalidateLocalLore } from '../../src/state/lorebook/local-lore.js';
 
 interface CapturedHandlers {
   macroInterceptor: ((ctx: unknown) => Promise<unknown>) | null;

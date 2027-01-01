@@ -1,11 +1,11 @@
 // Per-version module migration registry. Steps walked sequentially, persist
 // after each apply for resumability.
 
-import type { ModuleEnvelope } from '../state/modules-store.js';
+import type { ModuleEnvelope } from '../state/modules/modules-store.js';
 import { unprefixCssInStyleBlocks } from '../core/mappers/html-classes.js';
 import { replaceStringHasPerMessageMacro } from '../core/mappers/regex.js';
-import { projectModuleLorebookForCreate } from '../state/world-book-ops.js';
-import { normalizeModuleDisplayReplaceString, projectModuleRegexEntries } from '../state/module-artifact-project.js';
+import { projectModuleLorebookForCreate } from '../state/lorebook/world-book-ops.js';
+import { normalizeModuleDisplayReplaceString, projectModuleRegexEntries } from '../state/modules/module-artifact-project.js';
 import { stripLegacyIslandWrappers } from '../core/mappers/island-merge.js';
 import { regexRowTargetsDisplay } from './regex-row.js';
 import { unicodeRegexPatch } from './regex-unicode.js';

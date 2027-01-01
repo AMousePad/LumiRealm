@@ -18,7 +18,7 @@ import {
   isRowlessAtAction,
 } from '../interpreter/at-actions-runtime.js';
 import { makeSafeLogger } from '../log/safe-log.js';
-import { fnv1a } from '../state/macro-interceptor-cache.js';
+import { fnv1a } from '../state/chat/macro-interceptor-cache.js';
 import {
   getDisplaySnapshot,
   isDisplayResolutionReady,

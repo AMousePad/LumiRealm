@@ -1,8 +1,8 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import { readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { baseToggleValues } from '../state/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/local-toggles.js';
+import { readEffectiveGlobals } from '../state/variables/toggle-preferences.js';
+import { baseToggleValues } from '../state/variables/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/variables/local-toggles.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { StoredRisuCard } from '../core/payload/types.js';
 import type { RunPipelineInput, PipelinePhase } from '../interpreter/evaluator/pipeline.js';
@@ -13,12 +13,12 @@ import { getActiveAssetIndexes } from '../interpreter/asset-cache.js';
 import { getScreenDims } from '../interpreter/screen-dims-cache.js';
 import { imageUrlFromId } from '../interpreter/image-cache.js';
 import { getDecoratorBuffers as readDecoratorBuffers } from '../interpreter/decorator-buffers.js';
-import { getActiveLorebook } from '../state/lorebook-cache.js';
+import { getActiveLorebook } from '../state/lorebook/lorebook-cache.js';
 import { readLocalLore } from '../interpreter/runtime/local-lore.js';
-import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
+import { lumiEntryToRisuLore } from '../state/lorebook/lorebook-fetch.js';
 import { getCachedMessages } from '../interpreter/messages-cache.js';
 import type { LlmMessage } from '../adapters/spindle-extras.js';
-import type { RisuCompatSettings } from '../state/settings-store.js';
+import type { RisuCompatSettings } from '../state/settings/settings-store.js';
 import { toRisuFirstMessageIndex } from '../interpreter/greeting-index.js';
 
 const PROMPT_REGEX_PHASE: PipelinePhase = 'commit';

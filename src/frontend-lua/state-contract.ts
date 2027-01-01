@@ -1,7 +1,7 @@
 import type { StateRevision } from './ordered-state.js';
 import type { HostApi, HostMessage, HostCharacter, HostPersona, HostWorldInfoEntry } from '../interpreter/host.js';
 import type { DisplaySnapshot } from '../display/snapshot.js';
-import type { RisuCompatSettings } from '../state/settings-store.js';
+import type { RisuCompatSettings } from '../state/settings/settings-store.js';
 import { hostMessageTime } from '../util/message-time.js';
 import { hostLuaMessageData } from '../interpreter/lua-message-data.js';
 

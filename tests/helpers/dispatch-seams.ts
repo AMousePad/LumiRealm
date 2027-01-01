@@ -1,4 +1,4 @@
-import type { RisuCompatSettings } from '../../src/state/settings-store.js';
+import type { RisuCompatSettings } from '../../src/state/settings/settings-store.js';
 import type { AuxDebugCaptureEvent } from '../../src/interpreter/runtime/dispatch-context.js';
 import type { TriggerTemplateContext } from '../../src/interpreter/runtime/template.js';
 

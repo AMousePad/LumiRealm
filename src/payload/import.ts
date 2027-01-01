@@ -21,7 +21,7 @@ import type {
   LumirealmUserOverrides,
 } from '../core/payload/types.js';
 import { LUMIREALM_EXT_KEY } from '../core/payload/types.js';
-import { appendImageIdsToJournal } from '../state/image-journal.js';
+import { appendImageIdsToJournal } from '../state/images/image-journal.js';
 import { makeSafeLogger } from '../log/safe-log.js';
 import {
   projectCharacterRegexScripts,

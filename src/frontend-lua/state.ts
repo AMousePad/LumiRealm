@@ -7,7 +7,7 @@ import { OrderedRuntimeState, type StatePatch, type StateRevision } from './orde
 import { runtimeMessage, runtimeCharacter, runtimePersona, runtimeLore, type RuntimeStateDto, type RuntimeStatePatch, type RuntimeStateCommand, type RuntimeStateWrite } from './state-contract.js';
 import { buildRisuChatView, type RisuChatView } from '../interpreter/risu-chat-view.js';
 import { parseGlobalVars } from '../interpreter/runtime/chat-state.js';
-import { mergeEffectiveGlobals } from '../state/toggle-preferences.js';
+import { mergeEffectiveGlobals } from '../state/variables/toggle-preferences.js';
 
 type Fields = Record<string, unknown>;
 const key = (group: string, id: string, field: string) => JSON.stringify([group, id, field]);

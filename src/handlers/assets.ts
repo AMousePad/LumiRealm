@@ -1,6 +1,6 @@
 import type { FrontendToBackend } from '../types/messages.js';
-import type { ViewerPushDeps } from '../state/viewer-push.js';
-import { pushViewerData } from '../state/viewer-push.js';
+import type { ViewerPushDeps } from '../state/viewer/viewer-push.js';
+import { pushViewerData } from '../state/viewer/viewer-push.js';
 import type { Handler, HandlerCallCtx } from './types.js';
 
 type AssetMutationMessage =

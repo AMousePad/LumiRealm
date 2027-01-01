@@ -5,7 +5,7 @@ import {
   migrateModuleIfNeeded,
   type ModuleMigrationDeps,
 } from '../../src/migrations/module.js';
-import type { ModuleEnvelope } from '../../src/state/modules-store.js';
+import type { ModuleEnvelope } from '../../src/state/modules/modules-store.js';
 
 const baseModule = {
   id: 'src-id',

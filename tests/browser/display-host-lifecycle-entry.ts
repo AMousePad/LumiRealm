@@ -1,7 +1,7 @@
 import { testUuid } from '../helpers/uuid-stub.js';
 import { setup } from '../../src/frontend';
 import { clearDisplaySnapshot, getDisplaySnapshot } from '../../src/display/snapshot';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store';
 // @ts-expect-error The harness resolves React from the selected host checkout.
 import { createElement, useLayoutEffect } from 'react';
 // @ts-expect-error The harness resolves React from the selected host checkout.

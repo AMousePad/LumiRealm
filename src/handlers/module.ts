@@ -1,9 +1,9 @@
-import type { ModuleUploadControl } from '../state/module-upload.js';
-import type { ModuleEnvelope } from '../state/modules-store.js';
+import type { ModuleUploadControl } from '../state/modules/module-upload.js';
+import type { ModuleEnvelope } from '../state/modules/modules-store.js';
 import type { LumirealmCharacterData, LumirealmUserOverrides } from '../core/payload/types.js';
-import type { SpindleCharactersApi } from '../state/lumirealm-character.js';
-import type { OrphanDetectDeps } from '../state/orphan-detect.js';
-import { buildLiveImageIdSet } from '../state/orphan-detect.js';
+import type { SpindleCharactersApi } from '../state/characters/lumirealm-character.js';
+import type { OrphanDetectDeps } from '../state/maintenance/orphan-detect.js';
+import { buildLiveImageIdSet } from '../state/maintenance/orphan-detect.js';
 import type { Handler } from './types.js';
 import { completeRegexInstall } from '../migrations/install-coordinator.js';
 

@@ -1,6 +1,6 @@
 import type { Handler } from './types.js';
-import type { LorebookImporter } from '../state/lorebook-import.js';
-import type { RegexImporter } from '../state/regex-import.js';
+import type { LorebookImporter } from '../state/lorebook/lorebook-import.js';
+import type { RegexImporter } from '../state/regex/regex-import.js';
 
 export interface ImportTextHandlerDeps {
   readonly lorebookImporter: LorebookImporter;

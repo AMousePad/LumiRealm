@@ -47,7 +47,7 @@ export interface DispatchContext {
   /** Image generation connection profile ID. Null = default connection. */
   imageConnectionId?: string | null;
   imageModelOverride?: string | null;
-  naiSettings?: import('../../state/settings-store.js').NaiSettings;
+  naiSettings?: import('../../state/settings/settings-store.js').NaiSettings;
   moduleLorebooks?: readonly unknown[];
 }
 

@@ -1,6 +1,6 @@
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend } from '../types/messages.js';
-import { filterBridgePermissions } from '../bridge-permissions.js';
+import { filterBridgePermissions } from '../lumiagent/bridge-permissions.js';
 
 // Bottom-right banner driven by phoneline dial outcomes. Non-blocking, since
 // bridge perms are not required for core LumiRealm function.

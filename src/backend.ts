@@ -1,4 +1,4 @@
-import { invalidateLocalLore } from './state/local-lore.js';
+import { invalidateLocalLore } from './state/lorebook/local-lore.js';
 import { createHostServices } from './host-services/backend.js';
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
@@ -29,21 +29,21 @@ import {
   mergeUserOverrides,
   buildDetachModulesPatch,
   type SpindleCharactersApi,
-} from './state/lumirealm-character.js';
+} from './state/characters/lumirealm-character.js';
 import {
   appendImageIdsToJournal,
   clearImageJournal,
   listImageJournalCharacterIds,
   readImageJournalFile,
   type JournalStorage,
-} from './state/image-journal.js';
+} from './state/images/image-journal.js';
 import {
   appendModuleImageIdsToJournal,
   clearModuleImageJournal,
   listModuleImageJournalIds,
   readModuleImageJournalFile,
-} from './state/module-image-journal.js';
-import { buildLiveImageIdSet } from './state/orphan-detect.js';
+} from './state/images/module-image-journal.js';
+import { buildLiveImageIdSet } from './state/maintenance/orphan-detect.js';
 import {
   GENERATION_ENDED_BINDINGS,
   type ActiveCard,
@@ -52,8 +52,8 @@ import { type CompiledTriggerEntry, prepareTriggers } from './interpreter/dispat
 import { parseDirectLorebook } from './payload/lorebook-direct-import.js';
 import { parseDirectRegex } from './payload/regex-direct-import.js';
 import { mapRegex } from './core/mappers/regex.js';
-import { createRegexImporter } from './state/regex-import.js';
-import { applyActivePreset } from './state/preset-regex-activation.js';
+import { createRegexImporter } from './state/regex/regex-import.js';
+import { applyActivePreset } from './state/regex/preset-regex-activation.js';
 import {
   awaitRegexDelete,
   completeRegexDelete,
@@ -75,31 +75,31 @@ import {
   clearActiveLorebook,
   hasActiveLorebookForCharacter,
   getActiveLorebookByCharacter,
-} from './state/lorebook-cache.js';
-import { fetchLorebookForCharacter } from './state/lorebook-fetch.js';
+} from './state/lorebook/lorebook-cache.js';
+import { fetchLorebookForCharacter } from './state/lorebook/lorebook-fetch.js';
 import { clearVarOverlay } from './interpreter/evaluator/context.js';
 import { invalidateListenEditPreload } from './interpreter/listenedit-preload.js';
 import { setCachedMessages, invalidateCachedMessages } from './interpreter/messages-cache.js';
-import { setGlobalModuleIdsCache } from './state/global-modules-cache.js';
+import { setGlobalModuleIdsCache } from './state/modules/global-modules-cache.js';
 import {
   readCharacterRecency,
   touchRecency,
   writeCharacterRecency,
-} from './state/character-recency.js';
+} from './state/characters/character-recency.js';
 import { setScreenDims } from './interpreter/screen-dims-cache.js';
-import { VariableStateStore } from './state/variables-state.js';
-import { ToggleStateStore } from './state/toggle-state.js';
+import { VariableStateStore } from './state/variables/variables-state.js';
+import { ToggleStateStore } from './state/variables/toggle-state.js';
 import {
   initPermissions,
   getMissingPermissions,
   subscribeToMissingChanges,
   PERMISSION_PURPOSE,
-} from './state/permissions.js';
-import { pushViewerData, type ViewerPushDeps } from './state/viewer-push.js';
-import { createViewerAssembly } from './state/viewer-assembly.js';
-import { createLorebookImporter } from './state/lorebook-import.js';
-import { createModuleUploader, type ModuleUploadControl } from './state/module-upload.js';
-import { createOrphanOrchestrator } from './state/orphan-orchestrator.js';
+} from './state/settings/permissions.js';
+import { pushViewerData, type ViewerPushDeps } from './state/viewer/viewer-push.js';
+import { createViewerAssembly } from './state/viewer/viewer-assembly.js';
+import { createLorebookImporter } from './state/lorebook/lorebook-import.js';
+import { createModuleUploader, type ModuleUploadControl } from './state/modules/module-upload.js';
+import { createOrphanOrchestrator } from './state/maintenance/orphan-orchestrator.js';
 import type { Handler, HandlerCallCtx, HandlerRegistry } from './handlers/types.js';
 import { createDisplayWritebackHandlers } from './handlers/display-writeback.js';
 import { createScreenHandlers } from './handlers/screen.js';
@@ -130,19 +130,19 @@ import { createLumiInterceptors } from './interceptors/lumi-hooks.js';
 import { translatePresetLabels } from './core/preset/preset-labels.js';
 import { invalidateToggleMacroCache, registerSpindleMacros } from './interpreter/spindle-macros.js';
 import { createPromptRegexRunnerClient } from './interceptors/prompt-regex-runner-client.js';
-import { createReadonlyResolver } from './state/readonly-resolver.js';
+import { createReadonlyResolver } from './state/chat/readonly-resolver.js';
 import { isLogTransportNoise } from './log/transport.js';
-import { createMessageVarPass } from './state/message-var-pass.js';
-import { createBgHtmlRefresher } from './state/bg-html.js';
-import { createTriggerDispatcher } from './state/trigger-dispatch.js';
+import { createMessageVarPass } from './state/chat/message-var-pass.js';
+import { createBgHtmlRefresher } from './state/display/bg-html.js';
+import { createTriggerDispatcher } from './state/chat/trigger-dispatch.js';
 import { createFrontendLuaBackend, type FrontendLuaHostContract } from './frontend-lua/backend.js';
-import { createRepairOrchestrator } from './state/repair-orchestrator.js';
-import { retranslateCharacterFromCurrentSource } from './state/character-retranslate.js';
-import { installCurrentCharacterRegexScripts } from './state/character-regex-install.js';
-import { buildRepairTargetSummary } from './state/repair-targets.js';
+import { createRepairOrchestrator } from './state/maintenance/repair-orchestrator.js';
+import { retranslateCharacterFromCurrentSource } from './state/characters/character-retranslate.js';
+import { installCurrentCharacterRegexScripts } from './state/regex/character-regex-install.js';
+import { buildRepairTargetSummary } from './state/maintenance/repair-targets.js';
 import { createMigrationsRunner } from './migrations/runner.js';
 import { createMassMigrationsRunner } from './migrations/mass.js';
-import { createActiveCardLoader } from './state/active-card.js';
+import { createActiveCardLoader } from './state/characters/active-card.js';
 import { createApplySvgRasterIndex } from './boot/svg-raster-apply.js';
 import {
   makeNudgeGc,
@@ -150,26 +150,26 @@ import {
   makeSeedAuthorsNoteFromDepthPrompt,
   makeMaybeFinalizeImport,
 } from './boot/misc.js';
-import { createVariablesTogglesService } from './state/variables-toggles.js';
-import { createDisplayDelivery } from './state/display-delivery.js';
-import { createSettingsService } from './state/settings-service.js';
+import { createVariablesTogglesService } from './state/variables/variables-toggles.js';
+import { createDisplayDelivery } from './state/display/display-delivery.js';
+import { createSettingsService } from './state/settings/settings-service.js';
 import { makeCaptureUserId } from './boot/capture-user.js';
 import { createImportCardOrchestrator } from './boot/import-card.js';
-import { createWorldBookOps } from './state/world-book-ops.js';
-import { createAssetTriggerMutate } from './state/asset-trigger-mutate.js';
-import { createCharacterModuleAttach } from './state/character-module-attach.js';
-import { createModulePushes } from './state/module-pushes.js';
-import { createOrphanDetectBuilders } from './state/orphan-detect-builders.js';
+import { createWorldBookOps } from './state/lorebook/world-book-ops.js';
+import { createAssetTriggerMutate } from './state/viewer/asset-trigger-mutate.js';
+import { createCharacterModuleAttach } from './state/modules/character-module-attach.js';
+import { createModulePushes } from './state/modules/module-pushes.js';
+import { createOrphanDetectBuilders } from './state/maintenance/orphan-detect-builders.js';
 import {
   createConsentApi,
   makeDeleteCardByChar,
-} from './state/consent-modals.js';
-import { normalizeSettingsPatch } from './state/settings-store.js';
-import { consumeOwnChatChange } from './state/own-chat-change.js';
-import { consumeOwnCharacterEdit, expectCharacterEdit } from './state/own-character-edit.js';
-import { recompileDerivedPayload } from './state/derived-payload.js';
-import { consumeIfOurWrite } from './state/recent-writes.js';
-import { invalidateMacroInterceptorForChat } from './state/macro-interceptor-cache.js';
+} from './state/settings/consent-modals.js';
+import { normalizeSettingsPatch } from './state/settings/settings-store.js';
+import { consumeOwnChatChange } from './state/chat/own-chat-change.js';
+import { consumeOwnCharacterEdit, expectCharacterEdit } from './state/characters/own-character-edit.js';
+import { recompileDerivedPayload } from './state/characters/derived-payload.js';
+import { consumeIfOurWrite } from './state/chat/recent-writes.js';
+import { invalidateMacroInterceptorForChat } from './state/chat/macro-interceptor-cache.js';
 import {
   logStore,
   loadPersistedLogState,
@@ -196,9 +196,9 @@ import {
   writeGlobalModuleIds,
   readGlobalModuleArtifacts,
   writeGlobalModuleArtifacts,
-} from './state/modules-store.js';
-import { registerLumiagentPhoneline, type BridgeStatusBroadcast } from './lumiagent-phoneline.js';
-import { probeLumiagentBridge } from './bridge-permissions.js';
+} from './state/modules/modules-store.js';
+import { registerLumiagentPhoneline, type BridgeStatusBroadcast } from './lumiagent/phoneline.js';
+import { probeLumiagentBridge } from './lumiagent/bridge-permissions.js';
 
 if (!spindle.host?.capabilities['account-scoped-rpc-pool-v1']) throw new Error('LumiRealm requires account-scoped Shared RPC. Update Lumiverse.');
 const runtimeVersionInfo = readRuntimeVersionInfo(spindle);
@@ -1109,8 +1109,8 @@ spindle.on('WORLD_BOOK_DELETED', userScoped(lifecycleHandlers.WORLD_BOOK_DELETED
 spindle.on('WORLD_BOOK_ENTRY_CHANGED', userScoped(lifecycleHandlers.WORLD_BOOK_ENTRY_CHANGED));
 spindle.on('WORLD_BOOK_ENTRY_DELETED', userScoped(lifecycleHandlers.WORLD_BOOK_ENTRY_DELETED));
 
-function moduleStorage(): import('./state/modules-store.js').UserStorageLike {
-  return spindle.userStorage as unknown as import('./state/modules-store.js').UserStorageLike;
+function moduleStorage(): import('./state/modules/modules-store.js').UserStorageLike {
+  return spindle.userStorage as unknown as import('./state/modules/modules-store.js').UserStorageLike;
 }
 
 // Expose LumiRealm to LumiAgent via the phone-line protocol. One handler at

@@ -16161,7 +16161,7 @@ function primaryFlagAction(actions) {
   return;
 }
 
-// src/state/macro-interceptor-cache.ts
+// src/state/chat/macro-interceptor-cache.ts
 var log2 = makeSafeLogger("macro-interceptor-cache");
 var cache = new Map;
 
@@ -18204,7 +18204,7 @@ function makeChatApi(api, state, notifyStateChanged) {
   };
 }
 
-// src/state/authors-note-cache.ts
+// src/state/chat/authors-note-cache.ts
 var notesByChat = new Map;
 function invalidateAuthorsNoteCache(chatId) {
   if (chatId === undefined)
@@ -18501,7 +18501,7 @@ function getDispatchContext() {
   return dispatchAls.getStore() ?? null;
 }
 
-// src/state/recent-flush-cache.ts
+// src/state/chat/recent-flush-cache.ts
 var MAX_CHATS = 100;
 var cache2 = new Map;
 function rememberRecentFlush(chatId, vars) {
@@ -18523,7 +18523,7 @@ function getRecentFlush(chatId) {
   return entry;
 }
 
-// src/state/chat-metadata-queue.ts
+// src/state/chat/chat-metadata-queue.ts
 var chains = new Map;
 function runChatMetadataExclusive(chatId, fn) {
   const prev = chains.get(chatId) ?? Promise.resolve();
@@ -19208,7 +19208,7 @@ function splitString(source, delimiter, kind) {
   return toStr(source).split(d);
 }
 
-// src/state/settings-store.ts
+// src/state/settings/settings-store.ts
 var SAMPLER_KEYS = [
   "temperature",
   "maxTokens",
@@ -23269,7 +23269,7 @@ function runtimeLore(value) {
   return { ...value, worldBookId: String(value.world_book_id ?? ""), orderValue: Number(value.order_value ?? 0) };
 }
 
-// src/state/toggle-preferences.ts
+// src/state/variables/toggle-preferences.ts
 var chains2 = new Map;
 function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}, pinned = {}) {
   if (preferences === null)
@@ -24029,7 +24029,7 @@ function createFrontendLuaUi(ctx) {
   } };
 }
 
-// src/state/lorebook-fetch.ts
+// src/state/lorebook/lorebook-fetch.ts
 var joinKeys = (value) => typeof value === "string" ? value : (value ?? []).join(",");
 function lumiEntryToRisuLore(e) {
   const keyStr = joinKeys(e.key);
@@ -24051,7 +24051,7 @@ function lumiEntryToRisuLore(e) {
 // src/interpreter/screen-dims-cache.ts
 var byUser = new Map;
 
-// src/state/display-snapshot-assembly.ts
+// src/state/display/display-snapshot-assembly.ts
 function buildDisplayChatStateFromView(view) {
   const messages = view.messages.map((m) => ({
     role: m.role === "user" ? "user" : "assistant",
@@ -31779,7 +31779,7 @@ function splitAndRewriteBgBundle(bgHtml, opts = {}) {
   return { css: rewrittenCss, html: rewrittenHtml };
 }
 
-// src/state/module-artifact-project.ts
+// src/state/modules/module-artifact-project.ts
 function readRisuMetadata2(row) {
   if (!row.metadata || typeof row.metadata !== "object")
     return null;
@@ -31825,7 +31825,7 @@ function recoverModuleRegexScriptIds(moduleId, projectedRows, liveRows) {
   };
 }
 
-// src/state/regex-cleanup.ts
+// src/state/regex/regex-cleanup.ts
 function desiredIds(scripts) {
   return new Set(scripts.map((script) => script.script_id).filter(Boolean));
 }
@@ -41643,7 +41643,7 @@ function setupBgmPlayer(log) {
   };
 }
 
-// src/svg-raster.ts
+// src/display/svg-raster.ts
 var MAX_RASTER_DIMENSION = 512;
 function snapshotTheme() {
   const root = document.documentElement;
@@ -44510,7 +44510,7 @@ function setupPermissionsModal(opts) {
   };
 }
 
-// src/bridge-permissions.ts
+// src/lumiagent/bridge-permissions.ts
 var declaredPermissions = new Set(spindle_default.permissions);
 function filterBridgePermissions(permissions) {
   return [...new Set(permissions.map((permission) => permission.trim()))].filter((permission) => declaredPermissions.has(permission)).sort();
@@ -45424,7 +45424,7 @@ function mount(ctx) {
   };
 }
 
-// src/staging-guide.ts
+// src/host-guard/staging-guide.ts
 var durations = { switch: 24, update: 28 };
 function drawGuide(canvas, t, guide = "switch") {
   const updating = guide === "update";
@@ -45858,7 +45858,7 @@ function drawGuide(canvas, t, guide = "switch") {
   c.restore();
 }
 
-// src/host-update.ts
+// src/host-guard/host-update.ts
 function showUpdate(host, branch, desktop = false) {
   const name = host.manifest.name;
   const existing = document.querySelector("[data-lv-staging-guide]");

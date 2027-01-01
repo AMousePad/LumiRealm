@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ModuleEnvelope } from '../../src/state/modules-store.js';
+import type { ModuleEnvelope } from '../../src/state/modules/modules-store.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 import { createModuleHandlers, type ModuleHandlerDeps } from '../../src/handlers/module.js';
 

@@ -9,10 +9,10 @@ import { registry } from '../risu-compat/registry.js';
 import { buildEvaluatorContext } from './evaluator/context.js';
 import { getActiveScriptstateDefaults } from './defaults-cache.js';
 import { calcString, parseArray } from '../risu-compat/risu-helpers.js';
-import { collectLegacyGlobals, mergeEffectiveGlobals, readTogglePreferences } from '../state/toggle-preferences.js';
-import { baseToggleValues, toggleDefinitionDefaults } from '../state/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/local-toggles.js';
-import { readChatAuthorsNote } from '../state/authors-note-cache.js';
+import { collectLegacyGlobals, mergeEffectiveGlobals, readTogglePreferences } from '../state/variables/toggle-preferences.js';
+import { baseToggleValues, toggleDefinitionDefaults } from '../state/variables/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/variables/local-toggles.js';
+import { readChatAuthorsNote } from '../state/chat/authors-note-cache.js';
 import { makeSafeLogger } from '../log/safe-log.js';
 
 const log = makeSafeLogger('spindle-macros');

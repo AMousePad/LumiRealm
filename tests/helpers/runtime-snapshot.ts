@@ -1,6 +1,6 @@
 import type { ActiveCard } from '../../src/interpreter/dispatch';
 import type { RuntimeStateDto } from '../../src/frontend-lua/state-contract';
-import { assembleRuntimeConfig } from '../../src/state/display-snapshot-assembly';
+import { assembleRuntimeConfig } from '../../src/state/display/display-snapshot-assembly';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state';
 import { runtimeDisplaySnapshot } from '../../src/frontend-lua/snapshot';
 

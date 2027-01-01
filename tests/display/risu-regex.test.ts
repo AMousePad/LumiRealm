@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { mapRegex } from '../../src/core/mappers/regex.js';
-import { projectModuleRegexEntries } from '../../src/state/module-artifact-project.js';
+import { projectModuleRegexEntries } from '../../src/state/modules/module-artifact-project.js';
 import { createDisplayResolver } from '../helpers/snapshot-display.js';
 import { clearDisplaySnapshot, setDisplaySnapshot, type DisplaySnapshot } from '../../src/display/snapshot.js';
 import type { FeRegexScript } from '../../src/core/regex/regex-apply.js';

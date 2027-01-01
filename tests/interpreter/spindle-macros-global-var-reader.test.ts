@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { invalidateToggleMacroCache, registerSpindleMacros } from '../../src/interpreter/spindle-macros.js';
-import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
+import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/variables/preset-toggle-values.js';
 
 // The host prompt engine evaluates preset blocks with sourceOwner: "host", so
 // LumiRealm's macro interceptor never sees them. `{{risuGlobalVar::…}}` (what

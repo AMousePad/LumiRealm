@@ -16,14 +16,14 @@ import type {
   HostCorsResponse,
 } from './host.js';
 import { RisuCompatUnsupportedError } from '../core/errors.js';
-import { readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { createCharacterLoreEntry } from '../state/character-lorebook.js';
-import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/local-lore.js';
-import { baseToggleValues } from '../state/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/local-toggles.js';
+import { readEffectiveGlobals } from '../state/variables/toggle-preferences.js';
+import { createCharacterLoreEntry } from '../state/lorebook/character-lorebook.js';
+import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/lorebook/local-lore.js';
+import { baseToggleValues } from '../state/variables/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/variables/local-toggles.js';
 import { toStr } from '../util/coerce.js';
-import { expectChatChange } from '../state/own-chat-change.js';
-import { expectCharacterEdit } from '../state/own-character-edit.js';
+import { expectChatChange } from '../state/chat/own-chat-change.js';
+import { expectCharacterEdit } from '../state/characters/own-character-edit.js';
 import { makeSafeLogger } from '../log/safe-log.js';
 import { filterSamplerParamsForProvider } from './runtime/samplers-wire.js';
 import { awaitAlertDismissal } from './alert-bridge.js';

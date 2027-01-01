@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { buildSyntheticStoredCard } from '../../src/state/lumirealm-character.js';
-import { assembleRuntimeConfig } from '../../src/state/display-snapshot-assembly.js';
+import { buildSyntheticStoredCard } from '../../src/state/characters/lumirealm-character.js';
+import { assembleRuntimeConfig } from '../../src/state/display/display-snapshot-assembly.js';
 import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 

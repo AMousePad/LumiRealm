@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildDisplayChatState } from '../../src/state/display-snapshot-assembly.js';
+import { buildDisplayChatState } from '../../src/state/display/display-snapshot-assembly.js';
 
 describe('display snapshot chat state', () => {
   test('derives Lua and CBS history from the same fresh host rows', () => {

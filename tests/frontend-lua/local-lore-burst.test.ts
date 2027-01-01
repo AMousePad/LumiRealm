@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state.js';
-import { persistLocalLore, type LocalLoreHost } from '../../src/state/local-lore.js';
+import { persistLocalLore, type LocalLoreHost } from '../../src/state/lorebook/local-lore.js';
 import { LOCAL_LORE_KEY, readLocalLore } from '../../src/interpreter/runtime/local-lore.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { makeLuaDivergenceHost, divergenceLuaScriptNS } from '../helpers/lua-risu-divergence.js';

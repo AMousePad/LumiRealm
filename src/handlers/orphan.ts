@@ -1,6 +1,6 @@
-import type { OrphanDetectDeps } from '../state/orphan-detect.js';
-import { buildLiveImageIdSet } from '../state/orphan-detect.js';
-import type { OrphanScanReport } from '../state/orphan-orchestrator.js';
+import type { OrphanDetectDeps } from '../state/maintenance/orphan-detect.js';
+import { buildLiveImageIdSet } from '../state/maintenance/orphan-detect.js';
+import type { OrphanScanReport } from '../state/maintenance/orphan-orchestrator.js';
 import type { Handler } from './types.js';
 
 type OperationPhase = 'started' | 'progress' | 'done' | 'error';

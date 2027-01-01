@@ -2,7 +2,7 @@ import { frontendExecutorFor } from '../helpers/frontend-executor.js';
 import { basicTriggerContext } from '../helpers/trigger-runtime.js';
 import { describe, expect, test } from 'bun:test';
 import { prepareTriggers } from '../../src/interpreter/dispatcher.js';
-import { createTriggerDispatcher } from '../../src/state/trigger-dispatch.js';
+import { createTriggerDispatcher } from '../../src/state/chat/trigger-dispatch.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import type { RisuPayload } from '../../src/core/payload/types.js';
 

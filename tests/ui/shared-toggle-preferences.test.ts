@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { mountTogglesPanel } from '../../src/ui/toggles-tab.js';
-import { createVariablesTogglesService } from '../../src/state/variables-toggles.js';
-import { VariableStateStore } from '../../src/state/variables-state.js';
-import { ToggleStateStore } from '../../src/state/toggle-state.js';
-import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
+import { createVariablesTogglesService } from '../../src/state/variables/variables-toggles.js';
+import { VariableStateStore } from '../../src/state/variables/variables-state.js';
+import { ToggleStateStore } from '../../src/state/variables/toggle-state.js';
+import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/variables/preset-toggle-values.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 

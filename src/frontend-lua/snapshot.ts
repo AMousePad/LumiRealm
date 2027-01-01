@@ -1,11 +1,11 @@
 import type { RuntimeConfig } from './state-contract.js';
 import type { DisplaySnapshot } from '../display/snapshot.js';
 import type { FrontendRuntimeState } from './state.js';
-import { buildDisplayChatState } from '../state/display-snapshot-assembly.js';
+import { buildDisplayChatState } from '../state/display/display-snapshot-assembly.js';
 import { buildRisuChatView } from '../interpreter/risu-chat-view.js';
 import { toRisuFirstMessageIndex } from '../interpreter/greeting-index.js';
 import { imageUrlFromId } from '../interpreter/image-cache.js';
-import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
+import { lumiEntryToRisuLore } from '../state/lorebook/lorebook-fetch.js';
 import { sortLorebookEntriesBySourceOrder, moduleLorebookSources } from '../interpreter/runtime/lorebook.js';
 import { ONBOARDING_DONE_KEY } from '../core/onboarding.js';
 import { LOCAL_LORE_KEY, readLocalLore } from '../interpreter/runtime/local-lore.js';

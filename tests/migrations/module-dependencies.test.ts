@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { ModuleEnvelope } from '../../src/state/modules-store.js';
+import type { ModuleEnvelope } from '../../src/state/modules/modules-store.js';
 import {
   CURRENT_MODULE_SCHEMA_VERSION,
   MODULE_MIGRATIONS,

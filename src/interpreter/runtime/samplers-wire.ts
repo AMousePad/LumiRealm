@@ -3,7 +3,7 @@
 // SAMPLER_WIRE_KEYS is exhaustively typed against AuxSamplerOverrides;
 // adding a field without a wire entry is a compile error.
 
-import { SAMPLER_KEYS, type AuxSamplerOverrides } from '../../state/settings-store.js';
+import { SAMPLER_KEYS, type AuxSamplerOverrides } from '../../state/settings/settings-store.js';
 
 const SAMPLER_WIRE_KEYS: Readonly<Record<keyof AuxSamplerOverrides, string>> = {
   temperature: 'temperature',

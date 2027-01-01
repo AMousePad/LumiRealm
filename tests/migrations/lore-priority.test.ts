@@ -5,7 +5,7 @@ import { computeEntrySourceHash } from '../../src/core/mappers/lorebook-hash.js'
 import { lorePriorityPatch, lorePriorityTargets } from '../../src/migrations/lore-priority.js';
 import { CHARACTER_MIGRATIONS, type MigrationDeps, type CharacterMigrationStepArgs } from '../../src/migrations/character.js';
 import { MODULE_MIGRATIONS, migrateModuleIfNeeded, type ModuleMigrationDeps } from '../../src/migrations/module.js';
-import type { ModuleEnvelope } from '../../src/state/modules-store.js';
+import type { ModuleEnvelope } from '../../src/state/modules/modules-store.js';
 
 const source = loreBookSchema.parse({ key: 'pilot', content: 'Profile', insertorder: 780 });
 const projected = mapLoreBook([source], { worldBookId: 'book' })[0]!;

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { assembleRuntimeConfig } from '../../src/state/display-snapshot-assembly.js';
+import { assembleRuntimeConfig } from '../../src/state/display/display-snapshot-assembly.js';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state.js';
 import { runtimeDisplaySnapshot } from '../../src/frontend-lua/snapshot.js';
 import { clearScreenDims, setScreenDims } from '../../src/interpreter/screen-dims-cache.js';

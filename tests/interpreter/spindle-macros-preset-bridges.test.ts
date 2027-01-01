@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { registerSpindleMacros } from '../../src/interpreter/spindle-macros.js';
-import { invalidateAuthorsNoteCache } from '../../src/state/authors-note-cache.js';
+import { invalidateAuthorsNoteCache } from '../../src/state/chat/authors-note-cache.js';
 import { logStore } from '../../src/log/store.js';
 
 // The host prompt engine owns preset blocks (sourceOwner: "host"), so a preset's

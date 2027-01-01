@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createModuleHandlers, type ModuleHandlerDeps } from '../../src/handlers/module.js';
 import type { HandlerCallCtx } from '../../src/handlers/types.js';
-import type { ModuleUploadControl } from '../../src/state/module-upload.js';
+import type { ModuleUploadControl } from '../../src/state/modules/module-upload.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 
 function fixture() {

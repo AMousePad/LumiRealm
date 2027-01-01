@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
-import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
-import { resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
+import { resetMacroInterceptorCache } from '../../src/state/chat/macro-interceptor-cache.js';
+import { resetPresetToggleValues } from '../../src/state/variables/preset-toggle-values.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
 

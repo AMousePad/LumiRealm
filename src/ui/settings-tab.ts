@@ -10,7 +10,7 @@ import type { FrontendLog } from './drawer.js';
 import { mountLogsPanel } from './logs-tab.js';
 import { createVirtualGrid, type VirtualGridHandle } from './virtual-grid.js';
 import { createSearchableSelect, type SearchableSelectItem } from './searchable-select.js';
-import { type NaiSettings, DEFAULT_NAI_SETTINGS } from '../state/settings-store.js';
+import { type NaiSettings, DEFAULT_NAI_SETTINGS } from '../state/settings/settings-store.js';
 import { createChipMultiSelect, type ChipMultiSelectHandle } from './chip-multi-select.js';
 
 // Settings UI for aux/submodel LLM connections.

@@ -338,7 +338,7 @@ function fnv1a(s) {
   return h >>> 0;
 }
 
-// src/state/macro-interceptor-cache.ts
+// src/state/chat/macro-interceptor-cache.ts
 function key(chatId, template, commit, ctxKey) {
   return `${chatId}::${commit ? "c" : "d"}::${ctxKey}::${template.length}::${fnv1a(template)}`;
 }
@@ -405,7 +405,7 @@ var init_macro_interceptor_cache = __esm(() => {
   cache = new Map;
 });
 
-// src/state/local-lore.ts
+// src/state/lorebook/local-lore.ts
 function invalidateLocalLore(chatId) {
   if (chatId === undefined)
     cached.clear();
@@ -4975,7 +4975,7 @@ var init_risup_translator = __esm(() => {
   init_errors();
 });
 
-// src/state/preset-regex-activation.ts
+// src/state/regex/preset-regex-activation.ts
 function runPresetRegexExclusive(userId, fn) {
   const previous = chains.get(userId) ?? Promise.resolve();
   const run = previous.then(fn, fn);
@@ -12885,7 +12885,7 @@ var init_character2 = __esm(() => {
   CURRENT_CHARACTER_SCHEMA_VERSION = CHARACTER_MIGRATIONS.length > 0 ? Math.max(...CHARACTER_MIGRATIONS.map((m) => m.version)) : 1;
 });
 
-// src/state/module-artifact-project.ts
+// src/state/modules/module-artifact-project.ts
 function normalizeModuleDisplayReplaceString(replaceString, preTransformed = false) {
   const action = detectAtAction(replaceString);
   if (action === null) {
@@ -13091,7 +13091,7 @@ var init_module_artifact_project = __esm(() => {
   init_regex();
 });
 
-// src/state/own-character-edit.ts
+// src/state/characters/own-character-edit.ts
 function expectCharacterEdit(characterId) {
   expecting.set(characterId, (expecting.get(characterId) ?? 0) + 1);
 }
@@ -13112,7 +13112,7 @@ var init_own_character_edit = __esm(() => {
   expecting = new Map;
 });
 
-// src/state/regex-ownership.ts
+// src/state/regex/regex-ownership.ts
 function describeRegexOwnershipFailures(failures) {
   if (failures.length === 0)
     return "";
@@ -13236,7 +13236,7 @@ async function ensureRegexOwnership(api, scripts, userId) {
 }
 var MAX_DESCRIBED_FAILURES = 5;
 
-// src/state/world-book-ops.ts
+// src/state/lorebook/world-book-ops.ts
 function cryptoUuidLocal() {
   const c = globalThis.crypto;
   if (c?.randomUUID)
@@ -13984,7 +13984,7 @@ function extractToggleKeys(flat) {
   return out;
 }
 
-// src/state/lumirealm-character.ts
+// src/state/characters/lumirealm-character.ts
 async function readLumirealm(api, characterId, userId) {
   const t0 = Date.now();
   let character;
@@ -14314,7 +14314,7 @@ var init_lumirealm_character = __esm(() => {
   logger = makeSafeLogger("lumirealm:character");
 });
 
-// src/state/image-journal-store.ts
+// src/state/images/image-journal-store.ts
 function createImageJournal(directory, idKey) {
   const path = (id) => `${directory}/${id}.json`;
   const scope = (userId) => userId !== undefined ? { userId } : {};
@@ -14357,7 +14357,7 @@ function createImageJournal(directory, idKey) {
   };
 }
 
-// src/state/image-journal.ts
+// src/state/images/image-journal.ts
 var journal, readImageJournalFile, appendImageIdsToJournal, clearImageJournal, listImageJournalCharacterIds;
 var init_image_journal = __esm(() => {
   journal = createImageJournal("lumirealm/image_journal", "characterId");
@@ -14367,7 +14367,7 @@ var init_image_journal = __esm(() => {
   listImageJournalCharacterIds = journal.list;
 });
 
-// src/state/module-image-journal.ts
+// src/state/images/module-image-journal.ts
 var journal2, readModuleImageJournalFile, appendModuleImageIdsToJournal, clearModuleImageJournal, listModuleImageJournalIds;
 var init_module_image_journal = __esm(() => {
   journal2 = createImageJournal("lumirealm/module_image_journal", "moduleId");
@@ -14377,7 +14377,7 @@ var init_module_image_journal = __esm(() => {
   listModuleImageJournalIds = journal2.list;
 });
 
-// src/state/orphan-detect.ts
+// src/state/maintenance/orphan-detect.ts
 function extractImageUrlIds(text) {
   if (typeof text !== "string" || text.length === 0)
     return [];
@@ -20752,7 +20752,7 @@ var init_chat = __esm(() => {
   init_unsupported();
 });
 
-// src/state/authors-note-cache.ts
+// src/state/chat/authors-note-cache.ts
 async function readChatAuthorsNote(chatId, userId) {
   const hit = notesByChat.get(chatId);
   if (hit && Date.now() - hit.at < AUTHORS_NOTE_CACHE_TTL_MS)
@@ -20842,7 +20842,7 @@ var init_dispatch_context = __esm(() => {
   dispatchAls = createAls();
 });
 
-// src/state/recent-flush-cache.ts
+// src/state/chat/recent-flush-cache.ts
 function rememberRecentFlush(chatId, vars) {
   if (cache2.has(chatId))
     cache2.delete(chatId);
@@ -20869,7 +20869,7 @@ var init_recent_flush_cache = __esm(() => {
   cache2 = new Map;
 });
 
-// src/state/chat-metadata-queue.ts
+// src/state/chat/chat-metadata-queue.ts
 function runChatMetadataExclusive(chatId, fn) {
   const prev = chains2.get(chatId) ?? Promise.resolve();
   const run = prev.then(fn, fn);
@@ -21000,7 +21000,7 @@ var init_llm = __esm(() => {
 // src/interpreter/runtime/strings-regex.ts
 var init_strings_regex = () => {};
 
-// src/state/settings-store.ts
+// src/state/settings/settings-store.ts
 function normalizeNaiSettings(raw) {
   if (!raw || typeof raw !== "object")
     return DEFAULT_NAI_SETTINGS;
@@ -21511,7 +21511,7 @@ var init_regex_direct_import = __esm(() => {
   init_customscript();
 });
 
-// src/state/regex-import.ts
+// src/state/regex/regex-import.ts
 function toPendingMsg(row) {
   const risu = row.metadata?.["_risu"] ?? {};
   return {
@@ -21708,7 +21708,7 @@ var init_image_cache = __esm(() => {
   personaImageByUser = new Map;
 });
 
-// src/state/lorebook-cache.ts
+// src/state/lorebook/lorebook-cache.ts
 function setActiveLorebook(chatId, characterId, entries) {
   byCharacter2.set(characterId, { ...entries, combined: [...entries.character, ...entries.modules] });
   chatToCharacter2.set(chatId, characterId);
@@ -21740,7 +21740,7 @@ var init_lorebook_cache = __esm(() => {
   chatToCharacter2 = new Map;
 });
 
-// src/state/lorebook-fetch.ts
+// src/state/lorebook/lorebook-fetch.ts
 function moduleLorebooksForCard(card) {
   return Object.values(card.risuPayload.extra?.runtime_module_lorebooks ?? {}).flat();
 }
@@ -21818,7 +21818,7 @@ var init_messages_cache = __esm(() => {
   cache4 = new Map;
 });
 
-// src/state/global-modules-cache.ts
+// src/state/modules/global-modules-cache.ts
 function getGlobalModuleIds(userId) {
   if (!userId)
     return [];
@@ -21834,7 +21834,7 @@ var init_global_modules_cache = __esm(() => {
   cache5 = new Map;
 });
 
-// src/state/character-recency.ts
+// src/state/characters/character-recency.ts
 async function readCharacterRecency(storage, userId) {
   try {
     const raw = await storage.getJson(PATH, {
@@ -21888,7 +21888,7 @@ var init_screen_dims_cache = __esm(() => {
   byUser = new Map;
 });
 
-// src/state/variables-state.ts
+// src/state/variables/variables-state.ts
 class VariableStateStore {
   #byChat = new Map;
   #signatureByChat = new Map;
@@ -21938,7 +21938,7 @@ function sortedRecord(rec) {
   return keys.map((k) => [k, rec[k]]);
 }
 
-// src/state/toggle-state.ts
+// src/state/variables/toggle-state.ts
 class ToggleStateStore {
   #byChat = new Map;
   #signatureByChat = new Map;
@@ -22033,7 +22033,7 @@ function signature2(toggles, attribution) {
   });
 }
 
-// src/state/permissions.ts
+// src/state/settings/permissions.ts
 function computeMissing() {
   return REQUIRED_PERMISSIONS.filter((p) => !granted.has(p));
 }
@@ -22128,7 +22128,7 @@ var init_permissions = __esm(() => {
   missingChangeListeners = new Set;
 });
 
-// src/state/viewer-push.ts
+// src/state/viewer/viewer-push.ts
 async function pushViewerData(args, deps) {
   const { source, context, userId } = args;
   try {
@@ -22140,7 +22140,7 @@ async function pushViewerData(args, deps) {
   }
 }
 
-// src/state/viewer-effects.ts
+// src/state/viewer/viewer-effects.ts
 function summarizeEffect(eff) {
   if (!eff || typeof eff !== "object") {
     return { type: "unknown", indent: 0, summary: "(unknown)" };
@@ -22273,7 +22273,7 @@ function fmtRef(value, type) {
   return JSON.stringify(value);
 }
 
-// src/state/viewer-data.ts
+// src/state/viewer/viewer-data.ts
 function pickBackgroundHtmlForViewer(data) {
   const userRaw = data.payload.background_html_source;
   if (typeof userRaw === "string")
@@ -22595,7 +22595,7 @@ var init_viewer_data = __esm(() => {
   init_lorebook2();
 });
 
-// src/state/viewer-assembly.ts
+// src/state/viewer/viewer-assembly.ts
 function createViewerAssembly(deps) {
   async function buildTranslatedGroupNameByWbId(characterName, data, worldBooks, userId) {
     const out = new Map;
@@ -22756,7 +22756,7 @@ var init_viewer_assembly = __esm(() => {
   init_viewer_data();
 });
 
-// src/state/lorebook-import.ts
+// src/state/lorebook/lorebook-import.ts
 function createLorebookImporter(deps) {
   async function handle(msg, userId) {
     const t0 = Date.now();
@@ -22903,7 +22903,7 @@ function createLorebookImporter(deps) {
   return { handle };
 }
 
-// src/state/modules-store.ts
+// src/state/modules/modules-store.ts
 function resolveEffectiveModuleIds(globalIds, attachedIds) {
   const out = [];
   const seen = new Set;
@@ -23116,7 +23116,7 @@ var init_modules_store = __esm(() => {
   };
 });
 
-// src/state/module-upload.ts
+// src/state/modules/module-upload.ts
 function createModuleUploader(deps) {
   async function upload(bytesIn, fileName, userId, control) {
     control?.signal.throwIfAborted();
@@ -23366,7 +23366,7 @@ var init_module_upload = __esm(() => {
   BATCH_MAX_BYTES = 16 * 1024 * 1024;
 });
 
-// src/state/orphan-orchestrator.ts
+// src/state/maintenance/orphan-orchestrator.ts
 function createOrphanOrchestrator(deps) {
   async function detectDeletedWhileOff(userId) {
     const characterIds = [];
@@ -23730,7 +23730,7 @@ var init_orphan_orchestrator = __esm(() => {
   init_orphan_detect();
 });
 
-// src/state/own-chat-change.ts
+// src/state/chat/own-chat-change.ts
 function expectChatChange(chatId) {
   expecting2.set(chatId, (expecting2.get(chatId) ?? 0) + 1);
 }
@@ -27159,7 +27159,7 @@ var init_perf = __esm(() => {
   buckets = new Map;
 });
 
-// src/state/toggle-preferences.ts
+// src/state/variables/toggle-preferences.ts
 function exclusive(userId, fn) {
   if (!userId)
     throw new TypeError("Toggle preferences require a user ID");
@@ -27264,7 +27264,7 @@ var init_toggle_preferences = __esm(() => {
   };
 });
 
-// src/state/preset-toggle-values.ts
+// src/state/variables/preset-toggle-values.ts
 function toggleValues(promptVariables) {
   if (!promptVariables || typeof promptVariables !== "object" || Array.isArray(promptVariables)) {
     return null;
@@ -27311,7 +27311,7 @@ var init_preset_toggle_values = __esm(() => {
   definitionDefaults = new Map;
 });
 
-// src/state/local-toggles.ts
+// src/state/variables/local-toggles.ts
 function readLocalToggles(metadata) {
   const raw = metadata?.[LOCAL_TOGGLES_KEY];
   if (!raw || typeof raw !== "object")
@@ -27353,7 +27353,7 @@ var init_local_toggles = __esm(() => {
   chats = new Map;
 });
 
-// src/state/recent-writes.ts
+// src/state/chat/recent-writes.ts
 function key2(chatId, msgId) {
   return `${chatId}::${msgId}`;
 }
@@ -27431,7 +27431,7 @@ function toRisuFirstMessageIndex(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value - 1 : -1;
 }
 
-// src/state/character-lorebook.ts
+// src/state/lorebook/character-lorebook.ts
 function createCharacterLoreEntry(host, characterId, userId, entry) {
   const key = JSON.stringify([userId, characterId]);
   const run = (creating.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
@@ -30595,7 +30595,7 @@ var init_prompt_regex_runner_client = __esm(() => {
   init_store();
 });
 
-// src/state/readonly-resolver.ts
+// src/state/chat/readonly-resolver.ts
 function createReadonlyResolver(deps) {
   const { log, errMsg, activeCardByChat } = deps;
   async function fetchMessages(chatId) {
@@ -30802,7 +30802,7 @@ function isLogTransportNoise(type) {
   return type === "log_request_state" || type === "log_state_pushed" || type === "log_export_pushed";
 }
 
-// src/state/message-var-pass.ts
+// src/state/chat/message-var-pass.ts
 function createMessageVarPass(deps) {
   const inflight = new Map;
   function run(chatId, characterId, userId) {
@@ -30866,7 +30866,7 @@ var init_message_var_pass = __esm(() => {
   init_recent_writes();
 });
 
-// src/state/bg-html.ts
+// src/state/display/bg-html.ts
 function createBgHtmlRefresher(deps) {
   const { resolveReadonly, lastSentBgHtmlByChat, send, log } = deps;
   async function refresh(active, chatId, userId, isCurrent) {
@@ -30914,7 +30914,7 @@ function createBgHtmlRefresher(deps) {
   return { refresh };
 }
 
-// src/state/trigger-dispatch.ts
+// src/state/chat/trigger-dispatch.ts
 function createTriggerDispatcher(deps) {
   async function manual(chatId, operation, userId, sessionId) {
     const active = await deps.ensureActiveCardForChat(chatId, null, userId);
@@ -31043,7 +31043,7 @@ var init_state_contract = __esm(() => {
   init_lua_message_data();
 });
 
-// src/state/display-snapshot-assembly.ts
+// src/state/display/display-snapshot-assembly.ts
 function buildDisplayChatStateFromView(view) {
   const messages = view.messages.map((m) => ({
     role: m.role === "user" ? "user" : "assistant",
@@ -31258,7 +31258,7 @@ var init_backend3 = __esm(() => {
   init_macro_interceptor_cache();
 });
 
-// src/state/repair-orchestrator.ts
+// src/state/maintenance/repair-orchestrator.ts
 function createRepairOrchestrator(deps) {
   const {
     listLumirealmCharacters,
@@ -31497,7 +31497,7 @@ var init_repair_orchestrator = __esm(() => {
   init_codec2();
 });
 
-// src/state/character-retranslate.ts
+// src/state/characters/character-retranslate.ts
 async function retranslateCharacterFromCurrentSource(args, deps) {
   const source = args.envelope.source;
   if (!source)
@@ -31566,7 +31566,7 @@ var init_character_retranslate = __esm(() => {
   init_codec2();
 });
 
-// src/state/character-regex-install.ts
+// src/state/regex/character-regex-install.ts
 async function installCurrentCharacterRegexScripts(args, deps) {
   const pending = args.scripts.map((script) => ({
     ...script,
@@ -31607,7 +31607,7 @@ var init_character_regex_install = __esm(() => {
   init_install_coordinator();
 });
 
-// src/state/repair-targets.ts
+// src/state/maintenance/repair-targets.ts
 function buildRepairTargetSummary(entries, modules) {
   const moduleNames = new Map(modules.map((module) => [
     module.id,
@@ -31660,7 +31660,7 @@ function buildRepairTargetSummary(entries, modules) {
   };
 }
 
-// src/state/legacy-reimport-warnings.ts
+// src/state/maintenance/legacy-reimport-warnings.ts
 function parseLegacyReimportWarned(raw) {
   if (!raw || typeof raw !== "object")
     return new Set;
@@ -32837,7 +32837,7 @@ var init_mass = __esm(() => {
   init_retired_macro();
 });
 
-// src/state/active-card.ts
+// src/state/characters/active-card.ts
 function createActiveCardLoader(deps) {
   const {
     currentCharacterSchemaVersion,
@@ -33190,7 +33190,7 @@ function createApplySvgRasterIndex(deps) {
 }
 var init_svg_raster_apply = () => {};
 
-// src/state/depth-prompt-seed.ts
+// src/state/characters/depth-prompt-seed.ts
 function computeDepthPromptSeed(characterExtensions, currentMetadata) {
   const meta = currentMetadata && typeof currentMetadata === "object" ? { ...currentMetadata } : {};
   if (meta["_lumirealm_authors_note_seeded"] === true) {
@@ -33302,7 +33302,7 @@ var init_misc2 = __esm(() => {
   init_image_cache();
 });
 
-// src/state/variables-toggles.ts
+// src/state/variables/variables-toggles.ts
 function sanitizeVarMap(raw) {
   if (!raw || typeof raw !== "object")
     return {};
@@ -33653,7 +33653,7 @@ function sameStateValue(left, right) {
 }
 var init_ordered_state = () => {};
 
-// src/state/display-delivery.ts
+// src/state/display/display-delivery.ts
 function createDisplayDelivery(deps) {
   const versions = new WeakMap;
   let nextCard = 0, sequence = 0;
@@ -33727,7 +33727,7 @@ var init_display_delivery = __esm(() => {
   init_toggle_preferences();
 });
 
-// src/state/settings-service.ts
+// src/state/settings/settings-service.ts
 function createSettingsService(deps) {
   const { userStorage, listConnections, send, log, errMsg } = deps;
   const settingsByUser = new Map;
@@ -34712,7 +34712,7 @@ var init_import_card = __esm(() => {
   init_codec2();
 });
 
-// src/state/asset-index-mutate.ts
+// src/state/images/asset-index-mutate.ts
 function addAssetToCharacterIndex(index, name, imageId, ext) {
   const trimmed = name.trim();
   if (trimmed.length === 0) {
@@ -34819,7 +34819,7 @@ function deleteModuleAsset(index, name) {
   return { ok: true, index: next };
 }
 
-// src/state/trigger-lua-mutate.ts
+// src/state/viewer/trigger-lua-mutate.ts
 function replaceTriggerLua(triggerRaw, newCode) {
   if (!triggerRaw || typeof triggerRaw !== "object") {
     return { ok: false, reason: "trigger is not an object" };
@@ -34881,7 +34881,7 @@ function extractLuaForTrigger(triggerRaw) {
 `);
 }
 
-// src/state/asset-trigger-mutate.ts
+// src/state/viewer/asset-trigger-mutate.ts
 function assetStem(name) {
   const base = name.split("/").pop() || name;
   const dot = base.lastIndexOf(".");
@@ -35125,7 +35125,7 @@ var init_asset_trigger_mutate = __esm(() => {
   init_global_modules_cache();
 });
 
-// src/state/character-module-attach.ts
+// src/state/modules/character-module-attach.ts
 function createCharacterModuleAttach(deps) {
   const {
     readLumirealm,
@@ -35321,7 +35321,7 @@ var init_character_module_attach = __esm(() => {
   init_lorebook_cache();
 });
 
-// src/state/translation-merge.ts
+// src/state/viewer/translation-merge.ts
 function mergeLangBlock(args) {
   const existingLore = args.existing.lorebook ?? {};
   const nextLore = { ...existingLore };
@@ -35356,7 +35356,7 @@ function mergeLangBlock(args) {
   };
 }
 
-// src/state/module-pushes.ts
+// src/state/modules/module-pushes.ts
 function createModulePushes(deps) {
   const {
     translateLang,
@@ -35652,7 +35652,7 @@ var init_module_pushes = __esm(() => {
   init_global_modules_cache();
 });
 
-// src/state/orphan-detect-builders.ts
+// src/state/maintenance/orphan-detect-builders.ts
 function collectStoredCardImageIds(avatarId, card) {
   const ids = [];
   if (typeof avatarId === "string" && avatarId.length > 0)
@@ -35848,7 +35848,7 @@ var init_orphan_detect_builders = __esm(() => {
   init_module_image_journal();
 });
 
-// src/state/consent-modals.ts
+// src/state/settings/consent-modals.ts
 function createConsentApi(deps) {
   const { send, log } = deps;
   const pendingConsents = new Map;
@@ -35957,7 +35957,7 @@ var init_consent_modals = __esm(() => {
   CONSENT_TIMEOUT_MS = 5 * 60000;
 });
 
-// src/state/derived-payload.ts
+// src/state/characters/derived-payload.ts
 function recompileDerivedPayload(cur) {
   const changed = [];
   const nextLua = cur.payload.triggers.map((t) => extractLuaForTrigger(t));
@@ -36202,7 +36202,7 @@ var init_upload_reader = __esm(() => {
   init_codec();
 });
 
-// src/bridge-permissions.ts
+// src/lumiagent/bridge-permissions.ts
 function filterBridgePermissions(permissions) {
   return [...new Set(permissions.map((permission) => permission.trim()))].filter((permission) => declaredPermissions.has(permission)).sort();
 }
@@ -36227,7 +36227,7 @@ var init_bridge_permissions = __esm(() => {
   declaredPermissions = new Set(spindle_default.permissions);
 });
 
-// src/agent-docs.ts
+// src/lumiagent/agent-docs.ts
 function listDocs() {
   return { items: TOPICS.map(({ id, label }) => ({ id, label })), total: TOPICS.length };
 }
@@ -36290,7 +36290,7 @@ Bug evidence: Lumiverse and LumiRealm versions/branches, browser/device, reprodu
   ];
 });
 
-// src/lumiagent-phoneline.ts
+// src/lumiagent/phoneline.ts
 function parsePath(path) {
   const segments = [];
   let i = 0;
@@ -36800,7 +36800,7 @@ function registerLumiagentPhoneline(spindle2, account, moduleStorage, log = () =
   log("lumiagent phone line ready (manifest, system_prompt, check_write, check_read, module_envelope, mutations)");
 }
 var EXCLUDE_FROM_SEARCH, MANIFEST, CANONICAL_MIRROR_FIELDS, COUPLING_REMINDER = "REMEMBER: card content is deeply coupled across surfaces. A change here may propagate to UI (bg-html, status panels, portals), Lore (world book entries that key on names or phrases), Prose (greetings, mes_example, persona-facing fields), and Regex (find_regex patterns that anchor on shape, replace_string content that injects HTML or text). After ANY edit, scan for collisions with: regex find_regex patterns, world book key arrays, alternate_greetings parallel forms, payload.additional_assets references, portal_candidates, and any in-bg CSS classes referenced by regex display rules.", AUTHORING_HINT = "Edit canonical char/rx/wb fields, payload.background_html_source, triggers and scriptstate_defaults; never frozen source, derived mirrors or user_overrides. Use dedicated asset/module/state tools for mutations. Check coupled names/keys/buttons before renaming; translations change visible literals, not code or IDs.", MODULE_LOREBOOK_REDIRECT, ALLOWED_CALLERS;
-var init_lumiagent_phoneline = __esm(() => {
+var init_phoneline = __esm(() => {
   init_als();
   init_modules_store();
   init_bridge_permissions();
@@ -37292,7 +37292,7 @@ var init_backend4 = __esm(() => {
   init_module();
   init_image_mime();
   init_modules_store();
-  init_lumiagent_phoneline();
+  init_phoneline();
   init_bridge_permissions();
   if (!spindle.host?.capabilities["account-scoped-rpc-pool-v1"])
     throw new Error("LumiRealm requires account-scoped Shared RPC. Update Lumiverse.");

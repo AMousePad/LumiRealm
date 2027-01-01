@@ -24,17 +24,17 @@ import {
   lookupMacroInterceptor,
   cacheMacroInterceptor,
   macroInterceptorCacheStats,
-} from '../state/macro-interceptor-cache.js';
-import { collectLegacyGlobals, readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { baseToggleValues, recordPresetToggleValues } from '../state/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/local-toggles.js';
-import { rememberOurWrite } from '../state/recent-writes.js';
-import { expectChatChange } from '../state/own-chat-change.js';
-import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
+} from '../state/chat/macro-interceptor-cache.js';
+import { collectLegacyGlobals, readEffectiveGlobals } from '../state/variables/toggle-preferences.js';
+import { baseToggleValues, recordPresetToggleValues } from '../state/variables/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/variables/local-toggles.js';
+import { rememberOurWrite } from '../state/chat/recent-writes.js';
+import { expectChatChange } from '../state/chat/own-chat-change.js';
+import { invalidateRecentFlush } from '../state/chat/recent-flush-cache.js';
 import { getActiveAssetIndexes } from '../interpreter/asset-cache.js';
-import { getActiveLorebook } from '../state/lorebook-cache.js';
-import { readCachedLocalLore } from '../state/local-lore.js';
-import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
+import { getActiveLorebook } from '../state/lorebook/lorebook-cache.js';
+import { readCachedLocalLore } from '../state/lorebook/local-lore.js';
+import { lumiEntryToRisuLore } from '../state/lorebook/lorebook-fetch.js';
 import { readLocalLore } from '../interpreter/runtime/local-lore.js';
 import { loreBookSchema } from '../core/schemas/lorebook.js';
 import { pickHashRand } from '../risu-compat/risu-helpers.js';
@@ -54,7 +54,7 @@ import { toRisuFirstMessageIndex } from '../interpreter/greeting-index.js';
 import { userIdAls } from '../interpreter/runtime/als.js';
 import { makeSpindleHost } from '../interpreter/spindle-host.js';
 import type { FrontendLuaOperation } from '../frontend-lua/protocol.js';
-import type { RisuCompatSettings } from '../state/settings-store.js';
+import type { RisuCompatSettings } from '../state/settings/settings-store.js';
 import type { InjectAtPlan } from '../payload/lorebook-decorator-runtime.js';
 import { buildRisuWorldInfoChatPlacements } from '../payload/risu-world-info-depth-placement.js';
 import {
@@ -68,7 +68,7 @@ import { applyRisuChatRanges } from './risu-chat-ranges.js';
 
 export interface CreateLumiInterceptorsDeps {
   readonly executeFrontend: <T>(chatId: string, characterId: string, operation: FrontendLuaOperation, userId: string | undefined, sessionId: string | undefined, signal?: AbortSignal) => Promise<T>;
-  readonly prepareTriggerContext: import('../state/readonly-resolver.js').ReadonlyResolver['prepareTriggerContext'];
+  readonly prepareTriggerContext: import('../state/chat/readonly-resolver.js').ReadonlyResolver['prepareTriggerContext'];
   readonly activeCardByChat: Map<string, ActiveCard>;
   readonly captureUserId: (userId: string | undefined, where: string) => void;
   readonly isPromptRegexAuthoritative: (chatId: string) => boolean;

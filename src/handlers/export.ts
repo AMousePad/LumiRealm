@@ -7,7 +7,7 @@ import {
 import type { LiveLoreEntry } from '../core/export/lore-back-projection.js';
 import type { LiveRegexRow } from '../core/export/regex-back-projection.js';
 import type { LumirealmCharacterData } from '../core/payload/types.js';
-import type { ModuleEnvelope } from '../state/modules-store.js';
+import type { ModuleEnvelope } from '../state/modules/modules-store.js';
 import type { Handler } from './types.js';
 import type { ArchivePlan } from '../core/export/archive-types.js';
 

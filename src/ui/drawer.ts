@@ -5,12 +5,12 @@ import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend, FrontendToBackend, CardSummary, ImportProgress } from '../types/messages.js';
 import { errMsg } from '../util/coerce.js';
 import { isLogTransportNoise } from '../log/transport.js';
-import { recoverModuleRegexScriptIds } from '../state/module-artifact-project.js';
+import { recoverModuleRegexScriptIds } from '../state/modules/module-artifact-project.js';
 import {
   planCardRegexCleanup,
   planModuleRegexCleanup,
   type RegexCleanupRow,
-} from '../state/regex-cleanup.js';
+} from '../state/regex/regex-cleanup.js';
 import { pickNativeFile } from './native-file-picker.js';
 
 // Mounts into a host element provided by ui/sidebar.ts.

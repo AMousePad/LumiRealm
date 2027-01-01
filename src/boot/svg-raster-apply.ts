@@ -3,7 +3,7 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { BackendToFrontend } from '../types/messages.js';
-import { ensureRegexOwnership } from '../state/regex-ownership.js';
+import { ensureRegexOwnership } from '../state/regex/regex-ownership.js';
 
 export interface ApplySvgRasterIndexDeps {
   readonly updateLumirealm: (

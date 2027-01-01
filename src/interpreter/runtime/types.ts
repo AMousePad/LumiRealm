@@ -1,6 +1,6 @@
 import type { TriggerControlState } from '../../core/triggers/control-flow.js';
 import type { TriggerEffect } from '../../core/schemas/triggerscript.js';
-import type { AuxSamplerOverrides, NaiSettings } from '../../state/settings-store.js';
+import type { AuxSamplerOverrides, NaiSettings } from '../../state/settings/settings-store.js';
 import type { HostApi, HostMessage } from '../host.js';
 import type { AuxDebugCaptureEvent } from './dispatch-context.js';
 import type { TriggerInvocationState } from './invocation.js';

@@ -5,7 +5,7 @@ import type { PendingImportCompletion } from '../handlers/import.js';
 import type { UserStorageLike } from '../payload/installer.js';
 import { importCard, type SpindleImportApi } from '../payload/import.js';
 import { RisuConsentDeclinedError } from '../payload/codec.js';
-import { ensureRegexOwnership } from '../state/regex-ownership.js';
+import { ensureRegexOwnership } from '../state/regex/regex-ownership.js';
 import type { PreparedCard } from '../payload/staged-reader.js';
 
 export interface ImportCardOrchestratorDeps {

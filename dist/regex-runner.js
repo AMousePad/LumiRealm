@@ -1,12 +1,12 @@
 // @bun
-// src/state/toggle-preferences.ts
+// src/state/variables/toggle-preferences.ts
 var chains = new Map;
 
-// src/state/preset-toggle-values.ts
+// src/state/variables/preset-toggle-values.ts
 var snapshots = new Map;
 var definitionDefaults = new Map;
 
-// src/state/local-toggles.ts
+// src/state/variables/local-toggles.ts
 var chats = new Map;
 
 // src/interpreter/evaluator/scoped.ts
@@ -10117,7 +10117,7 @@ var personaImageByUser = new Map;
 // src/interpreter/decorator-buffers.ts
 var buffersByChat = new Map;
 
-// src/state/lorebook-cache.ts
+// src/state/lorebook/lorebook-cache.ts
 var byCharacter = new Map;
 var chatToCharacter = new Map;
 

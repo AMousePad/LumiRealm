@@ -1,4 +1,4 @@
-import { assembleRuntimeConfig } from '../../src/state/display-snapshot-assembly.js';
+import { assembleRuntimeConfig } from '../../src/state/display/display-snapshot-assembly.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 
 let calls = 0;

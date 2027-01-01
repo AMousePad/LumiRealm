@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createFrontendHost } from '../../src/frontend-lua/host';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store';
 import { makeDispatcherScriptNS } from '../../src/interpreter/dispatcher';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime';
 import { execute, clearLuaEngines } from '../helpers/lua-bridge.js';

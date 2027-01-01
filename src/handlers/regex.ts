@@ -1,4 +1,4 @@
-import type { RegexImporter } from '../state/regex-import.js';
+import type { RegexImporter } from '../state/regex/regex-import.js';
 import type { Handler } from './types.js';
 
 export interface RegexHandlerDeps {

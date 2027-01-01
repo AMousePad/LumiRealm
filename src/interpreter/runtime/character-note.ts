@@ -2,7 +2,7 @@
 // setAuthorNote writes both Lumi's authors_note metadata and the legacy __risu_author_note__ var.
 // getAuthorNote prefers the Lumi surface; falls back to the legacy var.
 
-import { invalidateAuthorsNoteCache } from '../../state/authors-note-cache.js';
+import { invalidateAuthorsNoteCache } from '../../state/chat/authors-note-cache.js';
 import { toStr } from '../../util/coerce.js';
 import type { HostApi } from '../host.js';
 import type { VarsApi } from './vars.js';

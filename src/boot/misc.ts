@@ -2,8 +2,8 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { BackendToFrontend, CardSummary } from '../types/messages.js';
 import type { PendingImportCompletion } from '../handlers/import.js';
-import { computeDepthPromptSeed } from '../state/depth-prompt-seed.js';
-import { expectChatChange } from '../state/own-chat-change.js';
+import { computeDepthPromptSeed } from '../state/characters/depth-prompt-seed.js';
+import { expectChatChange } from '../state/chat/own-chat-change.js';
 import { setActivePersonaImage, imageUrlFromId } from '../interpreter/image-cache.js';
 
 // Force a synchronous GC pass after large uploads. JSC's incremental GC otherwise leaves upload-pipeline garbage rooted for minutes without slack.

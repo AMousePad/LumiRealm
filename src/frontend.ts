@@ -15,7 +15,7 @@ import { createAuxDebugPanel } from './ui/aux-debug.js';
 import { setupBgHtmlRenderer } from './bghtml/render.js';
 import { setupImportOverlay } from './ui/import-overlay.js';
 import { setupBgmPlayer } from './audio/bgm.js';
-import { setupSvgRasterizer } from './svg-raster.js';
+import { setupSvgRasterizer } from './display/svg-raster.js';
 import { setupRealmModal, isRealmBackendMessage } from './realm/frontend.js';
 import { setupTranslateToggle } from './ui/translate-toggle.js';
 import { initTranslateOrchestrator } from './ui/translate-orchestrator.js';

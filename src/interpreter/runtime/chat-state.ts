@@ -2,8 +2,8 @@
 // rehydrates into env and preserves. Keys are $-prefixed in memory, bare on disk.
 
 import { toStr } from '../../util/coerce.js';
-import { rememberRecentFlush, getRecentFlush } from '../../state/recent-flush-cache.js';
-import { runChatMetadataExclusive } from '../../state/chat-metadata-queue.js';
+import { rememberRecentFlush, getRecentFlush } from '../../state/chat/recent-flush-cache.js';
+import { runChatMetadataExclusive } from '../../state/chat/chat-metadata-queue.js';
 import type { HostApi } from '../host.js';
 
 export const VAR_STORE_KEY = 'chat_variables';

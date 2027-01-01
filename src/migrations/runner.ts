@@ -2,7 +2,7 @@ import { makeLowLevelAccessConsentMessage } from "../payload/codec.js";
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { LumirealmCharacterData } from '../core/payload/types.js';
-import type { ModuleEnvelope } from '../state/modules-store.js';
+import type { ModuleEnvelope } from '../state/modules/modules-store.js';
 import type { BackendToFrontend } from '../types/messages.js';
 import {
   migrateCharacterIfNeeded,
@@ -13,15 +13,15 @@ import {
   migrateModuleIfNeeded,
   type ModuleMigrationDeps,
 } from './module.js';
-import { markLegacyReimportWarned } from '../state/legacy-reimport-warnings.js';
+import { markLegacyReimportWarned } from '../state/maintenance/legacy-reimport-warnings.js';
 import {
   projectModuleRegexEntries,
   recoverModuleRegexScriptIds,
-} from '../state/module-artifact-project.js';
-import { mergeUserOverrides } from '../state/lumirealm-character.js';
-import { installCurrentCharacterRegexScripts } from '../state/character-regex-install.js';
+} from '../state/modules/module-artifact-project.js';
+import { mergeUserOverrides } from '../state/characters/lumirealm-character.js';
+import { installCurrentCharacterRegexScripts } from '../state/regex/character-regex-install.js';
 import { awaitRegexInstall } from './install-coordinator.js';
-import type { ModuleArtifactInstallOptions } from '../state/world-book-ops.js';
+import type { ModuleArtifactInstallOptions } from '../state/lorebook/world-book-ops.js';
 
 export interface MigrationsFactoryDeps {
   readonly requestCardAccess: (characterName: string, message: string, userId: string) => Promise<{ confirmed: boolean }>;

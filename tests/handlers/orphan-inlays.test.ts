@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createOrphanHandlers } from '../../src/handlers/orphan';
-import { createOrphanOrchestrator, type OrphanOrchestratorDeps } from '../../src/state/orphan-orchestrator';
+import { createOrphanOrchestrator, type OrphanOrchestratorDeps } from '../../src/state/maintenance/orphan-orchestrator';
 import { makeSpindleHost } from '../../src/interpreter/spindle-host';
-import type { OrphanDetectDeps } from '../../src/state/orphan-detect';
+import type { OrphanDetectDeps } from '../../src/state/maintenance/orphan-detect';
 
 const original = (globalThis as any).spindle;
 afterEach(() => { (globalThis as any).spindle = original; });
