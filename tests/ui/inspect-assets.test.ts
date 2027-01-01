@@ -122,7 +122,7 @@ describe('rename', () => {
     start('a1');
     h.type(input(), 'other');
     h.key(input(), 'Enter');
-    h.push({ type: 'error', message: 'rename_asset: asset "other" already exists' });
+    h.push({ type: 'error', request: 'rename_asset', message: 'rename_asset: asset "other" already exists' });
     expect(tile('a1').querySelector('[role=alert]')!.textContent).toBe('asset "other" already exists');
     expect(input().value).toBe('other');
     expect(input().readOnly).toBe(false);
@@ -271,7 +271,7 @@ describe('delete', () => {
 
   test('S-7: a failed delete is shown', () => {
     h.control('Remove "a1" from the asset list').click();
-    h.push({ type: 'error', message: 'delete_assets: module m1 not in library' });
+    h.push({ type: 'error', request: 'delete_assets', message: 'delete_assets: module m1 not in library' });
     expect([...h.root.querySelectorAll('[role=alert]')].find(isShown)!.textContent).toContain('Could not delete 1 asset: module m1 not in library.');
   });
 

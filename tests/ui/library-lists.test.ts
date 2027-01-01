@@ -352,12 +352,22 @@ describe('errors', () => {
     expect(lib.root.querySelector('[role=alert]')).toBeNull();
   });
 
+  test('errors that another panel shows are left to it', () => {
+    build();
+    for (const request of ['update_settings', 'set_toggle', 'set_variable', 'set_trigger_lua', 'request_viewer_data'] as const) {
+      lib.push({ type: 'error', request, message: 'Not mine' });
+    }
+    expect(lib.root.querySelector('[role=alert]')).toBeNull();
+    lib.push({ type: 'error', request: 'export_module', message: 'export_module: disk full' });
+    expect(lib.root.querySelector('[role=alert]')!.textContent).toBe('disk full');
+  });
+
   test('the repeated backend error after a failed action does not replace it', () => {
     build();
     lib.push({ type: 'modules_pushed', modules: [ALPHA] });
     picker(region('Global modules')).pick('m-alpha');
     lib.push({ type: 'operation_progress', operationId: currentTask()!.id, title: '', phase: 'error', message: '', error: 'boom', fraction: null });
-    lib.push({ type: 'error', message: 'set_global_modules: boom' });
+    lib.push({ type: 'error', request: 'set_global_modules', message: 'set_global_modules: boom' });
     expect(lib.root.querySelector('[role=alert]')!.textContent).toBe('Updating global modules failed: boom');
   });
 });

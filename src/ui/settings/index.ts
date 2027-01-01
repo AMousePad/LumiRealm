@@ -1,5 +1,6 @@
 import { button, el, group, notice, segments, skeleton, switchField, type SegmentItem } from '../kit/elements.js';
 import type { Panel, PanelDeps } from '../panel.js';
+import { errorOwner } from '../request-errors.js';
 import { createActivity } from './activity.js';
 import { mountCleanup } from './cleanup.js';
 import { describeConnection, sentence } from './controls.js';
@@ -135,23 +136,20 @@ export function mountSettings({ root, sendToBackend, log }: PanelDeps): Settings
           store.receive(msg.settings);
           break;
         case 'connections_list_pushed':
-          log.info(`settings: received ${msg.connections.length} connections`);
-          connections = msg.connections;
-          models.setConnections(msg.connections);
+          log.info(`settings: received ${msg.connections.length} connections${msg.error ? `, error=${msg.error}` : ''}`);
+          if (!msg.error) connections = msg.connections;
+          models.setConnections(msg.connections, msg.error);
           renderSummary();
           break;
         case 'image_connections_list_pushed':
-          log.info(`settings: received ${msg.connections.length} image connections`);
-          models.setImageConnections(msg.connections);
+          log.info(`settings: received ${msg.connections.length} image connections${msg.error ? `, error=${msg.error}` : ''}`);
+          models.setImageConnections(msg.connections, msg.error);
           break;
         case 'error':
-          // Errors do not name their request. Those with a session belong to an upload.
-          if (msg.sessionId) break;
-          if (!store.get()) {
-            log.warn(`settings: load failed: ${msg.message}`);
-            renderLoadFailure(msg.message);
-          } else if (store.hasPending()) {
-            log.warn(`settings: save failed: ${msg.message}`);
+          if (errorOwner(msg) !== 'settings') break;
+          log.warn(`settings: ${msg.request} failed: ${msg.message}`);
+          if (!store.get()) renderLoadFailure(msg.message);
+          else if (msg.request === 'update_settings' && store.hasPending()) {
             saveError = msg.message;
             store.reject();
           }

@@ -1,5 +1,7 @@
 import type { FrontendToBackend, BackendToFrontend } from '../types/messages.js';
 
+export const REPAIR_IN_PROGRESS = 'A repair is in progress. Try again once it finishes.';
+
 /** Types handled by the realm-domain dispatcher BEFORE the registry runs.
  *  Excluded from HandlerRegistry to keep exhaustiveness scoped to FE-tab messages. */
 type RealmHandledType = 'realm_search' | 'realm_info' | 'realm_download';

@@ -47,7 +47,7 @@ describe('default variables', () => {
   test('S-4: a failed save shows the reason, keeps the text and can be repeated', () => {
     h.type(h.editor(), 'a=2');
     ctrlEnter();
-    h.push({ type: 'error', message: 'set_default_variables_text: not a lumirealm character' });
+    h.push({ type: 'error', request: 'set_default_variables_text', message: 'set_default_variables_text: not a lumirealm character' });
     expect(h.root.querySelector('[role=alert]')!.textContent).toContain('not a lumirealm character');
     expect(h.editor().value).toBe('a=2');
     ctrlEnter();
@@ -243,7 +243,7 @@ describe('S-3: drafts per source', () => {
     h.data(C1, defaults('a=1'));
     ctrlEnter();
     h.pick('character::c2');
-    h.push({ type: 'error', message: 'set_default_variables_text: disk full' });
+    h.push({ type: 'error', request: 'set_default_variables_text', message: 'set_default_variables_text: disk full' });
     h.data(C2);
     expect(h.text()).toContain('Could not save changes in c1: disk full.');
   });
@@ -281,7 +281,7 @@ describe('S-3: drafts per source', () => {
     h.data(C1, defaults('a=1'));
     ctrlEnter();
     h.cards(card('c2'));
-    h.push({ type: 'error', message: 'set_default_variables_text: disk full' });
+    h.push({ type: 'error', request: 'set_default_variables_text', message: 'set_default_variables_text: disk full' });
     h.data(C2);
     expect(h.text()).toContain('disk full');
   });
@@ -454,7 +454,7 @@ describe('triggers', () => {
     test('an unrelated error before the reply does not move the draft', () => {
       h.type(h.editor(), 'x');
       ctrlEnter();
-      h.push({ type: 'error', message: 'Import failed' });
+      h.push({ type: 'error', request: 'import_card_from_upload', message: 'Import failed' });
       h.type(h.editor(), 'xy');
       h.data(C1, twins('x', null));
       ctrlEnter();

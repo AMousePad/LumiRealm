@@ -33,7 +33,7 @@ export function createTogglesHandlers(deps: TogglesHandlerDeps): {
   const report = (result: { ok: boolean; reason?: string }, name: string, ctx: Parameters<Handler<'set_toggle'>>[1]): void => {
     if (result.ok) return;
     deps.log.warn(`${name} failed: ${result.reason ?? 'unknown'}`);
-    ctx.send({ type: 'error', message: `set toggle failed: ${result.reason ?? 'unknown'}` }, ctx.userId);
+    ctx.send({ type: 'error', message: `${name}: ${result.reason ?? 'unknown'}` }, ctx.userId);
   };
   return {
     set_local_toggles: async (msg, ctx) => report(await deps.setLocalTogglesEnabled(msg.chatId, msg.enabled, ctx.userId), msg.type, ctx),

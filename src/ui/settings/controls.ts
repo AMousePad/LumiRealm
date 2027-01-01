@@ -1,4 +1,4 @@
-import { el } from '../kit/elements.js';
+import { el, notice } from '../kit/elements.js';
 import { createSearchableSelect, type SearchableSelectHandle, type SearchableSelectItem } from '../searchable-select.js';
 import type { Connection } from './store.js';
 
@@ -134,6 +134,12 @@ export function textSetting(options: TextSettingOptions): TextSettingHandle {
   };
 }
 
+/** `error` says why the last attempt to read the list failed. What was read before is kept. */
+export interface ConnectionList {
+  readonly connections: readonly Connection[] | null;
+  readonly error: string | null;
+}
+
 export interface ConnectionPickerOptions {
   readonly label: string;
   readonly none: string;
@@ -145,7 +151,7 @@ export interface ConnectionPickerOptions {
 
 export interface ConnectionPickerHandle {
   readonly root: HTMLDivElement;
-  sync(connections: readonly Connection[] | null, savedId: string | null): void;
+  sync(list: ConnectionList, savedId: string | null): void;
   destroy(): void;
 }
 
@@ -156,8 +162,8 @@ export function describeConnection(connections: readonly Connection[] | null, id
   return connections?.find(connection => connection.id === id)?.name ?? `${shortId(id)} (unknown)`;
 }
 
-function connectionItems(options: ConnectionPickerOptions, connections: readonly Connection[] | null, savedId: string | null): SearchableSelectItem[] {
-  const loading = { value: '', label: `Loading ${options.noun}…`, disabled: true };
+function connectionItems(options: ConnectionPickerOptions, { connections, error }: ConnectionList, savedId: string | null): SearchableSelectItem[] {
+  const loading = { value: '', label: error ? `Could not load ${options.noun}` : `Loading ${options.noun}…`, disabled: true };
   if (connections === null) return savedId === null && options.noneAlways ? [{ value: '', label: options.none }] : [loading];
   const none = connections.length > 0 || options.noneAlways
     ? { value: '', label: options.none }
@@ -182,10 +188,17 @@ export function connectionPicker(options: ConnectionPickerOptions): ConnectionPi
     emptyMessage: `No matching ${options.noun}`,
     onChange: value => options.onPick(value ?? ''),
   });
+  const problem = el('div');
   return {
-    root: pickerField(options.label, null, select),
-    sync(connections, savedId) {
-      const items = connectionItems(options, connections, savedId);
+    root: el('div', 'lr-stack lr-stack-tight', pickerField(options.label, null, select), problem),
+    sync(list, savedId) {
+      const { connections, error } = list;
+      if (problem.dataset['shows'] !== (error ?? '')) {
+        problem.dataset['shows'] = error ?? '';
+        problem.replaceChildren(...(error ? [notice(`Could not load ${options.noun}: ${sentence(error)}`, { tone: 'bad' })] : []));
+        problem.hidden = !error;
+      }
+      const items = connectionItems(options, list, savedId);
       const nextKey = JSON.stringify(items);
       // Replacing the items of an open list resets its highlight.
       if (nextKey !== key) select.setItems(items);

@@ -27010,6 +27010,32 @@ function setButtonBusy(button, label, busy, disabled = busy) {
   button.disabled = disabled;
 }
 
+// src/ui/request-errors.ts
+var OWNERS = {
+  request_settings: "settings",
+  update_settings: "settings",
+  set_toggle: "chat",
+  set_local_toggles: "chat",
+  remove_local_toggle: "chat",
+  set_variable: "chat",
+  delete_variable: "chat",
+  request_viewer_data: "inspect",
+  add_assets: "inspect",
+  rename_asset: "inspect",
+  delete_assets: "inspect",
+  set_default_variables_text: "inspect",
+  set_background_html: "inspect",
+  set_module_background_embedding: "inspect",
+  set_trigger_lua: "inspect"
+};
+function errorOwner(msg) {
+  return (msg.request && OWNERS[msg.request]) ?? "library";
+}
+function errorText(msg) {
+  const prefix = `${msg.request}: `;
+  return msg.message.startsWith(prefix) ? msg.message.slice(prefix.length) : msg.message;
+}
+
 // src/ui/translate-orchestrator.ts
 var FLUSH_INTERVAL_MS = 250;
 var singleton = null;
@@ -30967,7 +30993,7 @@ function pickNativeFile(accept, signal) {
   });
 }
 
-// src/ui/library/visible-timeout.ts
+// src/ui/visible-timeout.ts
 function visibleTimeout(callback, ms) {
   let remaining = ms;
   let startedAt = 0;
@@ -31277,6 +31303,7 @@ function mountImports(ctx, hooks) {
     onPick: () => void moduleFlow.pick()
   });
   let connections = null;
+  let connectionsError = null;
   const connection = createSearchableSelect({
     items: [],
     placeholder: "Select a connection",
@@ -31346,7 +31373,7 @@ function mountImports(ctx, hooks) {
     connectionField.hidden = !translate.input.checked;
     connection.setDisabled(!translate.input.checked);
     connectionNote.hidden = usable;
-    connectionNote.textContent = connections === null ? "Loading connections…" : "No connections. Set one up in Lumi to translate labels.";
+    connectionNote.textContent = connectionsError ? `Connections could not be loaded: ${connectionsError}` : connections === null ? "Loading connections…" : "No connections. Set one up in Lumi to translate labels.";
   }
   function renderTargets() {
     const items = [{ value: "", label: "Global (all chats)" }, ...(ctx.state.cards ?? []).map(cardItem)];
@@ -31395,6 +31422,11 @@ function mountImports(ctx, hooks) {
       for (const flow of [cardFlow, moduleFlow, presetFlow])
         flow.handleBackendMessage(msg);
       if (msg.type === "connections_list_pushed") {
+        connectionsError = msg.error ?? null;
+        if (msg.error) {
+          renderTranslation();
+          return;
+        }
         connections = msg.connections;
         connection.setItems(connections.map((item) => ({ value: item.id, label: item.name, ...item.model ? { secondary: item.model } : {} })));
         if (connection.getValue() === null)
@@ -32146,9 +32178,11 @@ function mountLibrary(opts) {
           state.attached.set(msg.characterId, msg.attached);
           break;
         case "error":
-          log.error(`library: backend error: ${msg.message}`);
+          if (errorOwner(msg) !== "library")
+            return;
+          log.error(`library: ${msg.request ?? "backend"} error: ${msg.message}`);
           if (Date.now() > echo.until || !msg.message.endsWith(echo.detail))
-            showError(msg.message);
+            showError(errorText(msg));
           return;
         case "import_progress":
           if (msg.phase === "error")
@@ -32531,7 +32565,7 @@ function matchTrigger(before, after, at, ownTexts) {
 var REPLY_TIMEOUT_MS = 30000;
 var NO_REPLY = "No reply from the server.";
 var DROPPED = "The connection dropped before this was confirmed.";
-var FIELD_BY_MESSAGE = {
+var FIELD_BY_REQUEST = {
   set_default_variables_text: "defaults",
   set_background_html: "html",
   set_module_background_embedding: "html",
@@ -32725,18 +32759,11 @@ function createDraftStore(onChange) {
       const key = sourceKey2(data.source);
       return drafts.filter((draft) => draft.key === key).filter((draft) => draft.field === "defaults" ? apply(draft, normalizeText(data.defaultVariablesText), !data.defaultVariablesUserEdited) : draft.field === "html" ? apply(draft, normalizeText(data.backgroundHtml)) : applyTrigger(draft, data.triggers));
     },
-    fail(message) {
-      const match = /^(\w+): (.*)$/s.exec(message);
-      const field = FIELD_BY_MESSAGE[match?.[1] ?? ""];
-      const hit = drafts.filter((draft) => field ? draft.save && draft.field === field : isWaiting(draft));
+    fail(request, message) {
+      const hit = drafts.filter((draft) => draft.save && draft.field === FIELD_BY_REQUEST[request]);
       for (const draft of hit) {
-        draft.error = field ? match[2] : message;
-        if (field) {
-          endSave(draft);
-          continue;
-        }
-        clearTimeout(draft.save.timer);
-        draft.save.waiting = false;
+        draft.error = message;
+        endSave(draft);
       }
       return hit.length > 0;
     },
@@ -32760,7 +32787,6 @@ function createDraftStore(onChange) {
 }
 
 // src/ui/inspect/asset-status.ts
-var REPLY_TIMEOUT_MS2 = 30000;
 function createAssetStatusStore(onChange) {
   const statuses = new Map;
   const waiting = new Map;
@@ -32783,7 +32809,7 @@ function createAssetStatusStore(onChange) {
       set(key, status);
       waiting.set(key, {
         failed,
-        timer: setTimeout(() => set(key, { text: `${NO_REPLY} Refresh to see whether the change was made.`, tone: "bad" }), REPLY_TIMEOUT_MS2)
+        timer: setTimeout(() => set(key, { text: `${NO_REPLY} Refresh to see whether the change was made.`, tone: "bad" }), REPLY_TIMEOUT_MS)
       });
     },
     settle(key) {
@@ -33586,7 +33612,12 @@ function createLoreSection(deps) {
   }
   function toggle(group, entry) {
     const disabled = !entry.disabled;
-    toggling.set(`${group.groupId}::${entry.id}`, disabled);
+    const key = `${group.groupId}::${entry.id}`;
+    toggling.set(key, { disabled, stopWaiting: visibleTimeout(() => {
+      toggling.delete(key);
+      showError(`${NO_REPLY} Check the entry and try again if needed.`);
+      deps.changed();
+    }, REPLY_TIMEOUT_MS) });
     showError(null);
     deps.send({ type: "set_viewer_lorebook_entry_disabled", source: sourceRef(data.source), worldBookId: group.groupId, entryId: entry.id, disabled });
     deps.log.info(`inspect: set lore entry ${entry.id} disabled=${disabled}`);
@@ -33636,7 +33667,7 @@ function createLoreSection(deps) {
       slot.row.update(node, {
         title: titleOf(key, node.entry),
         live: isLiveBook(group),
-        toggling: toggling.get(key) ?? null,
+        toggling: toggling.get(key)?.disabled ?? null,
         opening: opening.has(key)
       });
       if (slot.row.body)
@@ -33697,6 +33728,11 @@ function createLoreSection(deps) {
     rows = nextRows;
     syncChildren(list, books.size ? [...books.values()].map((book) => book.root) : [empty]);
   }
+  function forgetToggles() {
+    for (const { stopWaiting } of toggling.values())
+      stopWaiting();
+    toggling.clear();
+  }
   showError(null);
   return {
     root,
@@ -33705,18 +33741,21 @@ function createLoreSection(deps) {
       paint();
     },
     toggleResult(msg) {
-      toggling.delete(`${msg.worldBookId}::${msg.entryId}`);
+      const key = `${msg.worldBookId}::${msg.entryId}`;
+      toggling.get(key)?.stopWaiting();
+      toggling.delete(key);
       showError(msg.ok ? null : `Could not update lorebook entry: ${sentence(msg.error ?? "unknown error")}`);
     },
     reconnected() {
       if (toggling.size === 0)
         return;
-      toggling.clear();
+      forgetToggles();
       showError("The connection dropped before the change was confirmed. Check the entry and try again if needed.");
     },
     reset() {
       data = null;
-      for (const state of [collapsed, expanded, toggling, opening])
+      forgetToggles();
+      for (const state of [collapsed, expanded, opening])
         state.clear();
       books.clear();
       rows.clear();
@@ -33725,6 +33764,7 @@ function createLoreSection(deps) {
     },
     destroy() {
       destroyed = true;
+      forgetToggles();
     }
   };
 }
@@ -34193,8 +34233,7 @@ var SECTIONS = [
   { id: "html", label: "HTML" }
 ];
 var SECTION_OF_FIELD = { defaults: "defaults", html: "html", trigger: "triggers" };
-var ASSET_ERROR = /^(?:add_assets|rename_asset|delete_assets): (.*)$/s;
-var SAVE_ERROR = /^(?:set_default_variables_text|set_background_html|set_module_background_embedding|set_trigger_lua): /;
+var ASSET_REQUESTS = ["add_assets", "rename_asset", "delete_assets"];
 function isAvailable(id, data) {
   const character = data.source.kind === "character";
   return id === "notes" ? character && Boolean(data.creatorNotes?.trim()) : id === "regex" ? !character : id === "defaults" ? character : true;
@@ -34206,6 +34245,9 @@ function mountInspect(opts) {
   let state = { kind: "idle" };
   let section = "notes";
   let refetchWhenLoaded = false;
+  let refreshError = null;
+  let stopWaiting = () => {};
+  const newest = new Map;
   let chosenByHand = false;
   let chat = null;
   let followPending = false;
@@ -34225,7 +34267,7 @@ function mountInspect(opts) {
   });
   const textDeps = { drafts, send, changed: render };
   const assets = createAssetsSection({ view: root, send, log });
-  const lore = createLoreSection({ library, send, log, openWorldBookEditor: opts.openWorldBookEditor });
+  const lore = createLoreSection({ library, send, log, openWorldBookEditor: opts.openWorldBookEditor, changed: render });
   const sections = {
     notes: createNotesSection(),
     assets,
@@ -34264,6 +34306,18 @@ function mountInspect(opts) {
   }
   function request(source) {
     send({ type: "request_viewer_data", source });
+    if (state.kind !== "loading")
+      return;
+    stopWaiting();
+    stopWaiting = visibleTimeout(() => {
+      failLoading(NO_REPLY);
+      render();
+    }, REPLY_TIMEOUT_MS);
+  }
+  function failLoading(message) {
+    stopWaiting();
+    state = { kind: "failed", message };
+    refetchWhenLoaded = false;
   }
   function load(source, reason, at = null) {
     log.info(`inspect: load ${sourceKey2(source)} (${reason})`);
@@ -34272,6 +34326,7 @@ function mountInspect(opts) {
     selected = sourceRef(source);
     state = { kind: "loading" };
     refetchWhenLoaded = false;
+    refreshError = null;
     for (const item of Object.values(sections))
       item.reset();
     section = at ?? (source.kind === "character" ? "notes" : "assets");
@@ -34304,6 +34359,7 @@ function mountInspect(opts) {
       load({ kind: "module", moduleId: mod.id }, "default");
     else if (selected) {
       selected = null;
+      stopWaiting();
       state = { kind: "idle" };
       for (const item of Object.values(sections))
         item.reset();
@@ -34321,14 +34377,22 @@ function mountInspect(opts) {
     return true;
   }
   function receive(data) {
+    const key = sourceKey2(data.source);
+    if (data.ts < (newest.get(key) ?? 0)) {
+      log.info(`inspect: ignored older data for ${key}`);
+      return;
+    }
+    newest.set(key, data.ts);
     assets.settle(data.source);
     for (const draft of drafts.reconcile(data))
       announcer.textContent = `Saved ${draft.trigger?.label ?? (draft.field === "html" ? "background HTML" : "default variables")}`;
     if (selected && !isSelected(data.source)) {
-      log.info(`inspect: ignored a push for ${sourceKey2(data.source)}`);
+      log.info(`inspect: ignored a push for ${key}`);
       render();
       return;
     }
+    stopWaiting();
+    refreshError = null;
     state = { kind: "ready", data };
     const texts = data.lorebook.flatMap((group) => [group.groupName, ...group.entries.map((entry) => entry.comment ?? "")]).filter(Boolean);
     const lang = dominantScriptLang(texts);
@@ -34342,19 +34406,19 @@ function mountInspect(opts) {
       refetch();
     }
   }
-  function receiveError(message) {
-    const asset = ASSET_ERROR.exec(message);
-    if (asset || SAVE_ERROR.test(message)) {
-      const taken = asset ? assets.fail(asset[1]) : drafts.fail(message);
-      if (!taken)
-        log.warn(`inspect: late error: ${message}`);
-    } else if (state.kind === "loading") {
-      state = { kind: "failed", message };
-      refetchWhenLoaded = false;
+  function receiveError(msg) {
+    if (errorOwner(msg) !== "inspect")
+      return;
+    const message = errorText(msg);
+    if (msg.request === "request_viewer_data") {
+      if (state.kind === "loading")
+        failLoading(message);
+      else if (state.kind === "ready")
+        refreshError = message;
     } else {
-      const taken = [drafts.fail(message), assets.fail(message)].includes(true);
+      const taken = ASSET_REQUESTS.includes(msg.request) ? assets.fail(message) : drafts.fail(msg.request, message);
       if (!taken)
-        log.info(`inspect: ignored an unrelated error: ${message}`);
+        log.warn(`inspect: late ${msg.request} error: ${message}`);
     }
     render();
   }
@@ -34412,8 +34476,11 @@ function mountInspect(opts) {
     renderElsewhere();
     renderStatus();
     const data = state.kind === "ready" ? state.data : null;
-    const warning = data?.fetchWarnings.join(" ") ?? "";
-    setSlot(warnings, warning, () => notice(warning, { tone: "warn", title: "Some of this could not be loaded" }));
+    const warning = refreshError ?? data?.fetchWarnings.join(" ") ?? "";
+    setSlot(warnings, warning, () => notice(warning, {
+      tone: "warn",
+      title: refreshError ? "This could not be refreshed and may be out of date" : "Some of this could not be loaded"
+    }));
     pills.root.hidden = page.hidden = !data;
     root.classList.toggle("lr-inspect-fill", data !== null && section === "assets");
     if (!data)
@@ -34490,7 +34557,7 @@ function mountInspect(opts) {
         return;
       }
       case "error":
-        receiveError(msg.message);
+        receiveError(msg);
         return;
     }
   }
@@ -34526,6 +34593,7 @@ function mountInspect(opts) {
     },
     destroy() {
       stopTranslate();
+      stopWaiting();
       drafts.destroy();
       for (const item of Object.values(sections))
         item.destroy();
@@ -35040,7 +35108,6 @@ function createRow2({ def }, context) {
 }
 
 // src/ui/chat/toggles.ts
-var FAILURE_PREFIX = "set toggle failed: ";
 var NO_LOCAL = { enabled: false, pinned: [] };
 var LOCAL = "\x00local";
 var PIN = "\x00pin:";
@@ -35279,12 +35346,12 @@ function createTogglesView({ set, setLocal, unpin, onFailure }) {
       setDefinitions(null);
     },
     handleError(message) {
-      if (!message.startsWith(FAILURE_PREFIX) || edits.sentKeys().length === 0)
+      if (edits.sentKeys().length === 0)
         return false;
       const pending = edits.pendingKeys();
       for (const key of pending.length ? pending : edits.sentKeys())
         edits.fail(key);
-      showUnsaved(`${message.slice(FAILURE_PREFIX.length)}.`);
+      showUnsaved(`${message}.`);
       return true;
     },
     resend: () => edits.resend(),
@@ -35946,7 +36013,10 @@ function mountChat({ root, sendToBackend, log }) {
         if (chatId !== null && msg.chatId !== chatId)
           sendToBackend({ type: "request_variables_snapshot", chatId });
       } else if (msg.type === "error") {
-        if (toggles.handleError(msg.message) || variables.handleError(msg.message))
+        if (errorOwner(msg) !== "chat")
+          return;
+        const variable = msg.request === "set_variable" || msg.request === "delete_variable";
+        if (variable ? variables.handleError(msg.message) : toggles.handleError(errorText(msg)))
           log.warn(`chat: ${msg.message}`);
       }
     },
@@ -36105,8 +36175,8 @@ function describeConnection(connections, id) {
     return "(default)";
   return connections?.find((connection) => connection.id === id)?.name ?? `${shortId(id)} (unknown)`;
 }
-function connectionItems(options, connections, savedId) {
-  const loading = { value: "", label: `Loading ${options.noun}…`, disabled: true };
+function connectionItems(options, { connections, error }, savedId) {
+  const loading = { value: "", label: error ? `Could not load ${options.noun}` : `Loading ${options.noun}…`, disabled: true };
   if (connections === null)
     return savedId === null && options.noneAlways ? [{ value: "", label: options.none }] : [loading];
   const none = connections.length > 0 || options.noneAlways ? { value: "", label: options.none } : { value: "", label: "No connections. Add one in Lumiverse.", disabled: true };
@@ -36129,10 +36199,17 @@ function connectionPicker(options) {
     emptyMessage: `No matching ${options.noun}`,
     onChange: (value) => options.onPick(value ?? "")
   });
+  const problem = el("div");
   return {
-    root: pickerField(options.label, null, select),
-    sync(connections, savedId) {
-      const items = connectionItems(options, connections, savedId);
+    root: el("div", "lr-stack lr-stack-tight", pickerField(options.label, null, select), problem),
+    sync(list, savedId) {
+      const { connections, error } = list;
+      if (problem.dataset["shows"] !== (error ?? "")) {
+        problem.dataset["shows"] = error ?? "";
+        problem.replaceChildren(...error ? [notice(`Could not load ${options.noun}: ${sentence2(error)}`, { tone: "bad" })] : []);
+        problem.hidden = !error;
+      }
+      const items = connectionItems(options, list, savedId);
       const nextKey = JSON.stringify(items);
       if (nextKey !== key)
         select.setItems(items);
@@ -36762,9 +36839,12 @@ function setRefreshing(button, refreshing) {
   button.classList.toggle("lr-busy", refreshing);
   button.setAttribute("aria-busy", String(refreshing));
 }
+function receiveList(held, next, error) {
+  return error ? { connections: held.connections, error } : { connections: next, error: null };
+}
 function mountModels({ store, sendToBackend, log }) {
-  let connections = null;
-  let imageConnections = null;
+  let connections = { connections: null, error: null };
+  let imageConnections = connections;
   function save(patch) {
     log.info(`settings: save ${JSON.stringify(patch)}`);
     store.save(patch);
@@ -36863,13 +36943,13 @@ function mountModels({ store, sendToBackend, log }) {
   return {
     root: el("div", "lr-stack", el("p", "lr-muted", "Changes save right away. Text saves on Enter or when you leave the field."), el("div", "lr-stack lr-columns", aux.root, el("div", "lr-stack", submodel.root, image))),
     sync,
-    setConnections(next) {
-      connections = next;
+    setConnections(next, error) {
+      connections = receiveList(connections, next, error);
       setRefreshing(refresh, false);
       sync();
     },
-    setImageConnections(next) {
-      imageConnections = next;
+    setImageConnections(next, error) {
+      imageConnections = receiveList(imageConnections, next, error);
       setRefreshing(refreshImages, false);
       sync();
     },
@@ -37243,23 +37323,23 @@ function mountSettings({ root, sendToBackend, log }) {
           store.receive(msg.settings);
           break;
         case "connections_list_pushed":
-          log.info(`settings: received ${msg.connections.length} connections`);
-          connections = msg.connections;
-          models.setConnections(msg.connections);
+          log.info(`settings: received ${msg.connections.length} connections${msg.error ? `, error=${msg.error}` : ""}`);
+          if (!msg.error)
+            connections = msg.connections;
+          models.setConnections(msg.connections, msg.error);
           renderSummary();
           break;
         case "image_connections_list_pushed":
-          log.info(`settings: received ${msg.connections.length} image connections`);
-          models.setImageConnections(msg.connections);
+          log.info(`settings: received ${msg.connections.length} image connections${msg.error ? `, error=${msg.error}` : ""}`);
+          models.setImageConnections(msg.connections, msg.error);
           break;
         case "error":
-          if (msg.sessionId)
+          if (errorOwner(msg) !== "settings")
             break;
-          if (!store.get()) {
-            log.warn(`settings: load failed: ${msg.message}`);
+          log.warn(`settings: ${msg.request} failed: ${msg.message}`);
+          if (!store.get())
             renderLoadFailure(msg.message);
-          } else if (store.hasPending()) {
-            log.warn(`settings: save failed: ${msg.message}`);
+          else if (msg.request === "update_settings" && store.hasPending()) {
             saveError = msg.message;
             store.reject();
           }

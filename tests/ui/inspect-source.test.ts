@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { asset, C1, C2, card, isShown, M1, mod, mount, wait, type Harness } from './inspect-harness.js';
 
 let h: Harness;
@@ -53,13 +53,58 @@ describe('loading', () => {
 
   test('an error while loading is shown with a retry, and a later push recovers', () => {
     h.cards(card('c1'));
-    h.push({ type: 'error', message: 'Viewer assembly failed: boom' });
+    h.push({ type: 'error', request: 'request_viewer_data', message: 'Viewer assembly failed: boom' });
     expect(h.root.querySelector('[role=alert]')!.textContent).toContain('Viewer assembly failed: boom');
     h.control('Try again').click();
     expect(requests()).toEqual([C1, C1]);
     h.data(C1, { creatorNotes: 'Hello' });
     expect(h.root.querySelector('[role=alert]')).toBeNull();
     expect(h.text()).toContain('Hello');
+  });
+
+  test('a load without an answer can be repeated, and a late answer still counts', () => {
+    jest.useFakeTimers();
+    try {
+      h.cards(card('c1'));
+      jest.advanceTimersByTime(29_000);
+      expect(h.root.querySelector('[role=alert]')).toBeNull();
+      jest.advanceTimersByTime(2_000);
+      expect(h.root.querySelector('[role=alert]')!.textContent).toContain('No reply from the server.');
+      h.control('Try again').click();
+      expect(requests()).toEqual([C1, C1]);
+      jest.advanceTimersByTime(31_000);
+      h.data(C1, { creatorNotes: 'Hello' });
+      expect(h.root.querySelector('[role=alert]')).toBeNull();
+      expect(h.text()).toContain('Hello');
+    } finally { jest.useRealTimers(); }
+  });
+
+  test('errors of other requests do not end a load', () => {
+    h.cards(card('c1'));
+    h.push({ type: 'error', request: 'import_card_from_upload', message: 'Import failed' }, { type: 'error', message: 'Other' });
+    expect(h.root.querySelector('[role=alert]')).toBeNull();
+  });
+
+  test('a failed refresh keeps the contents and says they may be old', () => {
+    h.cards(card('c1'));
+    h.data(C1, { creatorNotes: 'Hello' });
+    h.control('Load the selected source again').click();
+    h.data(C1, { creatorNotes: 'Hello' });
+    h.cards(card('c1'));
+    h.push({ type: 'error', request: 'request_viewer_data', message: 'Viewer assembly failed: boom' });
+    expect(h.text()).toContain('may be out of date');
+    expect(h.text()).toContain('Hello');
+    h.data(C1, { creatorNotes: 'Hello' });
+    expect(h.text()).not.toContain('may be out of date');
+  });
+
+  test('data that was read before what is on screen is ignored', () => {
+    h.cards(card('c1'));
+    h.data(C1, { creatorNotes: 'New', ts: 20 });
+    h.data(C1, { creatorNotes: 'Old', ts: 10 });
+    expect(h.text()).toContain('New');
+    h.data(C1, { creatorNotes: 'Newest', ts: 21 });
+    expect(h.text()).toContain('Newest');
   });
 
   test('refresh loads once, and does nothing without a source', () => {

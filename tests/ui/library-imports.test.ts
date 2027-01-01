@@ -367,6 +367,17 @@ describe('preset label translation', () => {
     expect(region('Preset').textContent).not.toContain('Loading connections…');
   });
 
+  test('says when the connections could not be read, and asks again the next time', () => {
+    button('Import file', lib.root).click();
+    push({ type: 'connections_list_pushed', connections: [], error: 'permission denied' });
+    expect(region('Preset').textContent).toContain('Connections could not be loaded: permission denied');
+    tab('Characters', lib.root).click();
+    tab('Import', lib.root).click();
+    expect(lib.messages('request_connections_list')).toHaveLength(2);
+    push(CONNECTIONS);
+    expect(optIn().disabled).toBe(false);
+  });
+
   test('sends nothing extra when off', async () => {
     push(CONNECTIONS);
     expect(optIn().checked).toBe(false);

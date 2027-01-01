@@ -1,6 +1,7 @@
 import type { BackendToFrontend } from '../../types/messages.js';
 import { el, emptyState, notice, segments } from '../kit/elements.js';
 import type { Panel, PanelDeps } from '../panel.js';
+import { errorOwner, errorText } from '../request-errors.js';
 import type { Failure } from './failure.js';
 import { isInteractive } from './toggle-plan.js';
 import { createTogglesView, type Definitions, type LocalToggles } from './toggles.js';
@@ -163,7 +164,9 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
         // The writing chat gets its own push, and every other chat has to ask.
         if (chatId !== null && msg.chatId !== chatId) sendToBackend({ type: 'request_variables_snapshot', chatId });
       } else if (msg.type === 'error') {
-        if (toggles.handleError(msg.message) || variables.handleError(msg.message)) log.warn(`chat: ${msg.message}`);
+        if (errorOwner(msg) !== 'chat') return;
+        const variable = msg.request === 'set_variable' || msg.request === 'delete_variable';
+        if (variable ? variables.handleError(msg.message) : toggles.handleError(errorText(msg))) log.warn(`chat: ${msg.message}`);
       }
     },
     destroy() {

@@ -6,7 +6,7 @@ import type { ImportHooks, ImportStart } from '../panel.js';
 import { lockReason } from './actions.js';
 import type { SetStatus } from './import-block.js';
 import { errMsg, forgetResume, startUpload, uploadIdFromUrl, type UploadJob } from './upload.js';
-import { visibleTimeout } from './visible-timeout.js';
+import { visibleTimeout } from '../visible-timeout.js';
 
 export interface UploadFlowDeps {
   readonly log: FrontendLogger;

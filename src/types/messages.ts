@@ -648,6 +648,8 @@ export type BackendToFrontend =
     }
   | {
       type: 'connections_list_pushed';
+      /** Why the list is empty, when it could not be read. */
+      error?: string;
       connections: readonly {
         readonly id: string;
         readonly name: string;
@@ -658,6 +660,8 @@ export type BackendToFrontend =
     }
   | {
       type: 'image_connections_list_pushed';
+      /** Why the list is empty, when it could not be read. */
+      error?: string;
       connections: readonly {
         readonly id: string;
         readonly name: string;
@@ -759,7 +763,8 @@ export type BackendToFrontend =
       /** ms-since-epoch when assembled. */
       ts: number;
     }
-  | { type: 'error'; message: string; sessionId?: string }
+  /** `request` is the type of the message that failed. */
+  | { type: 'error'; message: string; request?: FrontendToBackend['type'] }
   // Sent at import time when the translated card has non-templated inline SVGs to rasterize.
   // FE canvas-rasterizes each (with theme-color injection for `theme-reactive` ones),
   // POSTs each PNG to `/api/v1/images`, and replies with `register_svg_raster_index`.
@@ -1014,7 +1019,7 @@ export interface ViewerData {
   /** True when the master string is a user edit, false when it reflects the
    *  card-side baseline. Drives the revert affordance. */
   readonly defaultVariablesUserEdited: boolean;
-  /** ms-since-epoch when assembled, for "Last refreshed" UX. */
+  /** When the backend started to read this. Data with a lower value is older. */
   readonly ts: number;
   /** Fetch issues / cross-tab routing notes for a banner. */
   readonly fetchWarnings: readonly string[];

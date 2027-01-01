@@ -2,10 +2,12 @@ import type { BackendToFrontend, ViewerData, ViewerSourceRef } from '../../types
 import { button, el, emptyState, notice, segments, skeleton } from '../kit/elements.js';
 import type { Panel, PanelDeps } from '../panel.js';
 import { dominantScriptLang } from '../browser-translator.js';
+import { visibleTimeout } from '../visible-timeout.js';
+import { errorOwner, errorText, type ErrorMessage } from '../request-errors.js';
 import { setCharacterScopeLang, setModuleScopeLang } from '../translate-orchestrator.js';
 import { subscribeTranslateEnabled } from '../translate-toggle.js';
 import { createAssetsSection } from './assets.js';
-import { createDraftStore, DROPPED, type DraftField } from './drafts.js';
+import { createDraftStore, DROPPED, NO_REPLY, REPLY_TIMEOUT_MS, type DraftField } from './drafts.js';
 import { createLoreSection } from './lore.js';
 import { createNotesSection } from './notes.js';
 import { createPicker, sourceLabel } from './picker.js';
@@ -19,8 +21,7 @@ const SECTIONS = [
   { id: 'triggers', label: 'Triggers' }, { id: 'defaults', label: 'Defaults' }, { id: 'html', label: 'HTML' },
 ] as const;
 const SECTION_OF_FIELD: Readonly<Record<DraftField, SectionId>> = { defaults: 'defaults', html: 'html', trigger: 'triggers' };
-const ASSET_ERROR = /^(?:add_assets|rename_asset|delete_assets): (.*)$/s;
-const SAVE_ERROR = /^(?:set_default_variables_text|set_background_html|set_module_background_embedding|set_trigger_lua): /;
+const ASSET_REQUESTS: readonly (string | undefined)[] = ['add_assets', 'rename_asset', 'delete_assets'];
 
 export interface InspectPanel extends Panel {
   showSource(source: ViewerSourceRef): void;
@@ -50,6 +51,10 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
   let state: State = { kind: 'idle' };
   let section: SectionId = 'notes';
   let refetchWhenLoaded = false;
+  let refreshError: string | null = null;
+  let stopWaiting = (): void => {};
+  /** When the newest data held per source was read, because overlapping replies can arrive out of order. */
+  const newest = new Map<string, number>();
   let chosenByHand = false;
   let chat: { readonly chatId: string | null; readonly characterId: string | null } | null = null;
   let followPending = false;
@@ -66,7 +71,7 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
   });
   const textDeps = { drafts, send, changed: render };
   const assets = createAssetsSection({ view: root, send, log });
-  const lore = createLoreSection({ library, send, log, openWorldBookEditor: opts.openWorldBookEditor });
+  const lore = createLoreSection({ library, send, log, openWorldBookEditor: opts.openWorldBookEditor, changed: render });
   const sections: Readonly<Record<SectionId, Section>> = {
     notes: createNotesSection(), assets, lore, regex: createRegexSection(),
     triggers: createTriggersSection(textDeps), defaults: createDefaultsSection(textDeps), html: createHtmlSection(textDeps),
@@ -101,6 +106,14 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
   }
   function request(source: ViewerSourceRef): void {
     send({ type: 'request_viewer_data', source });
+    if (state.kind !== 'loading') return;
+    stopWaiting();
+    stopWaiting = visibleTimeout(() => { failLoading(NO_REPLY); render(); }, REPLY_TIMEOUT_MS);
+  }
+  function failLoading(message: string): void {
+    stopWaiting();
+    state = { kind: 'failed', message };
+    refetchWhenLoaded = false;
   }
 
   function load(source: ViewerSourceRef, reason: string, at: SectionId | null = null): void {
@@ -109,6 +122,7 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
     selected = sourceRef(source);
     state = { kind: 'loading' };
     refetchWhenLoaded = false;
+    refreshError = null;
     for (const item of Object.values(sections)) item.reset();
     section = at ?? (source.kind === 'character' ? 'notes' : 'assets');
     request(selected);
@@ -141,6 +155,7 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
     else if (mod) load({ kind: 'module', moduleId: mod.id }, 'default');
     else if (selected) {
       selected = null;
+      stopWaiting();
       state = { kind: 'idle' };
       for (const item of Object.values(sections)) item.reset();
     }
@@ -156,13 +171,18 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
   }
 
   function receive(data: ViewerData): void {
+    const key = sourceKey(data.source);
+    if (data.ts < (newest.get(key) ?? 0)) { log.info(`inspect: ignored older data for ${key}`); return; }
+    newest.set(key, data.ts);
     assets.settle(data.source);
     for (const draft of drafts.reconcile(data)) announcer.textContent = `Saved ${draft.trigger?.label ?? (draft.field === 'html' ? 'background HTML' : 'default variables')}`;
     if (selected && !isSelected(data.source)) {
-      log.info(`inspect: ignored a push for ${sourceKey(data.source)}`);
+      log.info(`inspect: ignored a push for ${key}`);
       render();
       return;
     }
+    stopWaiting();
+    refreshError = null;
     state = { kind: 'ready', data };
     const texts = data.lorebook.flatMap(group => [group.groupName, ...group.entries.map(entry => entry.comment ?? '')]).filter(Boolean);
     const lang = dominantScriptLang(texts);
@@ -172,17 +192,15 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
     if (refetchWhenLoaded) { refetchWhenLoaded = false; refetch(); }
   }
 
-  function receiveError(message: string): void {
-    const asset = ASSET_ERROR.exec(message);
-    if (asset || SAVE_ERROR.test(message)) {
-      const taken = asset ? assets.fail(asset[1]!) : drafts.fail(message);
-      if (!taken) log.warn(`inspect: late error: ${message}`);
-    } else if (state.kind === 'loading') {
-      state = { kind: 'failed', message };
-      refetchWhenLoaded = false;
+  function receiveError(msg: ErrorMessage): void {
+    if (errorOwner(msg) !== 'inspect') return;
+    const message = errorText(msg);
+    if (msg.request === 'request_viewer_data') {
+      if (state.kind === 'loading') failLoading(message);
+      else if (state.kind === 'ready') refreshError = message;
     } else {
-      const taken = [drafts.fail(message), assets.fail(message)].includes(true);
-      if (!taken) log.info(`inspect: ignored an unrelated error: ${message}`);
+      const taken = ASSET_REQUESTS.includes(msg.request) ? assets.fail(message) : drafts.fail(msg.request!, message);
+      if (!taken) log.warn(`inspect: late ${msg.request} error: ${message}`);
     }
     render();
   }
@@ -241,8 +259,10 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
     renderElsewhere();
     renderStatus();
     const data = state.kind === 'ready' ? state.data : null;
-    const warning = data?.fetchWarnings.join(' ') ?? '';
-    setSlot(warnings, warning, () => notice(warning, { tone: 'warn', title: 'Some of this could not be loaded' }));
+    const warning = refreshError ?? data?.fetchWarnings.join(' ') ?? '';
+    setSlot(warnings, warning, () => notice(warning, {
+      tone: 'warn', title: refreshError ? 'This could not be refreshed and may be out of date' : 'Some of this could not be loaded',
+    }));
     pills.root.hidden = page.hidden = !data;
     root.classList.toggle('lr-inspect-fill', data !== null && section === 'assets');
     if (!data) return;
@@ -314,7 +334,7 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
         return;
       }
       case 'error':
-        receiveError(msg.message);
+        receiveError(msg);
         return;
     }
   }
@@ -347,6 +367,7 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
     },
     destroy() {
       stopTranslate();
+      stopWaiting();
       drafts.destroy();
       for (const item of Object.values(sections)) item.destroy();
       picker.destroy();

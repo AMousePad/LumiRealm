@@ -7,7 +7,7 @@ import { pickNativeFile } from '../native-file-picker.js';
 import { lockReason } from './actions.js';
 import type { SetStatus } from './import-block.js';
 import { errMsg } from './upload.js';
-import { visibleTimeout } from './visible-timeout.js';
+import { visibleTimeout } from '../visible-timeout.js';
 
 const ACCEPT = ['.json', '.lorebook', 'application/json'];
 const SILENCE_MS = 120_000;

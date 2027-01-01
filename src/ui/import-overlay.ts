@@ -2,7 +2,7 @@ import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js'
 import { startTask, finishTask } from './busy.js';
 import { button, el, iconButton, setButtonLabel } from './kit/elements.js';
 import { icon } from './kit/icons.js';
-import { visibleTimeout } from './library/visible-timeout.js';
+import { visibleTimeout } from './visible-timeout.js';
 
 export interface ImportOverlayLog {
   info(msg: string, ...rest: unknown[]): void;

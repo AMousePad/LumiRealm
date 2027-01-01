@@ -254,11 +254,11 @@ describe('local toggles', () => {
     const h = loaded();
     h.values(3, { global: BASE }, { localToggles: { enabled: true, pinned: ['toggle_bgm'] } });
     pins(h)[0]!.click();
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     expect(h.root.querySelector('[role=alert]')!.textContent).toContain('"Unpin Background music" was not saved');
     expect(pinnedLabels(h)).toEqual(['Background music']);
     local(h).click();
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     expect(local(h).checked).toBe(true);
   });
 
@@ -296,10 +296,10 @@ describe('local toggles', () => {
 describe('failures', () => {
   test('a failed switch goes back to the saved value and says so', () => {
     const h = loaded();
-    h.push({ type: 'error', message: 'set toggle failed: from another window' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: from another window' });
     expect(h.root.querySelector('[role=alert]')).toBeNull();
     h.control('Background music').click();
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     const alert = h.root.querySelector('[role=alert]')!;
     expect(alert.textContent).toContain('"Background music" was not saved');
     expect(alert.textContent).toContain('disk full');
@@ -314,7 +314,7 @@ describe('failures', () => {
     const track = h.control('Track');
     type(track, 'B');
     leave(track);
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     expect(track.value).toBe('B');
     h.take();
     track.focus();
@@ -422,7 +422,7 @@ describe('unconfirmed writes', () => {
     const h = loaded();
     h.control('Background music').click();
     h.open('chat-b');
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     timers.elapse();
     expect(alert(h)).toBeNull();
   });

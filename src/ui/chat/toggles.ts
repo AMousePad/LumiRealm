@@ -16,7 +16,6 @@ type Values = Readonly<Record<string, string | null>>;
 
 export type LocalToggles = NonNullable<Extract<BackendToFrontend, { type: 'set_variables' }>['localToggles']>;
 
-const FAILURE_PREFIX = 'set toggle failed: ';
 const NO_LOCAL: LocalToggles = { enabled: false, pinned: [] };
 // Local Toggles and its pins are saved, confirmed and resent like toggle values, under keys no toggle can have.
 const LOCAL = '\0local';
@@ -265,11 +264,11 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
       setDefinitions(null);
     },
     handleError(message) {
-      if (!message.startsWith(FAILURE_PREFIX) || edits.sentKeys().length === 0) return false;
+      if (edits.sentKeys().length === 0) return false;
       // The message does not say which toggle it is about.
       const pending = edits.pendingKeys();
       for (const key of pending.length ? pending : edits.sentKeys()) edits.fail(key);
-      showUnsaved(`${message.slice(FAILURE_PREFIX.length)}.`);
+      showUnsaved(`${message}.`);
       return true;
     },
     resend: () => edits.resend(),

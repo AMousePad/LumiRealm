@@ -1,8 +1,6 @@
 import type { Tone } from '../kit/elements.js';
-import { NO_REPLY } from './drafts.js';
+import { NO_REPLY, REPLY_TIMEOUT_MS } from './drafts.js';
 import { sentence } from './source.js';
-
-const REPLY_TIMEOUT_MS = 30_000;
 
 export interface AssetStatus {
   readonly text: string;

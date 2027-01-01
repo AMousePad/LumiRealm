@@ -6,7 +6,9 @@ import { showToast } from '../kit/toast.js';
 import { setButtonBusy } from '../busy.js';
 import { translateLorebookComment } from '../translate-orchestrator.js';
 import { getTranslateEnabled } from '../translate-toggle.js';
+import { visibleTimeout } from '../visible-timeout.js';
 import { setText, syncChildren } from './dom.js';
+import { NO_REPLY, REPLY_TIMEOUT_MS } from './drafts.js';
 import { buildTree, groupTitle, isLiveBook, primaryBook, STATUS_LABEL, type LoreNode, type LoreStatus } from './lore-model.js';
 import { createLoreRow, paintDot, rowShape, statusDot, type LoreRow } from './lore-row.js';
 import { reasonOf, sentence, sourceKey, sourceRef, type Library, type Section } from './source.js';
@@ -24,6 +26,8 @@ export interface LoreDeps {
   readonly send: (msg: FrontendToBackend) => void;
   readonly log: FrontendLogger;
   readonly openWorldBookEditor: (worldBookId: string, entryId?: string) => Promise<void>;
+  /** Called after something changed without new data. */
+  readonly changed: () => void;
 }
 
 export interface LoreSection extends Section {
@@ -37,7 +41,7 @@ export function createLoreSection(deps: LoreDeps): LoreSection {
   let destroyed = false;
   const collapsed = new Set<string>();
   const expanded = new Set<string>();
-  const toggling = new Map<string, boolean>();
+  const toggling = new Map<string, { readonly disabled: boolean; readonly stopWaiting: () => void }>();
   const opening = new Set<string>();
   let books = new Map<string, Book>();
   let rows = new Map<string, { shape: string; row: LoreRow }>();
@@ -92,7 +96,12 @@ export function createLoreSection(deps: LoreDeps): LoreSection {
 
   function toggle(group: ViewerLorebookGroup, entry: ViewerLorebookEntry): void {
     const disabled = !entry.disabled;
-    toggling.set(`${group.groupId}::${entry.id}`, disabled);
+    const key = `${group.groupId}::${entry.id}`;
+    toggling.set(key, { disabled, stopWaiting: visibleTimeout(() => {
+      toggling.delete(key);
+      showError(`${NO_REPLY} Check the entry and try again if needed.`);
+      deps.changed();
+    }, REPLY_TIMEOUT_MS) });
     showError(null);
     deps.send({ type: 'set_viewer_lorebook_entry_disabled', source: sourceRef(data!.source), worldBookId: group.groupId, entryId: entry.id, disabled });
     deps.log.info(`inspect: set lore entry ${entry.id} disabled=${disabled}`);
@@ -131,7 +140,7 @@ export function createLoreSection(deps: LoreDeps): LoreSection {
       }
       used.set(key, slot);
       slot.row.update(node, {
-        title: titleOf(key, node.entry), live: isLiveBook(group), toggling: toggling.get(key) ?? null, opening: opening.has(key),
+        title: titleOf(key, node.entry), live: isLiveBook(group), toggling: toggling.get(key)?.disabled ?? null, opening: opening.has(key),
       });
       if (slot.row.body) syncNodes(slot.row.body, node.children, group, used);
       return slot.row.root;
@@ -186,27 +195,35 @@ export function createLoreSection(deps: LoreDeps): LoreSection {
     syncChildren(list, books.size ? [...books.values()].map(book => book.root) : [empty]);
   }
 
+  function forgetToggles(): void {
+    for (const { stopWaiting } of toggling.values()) stopWaiting();
+    toggling.clear();
+  }
+
   showError(null);
   return {
     root,
     update(next) { data = next; paint(); },
     toggleResult(msg) {
-      toggling.delete(`${msg.worldBookId}::${msg.entryId}`);
+      const key = `${msg.worldBookId}::${msg.entryId}`;
+      toggling.get(key)?.stopWaiting();
+      toggling.delete(key);
       showError(msg.ok ? null : `Could not update lorebook entry: ${sentence(msg.error ?? 'unknown error')}`);
     },
     reconnected() {
       if (toggling.size === 0) return;
-      toggling.clear();
+      forgetToggles();
       showError('The connection dropped before the change was confirmed. Check the entry and try again if needed.');
     },
     reset() {
       data = null;
-      for (const state of [collapsed, expanded, toggling, opening]) state.clear();
+      forgetToggles();
+      for (const state of [collapsed, expanded, opening]) state.clear();
       books.clear();
       rows.clear();
       list.replaceChildren();
       showError(null);
     },
-    destroy() { destroyed = true; },
+    destroy() { destroyed = true; forgetToggles(); },
   };
 }

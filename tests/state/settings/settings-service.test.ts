@@ -29,11 +29,10 @@ describe('SettingsService.listConnectionsForUser', () => {
     expect(users).toEqual(['user-1']);
   });
 
-  test('keeps call failures non-fatal', async () => {
-    const { value, warns } = service(async () => { throw new Error('failed'); });
+  test('leaves call failures to the caller', async () => {
+    const { value } = service(async () => { throw new Error('failed'); });
 
-    await expect(value.listConnectionsForUser('user-1')).resolves.toEqual([]);
-    expect(warns).toEqual(['listConnectionsForUser: list threw: failed']);
+    await expect(value.listConnectionsForUser('user-1')).rejects.toThrow('failed');
   });
 });
 

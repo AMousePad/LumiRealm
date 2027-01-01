@@ -2,7 +2,7 @@ import { el, group, iconButton, switchField, type Child } from '../kit/elements.
 import { DEFAULT_SAMPLERS } from '../../state/settings/settings-store.js';
 import type { FrontendToBackend } from '../../types/messages.js';
 import type { FrontendLogger } from '../../log/frontend-log.js';
-import { connectionPicker, textSetting } from './controls.js';
+import { connectionPicker, textSetting, type ConnectionList } from './controls.js';
 import { novelAiBlock } from './novelai.js';
 import { samplerBlock } from './samplers.js';
 import type { Connection, SettingsPatch, SettingsStore } from './store.js';
@@ -10,8 +10,8 @@ import type { Connection, SettingsPatch, SettingsStore } from './store.js';
 export interface ModelsHandle {
   readonly root: HTMLElement;
   sync(): void;
-  setConnections(next: readonly Connection[]): void;
-  setImageConnections(next: readonly Connection[]): void;
+  setConnections(next: readonly Connection[], error?: string): void;
+  setImageConnections(next: readonly Connection[], error?: string): void;
   destroy(): void;
 }
 
@@ -34,9 +34,13 @@ function setRefreshing(button: HTMLButtonElement, refreshing: boolean): void {
   button.setAttribute('aria-busy', String(refreshing));
 }
 
+function receiveList(held: ConnectionList, next: readonly Connection[], error: string | undefined): ConnectionList {
+  return error ? { connections: held.connections, error } : { connections: next, error: null };
+}
+
 export function mountModels({ store, sendToBackend, log }: ModelsDeps): ModelsHandle {
-  let connections: readonly Connection[] | null = null;
-  let imageConnections: readonly Connection[] | null = null;
+  let connections: ConnectionList = { connections: null, error: null };
+  let imageConnections = connections;
 
   function save(patch: SettingsPatch): void {
     log.info(`settings: save ${JSON.stringify(patch)}`);
@@ -141,8 +145,8 @@ export function mountModels({ store, sendToBackend, log }: ModelsDeps): ModelsHa
       el('p', 'lr-muted', 'Changes save right away. Text saves on Enter or when you leave the field.'),
       el('div', 'lr-stack lr-columns', aux.root, el('div', 'lr-stack', submodel.root, image))),
     sync,
-    setConnections(next) { connections = next; setRefreshing(refresh, false); sync(); },
-    setImageConnections(next) { imageConnections = next; setRefreshing(refreshImages, false); sync(); },
+    setConnections(next, error) { connections = receiveList(connections, next, error); setRefreshing(refresh, false); sync(); },
+    setImageConnections(next, error) { imageConnections = receiveList(imageConnections, next, error); setRefreshing(refreshImages, false); sync(); },
     destroy() { aux.destroy(); submodel.destroy(); imagePicker.destroy(); },
   };
 }

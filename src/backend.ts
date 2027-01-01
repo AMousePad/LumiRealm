@@ -43,7 +43,8 @@ import { createFrontendLuaBackend, type FrontendLuaHostContract } from './fronte
 import { applyAssetMutation, type AssetsHandlerDeps } from './handlers/assets.js';
 import type { PendingImportCompletion } from './handlers/import.js';
 import { createHandlerRegistry } from './handlers/registry.js';
-import type { Handler, HandlerCallCtx } from './handlers/types.js';
+import { runHandler } from './handlers/run-handler.js';
+import { REPAIR_IN_PROGRESS, type Handler, type HandlerCallCtx } from './handlers/types.js';
 import { createHostServices } from './host-services/backend.js';
 import { createLumiInterceptors } from './interceptors/lumi-hooks.js';
 import { createPromptRegexRunnerClient } from './interceptors/prompt-regex-runner-client.js';
@@ -174,7 +175,7 @@ function blockedByRepair(userId: string | undefined, messageType: string): boole
   if (userId === undefined) return false;
   if (!repairInFlightByUser.has(userId)) return false;
   log.info(`${messageType}: blocked by in-flight repair for user=${userId}`);
-  toastFor(userId, 'warning', 'A repair is in progress. Try again once it finishes.', { title: 'lumirealm' });
+  toastFor(userId, 'warning', REPAIR_IN_PROGRESS, { title: 'lumirealm' });
   return true;
 }
 
@@ -975,19 +976,14 @@ const handlers = createHandlerRegistry({
   listConnectionsForUser,
   listImageConnectionsForUser: async (uid) => {
     if (!spindle.imageGen?.listConnections) return [];
-    try {
-      const list = await spindle.imageGen.listConnections(uid);
-      return list.map((c) => ({
-        id: c.id,
-        name: c.name,
-        provider: c.provider,
-        model: c.model,
-        is_default: c.is_default,
-      }));
-    } catch (err) {
-      log.warn(`listImageConnectionsForUser failed: ${err}`);
-      return [];
-    }
+    const list = await spindle.imageGen.listConnections(uid);
+    return list.map((c) => ({
+      id: c.id,
+      name: c.name,
+      provider: c.provider,
+      model: c.model,
+      is_default: c.is_default,
+    }));
   },
   setScreenDims,
   applyActivePreset: (userId, presetId) => applyActivePreset(spindle.regex_scripts, userId, presetId),
@@ -1083,17 +1079,10 @@ spindle.onFrontendMessage(userScoped(async (raw, userId, frontendSessionId) => {
   }
   if (await receiveHostService(raw, userId, frontendSessionId)) return;
   if (await frontendLua.receive(raw, userId, frontendSessionId)) return;
-  const ctx: HandlerCallCtx = { userId, send, log, errMsg, ...(frontendSessionId ? { frontendSessionId } : {}) };
-  try {
-    if (isRealmFrontendMessage(msg)) {
-      await realm.handle(msg, userId);
-      return;
-    }
+  const base: HandlerCallCtx = { userId, send, log, errMsg, ...(frontendSessionId ? { frontendSessionId } : {}) };
+  await runHandler(msg.type, base, async (ctx) => {
+    if (isRealmFrontendMessage(msg)) return realm.handle(msg, userId);
     const handler = handlers[msg.type] as Handler<typeof msg.type>;
     await handler(msg as never, ctx);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    log.error(`Frontend message handler error (type=${(msg as { type?: string }).type ?? '?'}): ${message}`);
-    send({ type: 'error', message }, userId);
-  }
+  });
 }));

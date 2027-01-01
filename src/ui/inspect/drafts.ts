@@ -2,13 +2,13 @@ import type { ViewerData, ViewerSourceRef, ViewerTriggerEntry } from '../../type
 import { normalizeText, sourceKey, sourceRef } from './source.js';
 import { matchTrigger } from './trigger-match.js';
 
-const REPLY_TIMEOUT_MS = 30_000;
+export const REPLY_TIMEOUT_MS = 30_000;
 export const NO_REPLY = 'No reply from the server.';
 export const DROPPED = 'The connection dropped before this was confirmed.';
 
 export type DraftField = 'defaults' | 'html' | 'trigger';
 
-const FIELD_BY_MESSAGE: Readonly<Record<string, DraftField>> = {
+const FIELD_BY_REQUEST: Readonly<Record<string, DraftField>> = {
   set_default_variables_text: 'defaults',
   set_background_html: 'html',
   set_module_background_embedding: 'html',
@@ -87,7 +87,7 @@ export interface DraftStore {
   /** Applies pushed data and returns the drafts it confirmed. */
   reconcile(data: ViewerData): readonly Draft[];
   /** True when a save took the error. */
-  fail(message: string): boolean;
+  fail(request: string, message: string): boolean;
   /** Replies to anything sent before this are lost. */
   reconnected(): void;
   unsaved(): readonly Draft[];
@@ -241,16 +241,11 @@ export function createDraftStore(onChange: () => void): DraftStore {
           : draft.field === 'html' ? apply(draft, normalizeText(data.backgroundHtml))
           : applyTrigger(draft, data.triggers));
     },
-    fail(message) {
-      const match = /^(\w+): (.*)$/s.exec(message);
-      const field = FIELD_BY_MESSAGE[match?.[1] ?? ''];
-      const hit = drafts.filter(draft => field ? draft.save && draft.field === field : isWaiting(draft));
+    fail(request, message) {
+      const hit = drafts.filter(draft => draft.save && draft.field === FIELD_BY_REQUEST[request]);
       for (const draft of hit) {
-        draft.error = field ? match![2]! : message;
-        if (field) { endSave(draft); continue; }
-        // Nothing ties this error to the save, so its reply may still come.
-        clearTimeout(draft.save!.timer);
-        draft.save!.waiting = false;
+        draft.error = message;
+        endSave(draft);
       }
       return hit.length > 0;
     },

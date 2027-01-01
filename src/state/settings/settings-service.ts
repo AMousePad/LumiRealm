@@ -110,19 +110,14 @@ export function createSettingsService(deps: SettingsServiceDeps): SettingsServic
   }
 
   async function listConnectionsForUser(userId: string): Promise<readonly SafeConnectionDTO[]> {
-    try {
-      const raw = await listConnections(userId);
-      return raw.map((c) => ({
-        id: c.id,
-        name: c.name,
-        provider: c.provider,
-        model: c.model,
-        is_default: c.is_default,
-      }));
-    } catch (err) {
-      log.warn(`listConnectionsForUser: list threw: ${errMsg(err)}`);
-      return [];
-    }
+    const raw = await listConnections(userId);
+    return raw.map((c) => ({
+      id: c.id,
+      name: c.name,
+      provider: c.provider,
+      model: c.model,
+      is_default: c.is_default,
+    }));
   }
 
   return {

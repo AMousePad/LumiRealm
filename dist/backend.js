@@ -17119,6 +17119,9 @@ async function pushViewerData(args, deps) {
   }
 }
 
+// src/handlers/types.ts
+var REPAIR_IN_PROGRESS = "A repair is in progress. Try again once it finishes.";
+
 // src/handlers/assets.ts
 async function applyAssetMutation(msg, userId, deps) {
   const result = await deps.mutateAssetIndex(msg, userId);
@@ -17146,7 +17149,7 @@ async function applyAssetMutation(msg, userId, deps) {
 }
 async function runAssetMutation(msg, ctx, deps) {
   if (deps.blockedByRepair(ctx.userId, msg.type))
-    return;
+    throw new Error(REPAIR_IN_PROGRESS);
   const result = await applyAssetMutation(msg, ctx.userId, deps);
   if (!result.ok) {
     ctx.send({ type: "error", message: `${msg.type}: ${result.reason ?? "failed"}` }, ctx.userId);
@@ -17224,16 +17227,23 @@ var init_install_coordinator = __esm(() => {
 
 // src/handlers/connections.ts
 function createConnectionsHandlers(deps) {
+  async function read(list, type, ctx) {
+    try {
+      const connections = await list(ctx.userId);
+      deps.log.debug(`${type}: returning ${connections.length} connection(s) for user=${ctx.userId}`);
+      return { connections };
+    } catch (err) {
+      const error = ctx.errMsg(err);
+      deps.log.warn(`${type} failed: ${error}`);
+      return { connections: [], error };
+    }
+  }
   return {
-    request_connections_list: async (_msg, ctx) => {
-      const connections = await deps.listConnectionsForUser(ctx.userId);
-      deps.log.debug(`request_connections_list: returning ${connections.length} connection(s) for user=${ctx.userId}`);
-      ctx.send({ type: "connections_list_pushed", connections }, ctx.userId);
+    request_connections_list: async (msg, ctx) => {
+      ctx.send({ type: "connections_list_pushed", ...await read(deps.listConnectionsForUser, msg.type, ctx) }, ctx.userId);
     },
-    request_image_connections_list: async (_msg, ctx) => {
-      const connections = await deps.listImageConnectionsForUser?.(ctx.userId) ?? [];
-      deps.log.debug(`request_image_connections_list: returning ${connections.length} connection(s) for user=${ctx.userId}`);
-      ctx.send({ type: "image_connections_list_pushed", connections }, ctx.userId);
+    request_image_connections_list: async (msg, ctx) => {
+      ctx.send({ type: "image_connections_list_pushed", ...await read(deps.listImageConnectionsForUser, msg.type, ctx) }, ctx.userId);
     }
   };
 }
@@ -18967,7 +18977,7 @@ function createTogglesHandlers(deps) {
     if (result.ok)
       return;
     deps.log.warn(`${name} failed: ${result.reason ?? "unknown"}`);
-    ctx.send({ type: "error", message: `set toggle failed: ${result.reason ?? "unknown"}` }, ctx.userId);
+    ctx.send({ type: "error", message: `${name}: ${result.reason ?? "unknown"}` }, ctx.userId);
   };
   return {
     set_local_toggles: async (msg, ctx) => report(await deps.setLocalTogglesEnabled(msg.chatId, msg.enabled, ctx.userId), msg.type, ctx),
@@ -19005,26 +19015,25 @@ function createTranslationsHandlers(deps) {
 
 // src/handlers/variables.ts
 function createVariablesHandlers(deps) {
+  async function write(msg, value, verb, ctx) {
+    const result = await deps.writeLocalVariable(msg.chatId, msg.key, value, ctx.userId).catch((err) => ({ ok: false, reason: ctx.errMsg(err) }));
+    if (!result.ok)
+      ctx.send({ type: "error", message: `${verb} ${msg.key}: ${result.reason ?? "failed"}` }, ctx.userId);
+  }
   return {
     set_variable: async (msg, ctx) => {
       if (msg.scope !== "local") {
         ctx.send({ type: "error", message: `Only local scope is editable from the Variables tab (got: ${msg.scope})` }, ctx.userId);
         return;
       }
-      const result = await deps.writeLocalVariable(msg.chatId, msg.key, msg.value, ctx.userId);
-      if (!result.ok) {
-        ctx.send({ type: "error", message: `Set ${msg.key}: ${result.reason ?? "failed"}` }, ctx.userId);
-      }
+      await write(msg, msg.value, "Set", ctx);
     },
     delete_variable: async (msg, ctx) => {
       if (msg.scope !== "local") {
         ctx.send({ type: "error", message: `Only local scope is editable from the Variables tab (got: ${msg.scope})` }, ctx.userId);
         return;
       }
-      const result = await deps.writeLocalVariable(msg.chatId, msg.key, null, ctx.userId);
-      if (!result.ok) {
-        ctx.send({ type: "error", message: `Delete ${msg.key}: ${result.reason ?? "failed"}` }, ctx.userId);
-      }
+      await write(msg, null, "Delete", ctx);
     },
     request_variables_snapshot: async (msg, ctx) => {
       const active = await deps.ensureActiveCardForChat(msg.chatId, null, ctx.userId);
@@ -19066,7 +19075,7 @@ function createViewerHandlers(deps) {
     },
     set_default_variables_text: async (msg, ctx) => {
       if (deps.blockedByRepair(ctx.userId, msg.type))
-        return;
+        throw new Error(REPAIR_IN_PROGRESS);
       const nextText = typeof msg.text === "string" ? msg.text : null;
       const updated = await deps.updateLumirealm(deps.charactersApi(), msg.characterId, ctx.userId, (cur) => {
         const {
@@ -19090,7 +19099,7 @@ function createViewerHandlers(deps) {
     },
     set_background_html: async (msg, ctx) => {
       if (deps.blockedByRepair(ctx.userId, msg.type))
-        return;
+        throw new Error(REPAIR_IN_PROGRESS);
       const characterId = msg.characterId;
       const raw = typeof msg.html === "string" && msg.html.length > 0 ? msg.html : null;
       let characterName = characterId;
@@ -19155,7 +19164,7 @@ function createViewerHandlers(deps) {
     },
     set_module_background_embedding: async (msg, ctx) => {
       if (deps.blockedByRepair(ctx.userId, msg.type))
-        return;
+        throw new Error(REPAIR_IN_PROGRESS);
       const moduleId = msg.moduleId;
       const raw = typeof msg.html === "string" ? msg.html : "";
       const found = await runModuleExclusive(ctx.userId, moduleId, async () => {
@@ -19179,7 +19188,7 @@ function createViewerHandlers(deps) {
     },
     set_trigger_lua: async (msg, ctx) => {
       if (deps.blockedByRepair(ctx.userId, "set_trigger_lua"))
-        return;
+        throw new Error(REPAIR_IN_PROGRESS);
       const result = await deps.mutateTriggerLua(msg, ctx.userId);
       if (!result.ok) {
         ctx.send({ type: "error", message: `set_trigger_lua: ${result.reason ?? "failed"}` }, ctx.userId);
@@ -19207,7 +19216,7 @@ function createViewerHandlers(deps) {
         }, ctx.userId);
       };
       if (deps.blockedByRepair(ctx.userId, msg.type)) {
-        sendResult(false, "A repair is in progress. Try again once it finishes.");
+        sendResult(false, REPAIR_IN_PROGRESS);
         return;
       }
       try {
@@ -19289,6 +19298,21 @@ var init_registry = __esm(() => {
   init_repair();
   init_viewer();
 });
+
+// src/handlers/run-handler.ts
+async function runHandler(type, base, run) {
+  const ctx = {
+    ...base,
+    send: (out, userId) => base.send(out.type === "error" ? { ...out, request: type } : out, userId)
+  };
+  try {
+    await run(ctx);
+  } catch (err) {
+    const message = ctx.errMsg(err);
+    ctx.log.error(`Frontend message handler error (type=${type}): ${message}`);
+    ctx.send({ type: "error", message }, ctx.userId);
+  }
+}
 
 // src/host-services/backend.ts
 function createHostServices(host, getSkipAssetThumbnails) {
@@ -36504,19 +36528,14 @@ function createSettingsService(deps) {
     };
   }
   async function listConnectionsForUser(userId) {
-    try {
-      const raw = await listConnections(userId);
-      return raw.map((c) => ({
-        id: c.id,
-        name: c.name,
-        provider: c.provider,
-        model: c.model,
-        is_default: c.is_default
-      }));
-    } catch (err) {
-      log.warn(`listConnectionsForUser: list threw: ${errMsg(err)}`);
-      return [];
-    }
+    const raw = await listConnections(userId);
+    return raw.map((c) => ({
+      id: c.id,
+      name: c.name,
+      provider: c.provider,
+      model: c.model,
+      is_default: c.is_default
+    }));
   }
   return {
     getSettingsForUser,
@@ -37989,7 +38008,7 @@ function blockedByRepair(userId, messageType) {
   if (!repairInFlightByUser.has(userId))
     return false;
   log.info(`${messageType}: blocked by in-flight repair for user=${userId}`);
-  toastFor(userId, "warning", "A repair is in progress. Try again once it finishes.", { title: "lumirealm" });
+  toastFor(userId, "warning", REPAIR_IN_PROGRESS, { title: "lumirealm" });
   return true;
 }
 async function ensureLogStateLoaded(userId) {
@@ -38851,19 +38870,14 @@ var init_backend4 = __esm(() => {
     listImageConnectionsForUser: async (uid) => {
       if (!spindle.imageGen?.listConnections)
         return [];
-      try {
-        const list = await spindle.imageGen.listConnections(uid);
-        return list.map((c) => ({
-          id: c.id,
-          name: c.name,
-          provider: c.provider,
-          model: c.model,
-          is_default: c.is_default
-        }));
-      } catch (err) {
-        log.warn(`listImageConnectionsForUser failed: ${err}`);
-        return [];
-      }
+      const list = await spindle.imageGen.listConnections(uid);
+      return list.map((c) => ({
+        id: c.id,
+        name: c.name,
+        provider: c.provider,
+        model: c.model,
+        is_default: c.is_default
+      }));
     },
     setScreenDims,
     applyActivePreset: (userId, presetId) => applyActivePreset(spindle.regex_scripts, userId, presetId),
@@ -38956,19 +38970,13 @@ var init_backend4 = __esm(() => {
       return;
     if (await frontendLua.receive(raw, userId, frontendSessionId))
       return;
-    const ctx = { userId, send, log, errMsg, ...frontendSessionId ? { frontendSessionId } : {} };
-    try {
-      if (isRealmFrontendMessage(msg)) {
-        await realm.handle(msg, userId);
-        return;
-      }
+    const base = { userId, send, log, errMsg, ...frontendSessionId ? { frontendSessionId } : {} };
+    await runHandler(msg.type, base, async (ctx) => {
+      if (isRealmFrontendMessage(msg))
+        return realm.handle(msg, userId);
       const handler = handlers[msg.type];
       await handler(msg, ctx);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      log.error(`Frontend message handler error (type=${msg.type ?? "?"}): ${message}`);
-      send({ type: "error", message }, userId);
-    }
+    });
   }));
 });
 

@@ -1,7 +1,7 @@
 import type { FrontendToBackend } from '../types/messages.js';
 import type { ViewerPushDeps } from '../state/viewer/viewer-push.js';
 import { pushViewerData } from '../state/viewer/viewer-push.js';
-import type { Handler, HandlerCallCtx } from './types.js';
+import { REPAIR_IN_PROGRESS, type Handler, type HandlerCallCtx } from './types.js';
 
 type AssetMutationMessage =
   | Extract<FrontendToBackend, { type: 'add_assets' }>
@@ -54,7 +54,7 @@ async function runAssetMutation(
   ctx: HandlerCallCtx,
   deps: AssetsHandlerDeps,
 ): Promise<void> {
-  if (deps.blockedByRepair(ctx.userId, msg.type)) return;
+  if (deps.blockedByRepair(ctx.userId, msg.type)) throw new Error(REPAIR_IN_PROGRESS);
   const result = await applyAssetMutation(msg, ctx.userId, deps);
   if (!result.ok) {
     ctx.send({ type: 'error', message: `${msg.type}: ${result.reason ?? 'failed'}` }, ctx.userId);
