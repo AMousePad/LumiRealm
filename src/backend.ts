@@ -660,6 +660,7 @@ const moduleUploader = createModuleUploader({
 const lorebookImporter = createLorebookImporter({
   readLumirealm: characterStore.read,
   createWorldBook: (input, userId) => spindle.world_books.create(input, userId),
+  deleteWorldBook: (bookId, userId) => spindle.world_books.delete(bookId, userId),
   updateCharacterWorldBookIds: async (characterId, ids, userId) => {
     expectCharacterEdit(characterId);
     await spindle.characters.update(characterId, { world_book_ids: ids } as never, userId);
