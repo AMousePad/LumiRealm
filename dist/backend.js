@@ -19277,6 +19277,314 @@ var init_backend2 = __esm(() => {
   init_files();
 });
 
+// src/interceptors/context-handler.ts
+function registerContextHandler(deps) {
+  const { log, activeCardByChat } = deps;
+  spindle.registerContextHandler(async (contextRaw, signal) => {
+    const ctx = contextRaw ?? {};
+    const chatId = typeof ctx.chatId === "string" ? ctx.chatId : null;
+    if (!chatId || ctx.dryRun !== false)
+      return contextRaw;
+    const userId = typeof ctx.userId === "string" && ctx.userId.length > 0 ? ctx.userId : null;
+    if (!userId)
+      return contextRaw;
+    let active = activeCardByChat.get(chatId);
+    if (active && active.ownerUserId !== userId) {
+      log.warn(`contextHandler: owner mismatch chat=${chatId} cached=${active.ownerUserId} ctx=${userId}, skipping`);
+      return contextRaw;
+    }
+    if (!active) {
+      active = await deps.ensureActiveCardForChat(chatId, null, userId);
+      if (!active)
+        return contextRaw;
+    }
+    const card = active;
+    return userIdAls.run(userId, async () => {
+      let stopSending = false;
+      if (ctx.generationType === "normal") {
+        const r = await deps.runBinding(card, chatId, "input", userId, ctx.frontendSessionId, signal);
+        stopSending = stopSending || r.stopSending;
+      }
+      const rStart = await deps.runBinding(card, chatId, "start", userId, ctx.frontendSessionId, signal);
+      stopSending = stopSending || rStart.stopSending;
+      if (stopSending) {
+        log.info(`contextHandler: stopSending chat=${chatId}, cancelling generation`);
+        return { ...contextRaw, cancelGeneration: true };
+      }
+      return contextRaw;
+    });
+  }, 100, { timeoutMs: 30000, required: true });
+  log.info("contextHandler: registered (input + start, pre-assembly, 30s budget)");
+}
+var init_context_handler = __esm(() => {
+  init_als();
+});
+
+// src/core/cbs/normalize.ts
+function normalizeMacroName(raw) {
+  let out = "";
+  for (let i = 0;i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (c === 32 || c === 95 || c === 45)
+      continue;
+    if (c >= 65 && c <= 90)
+      out += String.fromCharCode(c + 32);
+    else
+      out += raw[i];
+  }
+  return out;
+}
+
+// src/core/cbs/catalog/schema.ts
+function isComplete(entry) {
+  if (entry.argShape === "UNCERTAIN")
+    return false;
+  if (entry.summary.trim().length === 0)
+    return false;
+  if (!entry.pure && entry.readsState.length === 0 && entry.writesState.length === 0)
+    return false;
+  return true;
+}
+var stateReadKindSchema, stateWriteKindSchema, macroCategorySchema, lumiverseCollisionSchema, macroCatalogEntrySchema, macroCatalogSchema;
+var init_schema = __esm(() => {
+  init_zod();
+  stateReadKindSchema = enumType([
+    "none",
+    "localVars",
+    "globalVars",
+    "chatState",
+    "characterFields",
+    "time",
+    "rng",
+    "messages"
+  ]);
+  stateWriteKindSchema = enumType([
+    "none",
+    "localVars",
+    "globalVars",
+    "chatState",
+    "messages"
+  ]);
+  macroCategorySchema = enumType([
+    "identity",
+    "character_fields",
+    "chat_context",
+    "time",
+    "variables",
+    "math",
+    "logic",
+    "arrays",
+    "strings",
+    "random",
+    "tokenize",
+    "display",
+    "escape_markup",
+    "control_flow",
+    "metadata",
+    "flow_control",
+    "other"
+  ]);
+  lumiverseCollisionSchema = objectType({
+    name: stringType(),
+    compatible: booleanType(),
+    notes: stringType()
+  });
+  macroCatalogEntrySchema = objectType({
+    name: stringType().min(1),
+    aliases: arrayType(stringType()),
+    category: macroCategorySchema,
+    argShape: stringType().min(1),
+    minArgs: numberType().int().min(0),
+    maxArgs: numberType().int().min(-1),
+    pure: booleanType(),
+    readsState: arrayType(stateReadKindSchema),
+    writesState: arrayType(stateWriteKindSchema),
+    lumiverseCollision: lumiverseCollisionSchema.nullable(),
+    risuFile: stringType(),
+    risuLine: numberType().int().min(1),
+    summary: stringType(),
+    notes: stringType()
+  });
+  macroCatalogSchema = arrayType(macroCatalogEntrySchema);
+});
+
+// src/core/cbs/catalog/loader.ts
+class CatalogIndex {
+  entriesByCanonical = new Map;
+  entriesByLookup = new Map;
+  entries;
+  constructor(entries) {
+    this.entries = entries;
+    for (const e of entries) {
+      const canonical = stripBlockMarker(e.name);
+      if (this.entriesByCanonical.has(canonical)) {
+        throw new Error(`catalog: duplicate canonical name "${canonical}"`);
+      }
+      this.entriesByCanonical.set(canonical, e);
+      const canonicalNorm = normalizeMacroName(canonical);
+      this.entriesByLookup.set(canonicalNorm, e);
+      for (const alias of e.aliases) {
+        const norm = normalizeMacroName(stripBlockMarker(alias));
+        if (!this.entriesByLookup.has(norm))
+          this.entriesByLookup.set(norm, e);
+      }
+    }
+  }
+  find(name) {
+    const norm = normalizeMacroName(stripBlockMarker(name));
+    return this.entriesByLookup.get(norm) ?? null;
+  }
+  delegatesToLumiverse(name) {
+    const e = this.find(name);
+    return !!e && !!e.lumiverseCollision && e.lumiverseCollision.compatible;
+  }
+  needsRename(name) {
+    const e = this.find(name);
+    return !!e && !!e.lumiverseCollision && !e.lumiverseCollision.compatible;
+  }
+  incompatibleNames() {
+    const names = [];
+    for (const e of this.entries) {
+      if (!e.lumiverseCollision || e.lumiverseCollision.compatible)
+        continue;
+      names.push(e.name);
+      if (e.aliases)
+        names.push(...e.aliases);
+    }
+    return names;
+  }
+  handlerEntries() {
+    return this.entries.filter((e) => !e.lumiverseCollision || !e.lumiverseCollision.compatible);
+  }
+  completeEntries() {
+    return this.entries.filter(isComplete);
+  }
+  skeletonEntries() {
+    return this.entries.filter((e) => !isComplete(e));
+  }
+}
+function stripBlockMarker(name) {
+  if (name.startsWith("#") || name.startsWith(":"))
+    return name.slice(1);
+  return name;
+}
+function parseCatalog(raw) {
+  return macroCatalogSchema.parse(raw);
+}
+var init_loader = __esm(() => {
+  init_schema();
+});
+
+// src/core/cbs/catalog/index.ts
+var init_catalog = __esm(() => {
+  init_schema();
+  init_loader();
+});
+// src/core/cbs/runtime/index.ts
+var init_runtime = () => {};
+
+// src/core/cbs/index.ts
+var init_cbs = __esm(() => {
+  init_catalog();
+  init_runtime();
+});
+
+// src/interpreter/evaluator/strip-setvar.ts
+function hasSetvarFamily(text) {
+  if (!text.includes("{{"))
+    return false;
+  return /\{\{\s*(?:setvar|addvar|setdefaultvar|set_var|add_var|set_default_var)\s*:/i.test(text);
+}
+function leafName(inner) {
+  const colon = inner.indexOf(":");
+  return normalizeMacroName(colon === -1 ? inner : inner.slice(0, colon));
+}
+function stripSetvarSpans(text, execSpan) {
+  if (!hasSetvarFamily(text))
+    return { text, changed: false, ran: 0 };
+  let out = "";
+  let ran = 0;
+  let blockDepth = 0;
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    if (text[i] === "{" && text[i + 1] === "{") {
+      let depth = 1;
+      let j = i + 2;
+      while (j < n && depth > 0) {
+        if (text[j] === "{" && text[j + 1] === "{") {
+          depth += 1;
+          j += 2;
+          continue;
+        }
+        if (text[j] === "}" && text[j + 1] === "}") {
+          depth -= 1;
+          j += 2;
+          continue;
+        }
+        j += 1;
+      }
+      if (depth !== 0) {
+        out += text.slice(i);
+        break;
+      }
+      const span = text.slice(i, j);
+      const inner = text.slice(i + 2, j - 2);
+      const marker = inner[0];
+      if (marker === "#") {
+        blockDepth += 1;
+        out += span;
+        i = j;
+        continue;
+      }
+      if (marker === "/") {
+        blockDepth = Math.max(0, blockDepth - 1);
+        out += span;
+        i = j;
+        continue;
+      }
+      if (blockDepth === 0 && SETVAR_FAMILY.has(leafName(inner))) {
+        out += execSpan(span);
+        ran += 1;
+      } else {
+        out += span;
+      }
+      i = j;
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return { text: out, changed: ran > 0 && out !== text, ran };
+}
+var SETVAR_FAMILY;
+var init_strip_setvar = __esm(() => {
+  init_cbs();
+  SETVAR_FAMILY = new Set(["setvar", "addvar", "setdefaultvar"].map(normalizeMacroName));
+});
+
+// src/interpreter/decorator-buffers.ts
+function setDecoratorBuffers(chatId, buffers) {
+  buffersByChat.set(chatId, { ...buffers, ts: Date.now() });
+}
+function getDecoratorBuffers(chatId) {
+  const buf = buffersByChat.get(chatId);
+  if (!buf)
+    return null;
+  if (Date.now() - buf.ts > TTL_MS2) {
+    buffersByChat.delete(chatId);
+    return null;
+  }
+  return buf;
+}
+function clearDecoratorBuffers(chatId) {
+  buffersByChat.delete(chatId);
+}
+var TTL_MS2 = 60000, buffersByChat;
+var init_decorator_buffers = __esm(() => {
+  buffersByChat = new Map;
+});
+
 // src/interpreter/evaluator/scoped.ts
 function isTruthy(s) {
   return s === "true" || s === "1";
@@ -20958,175 +21266,6 @@ var init_handlers = __esm(() => {
 var init_risu_compat = __esm(() => {
   init_handlers();
   init_registry2();
-});
-
-// src/core/cbs/normalize.ts
-function normalizeMacroName(raw) {
-  let out = "";
-  for (let i = 0;i < raw.length; i++) {
-    const c = raw.charCodeAt(i);
-    if (c === 32 || c === 95 || c === 45)
-      continue;
-    if (c >= 65 && c <= 90)
-      out += String.fromCharCode(c + 32);
-    else
-      out += raw[i];
-  }
-  return out;
-}
-
-// src/core/cbs/catalog/schema.ts
-function isComplete(entry) {
-  if (entry.argShape === "UNCERTAIN")
-    return false;
-  if (entry.summary.trim().length === 0)
-    return false;
-  if (!entry.pure && entry.readsState.length === 0 && entry.writesState.length === 0)
-    return false;
-  return true;
-}
-var stateReadKindSchema, stateWriteKindSchema, macroCategorySchema, lumiverseCollisionSchema, macroCatalogEntrySchema, macroCatalogSchema;
-var init_schema = __esm(() => {
-  init_zod();
-  stateReadKindSchema = enumType([
-    "none",
-    "localVars",
-    "globalVars",
-    "chatState",
-    "characterFields",
-    "time",
-    "rng",
-    "messages"
-  ]);
-  stateWriteKindSchema = enumType([
-    "none",
-    "localVars",
-    "globalVars",
-    "chatState",
-    "messages"
-  ]);
-  macroCategorySchema = enumType([
-    "identity",
-    "character_fields",
-    "chat_context",
-    "time",
-    "variables",
-    "math",
-    "logic",
-    "arrays",
-    "strings",
-    "random",
-    "tokenize",
-    "display",
-    "escape_markup",
-    "control_flow",
-    "metadata",
-    "flow_control",
-    "other"
-  ]);
-  lumiverseCollisionSchema = objectType({
-    name: stringType(),
-    compatible: booleanType(),
-    notes: stringType()
-  });
-  macroCatalogEntrySchema = objectType({
-    name: stringType().min(1),
-    aliases: arrayType(stringType()),
-    category: macroCategorySchema,
-    argShape: stringType().min(1),
-    minArgs: numberType().int().min(0),
-    maxArgs: numberType().int().min(-1),
-    pure: booleanType(),
-    readsState: arrayType(stateReadKindSchema),
-    writesState: arrayType(stateWriteKindSchema),
-    lumiverseCollision: lumiverseCollisionSchema.nullable(),
-    risuFile: stringType(),
-    risuLine: numberType().int().min(1),
-    summary: stringType(),
-    notes: stringType()
-  });
-  macroCatalogSchema = arrayType(macroCatalogEntrySchema);
-});
-
-// src/core/cbs/catalog/loader.ts
-class CatalogIndex {
-  entriesByCanonical = new Map;
-  entriesByLookup = new Map;
-  entries;
-  constructor(entries) {
-    this.entries = entries;
-    for (const e of entries) {
-      const canonical = stripBlockMarker(e.name);
-      if (this.entriesByCanonical.has(canonical)) {
-        throw new Error(`catalog: duplicate canonical name "${canonical}"`);
-      }
-      this.entriesByCanonical.set(canonical, e);
-      const canonicalNorm = normalizeMacroName(canonical);
-      this.entriesByLookup.set(canonicalNorm, e);
-      for (const alias of e.aliases) {
-        const norm = normalizeMacroName(stripBlockMarker(alias));
-        if (!this.entriesByLookup.has(norm))
-          this.entriesByLookup.set(norm, e);
-      }
-    }
-  }
-  find(name) {
-    const norm = normalizeMacroName(stripBlockMarker(name));
-    return this.entriesByLookup.get(norm) ?? null;
-  }
-  delegatesToLumiverse(name) {
-    const e = this.find(name);
-    return !!e && !!e.lumiverseCollision && e.lumiverseCollision.compatible;
-  }
-  needsRename(name) {
-    const e = this.find(name);
-    return !!e && !!e.lumiverseCollision && !e.lumiverseCollision.compatible;
-  }
-  incompatibleNames() {
-    const names = [];
-    for (const e of this.entries) {
-      if (!e.lumiverseCollision || e.lumiverseCollision.compatible)
-        continue;
-      names.push(e.name);
-      if (e.aliases)
-        names.push(...e.aliases);
-    }
-    return names;
-  }
-  handlerEntries() {
-    return this.entries.filter((e) => !e.lumiverseCollision || !e.lumiverseCollision.compatible);
-  }
-  completeEntries() {
-    return this.entries.filter(isComplete);
-  }
-  skeletonEntries() {
-    return this.entries.filter((e) => !isComplete(e));
-  }
-}
-function stripBlockMarker(name) {
-  if (name.startsWith("#") || name.startsWith(":"))
-    return name.slice(1);
-  return name;
-}
-function parseCatalog(raw) {
-  return macroCatalogSchema.parse(raw);
-}
-var init_loader = __esm(() => {
-  init_schema();
-});
-
-// src/core/cbs/catalog/index.ts
-var init_catalog = __esm(() => {
-  init_schema();
-  init_loader();
-});
-// src/core/cbs/runtime/index.ts
-var init_runtime = () => {};
-
-// src/core/cbs/index.ts
-var init_cbs = __esm(() => {
-  init_catalog();
-  init_runtime();
 });
 
 // src/core/cbs/catalog/risu-macros.json
@@ -25315,207 +25454,6 @@ var init_pipeline2 = __esm(() => {
   init_context();
 });
 
-// src/interpreter/evaluator/strip-setvar.ts
-function hasSetvarFamily(text) {
-  if (!text.includes("{{"))
-    return false;
-  return /\{\{\s*(?:setvar|addvar|setdefaultvar|set_var|add_var|set_default_var)\s*:/i.test(text);
-}
-function leafName(inner) {
-  const colon = inner.indexOf(":");
-  return normalizeMacroName(colon === -1 ? inner : inner.slice(0, colon));
-}
-function stripSetvarSpans(text, execSpan) {
-  if (!hasSetvarFamily(text))
-    return { text, changed: false, ran: 0 };
-  let out = "";
-  let ran = 0;
-  let blockDepth = 0;
-  let i = 0;
-  const n = text.length;
-  while (i < n) {
-    if (text[i] === "{" && text[i + 1] === "{") {
-      let depth = 1;
-      let j = i + 2;
-      while (j < n && depth > 0) {
-        if (text[j] === "{" && text[j + 1] === "{") {
-          depth += 1;
-          j += 2;
-          continue;
-        }
-        if (text[j] === "}" && text[j + 1] === "}") {
-          depth -= 1;
-          j += 2;
-          continue;
-        }
-        j += 1;
-      }
-      if (depth !== 0) {
-        out += text.slice(i);
-        break;
-      }
-      const span = text.slice(i, j);
-      const inner = text.slice(i + 2, j - 2);
-      const marker = inner[0];
-      if (marker === "#") {
-        blockDepth += 1;
-        out += span;
-        i = j;
-        continue;
-      }
-      if (marker === "/") {
-        blockDepth = Math.max(0, blockDepth - 1);
-        out += span;
-        i = j;
-        continue;
-      }
-      if (blockDepth === 0 && SETVAR_FAMILY.has(leafName(inner))) {
-        out += execSpan(span);
-        ran += 1;
-      } else {
-        out += span;
-      }
-      i = j;
-      continue;
-    }
-    out += text[i];
-    i += 1;
-  }
-  return { text: out, changed: ran > 0 && out !== text, ran };
-}
-var SETVAR_FAMILY;
-var init_strip_setvar = __esm(() => {
-  init_cbs();
-  SETVAR_FAMILY = new Set(["setvar", "addvar", "setdefaultvar"].map(normalizeMacroName));
-});
-
-// src/util/perf.ts
-function emitLine(line) {
-  try {
-    const sp = globalThis.spindle;
-    if (sp?.log?.info) {
-      sp.log.info(line);
-      return;
-    }
-  } catch {}
-  try {
-    console.log(line);
-  } catch {}
-}
-function perfEnabled() {
-  return ENABLED;
-}
-function ensureTimer() {
-  if (flushTimer)
-    return;
-  startedAt = Date.now();
-  flushTimer = setInterval(() => {
-    if (dirty)
-      flushNow();
-  }, FLUSH_INTERVAL_MS);
-  flushTimer.unref?.();
-}
-function getBucket(name) {
-  let b = buckets.get(name);
-  if (!b) {
-    b = { count: 0, totalMs: 0, subs: {} };
-    buckets.set(name, b);
-  }
-  return b;
-}
-function perfRecord(name, ms, subs) {
-  if (!ENABLED)
-    return;
-  ensureTimer();
-  const b = getBucket(name);
-  b.count += 1;
-  b.totalMs += ms;
-  if (subs)
-    for (const k in subs)
-      b.subs[k] = (b.subs[k] ?? 0) + subs[k];
-  dirty = true;
-}
-function flushNow() {
-  if (!ENABLED || buckets.size === 0)
-    return;
-  dirty = false;
-  const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
-  const rows = [...buckets.entries()].sort((a, b) => b[1].totalMs - a[1].totalMs);
-  const lines = rows.map(([name, b]) => {
-    const avg = b.count > 0 ? (b.totalMs / b.count).toFixed(2) : "0";
-    const subStr = Object.keys(b.subs).length ? "  " + Object.entries(b.subs).map(([k, v]) => `${k}=${v}`).join(" ") : "";
-    return `    ${name.padEnd(28)} n=${b.count} total=${Math.round(b.totalMs)}ms avg=${avg}ms${subStr}`;
-  });
-  emitLine(`[lumirealm perf] +${elapsed}s \u2014 LumiRealm cost centers (by total ms):
-${lines.join(`
-`)}`);
-}
-var ENABLED, buckets, startedAt = 0, dirty = false, flushTimer = null, FLUSH_INTERVAL_MS = 5000;
-var init_perf = __esm(() => {
-  ENABLED = (() => {
-    try {
-      return globalThis.process?.env?.RISU_COMPAT_PERF === "1";
-    } catch {
-      return false;
-    }
-  })();
-  if (ENABLED) {
-    emitLine("[lumirealm perf] instrumentation ENABLED (RISU_COMPAT_PERF=1)");
-  }
-  buckets = new Map;
-});
-
-// src/state/chat/recent-writes.ts
-function key2(chatId, msgId) {
-  return `${chatId}::${msgId}`;
-}
-function rememberOurWrite(chatId, msgId, content) {
-  const now = Date.now();
-  if (cache5.size >= MAX_ENTRIES3) {
-    for (const [k, v] of cache5) {
-      if (now - v.ts > TTL_MS2)
-        cache5.delete(k);
-    }
-    if (cache5.size >= MAX_ENTRIES3) {
-      let oldestKey = null;
-      let oldestTs = Infinity;
-      for (const [k, v] of cache5) {
-        if (v.ts < oldestTs) {
-          oldestTs = v.ts;
-          oldestKey = k;
-        }
-      }
-      if (oldestKey)
-        cache5.delete(oldestKey);
-    }
-  }
-  cache5.set(key2(chatId, msgId), { content, ts: now });
-}
-function consumeIfOurWrite(chatId, msgId, content) {
-  const k = key2(chatId, msgId);
-  const entry = cache5.get(k);
-  if (!entry)
-    return false;
-  const elapsed = Date.now() - entry.ts;
-  if (elapsed > TTL_MS2) {
-    cache5.delete(k);
-    return false;
-  }
-  if (entry.content !== content)
-    return false;
-  cache5.delete(k);
-  if (elapsed >= RAPID_CONSUME_MS) {
-    log5.info(`consumeIfOurWrite: late match chat=${chatId} msg=${msgId} elapsed=${elapsed}ms content_len=${content.length} ` + `\u2014 normal echoes are <${RAPID_CONSUME_MS}ms; if user reports a "my edit reverted" symptom soon after, suspect false-positive`);
-  }
-  return true;
-}
-var log5, TTL_MS2 = 60000, MAX_ENTRIES3 = 100, RAPID_CONSUME_MS = 100, cache5;
-var init_recent_writes = __esm(() => {
-  init_safe_log();
-  log5 = makeSafeLogger("recent-writes");
-  cache5 = new Map;
-});
-
 // src/interpreter/asset-cache.ts
 function setActiveAssetIndexes(chatId, indexes) {
   byChat.set(chatId, indexes);
@@ -25565,341 +25503,10 @@ var init_lorebook_cache = __esm(() => {
   chatToCharacter = new Map;
 });
 
-// src/interpreter/decorator-buffers.ts
-function setDecoratorBuffers(chatId, buffers) {
-  buffersByChat.set(chatId, { ...buffers, ts: Date.now() });
-}
-function getDecoratorBuffers(chatId) {
-  const buf = buffersByChat.get(chatId);
-  if (!buf)
-    return null;
-  if (Date.now() - buf.ts > TTL_MS3) {
-    buffersByChat.delete(chatId);
-    return null;
-  }
-  return buf;
-}
-function clearDecoratorBuffers(chatId) {
-  buffersByChat.delete(chatId);
-}
-var TTL_MS3 = 60000, buffersByChat;
-var init_decorator_buffers = __esm(() => {
-  buffersByChat = new Map;
-});
-
 // src/interpreter/greeting-index.ts
 function toRisuFirstMessageIndex(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value - 1 : -1;
 }
-
-// src/payload/risu-world-info-depth-placement.ts
-function record3(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-}
-function stringArray2(value) {
-  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
-}
-function arrayIndexOf(entry) {
-  const value = entry.extensions["_risu_array_index"];
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
-}
-function moduleIdOf(entry) {
-  const value = entry.extensions["_risu_module_id"];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-function matchesRuntimeSource(entry, sourceRow) {
-  const stored = entry.extensions["_risu_source_hash"];
-  if (typeof stored !== "string")
-    return false;
-  if (!sourceRow.sourceHashes.has(stored))
-    return false;
-  const source = entry;
-  return stored === computeEntrySourceHash(source) || stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1);
-}
-function migrateLegacyLoreContent(lore) {
-  const version = lore.bookVersion ?? 1;
-  if (version >= 2)
-    return lore.content;
-  let content = lore.content;
-  if (lore.activationPercent) {
-    content = `@@probability ${String(lore.activationPercent)}
-${content}`;
-  }
-  return content.replace(/@@@?end/g, "@@depth 0").replace(/\<(char|bot)\>/g, "{{char}}").replace(/\<(user)\>/g, "{{user}}");
-}
-function parseRisuDecorators(data, hook) {
-  const lines = data.trim().split(`
-`);
-  let suspended = false;
-  for (let index = 0;index < lines.length; index++) {
-    let line = (lines[index] ?? "").trim();
-    if (line === "@@@end")
-      line = "@@end";
-    if (!line.startsWith("@@"))
-      return;
-    if (line.startsWith("@@@") && !suspended)
-      continue;
-    let spaceIndex = line.indexOf(" ");
-    if (spaceIndex === -1)
-      spaceIndex = line.length;
-    const name = line.slice(line.startsWith("@@@") ? 3 : 2, spaceIndex);
-    const args = line.slice(spaceIndex).split(",").map((arg) => arg.trim()).filter((arg) => arg !== "");
-    suspended = name !== "" ? hook(name, args) === false : false;
-  }
-}
-function resolveRisuChatDepthPlacement(content) {
-  let position = "";
-  let depth = 0;
-  let role = "system";
-  parseRisuDecorators(content, (name, args) => {
-    switch (name) {
-      case "end":
-        position = "depth";
-        depth = 0;
-        return;
-      case "activate_only_after":
-      case "activate_only_every":
-      case "is_greeting":
-        return Number.isNaN(parseInt(args[0])) ? false : undefined;
-      case "keep_activate_after_match":
-      case "dont_activate_after_match":
-      case "instruct_depth":
-      case "reverse_instruct_depth":
-      case "instruct_scan_depth":
-      case "is_user_icon":
-        return false;
-      case "depth":
-      case "reverse_depth": {
-        const parsed = parseInt(args[0]);
-        if (Number.isNaN(parsed))
-          return false;
-        depth = parsed;
-        position = name;
-        return;
-      }
-      case "role":
-        if (args[0] === "user" || args[0] === "assistant" || args[0] === "system") {
-          role = args[0];
-          return;
-        }
-        return false;
-      case "position": {
-        const value = args[0];
-        if (value !== undefined && (value.startsWith("pt_") || value === "after_desc" || value === "before_desc" || value === "personality" || value === "scenario")) {
-          position = value;
-          return;
-        }
-        return false;
-      }
-      case "disable_ui_prompt":
-        return args[0] === "post_history_instructions" || args[0] === "system_prompt" ? undefined : false;
-      case "scan_depth":
-      case "inject_lore":
-      case "inject_at":
-      case "inject_replace":
-      case "inject_prepend":
-      case "ignore_on_max_context":
-      case "additional_keys":
-      case "exclude_keys":
-      case "exclude_keys_all":
-      case "match_full_word":
-      case "match_partial_word":
-      case "activate":
-      case "dont_activate":
-      case "probability":
-      case "priority":
-      case "unrecursive":
-      case "recursive":
-      case "no_recursive_search":
-        return;
-      default:
-        return false;
-    }
-  });
-  if (position === "depth" && depth > 0 && Number.isFinite(depth)) {
-    return {
-      type: "chat_depth",
-      role,
-      depth,
-      direction: "from_start"
-    };
-  }
-  if (position === "depth" && depth === Number.POSITIVE_INFINITY) {
-    return {
-      type: "chat_depth",
-      role,
-      depth: Number.MAX_SAFE_INTEGER,
-      direction: "from_start"
-    };
-  }
-  if (position === "reverse_depth") {
-    return {
-      type: "chat_depth",
-      role,
-      depth: depth === Number.POSITIVE_INFINITY ? Number.MAX_SAFE_INTEGER : Math.max(0, depth),
-      direction: "from_end"
-    };
-  }
-  return null;
-}
-function buildModuleRows(rawRows, dropEmpty) {
-  const loreRows = [];
-  for (const raw of rawRows) {
-    const parsed = loreBookSchema.safeParse(raw);
-    if (!parsed.success)
-      continue;
-    const lore = parsed.data;
-    if (dropEmpty && lore.key.length === 0 && lore.content.length === 0) {
-      continue;
-    }
-    loreRows.push(lore);
-  }
-  const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore)));
-  if (!placements.some((placement) => placement !== null))
-    return new Map;
-  const projected = mapLoreBook(loreRows, {
-    worldBookId: "runtime-source",
-    now: () => 0,
-    uuid: () => "runtime-source"
-  });
-  const rows = new Map;
-  for (let index = 0;index < loreRows.length; index++) {
-    const placement = placements[index];
-    if (!placement)
-      continue;
-    const projectedRow = projected[index];
-    rows.set(index, {
-      placement,
-      sourceHashes: new Set([
-        computeEntrySourceHash(projectedRow),
-        computeEntrySourceHashWithFields(projectedRow, LEGACY_ENTRY_HASH_FIELDS_V1)
-      ])
-    });
-  }
-  return rows;
-}
-function buildCharacterBookRows(characterBook) {
-  const rawEntries = characterBook?.["entries"];
-  if (!Array.isArray(rawEntries))
-    return new Map;
-  const validEntries = rawEntries.filter((entry) => record3(entry) !== null);
-  return buildModuleRows(convertCharacterBook({ entries: validEntries }), false);
-}
-function buildModuleIdentities(active, moduleRows) {
-  const identities = [];
-  const extra = record3(active.card.risuPayload.extra);
-  const encoded = record3(extra?.["runtime_module_identities"]);
-  if (encoded) {
-    for (const [resolvedId, rawIdentity] of Object.entries(encoded)) {
-      const identity = record3(rawIdentity);
-      if (!identity)
-        continue;
-      identities.push({
-        resolvedId,
-        persistedHandles: new Set(stringArray2(identity["persisted_handles"])),
-        aliases: new Set([
-          resolvedId,
-          ...stringArray2(identity["aliases"]),
-          ...stringArray2(identity["persisted_handles"])
-        ])
-      });
-    }
-  }
-  for (const moduleId of moduleRows.keys()) {
-    if (identities.some((identity) => identity.resolvedId === moduleId)) {
-      continue;
-    }
-    identities.push({
-      resolvedId: moduleId,
-      persistedHandles: new Set([moduleId]),
-      aliases: new Set([moduleId])
-    });
-  }
-  return identities;
-}
-function buildRuntimeSourcePlan(active) {
-  const sourceCard = record3(active.lumirealm.source?.card);
-  const cardData = record3(sourceCard?.["data"]) ?? sourceCard;
-  const sourceModule = record3(active.lumirealm.source?.module);
-  const sourceModuleLore = sourceModule?.["lorebook"];
-  const parsedBaseModuleRows = Array.isArray(sourceModuleLore) ? sourceModuleLore.map((row) => loreBookSchema.safeParse(row)).filter((parsed) => parsed.success).map((parsed) => parsed.data) : [];
-  const baseRows = Array.isArray(sourceModuleLore) ? buildModuleRows(parsedBaseModuleRows, false) : buildCharacterBookRows(record3(cardData?.["character_book"]));
-  const extra = record3(active.card.risuPayload.extra);
-  const rawAttached = record3(extra?.["runtime_module_lorebooks"]);
-  const moduleRows = new Map;
-  if (rawAttached) {
-    for (const [moduleId, rows] of Object.entries(rawAttached)) {
-      if (!Array.isArray(rows))
-        continue;
-      moduleRows.set(moduleId, buildModuleRows(rows, true));
-    }
-  }
-  const attachedModuleIds = new Set(active.lumirealm.user_overrides.attached_module_ids ?? []);
-  const attachedWorldBooks = active.lumirealm.user_overrides.attached_module_world_books ?? {};
-  return {
-    baseRows,
-    moduleRows,
-    moduleIdentities: buildModuleIdentities(active, moduleRows),
-    attachedModuleIds,
-    attachedWorldBooks,
-    attachedWorldBookIds: new Set(Object.values(attachedWorldBooks))
-  };
-}
-function sourcePlan(active) {
-  const cached = planByActiveCard.get(active);
-  if (cached)
-    return cached;
-  const built = buildRuntimeSourcePlan(active);
-  planByActiveCard.set(active, built);
-  return built;
-}
-function resolveModuleRows(plan, moduleId, worldBookId) {
-  const matches = plan.moduleIdentities.filter((identity) => {
-    if (!identity.aliases.has(moduleId))
-      return false;
-    if (![...identity.persistedHandles].some((handle) => plan.attachedModuleIds.has(handle))) {
-      return false;
-    }
-    return [...identity.aliases].some((alias) => plan.attachedWorldBooks[alias] === worldBookId);
-  });
-  if (matches.length !== 1)
-    return null;
-  return plan.moduleRows.get(matches[0].resolvedId) ?? null;
-}
-function buildRisuWorldInfoChatPlacements(active, entries, localLore = []) {
-  const plan = sourcePlan(active);
-  const placements = new Map;
-  const localRows = buildModuleRows(localLore, false);
-  for (const entry of entries) {
-    const local = entry.book_source === "chat" && entry.extensions?._risu_chat_local === true;
-    if (entry.book_source !== "character" && !local)
-      continue;
-    const index = arrayIndexOf(entry);
-    if (index === null)
-      continue;
-    const moduleId = moduleIdOf(entry);
-    let sourceRow;
-    if (local) {
-      sourceRow = localRows.get(index);
-    } else if (moduleId !== null) {
-      sourceRow = resolveModuleRows(plan, moduleId, entry.world_book_id)?.get(index);
-    } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
-      sourceRow = plan.baseRows.get(index);
-    }
-    if (sourceRow && matchesRuntimeSource(entry, sourceRow)) {
-      placements.set(entry.id, sourceRow.placement);
-    }
-  }
-  return placements;
-}
-var planByActiveCard;
-var init_risu_world_info_depth_placement = __esm(() => {
-  init_module2();
-  init_lorebook2();
-  init_lorebook_hash();
-  init_lorebook();
-  planByActiveCard = new WeakMap;
-});
 
 // src/interceptors/prompt-regex-apply.ts
 async function fetchMessages(chatId, log, errMsg) {
@@ -27302,19 +26909,7 @@ var init_lorebook_decorator_runtime = __esm(() => {
   RISU_SLOT_TOKENS = new Set(["{{slot}}", "{{original}}", ""]);
 });
 
-// src/interceptors/lumi-hooks.ts
-function cardDisablesRecursiveWorldInfo(active) {
-  const source = active.lumirealm.source?.card;
-  if (!source || typeof source !== "object" || Array.isArray(source))
-    return false;
-  const root = source;
-  const data = root["data"] && typeof root["data"] === "object" && !Array.isArray(root["data"]) ? root["data"] : root;
-  const characterBook = data["character_book"];
-  if (!characterBook || typeof characterBook !== "object" || Array.isArray(characterBook)) {
-    return false;
-  }
-  return characterBook["recursive_scanning"] === false;
-}
+// src/interceptors/generation.ts
 function createStageTimer() {
   const t0 = Date.now();
   let prev = t0;
@@ -27329,15 +26924,237 @@ function createStageTimer() {
     summary: () => marks.join(" ")
   };
 }
-function createLumiInterceptors(deps) {
+function registerInterceptor(deps) {
+  const { log, errMsg, activeCardByChat } = deps;
+  spindle.registerInterceptor(async (messages, ctx, signal) => {
+    const { chatId, userId } = ctx;
+    const cached = activeCardByChat.get(chatId);
+    if (cached && cached.ownerUserId !== userId) {
+      log.warn(`interceptor: owner mismatch chat=${chatId} cached=${cached.ownerUserId} ctx=${userId}, skipping`);
+      return messages;
+    }
+    const active = cached ?? await deps.ensureActiveCardForChat(chatId, ctx.characterId, userId);
+    if (!active) {
+      if (deps.isPromptRegexAuthoritative(chatId)) {
+        log.error(`interceptor: chat=${chatId} is prompt-regex owned (host skipped its pass) but no active card resolved \u2014 shipping an UN-REGEX'd prompt.`);
+      }
+      return applyRisuChatRanges(messages, ctx.presetMetadata);
+    }
+    return userIdAls.run(userId, async () => {
+      let out = messages;
+      const stage = createStageTimer();
+      try {
+        await deps.runMessageVarPass(chatId, active.card.character_id, userId);
+      } catch (err) {
+        log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
+      }
+      stage.mark("messageVarPass");
+      out = out.map((m) => {
+        if (typeof m.content === "string") {
+          if (!hasSetvarFamily(m.content))
+            return m;
+          return { ...m, content: stripSetvarSpans(m.content, () => "").text };
+        }
+        let changed = false;
+        const content = m.content.map((part) => {
+          if (part.type !== "text" || !hasSetvarFamily(part.text))
+            return part;
+          changed = true;
+          return { ...part, text: stripSetvarSpans(part.text, () => "").text };
+        });
+        return changed ? { ...m, content } : m;
+      });
+      stage.mark("stripSetvar");
+      if (deps.isPromptRegexAuthoritative(chatId)) {
+        try {
+          const regexStart = Date.now();
+          const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId);
+          if (scripts.length > 0) {
+            const listed = Date.now();
+            const prebuilt = await buildBackendPipelineInput(chatId, active.card.character_id, userId, {
+              activeCardByChat,
+              getCachedSettingsSync: deps.getCachedSettingsSync,
+              modulesByNamespaceFromCard: deps.modulesByNamespaceFromCard,
+              log,
+              errMsg
+            }, ctx.personaId ?? undefined);
+            const target = out === messages ? out.slice() : out;
+            const built = Date.now();
+            const result = await deps.dispatchPromptRegex(prebuilt, scripts, target, userId);
+            if (result.ruleMs) {
+              const ruleMs = result.ruleMs;
+              log.debug(`interceptor.promptRegex.timing chat=${chatId} list=${listed - regexStart}ms prebuilt=${built - listed}ms ` + `runner=${Date.now() - built}ms regex=${ruleMs.reduce((sum, ms) => sum + ms, 0).toFixed(1)}ms ` + `top=[${formatRuleTimings(scripts.map((script, index) => [script.name ?? `#${index}`, ruleMs[index] ?? 0]))}]`);
+            }
+            if (result.ok && result.changed) {
+              log.info(`interceptor.promptRegex: chat=${chatId} applied scripts=${scripts.length} messages=${result.messages.length} (via runner)`);
+              out = result.messages;
+            }
+          }
+        } catch (err) {
+          log.error(`interceptor.promptRegex threw for prompt-regex-owned chat=${chatId} (host skipped its pass): ` + `${errMsg(err)}. Shipping an UN-REGEX'd prompt.`);
+        }
+      }
+      stage.mark("promptRegex");
+      out = applyRisuChatRanges(out, ctx.presetMetadata);
+      const buffers = getDecoratorBuffers(chatId);
+      if (buffers && buffers.injectAt.length > 0) {
+        const character = await spindle.characters.get(active.card.character_id, userId).catch(() => null);
+        const persona = await spindle.personas.getActive(userId).catch(() => null);
+        const authorsNote = (() => {
+          const meta = active.card.risuPayload.extra;
+          const c = meta?.authors_note?.content;
+          return typeof c === "string" ? c : "";
+        })();
+        const slotText = {};
+        const charDesc = character?.description;
+        if (typeof charDesc === "string" && charDesc.length > 0)
+          slotText["description"] = charDesc;
+        const charPersona = character?.persona;
+        if (typeof charPersona === "string" && charPersona.length > 0)
+          slotText["persona"] = charPersona;
+        const charScenario = character?.scenario;
+        if (typeof charScenario === "string" && charScenario.length > 0)
+          slotText["scenario"] = charScenario;
+        const charSysPrompt = character?.system_prompt;
+        if (typeof charSysPrompt === "string" && charSysPrompt.length > 0)
+          slotText["main"] = charSysPrompt;
+        const charPostHist = character?.post_history_instructions;
+        if (typeof charPostHist === "string" && charPostHist.length > 0) {
+          slotText["globalNote"] = charPostHist;
+          slotText["jailbreak"] = charPostHist;
+          slotText["cot"] = charPostHist;
+        }
+        const personaDesc = persona?.description;
+        if (typeof personaDesc === "string" && personaDesc.length > 0 && !slotText["persona"]) {
+          slotText["persona"] = personaDesc;
+        }
+        if (authorsNote.length > 0)
+          slotText["authornote"] = authorsNote;
+        await Promise.resolve().then(() => init_lorebook_decorator_runtime());
+        const applyResult = applyInjectAtToMessages(out, buffers.injectAt, slotText);
+        out = applyResult.messages.slice();
+        if (applyResult.mutationCount > 0 || applyResult.synthesizedCount > 0 || applyResult.fallbackAppendCount > 0) {
+          log.info(`[decorators] injectAt applied chat=${chatId} mutations=${applyResult.mutationCount}/${buffers.injectAt.length} synthesized=${applyResult.synthesizedCount} fallback_append=${applyResult.fallbackAppendCount}`);
+        }
+        if (buffers.positionPt && Object.keys(buffers.positionPt).length > 0) {
+          setDecoratorBuffers(chatId, { injectAt: [], positionPt: buffers.positionPt });
+        } else {
+          clearDecoratorBuffers(chatId);
+        }
+      }
+      stage.mark("injectAt");
+      if (active.card.risuPayload.triggers.length > 0) {
+        out = await deps.executeFrontend(chatId, active.card.character_id, { kind: "intercept", messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
+      }
+      stage.mark("frontendLua");
+      const interceptorMs = stage.elapsed();
+      if (interceptorMs >= SLOW_INTERCEPTOR_WARN_MS) {
+        log.warn(`interceptor slow chat=${chatId} total=${interceptorMs}ms stages=[${stage.summary()}]`);
+      }
+      return out;
+    });
+  }, 100, { required: true });
+  log.info("interceptor: registered (editInput + editRequest)");
+}
+var SLOW_INTERCEPTOR_WARN_MS = 8000;
+var init_generation = __esm(() => {
+  init_strip_setvar();
+  init_decorator_buffers();
+  init_als();
+  init_prompt_regex_apply();
+  init_regex_core();
+  init_risu_chat_ranges();
+});
+
+// src/util/perf.ts
+function emitLine(line) {
+  try {
+    const sp = globalThis.spindle;
+    if (sp?.log?.info) {
+      sp.log.info(line);
+      return;
+    }
+  } catch {}
+  try {
+    console.log(line);
+  } catch {}
+}
+function perfEnabled() {
+  return ENABLED;
+}
+function ensureTimer() {
+  if (flushTimer)
+    return;
+  startedAt = Date.now();
+  flushTimer = setInterval(() => {
+    if (dirty)
+      flushNow();
+  }, FLUSH_INTERVAL_MS);
+  flushTimer.unref?.();
+}
+function getBucket(name) {
+  let b = buckets.get(name);
+  if (!b) {
+    b = { count: 0, totalMs: 0, subs: {} };
+    buckets.set(name, b);
+  }
+  return b;
+}
+function perfRecord(name, ms, subs) {
+  if (!ENABLED)
+    return;
+  ensureTimer();
+  const b = getBucket(name);
+  b.count += 1;
+  b.totalMs += ms;
+  if (subs)
+    for (const k in subs)
+      b.subs[k] = (b.subs[k] ?? 0) + subs[k];
+  dirty = true;
+}
+function flushNow() {
+  if (!ENABLED || buckets.size === 0)
+    return;
+  dirty = false;
+  const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+  const rows = [...buckets.entries()].sort((a, b) => b[1].totalMs - a[1].totalMs);
+  const lines = rows.map(([name, b]) => {
+    const avg = b.count > 0 ? (b.totalMs / b.count).toFixed(2) : "0";
+    const subStr = Object.keys(b.subs).length ? "  " + Object.entries(b.subs).map(([k, v]) => `${k}=${v}`).join(" ") : "";
+    return `    ${name.padEnd(28)} n=${b.count} total=${Math.round(b.totalMs)}ms avg=${avg}ms${subStr}`;
+  });
+  emitLine(`[lumirealm perf] +${elapsed}s \u2014 LumiRealm cost centers (by total ms):
+${lines.join(`
+`)}`);
+}
+var ENABLED, buckets, startedAt = 0, dirty = false, flushTimer = null, FLUSH_INTERVAL_MS = 5000;
+var init_perf = __esm(() => {
+  ENABLED = (() => {
+    try {
+      return globalThis.process?.env?.RISU_COMPAT_PERF === "1";
+    } catch {
+      return false;
+    }
+  })();
+  if (ENABLED) {
+    emitLine("[lumirealm perf] instrumentation ENABLED (RISU_COMPAT_PERF=1)");
+  }
+  buckets = new Map;
+});
+
+// src/interceptors/deps.ts
+function withMaybeUser(userId, fn) {
+  return userId !== undefined ? userIdAls.run(userId, fn) : fn();
+}
+var init_deps = __esm(() => {
+  init_als();
+});
+
+// src/interceptors/macro.ts
+function registerMacroInterceptor(deps) {
   const { log, errMsg, activeCardByChat } = deps;
   let diagInterceptorCall = 0;
-  let mcpInFlight = 0;
-  let mcpEnterSeq = 0;
   let lastMicCacheStatsAt = 0;
-  function withMaybeUser(userId, fn) {
-    return userId !== undefined ? userIdAls.run(userId, fn) : fn();
-  }
   function maybeEmitMicCacheStats() {
     const stats = macroInterceptorCacheStats();
     const lookups = stats.hits + stats.misses;
@@ -27369,599 +27186,823 @@ function createLumiInterceptors(deps) {
       return;
     return rows.find((row) => row.find_regex === text && row.substitute_macros !== "none");
   }
-  function registerMacroInterceptor() {
-    spindle.registerMacroInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
-      const callId = ++diagInterceptorCall;
-      const t0 = Date.now();
-      const chatId = typeof ctx.env.chat?.id === "string" ? ctx.env.chat.id : null;
-      const activeBefore = chatId ? activeCardByChat.has(chatId) : false;
-      const templateHead = ctx.template.slice(0, 120);
-      const hasMarker = /\u2605[A-Z_]+\u2605|###[A-Z_]+###/.test(ctx.template);
-      const chatEnv = ctx.env.chat;
-      const sourceHint = ctx.sourceHint;
-      const characterPromptSource = sourceHint?.startsWith("prompt_source:character.") === true;
-      const ownedSource = ctx.sourceOwner?.extensionIdentifier === "lumirealm";
-      const ownedRegexRule = ownedSource && sourceHint === undefined;
-      log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
-      if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
-        log.trace(`macroInterceptor.exit #${callId} path=no_cbs elapsed=${Date.now() - t0}ms`);
-        return;
-      }
-      deps.captureUserId(ctx.userId, "macroInterceptor");
-      if (!chatId) {
-        log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
-        return;
-      }
-      const active = activeCardByChat.get(chatId);
-      if (!active) {
-        log.warn(`macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` + `elapsed=${Date.now() - t0}ms \u26A0 falling back to Lumi native eval. ` + `activeCardByChat keys=[${[...activeCardByChat.keys()].map((k) => k.slice(0, 8)).join(",")}]`);
-        return;
-      }
-      if (ctx.userId && active.ownerUserId !== ctx.userId) {
-        log.warn(`macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` + `cached=${active.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`);
-        return;
-      }
-      const ownerUserId = ctx.userId ?? active.ownerUserId;
-      const envExtra = ctx.env.extra;
-      recordPresetToggleValues(chatId, ownerUserId, envExtra?.presetId, envExtra?.promptVariables);
-      const legacyGlobals = collectLegacyGlobals({
-        global: ctx.env.variables.global,
-        local: ctx.env.variables.local,
-        promptVariables: envExtra?.promptVariables
-      });
-      const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, baseToggleValues(chatId, ownerUserId), pinnedToggleValues(chatId, ownerUserId));
-      const micDynForKey = ctx.env.dynamicMacros;
-      const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${ownedRegexRule}|${JSON.stringify(effectiveGlobals)}`;
-      const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
-      if (hit !== null) {
-        maybeEmitMicCacheStats();
-        log.trace(`macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`);
-        return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
-      }
-      const charCard = ctx.env.character;
-      const envChat = ctx.env.chat;
-      const envSystem = ctx.env.system;
-      const namesEnv = ctx.env.names;
-      const assetIndexes = getActiveAssetIndexes(chatId);
-      const scriptstateDefaults = active.card.risuPayload.scriptstate_defaults;
-      const screenDims = getScreenDims(ctx.userId);
-      const charImage = getActiveCharacterImage(chatId);
-      const personaImage = getActivePersonaImage(ctx.userId);
-      const dynamicMacros = ctx.env.dynamicMacros;
-      const dynChatIndex = dynamicMacros?.chat_index;
-      const dynChatIndexNum = typeof dynChatIndex === "string" && /^-?\d+$/.test(dynChatIndex) ? parseInt(dynChatIndex, 10) - 1 : undefined;
-      const dynRole = typeof dynamicMacros?.role === "string" ? dynamicMacros.role : undefined;
-      const cachedMessages = getCachedMessages(chatId);
-      const activeLore = getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore));
-      if (ctx.template.includes("lorebook") || ctx.template.includes("{{#each")) {
-        log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${chatId} (tmpl mentions lorebook/each)`);
-      }
-      let resolved;
-      const recorder = { touched: new Set, volatile: false };
-      const __ppT0 = perfEnabled() ? Date.now() : 0;
-      try {
-        const evaluate = (template) => runPipeline({
-          template,
-          reparseMacroResults: !ownedSource,
-          phase: ctx.commit ? "commit" : "display",
-          chatId,
-          ...ctx.userId !== undefined ? { userId: ctx.userId } : {},
-          ...dynChatIndexNum !== undefined ? { currentMessageIndexOverride: dynChatIndexNum } : {},
-          ...dynRole !== undefined ? { currentMessageRoleOverride: dynRole } : {},
-          characterId: active.card.character_id,
-          userName: namesEnv.user ?? "",
-          charName: namesEnv.char ?? charCard.name ?? "",
-          ...charCard.persona ? { personaText: charCard.persona } : {},
-          ...personaImage ? { personaImage } : {},
-          character: {
-            description: charCard.description ?? "",
-            personality: charCard.personality ?? "",
-            scenario: charCard.scenario ?? "",
-            exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? "",
-            mainPrompt: charCard.systemPrompt ?? "",
-            postHistoryInstructions: charCard.postHistoryInstructions ?? "",
-            creatorNotes: charCard.creatorNotes ?? "",
-            firstMessage: charCard.firstMessage ?? "",
-            alternateGreetings: charCard.alternateGreetings ?? [],
-            selectedAlternateGreetingIndex: toRisuFirstMessageIndex(envChat.greetingIndex),
-            selectedGreeting: charCard.firstMessage ?? "",
-            ...assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {},
-            ...assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {},
-            ...charImage ? { image: charImage } : {}
-          },
-          chat: {
-            ...typeof envChat.messageCount === "number" ? { messageCount: envChat.messageCount } : {},
-            ...typeof envChat.lastMessage === "string" ? { lastMessage: envChat.lastMessage } : {},
-            ...typeof envChat.lastUserMessage === "string" ? { lastUserMessage: envChat.lastUserMessage } : {},
-            ...typeof envChat.lastCharMessage === "string" ? { lastCharMessage: envChat.lastCharMessage } : {},
-            ...typeof envChat.lastMessageId === "number" ? { lastMessageId: envChat.lastMessageId } : {},
-            ...cachedMessages ? { messages: cachedMessages } : {}
-          },
-          variables: {
-            local: ctx.env.variables.local,
-            global: effectiveGlobals,
-            chat: ctx.env.variables.chat
-          },
-          system: {
-            ...typeof envSystem.model === "string" ? { model: envSystem.model } : {},
-            ...typeof envSystem.maxContext === "number" ? { maxContext: envSystem.maxContext } : {}
-          },
-          ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
-          ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
-          legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
-          lorebook: activeLore,
-          ...deps.modulesByNamespaceFromCard(active.card) ? { modulesByNamespace: deps.modulesByNamespaceFromCard(active.card) } : {},
-          ...getDecoratorBuffers(chatId)?.positionPt ? { positionPt: getDecoratorBuffers(chatId).positionPt } : {}
-        }, { recorder });
-        const findOf = ownedRegexRule ? await activeRuleWithFind(ctx.template, active.card.character_id, chatId, ownerUserId) : undefined;
-        if (findOf && risuRuleFields(findOf).risuActions?.includes("cbs") === false)
-          resolved = ctx.template;
-        else
-          resolved = ownedRegexRule && !findOf ? evaluateScriptText(ctx.template, evaluate) : evaluate(ctx.template);
-      } catch (err) {
-        log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
-        return;
-      }
-      if (__ppT0)
-        perfRecord("cbs.runPipeline", Date.now() - __ppT0);
-      const resolvedMarker = /\u2605[A-Z_]+\u2605|###[A-Z_]+###/.exec(resolved)?.[0] ?? null;
-      const stillHasRaw = resolved.includes("{{");
-      const touchedVars = [...recorder.touched];
-      if (resolved === ctx.template) {
-        cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
-        maybeEmitMicCacheStats();
-        log.trace(`macroInterceptor.exit #${callId} path=unchanged_passthrough elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} marker=${resolvedMarker ?? "none"}`);
-        return { text: resolved, touchedVars, volatile: recorder.volatile };
-      }
+  spindle.registerMacroInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
+    const callId = ++diagInterceptorCall;
+    const t0 = Date.now();
+    const chatId = typeof ctx.env.chat?.id === "string" ? ctx.env.chat.id : null;
+    const activeBefore = chatId ? activeCardByChat.has(chatId) : false;
+    const templateHead = ctx.template.slice(0, 120);
+    const hasMarker = /\u2605[A-Z_]+\u2605|###[A-Z_]+###/.test(ctx.template);
+    const chatEnv = ctx.env.chat;
+    const sourceHint = ctx.sourceHint;
+    const characterPromptSource = sourceHint?.startsWith("prompt_source:character.") === true;
+    const ownedSource = ctx.sourceOwner?.extensionIdentifier === "lumirealm";
+    const ownedRegexRule = ownedSource && sourceHint === undefined;
+    log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
+    if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
+      log.trace(`macroInterceptor.exit #${callId} path=no_cbs elapsed=${Date.now() - t0}ms`);
+      return;
+    }
+    deps.captureUserId(ctx.userId, "macroInterceptor");
+    if (!chatId) {
+      log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
+      return;
+    }
+    const active = activeCardByChat.get(chatId);
+    if (!active) {
+      log.warn(`macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` + `elapsed=${Date.now() - t0}ms \u26A0 falling back to Lumi native eval. ` + `activeCardByChat keys=[${[...activeCardByChat.keys()].map((k) => k.slice(0, 8)).join(",")}]`);
+      return;
+    }
+    if (ctx.userId && active.ownerUserId !== ctx.userId) {
+      log.warn(`macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` + `cached=${active.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`);
+      return;
+    }
+    const ownerUserId = ctx.userId ?? active.ownerUserId;
+    const envExtra = ctx.env.extra;
+    recordPresetToggleValues(chatId, ownerUserId, envExtra?.presetId, envExtra?.promptVariables);
+    const legacyGlobals = collectLegacyGlobals({
+      global: ctx.env.variables.global,
+      local: ctx.env.variables.local,
+      promptVariables: envExtra?.promptVariables
+    });
+    const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, baseToggleValues(chatId, ownerUserId), pinnedToggleValues(chatId, ownerUserId));
+    const micDynForKey = ctx.env.dynamicMacros;
+    const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${ownedRegexRule}|${JSON.stringify(effectiveGlobals)}`;
+    const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
+    if (hit !== null) {
+      maybeEmitMicCacheStats();
+      log.trace(`macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`);
+      return { text: hit.result, touchedVars: hit.touchedVars, volatile: hit.volatile };
+    }
+    const charCard = ctx.env.character;
+    const envChat = ctx.env.chat;
+    const envSystem = ctx.env.system;
+    const namesEnv = ctx.env.names;
+    const assetIndexes = getActiveAssetIndexes(chatId);
+    const scriptstateDefaults = active.card.risuPayload.scriptstate_defaults;
+    const screenDims = getScreenDims(ctx.userId);
+    const charImage = getActiveCharacterImage(chatId);
+    const personaImage = getActivePersonaImage(ctx.userId);
+    const dynamicMacros = ctx.env.dynamicMacros;
+    const dynChatIndex = dynamicMacros?.chat_index;
+    const dynChatIndexNum = typeof dynChatIndex === "string" && /^-?\d+$/.test(dynChatIndex) ? parseInt(dynChatIndex, 10) - 1 : undefined;
+    const dynRole = typeof dynamicMacros?.role === "string" ? dynamicMacros.role : undefined;
+    const cachedMessages = getCachedMessages(chatId);
+    const activeLore = getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore));
+    if (ctx.template.includes("lorebook") || ctx.template.includes("{{#each")) {
+      log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${chatId} (tmpl mentions lorebook/each)`);
+    }
+    let resolved;
+    const recorder = { touched: new Set, volatile: false };
+    const __ppT0 = perfEnabled() ? Date.now() : 0;
+    try {
+      const evaluate = (template) => runPipeline({
+        template,
+        reparseMacroResults: !ownedSource,
+        phase: ctx.commit ? "commit" : "display",
+        chatId,
+        ...ctx.userId !== undefined ? { userId: ctx.userId } : {},
+        ...dynChatIndexNum !== undefined ? { currentMessageIndexOverride: dynChatIndexNum } : {},
+        ...dynRole !== undefined ? { currentMessageRoleOverride: dynRole } : {},
+        characterId: active.card.character_id,
+        userName: namesEnv.user ?? "",
+        charName: namesEnv.char ?? charCard.name ?? "",
+        ...charCard.persona ? { personaText: charCard.persona } : {},
+        ...personaImage ? { personaImage } : {},
+        character: {
+          description: charCard.description ?? "",
+          personality: charCard.personality ?? "",
+          scenario: charCard.scenario ?? "",
+          exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? "",
+          mainPrompt: charCard.systemPrompt ?? "",
+          postHistoryInstructions: charCard.postHistoryInstructions ?? "",
+          creatorNotes: charCard.creatorNotes ?? "",
+          firstMessage: charCard.firstMessage ?? "",
+          alternateGreetings: charCard.alternateGreetings ?? [],
+          selectedAlternateGreetingIndex: toRisuFirstMessageIndex(envChat.greetingIndex),
+          selectedGreeting: charCard.firstMessage ?? "",
+          ...assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {},
+          ...assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {},
+          ...charImage ? { image: charImage } : {}
+        },
+        chat: {
+          ...typeof envChat.messageCount === "number" ? { messageCount: envChat.messageCount } : {},
+          ...typeof envChat.lastMessage === "string" ? { lastMessage: envChat.lastMessage } : {},
+          ...typeof envChat.lastUserMessage === "string" ? { lastUserMessage: envChat.lastUserMessage } : {},
+          ...typeof envChat.lastCharMessage === "string" ? { lastCharMessage: envChat.lastCharMessage } : {},
+          ...typeof envChat.lastMessageId === "number" ? { lastMessageId: envChat.lastMessageId } : {},
+          ...cachedMessages ? { messages: cachedMessages } : {}
+        },
+        variables: {
+          local: ctx.env.variables.local,
+          global: effectiveGlobals,
+          chat: ctx.env.variables.chat
+        },
+        system: {
+          ...typeof envSystem.model === "string" ? { model: envSystem.model } : {},
+          ...typeof envSystem.maxContext === "number" ? { maxContext: envSystem.maxContext } : {}
+        },
+        ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
+        ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
+        legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
+        lorebook: activeLore,
+        ...deps.modulesByNamespaceFromCard(active.card) ? { modulesByNamespace: deps.modulesByNamespaceFromCard(active.card) } : {},
+        ...getDecoratorBuffers(chatId)?.positionPt ? { positionPt: getDecoratorBuffers(chatId).positionPt } : {}
+      }, { recorder });
+      const findOf = ownedRegexRule ? await activeRuleWithFind(ctx.template, active.card.character_id, chatId, ownerUserId) : undefined;
+      if (findOf && risuRuleFields(findOf).risuActions?.includes("cbs") === false)
+        resolved = ctx.template;
+      else
+        resolved = ownedRegexRule && !findOf ? evaluateScriptText(ctx.template, evaluate) : evaluate(ctx.template);
+    } catch (err) {
+      log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
+      return;
+    }
+    if (__ppT0)
+      perfRecord("cbs.runPipeline", Date.now() - __ppT0);
+    const resolvedMarker = /\u2605[A-Z_]+\u2605|###[A-Z_]+###/.exec(resolved)?.[0] ?? null;
+    const stillHasRaw = resolved.includes("{{");
+    const touchedVars = [...recorder.touched];
+    if (resolved === ctx.template) {
       cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
       maybeEmitMicCacheStats();
-      log.trace(`macroInterceptor.exit #${callId} path=resolved elapsed=${Date.now() - t0}ms ` + `in_len=${ctx.template.length} out_len=${resolved.length} ` + `marker=${resolvedMarker ?? "none"} still_has_raw_cbs=${stillHasRaw} ` + `out_head=${JSON.stringify(resolved.slice(0, 120))}`);
-      if (resolved.length > 200) {
-        const panelMatches = resolved.match(/<div[^>]*class="[^"]*(?:sys-backdrop|sys-panel|status-?panel)[^"]*"/g);
-        if (panelMatches && panelMatches.length > 0) {
-          log.info(`[panel-shape] callId=${callId} commit=${ctx.commit} count=${panelMatches.length} ` + `out_len=${resolved.length} ` + `head=${JSON.stringify(resolved.slice(0, 60))} ` + `tail=${JSON.stringify(resolved.slice(-60))}`);
-        }
-      }
+      log.trace(`macroInterceptor.exit #${callId} path=unchanged_passthrough elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} marker=${resolvedMarker ?? "none"}`);
       return { text: resolved, touchedVars, volatile: recorder.volatile };
-    }), 100, { handlesOwnedSources: true });
-    log.info("macroInterceptor: registered at priority=100");
-  }
-  function registerMessageContentProcessor() {
-    spindle.registerMessageContentProcessor((ctx) => withMaybeUser(ctx.userId, async () => {
-      const tStart = Date.now();
-      const seq = ++mcpEnterSeq;
-      const enteredAt = ++mcpInFlight;
-      log.trace(`messageContentProcessor.enter #${seq} chat=${ctx.chatId} origin=${ctx.origin} msg=${ctx.messageId ?? "<new>"} raw_len=${ctx.content.length} inflight=${enteredAt}`);
-      try {
-        deps.captureUserId(ctx.userId, "messageContentProcessor");
-        const tA = Date.now();
-        const active = await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId);
-        const tB = Date.now();
-        if (!active) {
-          log.trace(`messageContentProcessor.exit #${seq} path=skip-not-lumirealm chat=${ctx.chatId} ensure=${tB - tA}ms total=${Date.now() - tStart}ms`);
-          return;
-        }
-        if (ctx.origin === "render")
-          return;
-        const isUserMessage = ctx.isUser;
-        const isGreeting = ctx.extra?.["greeting"] === true;
-        const atActions = coerceAtActions(active.card.risuPayload.at_actions).filter(isRowlessAtAction);
-        let working = ctx.content;
-        if (atActions.length > 0 && !isUserMessage) {
-          try {
-            const atApi = makeSpindleHost({
-              chatId: ctx.chatId,
-              characterId: active.card.character_id,
-              userId: ctx.userId
-            });
-            working = await runAtActionsForPhase(atActions, "editoutput", working, {
-              api: atApi,
-              chatIndex: isGreeting ? -1 : 0,
-              role: "assistant"
-            });
-          } catch (err) {
-            log.warn(`messageContentProcessor: at-actions editoutput threw: ${errMsg(err)}. ` + `Continuing with pre-action content.`);
-          }
-        }
-        const finalContent = working;
-        if (finalContent === ctx.content) {
-          log.trace(`messageContentProcessor.exit #${seq} path=noop chat=${ctx.chatId} origin=${ctx.origin} msg=${ctx.messageId ?? "<new>"} ensure=${tB - tA}ms total=${Date.now() - tStart}ms`);
-          return;
-        }
-        if (ctx.messageId)
-          rememberOurWrite(ctx.chatId, ctx.messageId, finalContent);
-        log.trace(`messageContentProcessor.exit #${seq} path=transformed chat=${ctx.chatId} origin=${ctx.origin} msg=${ctx.messageId ?? "<new>"} raw_len=${ctx.content.length} final_len=${finalContent.length} ensure=${tB - tA}ms total=${Date.now() - tStart}ms`);
-        return { content: finalContent };
-      } finally {
-        mcpInFlight--;
-      }
-    }), 100);
-    log.info("messageContentProcessor: registered");
-  }
-  function registerInterceptor() {
-    spindle.registerInterceptor(async (messages, ctx, signal) => {
-      const { chatId, userId } = ctx;
-      const cached = activeCardByChat.get(chatId);
-      if (cached && cached.ownerUserId !== userId) {
-        log.warn(`interceptor: owner mismatch chat=${chatId} cached=${cached.ownerUserId} ctx=${userId}, skipping`);
-        return messages;
-      }
-      const active = cached ?? await deps.ensureActiveCardForChat(chatId, ctx.characterId, userId);
-      if (!active) {
-        if (deps.isPromptRegexAuthoritative(chatId)) {
-          log.error(`interceptor: chat=${chatId} is prompt-regex owned (host skipped its pass) but no active card resolved \u2014 shipping an UN-REGEX'd prompt.`);
-        }
-        return applyRisuChatRanges(messages, ctx.presetMetadata);
-      }
-      return userIdAls.run(userId, async () => {
-        let out = messages;
-        const stage = createStageTimer();
-        try {
-          await deps.runMessageVarPass(chatId, active.card.character_id, userId);
-        } catch (err) {
-          log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
-        }
-        stage.mark("messageVarPass");
-        out = out.map((m) => {
-          if (typeof m.content === "string") {
-            if (!hasSetvarFamily(m.content))
-              return m;
-            return { ...m, content: stripSetvarSpans(m.content, () => "").text };
-          }
-          let changed = false;
-          const content = m.content.map((part) => {
-            if (part.type !== "text" || !hasSetvarFamily(part.text))
-              return part;
-            changed = true;
-            return { ...part, text: stripSetvarSpans(part.text, () => "").text };
-          });
-          return changed ? { ...m, content } : m;
-        });
-        stage.mark("stripSetvar");
-        if (deps.isPromptRegexAuthoritative(chatId)) {
-          try {
-            const regexStart = Date.now();
-            const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId);
-            if (scripts.length > 0) {
-              const listed = Date.now();
-              const prebuilt = await buildBackendPipelineInput(chatId, active.card.character_id, userId, {
-                activeCardByChat,
-                getCachedSettingsSync: deps.getCachedSettingsSync,
-                modulesByNamespaceFromCard: deps.modulesByNamespaceFromCard,
-                log,
-                errMsg
-              }, ctx.personaId ?? undefined);
-              const target = out === messages ? out.slice() : out;
-              const built = Date.now();
-              const result = await deps.dispatchPromptRegex(prebuilt, scripts, target, userId);
-              if (result.ruleMs) {
-                const ruleMs = result.ruleMs;
-                log.debug(`interceptor.promptRegex.timing chat=${chatId} list=${listed - regexStart}ms prebuilt=${built - listed}ms ` + `runner=${Date.now() - built}ms regex=${ruleMs.reduce((sum, ms) => sum + ms, 0).toFixed(1)}ms ` + `top=[${formatRuleTimings(scripts.map((script, index) => [script.name ?? `#${index}`, ruleMs[index] ?? 0]))}]`);
-              }
-              if (result.ok && result.changed) {
-                log.info(`interceptor.promptRegex: chat=${chatId} applied scripts=${scripts.length} messages=${result.messages.length} (via runner)`);
-                out = result.messages;
-              }
-            }
-          } catch (err) {
-            log.error(`interceptor.promptRegex threw for prompt-regex-owned chat=${chatId} (host skipped its pass): ` + `${errMsg(err)}. Shipping an UN-REGEX'd prompt.`);
-          }
-        }
-        stage.mark("promptRegex");
-        out = applyRisuChatRanges(out, ctx.presetMetadata);
-        const buffers = getDecoratorBuffers(chatId);
-        if (buffers && buffers.injectAt.length > 0) {
-          const character = await spindle.characters.get(active.card.character_id, userId).catch(() => null);
-          const persona = await spindle.personas.getActive(userId).catch(() => null);
-          const authorsNote = (() => {
-            const meta = active.card.risuPayload.extra;
-            const c = meta?.authors_note?.content;
-            return typeof c === "string" ? c : "";
-          })();
-          const slotText = {};
-          const charDesc = character?.description;
-          if (typeof charDesc === "string" && charDesc.length > 0)
-            slotText["description"] = charDesc;
-          const charPersona = character?.persona;
-          if (typeof charPersona === "string" && charPersona.length > 0)
-            slotText["persona"] = charPersona;
-          const charScenario = character?.scenario;
-          if (typeof charScenario === "string" && charScenario.length > 0)
-            slotText["scenario"] = charScenario;
-          const charSysPrompt = character?.system_prompt;
-          if (typeof charSysPrompt === "string" && charSysPrompt.length > 0)
-            slotText["main"] = charSysPrompt;
-          const charPostHist = character?.post_history_instructions;
-          if (typeof charPostHist === "string" && charPostHist.length > 0) {
-            slotText["globalNote"] = charPostHist;
-            slotText["jailbreak"] = charPostHist;
-            slotText["cot"] = charPostHist;
-          }
-          const personaDesc = persona?.description;
-          if (typeof personaDesc === "string" && personaDesc.length > 0 && !slotText["persona"]) {
-            slotText["persona"] = personaDesc;
-          }
-          if (authorsNote.length > 0)
-            slotText["authornote"] = authorsNote;
-          await Promise.resolve().then(() => init_lorebook_decorator_runtime());
-          const applyResult = applyInjectAtToMessages(out, buffers.injectAt, slotText);
-          out = applyResult.messages.slice();
-          if (applyResult.mutationCount > 0 || applyResult.synthesizedCount > 0 || applyResult.fallbackAppendCount > 0) {
-            log.info(`[decorators] injectAt applied chat=${chatId} mutations=${applyResult.mutationCount}/${buffers.injectAt.length} synthesized=${applyResult.synthesizedCount} fallback_append=${applyResult.fallbackAppendCount}`);
-          }
-          if (buffers.positionPt && Object.keys(buffers.positionPt).length > 0) {
-            setDecoratorBuffers(chatId, { injectAt: [], positionPt: buffers.positionPt });
-          } else {
-            clearDecoratorBuffers(chatId);
-          }
-        }
-        stage.mark("injectAt");
-        if (active.card.risuPayload.triggers.length > 0) {
-          out = await deps.executeFrontend(chatId, active.card.character_id, { kind: "intercept", messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
-        }
-        stage.mark("frontendLua");
-        const interceptorMs = stage.elapsed();
-        if (interceptorMs >= SLOW_INTERCEPTOR_WARN_MS) {
-          log.warn(`interceptor slow chat=${chatId} total=${interceptorMs}ms stages=[${stage.summary()}]`);
-        }
-        return out;
-      });
-    }, 100, { required: true });
-    log.info("interceptor: registered (editInput + editRequest)");
-  }
-  function registerContextHandler() {
-    spindle.registerContextHandler(async (contextRaw, signal) => {
-      const ctx = contextRaw ?? {};
-      const chatId = typeof ctx.chatId === "string" ? ctx.chatId : null;
-      if (!chatId || ctx.dryRun !== false)
-        return contextRaw;
-      const userId = typeof ctx.userId === "string" && ctx.userId.length > 0 ? ctx.userId : null;
-      if (!userId)
-        return contextRaw;
-      let active = activeCardByChat.get(chatId);
-      if (active && active.ownerUserId !== userId) {
-        log.warn(`contextHandler: owner mismatch chat=${chatId} cached=${active.ownerUserId} ctx=${userId}, skipping`);
-        return contextRaw;
-      }
-      if (!active) {
-        active = await deps.ensureActiveCardForChat(chatId, null, userId);
-        if (!active)
-          return contextRaw;
-      }
-      const card = active;
-      return userIdAls.run(userId, async () => {
-        let stopSending = false;
-        if (ctx.generationType === "normal") {
-          const r = await deps.runBinding(card, chatId, "input", userId, ctx.frontendSessionId, signal);
-          stopSending = stopSending || r.stopSending;
-        }
-        const rStart = await deps.runBinding(card, chatId, "start", userId, ctx.frontendSessionId, signal);
-        stopSending = stopSending || rStart.stopSending;
-        if (stopSending) {
-          log.info(`contextHandler: stopSending chat=${chatId}, cancelling generation`);
-          return { ...contextRaw, cancelGeneration: true };
-        }
-        return contextRaw;
-      });
-    }, 100, { timeoutMs: 30000, required: true });
-    log.info("contextHandler: registered (input + start, pre-assembly, 30s budget)");
-  }
-  function registerWorldInfoInterceptor() {
-    log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
-    spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
-      const isQuery = ctx.purpose === "query";
-      const active = activeCardByChat.get(ctx.chatId) ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
-      if (active && ctx.userId && active.ownerUserId !== ctx.userId)
-        return;
-      const additionalEntries = active && active.card.character_id === ctx.characterId ? readLocalLore(ctx.chatMetadata).map((entry, index) => {
-        const parsed = loreBookSchema.parse(entry);
-        const stateId = parsed.id ?? String(pickHashRand(5555, parsed.content));
-        const mapped = mapLoreBookEntry(parsed, "chat-local", new Map, 0, () => JSON.stringify([stateId, index]), index);
-        return {
-          ...mapped,
-          book_source: "chat",
-          extensions: { ...mapped.extensions, _risu_chat_local: true, _risu_state_id: stateId }
-        };
-      }) : [];
-      ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
-      const hasDecoratorEntries = ctx.entries.some((e) => {
-        const stash = e.extensions?.["_risu_decorators"];
-        return Array.isArray(stash) && stash.length > 0;
-      });
-      const selectionEntries = ctx.entries.filter((e) => typeof e.extensions?.["_risu_source_hash"] === "string");
-      if (!hasDecoratorEntries && selectionEntries.length === 0 && !active) {
-        log.trace(`[decorators] worldInfoInterceptor skip chat=${ctx.chatId}: not a Risu chat, no stamped entries`);
-        return;
-      }
-      const activationOverrides = active && cardDisablesRecursiveWorldInfo(active) ? { disableRecursion: true } : undefined;
-      const runtimePlacements = active ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata)) : new Map;
-      log.info(`[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`);
-      const verbose = (() => {
-        try {
-          const env = globalThis.Bun?.env;
-          return env?.RISU_COMPAT_VERBOSE === "1";
-        } catch {
-          return false;
-        }
-      })();
-      await Promise.resolve().then(() => init_lorebook_decorator_runtime());
-      const verboseFn = verbose ? (m) => log.info(`[decorators] ${m}`) : undefined;
-      let stashedDecCount = 0;
-      let inlineDecCount = 0;
-      for (const e of ctx.entries) {
-        const stash = e.extensions?.["_risu_decorators"];
-        if (Array.isArray(stash) && stash.length > 0) {
-          stashedDecCount += 1;
-        } else if (typeof e.content === "string" && e.content.startsWith("@@")) {
-          inlineDecCount += 1;
-        }
-      }
-      const outcome = runWorldInfoInterceptor({
-        entries: ctx.entries.map((e) => ({
-          id: e.id,
-          disabled: e.disabled,
-          comment: typeof e.comment === "string" ? e.comment : "",
-          key: Array.isArray(e.key) ? e.key : [],
-          keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
-          content: typeof e.content === "string" ? e.content : "",
-          priority: typeof e.priority === "number" ? e.priority : 0,
-          extensions: e.extensions
-        })),
-        messages: ctx.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-          is_user: m.is_user,
-          is_greeting: m.is_greeting,
-          ...m.greeting_index !== undefined ? { greeting_index: m.greeting_index } : {}
-        })),
-        chatTurn: ctx.chatTurn,
-        chatMetadata: ctx.chatMetadata,
-        defaultScanDepth: ctx.activationSettings.globalScanDepth
-      }, verboseFn);
-      const outcomeContentById = new Map(outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]));
-      const selectionMutations = new Map;
-      if (active && ctx.userId && selectionEntries.length > 0) {
-        const sourceContents = selectionEntries.map((entry) => outcomeContentById.get(entry.id) ?? entry.content);
-        const resolvedContents = await deps.resolveReadonlyMany(sourceContents, ctx.chatId, active.card.character_id, ctx.userId, { cbsContext: true });
-        for (let i = 0;i < selectionEntries.length; i += 1) {
-          const entry = selectionEntries[i];
-          const sourceContent = sourceContents[i];
-          const resolvedContent = resolvedContents[i];
-          if (resolvedContent !== undefined && resolvedContent !== sourceContent) {
-            selectionMutations.set(entry.id, resolvedContent);
-          }
-        }
-      }
-      if (stashedDecCount + inlineDecCount > 0 || outcome.positionPt.length > 0 || outcome.injectAt.length > 0) {
-        const ptNames = outcome.positionPt.map((p) => `${p.name}(${p.content.length})`).join(",");
-        const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(",");
-        log.info(`[decorators] worldInfoInterceptor chat=${ctx.chatId} entries_in=${ctx.entries.length} dec_carriers=stashed:${stashedDecCount}+inline:${inlineDecCount} outcome: disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} stickyWrites=${outcome.stickyWrites.length} positionPt=[${ptNames}] injectAt=[${injAtLocs}]`);
-      }
-      if (outcome.stickyWrites.length > 0 && ctx.userId) {
-        try {
-          const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
-          const meta = chat?.metadata ?? {};
-          const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
-          let changed = 0;
-          for (const w of outcome.stickyWrites) {
-            if (cv[w.varName] === w.value)
-              continue;
-            cv[w.varName] = w.value;
-            changed += 1;
-          }
-          if (changed > 0) {
-            expectChatChange(ctx.chatId);
-            await spindle.chats.update(ctx.chatId, { metadata: { ...meta, chat_variables: cv } }, ctx.userId);
-            invalidateRecentFlush(ctx.chatId);
-            log.info(`[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(",")}${outcome.stickyWrites.length > 3 ? ",\u2026" : ""}]`);
-          }
-        } catch (err) {
-          log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
-        }
-      }
-      if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
-        const positionPt = {};
-        for (const p of outcome.positionPt)
-          positionPt[p.name] = p.content;
-        setDecoratorBuffers(ctx.chatId, {
-          injectAt: outcome.injectAt,
-          positionPt
-        });
-        log.info(`[decorators] tier3_buffer chat=${ctx.chatId} injectAt=${outcome.injectAt.length} positionPt=${outcome.positionPt.length}`);
-      } else if (!isQuery) {
-        clearDecoratorBuffers(ctx.chatId);
-      }
-      if (outcome.disabled.length > 0 || outcome.forced.length > 0 || outcome.mutated.length > 0) {
-        const reasons = Object.entries(outcome.reasons).map(([n, c]) => `${n}:${c}`).join(",");
-        log.info(`[decorators] chat=${ctx.chatId} entries=${ctx.entries.length} disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} sticky_writes=${outcome.stickyWrites.length} reasons=[${reasons}]`);
-      }
-      if (outcome.disabled.length === 0 && outcome.forced.length === 0 && outcome.mutated.length === 0 && selectionMutations.size === 0 && runtimePlacements.size === 0 && selectionEntries.length === 0 && activationOverrides === undefined && additionalEntries.length === 0)
-        return;
-      const result = {};
-      if (additionalEntries.length)
-        result.additionalEntries = additionalEntries;
-      if (outcome.disabled.length > 0)
-        result.disabled = outcome.disabled;
-      if (outcome.forced.length > 0)
-        result.forced = outcome.forced;
-      if (outcome.mutated.length > 0 || selectionMutations.size > 0 || runtimePlacements.size > 0 || selectionEntries.length > 0) {
-        const mutations = new Map;
-        for (const mutation of outcome.mutated) {
-          mutations.set(mutation.entryId, {
-            id: mutation.entryId,
-            content: mutation.content
-          });
-        }
-        for (const [id, selectionContent] of selectionMutations) {
-          mutations.set(id, {
-            ...mutations.get(id),
-            id,
-            selectionContent
-          });
-        }
-        for (const [id, placement] of runtimePlacements) {
-          mutations.set(id, {
-            ...mutations.get(id),
-            id,
-            placement
-          });
-        }
-        for (const entry of selectionEntries) {
-          mutations.set(entry.id, {
-            ...mutations.get(entry.id),
-            id: entry.id,
-            outputOrder: "insertion"
-          });
-        }
-        result.mutated = [...mutations.values()];
-      }
-      if (activationOverrides)
-        result.activationOverrides = activationOverrides;
-      return result;
-    }), 100);
-    log.info("worldInfoInterceptor: registered");
-  }
-  return {
-    registerAll() {
-      registerMacroInterceptor();
-      registerMessageContentProcessor();
-      registerInterceptor();
-      registerWorldInfoInterceptor();
-      registerContextHandler();
     }
-  };
+    cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
+    maybeEmitMicCacheStats();
+    log.trace(`macroInterceptor.exit #${callId} path=resolved elapsed=${Date.now() - t0}ms ` + `in_len=${ctx.template.length} out_len=${resolved.length} ` + `marker=${resolvedMarker ?? "none"} still_has_raw_cbs=${stillHasRaw} ` + `out_head=${JSON.stringify(resolved.slice(0, 120))}`);
+    if (resolved.length > 200) {
+      const panelMatches = resolved.match(/<div[^>]*class="[^"]*(?:sys-backdrop|sys-panel|status-?panel)[^"]*"/g);
+      if (panelMatches && panelMatches.length > 0) {
+        log.info(`[panel-shape] callId=${callId} commit=${ctx.commit} count=${panelMatches.length} ` + `out_len=${resolved.length} ` + `head=${JSON.stringify(resolved.slice(0, 60))} ` + `tail=${JSON.stringify(resolved.slice(-60))}`);
+      }
+    }
+    return { text: resolved, touchedVars, volatile: recorder.volatile };
+  }), 100, { handlesOwnedSources: true });
+  log.info("macroInterceptor: registered at priority=100");
 }
-var SLOW_INTERCEPTOR_WARN_MS = 8000;
-var init_lumi_hooks = __esm(() => {
+var init_macro = __esm(() => {
   init_pipeline2();
-  init_strip_setvar();
-  init_at_actions_runtime();
   init_perf();
   init_macro_interceptor_cache();
   init_toggle_preferences();
   init_preset_toggle_values();
   init_local_toggles();
-  init_recent_writes();
-  init_own_chat_change();
-  init_recent_flush_cache();
   init_asset_cache();
   init_lorebook_cache();
   init_local_lore2();
   init_lorebook_fetch();
-  init_local_lore();
-  init_lorebook();
-  init_risu_helpers();
-  init_lorebook2();
   init_screen_dims_cache();
   init_messages_cache();
   init_image_cache();
   init_decorator_buffers();
-  init_als();
-  init_spindle_host();
-  init_risu_world_info_depth_placement();
-  init_prompt_regex_apply();
   init_regex_core();
-  init_risu_chat_ranges();
+  init_deps();
+});
+
+// src/state/chat/recent-writes.ts
+function key2(chatId, msgId) {
+  return `${chatId}::${msgId}`;
+}
+function rememberOurWrite(chatId, msgId, content) {
+  const now = Date.now();
+  if (cache5.size >= MAX_ENTRIES3) {
+    for (const [k, v] of cache5) {
+      if (now - v.ts > TTL_MS3)
+        cache5.delete(k);
+    }
+    if (cache5.size >= MAX_ENTRIES3) {
+      let oldestKey = null;
+      let oldestTs = Infinity;
+      for (const [k, v] of cache5) {
+        if (v.ts < oldestTs) {
+          oldestTs = v.ts;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey)
+        cache5.delete(oldestKey);
+    }
+  }
+  cache5.set(key2(chatId, msgId), { content, ts: now });
+}
+function consumeIfOurWrite(chatId, msgId, content) {
+  const k = key2(chatId, msgId);
+  const entry = cache5.get(k);
+  if (!entry)
+    return false;
+  const elapsed = Date.now() - entry.ts;
+  if (elapsed > TTL_MS3) {
+    cache5.delete(k);
+    return false;
+  }
+  if (entry.content !== content)
+    return false;
+  cache5.delete(k);
+  if (elapsed >= RAPID_CONSUME_MS) {
+    log5.info(`consumeIfOurWrite: late match chat=${chatId} msg=${msgId} elapsed=${elapsed}ms content_len=${content.length} ` + `\u2014 normal echoes are <${RAPID_CONSUME_MS}ms; if user reports a "my edit reverted" symptom soon after, suspect false-positive`);
+  }
+  return true;
+}
+var log5, TTL_MS3 = 60000, MAX_ENTRIES3 = 100, RAPID_CONSUME_MS = 100, cache5;
+var init_recent_writes = __esm(() => {
+  init_safe_log();
+  log5 = makeSafeLogger("recent-writes");
+  cache5 = new Map;
+});
+
+// src/interceptors/message-content.ts
+function registerMessageContentProcessor(deps) {
+  const { log, errMsg } = deps;
+  let mcpInFlight = 0;
+  let mcpEnterSeq = 0;
+  spindle.registerMessageContentProcessor((ctx) => withMaybeUser(ctx.userId, async () => {
+    const tStart = Date.now();
+    const seq = ++mcpEnterSeq;
+    const enteredAt = ++mcpInFlight;
+    log.trace(`messageContentProcessor.enter #${seq} chat=${ctx.chatId} origin=${ctx.origin} msg=${ctx.messageId ?? "<new>"} raw_len=${ctx.content.length} inflight=${enteredAt}`);
+    try {
+      deps.captureUserId(ctx.userId, "messageContentProcessor");
+      const tA = Date.now();
+      const active = await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId);
+      const tB = Date.now();
+      if (!active) {
+        log.trace(`messageContentProcessor.exit #${seq} path=skip-not-lumirealm chat=${ctx.chatId} ensure=${tB - tA}ms total=${Date.now() - tStart}ms`);
+        return;
+      }
+      if (ctx.origin === "render")
+        return;
+      const isUserMessage = ctx.isUser;
+      const isGreeting = ctx.extra?.["greeting"] === true;
+      const atActions = coerceAtActions(active.card.risuPayload.at_actions).filter(isRowlessAtAction);
+      let working = ctx.content;
+      if (atActions.length > 0 && !isUserMessage) {
+        try {
+          const atApi = makeSpindleHost({
+            chatId: ctx.chatId,
+            characterId: active.card.character_id,
+            userId: ctx.userId
+          });
+          working = await runAtActionsForPhase(atActions, "editoutput", working, {
+            api: atApi,
+            chatIndex: isGreeting ? -1 : 0,
+            role: "assistant"
+          });
+        } catch (err) {
+          log.warn(`messageContentProcessor: at-actions editoutput threw: ${errMsg(err)}. ` + `Continuing with pre-action content.`);
+        }
+      }
+      const finalContent = working;
+      if (finalContent === ctx.content) {
+        log.trace(`messageContentProcessor.exit #${seq} path=noop chat=${ctx.chatId} origin=${ctx.origin} msg=${ctx.messageId ?? "<new>"} ensure=${tB - tA}ms total=${Date.now() - tStart}ms`);
+        return;
+      }
+      if (ctx.messageId)
+        rememberOurWrite(ctx.chatId, ctx.messageId, finalContent);
+      log.trace(`messageContentProcessor.exit #${seq} path=transformed chat=${ctx.chatId} origin=${ctx.origin} msg=${ctx.messageId ?? "<new>"} raw_len=${ctx.content.length} final_len=${finalContent.length} ensure=${tB - tA}ms total=${Date.now() - tStart}ms`);
+      return { content: finalContent };
+    } finally {
+      mcpInFlight--;
+    }
+  }), 100);
+  log.info("messageContentProcessor: registered");
+}
+var init_message_content = __esm(() => {
+  init_at_actions_runtime();
+  init_recent_writes();
+  init_spindle_host();
+  init_deps();
+});
+
+// src/payload/risu-world-info-depth-placement.ts
+function record3(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function stringArray2(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function arrayIndexOf(entry) {
+  const value = entry.extensions["_risu_array_index"];
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+function moduleIdOf(entry) {
+  const value = entry.extensions["_risu_module_id"];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+function matchesRuntimeSource(entry, sourceRow) {
+  const stored = entry.extensions["_risu_source_hash"];
+  if (typeof stored !== "string")
+    return false;
+  if (!sourceRow.sourceHashes.has(stored))
+    return false;
+  const source = entry;
+  return stored === computeEntrySourceHash(source) || stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1);
+}
+function migrateLegacyLoreContent(lore) {
+  const version = lore.bookVersion ?? 1;
+  if (version >= 2)
+    return lore.content;
+  let content = lore.content;
+  if (lore.activationPercent) {
+    content = `@@probability ${String(lore.activationPercent)}
+${content}`;
+  }
+  return content.replace(/@@@?end/g, "@@depth 0").replace(/\<(char|bot)\>/g, "{{char}}").replace(/\<(user)\>/g, "{{user}}");
+}
+function parseRisuDecorators(data, hook) {
+  const lines = data.trim().split(`
+`);
+  let suspended = false;
+  for (let index = 0;index < lines.length; index++) {
+    let line = (lines[index] ?? "").trim();
+    if (line === "@@@end")
+      line = "@@end";
+    if (!line.startsWith("@@"))
+      return;
+    if (line.startsWith("@@@") && !suspended)
+      continue;
+    let spaceIndex = line.indexOf(" ");
+    if (spaceIndex === -1)
+      spaceIndex = line.length;
+    const name = line.slice(line.startsWith("@@@") ? 3 : 2, spaceIndex);
+    const args = line.slice(spaceIndex).split(",").map((arg) => arg.trim()).filter((arg) => arg !== "");
+    suspended = name !== "" ? hook(name, args) === false : false;
+  }
+}
+function resolveRisuChatDepthPlacement(content) {
+  let position = "";
+  let depth = 0;
+  let role = "system";
+  parseRisuDecorators(content, (name, args) => {
+    switch (name) {
+      case "end":
+        position = "depth";
+        depth = 0;
+        return;
+      case "activate_only_after":
+      case "activate_only_every":
+      case "is_greeting":
+        return Number.isNaN(parseInt(args[0])) ? false : undefined;
+      case "keep_activate_after_match":
+      case "dont_activate_after_match":
+      case "instruct_depth":
+      case "reverse_instruct_depth":
+      case "instruct_scan_depth":
+      case "is_user_icon":
+        return false;
+      case "depth":
+      case "reverse_depth": {
+        const parsed = parseInt(args[0]);
+        if (Number.isNaN(parsed))
+          return false;
+        depth = parsed;
+        position = name;
+        return;
+      }
+      case "role":
+        if (args[0] === "user" || args[0] === "assistant" || args[0] === "system") {
+          role = args[0];
+          return;
+        }
+        return false;
+      case "position": {
+        const value = args[0];
+        if (value !== undefined && (value.startsWith("pt_") || value === "after_desc" || value === "before_desc" || value === "personality" || value === "scenario")) {
+          position = value;
+          return;
+        }
+        return false;
+      }
+      case "disable_ui_prompt":
+        return args[0] === "post_history_instructions" || args[0] === "system_prompt" ? undefined : false;
+      case "scan_depth":
+      case "inject_lore":
+      case "inject_at":
+      case "inject_replace":
+      case "inject_prepend":
+      case "ignore_on_max_context":
+      case "additional_keys":
+      case "exclude_keys":
+      case "exclude_keys_all":
+      case "match_full_word":
+      case "match_partial_word":
+      case "activate":
+      case "dont_activate":
+      case "probability":
+      case "priority":
+      case "unrecursive":
+      case "recursive":
+      case "no_recursive_search":
+        return;
+      default:
+        return false;
+    }
+  });
+  if (position === "depth" && depth > 0 && Number.isFinite(depth)) {
+    return {
+      type: "chat_depth",
+      role,
+      depth,
+      direction: "from_start"
+    };
+  }
+  if (position === "depth" && depth === Number.POSITIVE_INFINITY) {
+    return {
+      type: "chat_depth",
+      role,
+      depth: Number.MAX_SAFE_INTEGER,
+      direction: "from_start"
+    };
+  }
+  if (position === "reverse_depth") {
+    return {
+      type: "chat_depth",
+      role,
+      depth: depth === Number.POSITIVE_INFINITY ? Number.MAX_SAFE_INTEGER : Math.max(0, depth),
+      direction: "from_end"
+    };
+  }
+  return null;
+}
+function buildModuleRows(rawRows, dropEmpty) {
+  const loreRows = [];
+  for (const raw of rawRows) {
+    const parsed = loreBookSchema.safeParse(raw);
+    if (!parsed.success)
+      continue;
+    const lore = parsed.data;
+    if (dropEmpty && lore.key.length === 0 && lore.content.length === 0) {
+      continue;
+    }
+    loreRows.push(lore);
+  }
+  const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore)));
+  if (!placements.some((placement) => placement !== null))
+    return new Map;
+  const projected = mapLoreBook(loreRows, {
+    worldBookId: "runtime-source",
+    now: () => 0,
+    uuid: () => "runtime-source"
+  });
+  const rows = new Map;
+  for (let index = 0;index < loreRows.length; index++) {
+    const placement = placements[index];
+    if (!placement)
+      continue;
+    const projectedRow = projected[index];
+    rows.set(index, {
+      placement,
+      sourceHashes: new Set([
+        computeEntrySourceHash(projectedRow),
+        computeEntrySourceHashWithFields(projectedRow, LEGACY_ENTRY_HASH_FIELDS_V1)
+      ])
+    });
+  }
+  return rows;
+}
+function buildCharacterBookRows(characterBook) {
+  const rawEntries = characterBook?.["entries"];
+  if (!Array.isArray(rawEntries))
+    return new Map;
+  const validEntries = rawEntries.filter((entry) => record3(entry) !== null);
+  return buildModuleRows(convertCharacterBook({ entries: validEntries }), false);
+}
+function buildModuleIdentities(active, moduleRows) {
+  const identities = [];
+  const extra = record3(active.card.risuPayload.extra);
+  const encoded = record3(extra?.["runtime_module_identities"]);
+  if (encoded) {
+    for (const [resolvedId, rawIdentity] of Object.entries(encoded)) {
+      const identity = record3(rawIdentity);
+      if (!identity)
+        continue;
+      identities.push({
+        resolvedId,
+        persistedHandles: new Set(stringArray2(identity["persisted_handles"])),
+        aliases: new Set([
+          resolvedId,
+          ...stringArray2(identity["aliases"]),
+          ...stringArray2(identity["persisted_handles"])
+        ])
+      });
+    }
+  }
+  for (const moduleId of moduleRows.keys()) {
+    if (identities.some((identity) => identity.resolvedId === moduleId)) {
+      continue;
+    }
+    identities.push({
+      resolvedId: moduleId,
+      persistedHandles: new Set([moduleId]),
+      aliases: new Set([moduleId])
+    });
+  }
+  return identities;
+}
+function buildRuntimeSourcePlan(active) {
+  const sourceCard = record3(active.lumirealm.source?.card);
+  const cardData = record3(sourceCard?.["data"]) ?? sourceCard;
+  const sourceModule = record3(active.lumirealm.source?.module);
+  const sourceModuleLore = sourceModule?.["lorebook"];
+  const parsedBaseModuleRows = Array.isArray(sourceModuleLore) ? sourceModuleLore.map((row) => loreBookSchema.safeParse(row)).filter((parsed) => parsed.success).map((parsed) => parsed.data) : [];
+  const baseRows = Array.isArray(sourceModuleLore) ? buildModuleRows(parsedBaseModuleRows, false) : buildCharacterBookRows(record3(cardData?.["character_book"]));
+  const extra = record3(active.card.risuPayload.extra);
+  const rawAttached = record3(extra?.["runtime_module_lorebooks"]);
+  const moduleRows = new Map;
+  if (rawAttached) {
+    for (const [moduleId, rows] of Object.entries(rawAttached)) {
+      if (!Array.isArray(rows))
+        continue;
+      moduleRows.set(moduleId, buildModuleRows(rows, true));
+    }
+  }
+  const attachedModuleIds = new Set(active.lumirealm.user_overrides.attached_module_ids ?? []);
+  const attachedWorldBooks = active.lumirealm.user_overrides.attached_module_world_books ?? {};
+  return {
+    baseRows,
+    moduleRows,
+    moduleIdentities: buildModuleIdentities(active, moduleRows),
+    attachedModuleIds,
+    attachedWorldBooks,
+    attachedWorldBookIds: new Set(Object.values(attachedWorldBooks))
+  };
+}
+function sourcePlan(active) {
+  const cached = planByActiveCard.get(active);
+  if (cached)
+    return cached;
+  const built = buildRuntimeSourcePlan(active);
+  planByActiveCard.set(active, built);
+  return built;
+}
+function resolveModuleRows(plan, moduleId, worldBookId) {
+  const matches = plan.moduleIdentities.filter((identity) => {
+    if (!identity.aliases.has(moduleId))
+      return false;
+    if (![...identity.persistedHandles].some((handle) => plan.attachedModuleIds.has(handle))) {
+      return false;
+    }
+    return [...identity.aliases].some((alias) => plan.attachedWorldBooks[alias] === worldBookId);
+  });
+  if (matches.length !== 1)
+    return null;
+  return plan.moduleRows.get(matches[0].resolvedId) ?? null;
+}
+function buildRisuWorldInfoChatPlacements(active, entries, localLore = []) {
+  const plan = sourcePlan(active);
+  const placements = new Map;
+  const localRows = buildModuleRows(localLore, false);
+  for (const entry of entries) {
+    const local = entry.book_source === "chat" && entry.extensions?._risu_chat_local === true;
+    if (entry.book_source !== "character" && !local)
+      continue;
+    const index = arrayIndexOf(entry);
+    if (index === null)
+      continue;
+    const moduleId = moduleIdOf(entry);
+    let sourceRow;
+    if (local) {
+      sourceRow = localRows.get(index);
+    } else if (moduleId !== null) {
+      sourceRow = resolveModuleRows(plan, moduleId, entry.world_book_id)?.get(index);
+    } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
+      sourceRow = plan.baseRows.get(index);
+    }
+    if (sourceRow && matchesRuntimeSource(entry, sourceRow)) {
+      placements.set(entry.id, sourceRow.placement);
+    }
+  }
+  return placements;
+}
+var planByActiveCard;
+var init_risu_world_info_depth_placement = __esm(() => {
+  init_module2();
+  init_lorebook2();
+  init_lorebook_hash();
+  init_lorebook();
+  planByActiveCard = new WeakMap;
+});
+
+// src/interceptors/world-info.ts
+function cardDisablesRecursiveWorldInfo(active) {
+  const source = active.lumirealm.source?.card;
+  if (!source || typeof source !== "object" || Array.isArray(source))
+    return false;
+  const root = source;
+  const data = root["data"] && typeof root["data"] === "object" && !Array.isArray(root["data"]) ? root["data"] : root;
+  const characterBook = data["character_book"];
+  if (!characterBook || typeof characterBook !== "object" || Array.isArray(characterBook)) {
+    return false;
+  }
+  return characterBook["recursive_scanning"] === false;
+}
+function registerWorldInfoInterceptor(deps) {
+  const { log, errMsg, activeCardByChat } = deps;
+  log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
+  spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
+    const isQuery = ctx.purpose === "query";
+    const active = activeCardByChat.get(ctx.chatId) ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
+    if (active && ctx.userId && active.ownerUserId !== ctx.userId)
+      return;
+    const additionalEntries = active && active.card.character_id === ctx.characterId ? readLocalLore(ctx.chatMetadata).map((entry, index) => {
+      const parsed = loreBookSchema.parse(entry);
+      const stateId = parsed.id ?? String(pickHashRand(5555, parsed.content));
+      const mapped = mapLoreBookEntry(parsed, "chat-local", new Map, 0, () => JSON.stringify([stateId, index]), index);
+      return {
+        ...mapped,
+        book_source: "chat",
+        extensions: { ...mapped.extensions, _risu_chat_local: true, _risu_state_id: stateId }
+      };
+    }) : [];
+    ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
+    const hasDecoratorEntries = ctx.entries.some((e) => {
+      const stash = e.extensions?.["_risu_decorators"];
+      return Array.isArray(stash) && stash.length > 0;
+    });
+    const selectionEntries = ctx.entries.filter((e) => typeof e.extensions?.["_risu_source_hash"] === "string");
+    if (!hasDecoratorEntries && selectionEntries.length === 0 && !active) {
+      log.trace(`[decorators] worldInfoInterceptor skip chat=${ctx.chatId}: not a Risu chat, no stamped entries`);
+      return;
+    }
+    const activationOverrides = active && cardDisablesRecursiveWorldInfo(active) ? { disableRecursion: true } : undefined;
+    const runtimePlacements = active ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata)) : new Map;
+    log.info(`[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`);
+    const verbose = (() => {
+      try {
+        const env = globalThis.Bun?.env;
+        return env?.RISU_COMPAT_VERBOSE === "1";
+      } catch {
+        return false;
+      }
+    })();
+    await Promise.resolve().then(() => init_lorebook_decorator_runtime());
+    const verboseFn = verbose ? (m) => log.info(`[decorators] ${m}`) : undefined;
+    let stashedDecCount = 0;
+    let inlineDecCount = 0;
+    for (const e of ctx.entries) {
+      const stash = e.extensions?.["_risu_decorators"];
+      if (Array.isArray(stash) && stash.length > 0) {
+        stashedDecCount += 1;
+      } else if (typeof e.content === "string" && e.content.startsWith("@@")) {
+        inlineDecCount += 1;
+      }
+    }
+    const outcome = runWorldInfoInterceptor({
+      entries: ctx.entries.map((e) => ({
+        id: e.id,
+        disabled: e.disabled,
+        comment: typeof e.comment === "string" ? e.comment : "",
+        key: Array.isArray(e.key) ? e.key : [],
+        keysecondary: Array.isArray(e.keysecondary) ? e.keysecondary : [],
+        content: typeof e.content === "string" ? e.content : "",
+        priority: typeof e.priority === "number" ? e.priority : 0,
+        extensions: e.extensions
+      })),
+      messages: ctx.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        is_user: m.is_user,
+        is_greeting: m.is_greeting,
+        ...m.greeting_index !== undefined ? { greeting_index: m.greeting_index } : {}
+      })),
+      chatTurn: ctx.chatTurn,
+      chatMetadata: ctx.chatMetadata,
+      defaultScanDepth: ctx.activationSettings.globalScanDepth
+    }, verboseFn);
+    const outcomeContentById = new Map(outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]));
+    const selectionMutations = new Map;
+    if (active && ctx.userId && selectionEntries.length > 0) {
+      const sourceContents = selectionEntries.map((entry) => outcomeContentById.get(entry.id) ?? entry.content);
+      const resolvedContents = await deps.resolveReadonlyMany(sourceContents, ctx.chatId, active.card.character_id, ctx.userId, { cbsContext: true });
+      for (let i = 0;i < selectionEntries.length; i += 1) {
+        const entry = selectionEntries[i];
+        const sourceContent = sourceContents[i];
+        const resolvedContent = resolvedContents[i];
+        if (resolvedContent !== undefined && resolvedContent !== sourceContent) {
+          selectionMutations.set(entry.id, resolvedContent);
+        }
+      }
+    }
+    if (stashedDecCount + inlineDecCount > 0 || outcome.positionPt.length > 0 || outcome.injectAt.length > 0) {
+      const ptNames = outcome.positionPt.map((p) => `${p.name}(${p.content.length})`).join(",");
+      const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(",");
+      log.info(`[decorators] worldInfoInterceptor chat=${ctx.chatId} entries_in=${ctx.entries.length} dec_carriers=stashed:${stashedDecCount}+inline:${inlineDecCount} outcome: disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} stickyWrites=${outcome.stickyWrites.length} positionPt=[${ptNames}] injectAt=[${injAtLocs}]`);
+    }
+    if (outcome.stickyWrites.length > 0 && ctx.userId) {
+      try {
+        const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
+        const meta = chat?.metadata ?? {};
+        const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
+        let changed = 0;
+        for (const w of outcome.stickyWrites) {
+          if (cv[w.varName] === w.value)
+            continue;
+          cv[w.varName] = w.value;
+          changed += 1;
+        }
+        if (changed > 0) {
+          expectChatChange(ctx.chatId);
+          await spindle.chats.update(ctx.chatId, { metadata: { ...meta, chat_variables: cv } }, ctx.userId);
+          invalidateRecentFlush(ctx.chatId);
+          log.info(`[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(",")}${outcome.stickyWrites.length > 3 ? ",\u2026" : ""}]`);
+        }
+      } catch (err) {
+        log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
+      }
+    }
+    if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
+      const positionPt = {};
+      for (const p of outcome.positionPt)
+        positionPt[p.name] = p.content;
+      setDecoratorBuffers(ctx.chatId, {
+        injectAt: outcome.injectAt,
+        positionPt
+      });
+      log.info(`[decorators] tier3_buffer chat=${ctx.chatId} injectAt=${outcome.injectAt.length} positionPt=${outcome.positionPt.length}`);
+    } else if (!isQuery) {
+      clearDecoratorBuffers(ctx.chatId);
+    }
+    if (outcome.disabled.length > 0 || outcome.forced.length > 0 || outcome.mutated.length > 0) {
+      const reasons = Object.entries(outcome.reasons).map(([n, c]) => `${n}:${c}`).join(",");
+      log.info(`[decorators] chat=${ctx.chatId} entries=${ctx.entries.length} disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} sticky_writes=${outcome.stickyWrites.length} reasons=[${reasons}]`);
+    }
+    if (outcome.disabled.length === 0 && outcome.forced.length === 0 && outcome.mutated.length === 0 && selectionMutations.size === 0 && runtimePlacements.size === 0 && selectionEntries.length === 0 && activationOverrides === undefined && additionalEntries.length === 0)
+      return;
+    const result = {};
+    if (additionalEntries.length)
+      result.additionalEntries = additionalEntries;
+    if (outcome.disabled.length > 0)
+      result.disabled = outcome.disabled;
+    if (outcome.forced.length > 0)
+      result.forced = outcome.forced;
+    if (outcome.mutated.length > 0 || selectionMutations.size > 0 || runtimePlacements.size > 0 || selectionEntries.length > 0) {
+      const mutations = new Map;
+      for (const mutation of outcome.mutated) {
+        mutations.set(mutation.entryId, {
+          id: mutation.entryId,
+          content: mutation.content
+        });
+      }
+      for (const [id, selectionContent] of selectionMutations) {
+        mutations.set(id, {
+          ...mutations.get(id),
+          id,
+          selectionContent
+        });
+      }
+      for (const [id, placement] of runtimePlacements) {
+        mutations.set(id, {
+          ...mutations.get(id),
+          id,
+          placement
+        });
+      }
+      for (const entry of selectionEntries) {
+        mutations.set(entry.id, {
+          ...mutations.get(entry.id),
+          id: entry.id,
+          outputOrder: "insertion"
+        });
+      }
+      result.mutated = [...mutations.values()];
+    }
+    if (activationOverrides)
+      result.activationOverrides = activationOverrides;
+    return result;
+  }), 100);
+  log.info("worldInfoInterceptor: registered");
+}
+var init_world_info = __esm(() => {
+  init_own_chat_change();
+  init_recent_flush_cache();
+  init_local_lore();
+  init_lorebook();
+  init_risu_helpers();
+  init_lorebook2();
+  init_decorator_buffers();
+  init_risu_world_info_depth_placement();
+  init_deps();
+});
+
+// src/interceptors/lumi-hooks.ts
+function createLumiInterceptors(deps) {
+  return {
+    registerAll() {
+      registerMacroInterceptor(deps);
+      registerMessageContentProcessor(deps);
+      registerInterceptor(deps);
+      registerWorldInfoInterceptor(deps);
+      registerContextHandler(deps);
+    }
+  };
+}
+var init_lumi_hooks = __esm(() => {
+  init_context_handler();
+  init_generation();
+  init_macro();
+  init_message_content();
+  init_world_info();
 });
 
 // src/interceptors/prompt-regex-runner-client.ts
