@@ -1,5 +1,7 @@
 // Risu's per-chat "Local Toggles": while enabled, toggle changes stay with the chat and override the shared values.
 
+declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
+
 export const LOCAL_TOGGLES_KEY = 'lumirealm_local_toggles';
 
 export interface LocalToggles {
@@ -18,6 +20,15 @@ export function readLocalToggles(metadata: unknown): LocalToggles {
     values: Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith('toggle_') && typeof value === 'string')) };
 }
 
+/** Reads the saved state. A save that finished during the read is newer, so it is kept. */
+export async function loadLocalToggles(chatId: string, userId: string): Promise<LocalToggles | null> {
+  const before = chats.get(chatId);
+  const chat = await spindle.chats.get(chatId, userId);
+  if (!chat) return null;
+  if (chats.get(chatId) === before) recordLocalToggles(chatId, userId, readLocalToggles(chat.metadata));
+  return localToggles(chatId, userId);
+}
+
 export function recordLocalToggles(chatId: string, userId: string, toggles: LocalToggles): void {
   chats.set(chatId, { ownerUserId: userId, toggles });
 }
@@ -25,6 +36,12 @@ export function recordLocalToggles(chatId: string, userId: string, toggles: Loca
 export function localToggles(chatId: string, userId: string): LocalToggles {
   const hit = chats.get(chatId);
   return hit && userId && hit.ownerUserId === userId ? hit.toggles : NONE;
+}
+
+export function withoutPin(toggles: LocalToggles, key: string): LocalToggles {
+  if (!Object.hasOwn(toggles.values, key)) return toggles;
+  const { [key]: _removed, ...values } = toggles.values;
+  return { ...toggles, values };
 }
 
 /** Values that override every other source. Risu treats an empty pin as absent. */

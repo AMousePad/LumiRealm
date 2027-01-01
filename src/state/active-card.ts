@@ -7,7 +7,7 @@ import { resolveEffectiveModuleIds } from './modules-store.js';
 import { getGlobalModuleIds } from './global-modules-cache.js';
 import { moduleLorebooksForCard } from './lorebook-fetch.js';
 import { recordToggleDefaults } from './preset-toggle-values.js';
-import { readLocalToggles, recordLocalToggles } from './local-toggles.js';
+import { loadLocalToggles } from './local-toggles.js';
 
 export interface ReadLumirealmResult {
   readonly character: { readonly id: string; readonly name?: string; readonly image_id?: string | null; readonly world_book_ids?: readonly string[]; readonly extensions?: Readonly<Record<string, unknown>> };
@@ -302,11 +302,11 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
       fetched.data.user_overrides.attached_module_ids,
     );
     const tModules0 = Date.now();
-    const [attachedForRuntime, pinned] = await Promise.all([
+    const [attachedForRuntime] = await Promise.all([
       attachedIds.length > 0 ? loadAttachedModulesForRuntime(userId, attachedIds) : [],
-      spindle.chats.get(chatId, userId).then((chat) => readLocalToggles(chat?.metadata), (err: unknown) => {
+      loadLocalToggles(chatId, userId).catch((err: unknown) => {
         log.error(`ensureActiveCardForChat: local toggles of chat=${chatId} could not be read: ${errMsg(err)}`);
-        return readLocalToggles(null);
+        toastFor(userId, 'error', `Local Toggles could not be read: ${errMsg(err)}`, { title: 'lumirealm' });
       }),
     ]);
     if (!current()) return ensureActiveCardForChat(chatId, characterId, userId);
@@ -359,7 +359,6 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
     pending.get(chatId)!.active = active;
     activeCardByChat.set(chatId, active);
     recordToggleDefaults(chatId, userId, card.toggle_defaults);
-    recordLocalToggles(chatId, userId, pinned);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
     // Risu's {{lorebook}} = characterLore + chatLore + moduleLore: feed all
     // attached books. Awaited so the cache is warm before the macroInterceptor

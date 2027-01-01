@@ -2,20 +2,20 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { createVariablesTogglesService } from '../../src/state/variables-toggles.js';
 import { VariableStateStore } from '../../src/state/variables-state.js';
 import { ToggleStateStore } from '../../src/state/toggle-state.js';
-import { LOCAL_TOGGLES_KEY, localToggles, pinnedToggleValues, readLocalToggles, recordLocalToggles } from '../../src/state/local-toggles.js';
+import { LOCAL_TOGGLES_KEY, loadLocalToggles, localToggles, pinnedToggleValues, readLocalToggles, recordLocalToggles } from '../../src/state/local-toggles.js';
 import { mergeEffectiveGlobals } from '../../src/state/toggle-preferences.js';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 
 const USER = 'user', CHAT = 'chat';
-let metadata: Record<string, unknown>, stored: Record<string, string> | null, fail: boolean, writes: unknown[], sent: BackendToFrontend[];
+let metadata: Record<string, unknown>, stored: Record<string, string> | null, fail: boolean, failRead: boolean, writes: unknown[], sent: BackendToFrontend[];
 
 beforeEach(() => {
-  metadata = { other: 'kept' }; stored = { toggle_shared: '1' }; fail = false; writes = []; sent = [];
+  metadata = { other: 'kept' }; stored = { toggle_shared: '1' }; fail = false; failRead = false; writes = []; sent = [];
   recordLocalToggles(CHAT, USER, readLocalToggles(null));
   (globalThis as { spindle?: unknown }).spindle = {
-    chats: { get: async () => ({ metadata }) },
+    chats: { get: async () => { if (failRead) throw new Error('unreachable'); const seen = { metadata }; await Bun.sleep(1); return seen; } },
     runtimeState: { write: async (_chat: string, command: { key: string; value: unknown }) => {
       await Bun.sleep(1);
       if (fail) throw new Error('offline');
@@ -51,7 +51,7 @@ test('changes stay with the chat while local toggles are on, and survive turning
 
 test('removing a pin or changing it with local toggles off returns to the shared value', async () => {
   const toggles = service();
-  recordLocalToggles(CHAT, USER, { enabled: false, values: { toggle_shared: '0', toggle_mode: '2' } });
+  metadata[LOCAL_TOGGLES_KEY] = { enabled: false, values: { toggle_shared: '0', toggle_mode: '2' } };
   await toggles.removeLocalToggle(CHAT, 'mode', USER);
   expect(localToggles(CHAT, USER).values).toEqual({ toggle_shared: '0' });
   await toggles.writeToggleValue(CHAT, 'shared', '5', USER);
@@ -64,7 +64,7 @@ test('a failed write is reported and keeps the previous value', async () => {
   const toggles = service();
   await toggles.setLocalTogglesEnabled(CHAT, true, USER);
   fail = true;
-  expect(await toggles.writeToggleValue(CHAT, 'shared', '0', USER)).toEqual({ ok: false, reason: 'local toggles write failed: offline' });
+  expect(await toggles.writeToggleValue(CHAT, 'shared', '0', USER)).toEqual({ ok: false, reason: 'local toggles update failed: offline' });
   expect(pinnedToggleValues(CHAT, USER)).toEqual({});
 });
 
@@ -87,4 +87,34 @@ test('pins win over every other toggle source in both readers', () => {
     state.setToggles(preferences, { toggle_a: 'preset' });
     expect(state.variable('toggle_a', true)).toBe(preferences ? 'saved' : 'chat');
   }
+});
+
+test('a change builds on the saved pins when the earlier read failed', async () => {
+  const toggles = service();
+  metadata[LOCAL_TOGGLES_KEY] = { enabled: true, values: { toggle_a: '1', toggle_b: '2' } };
+  failRead = true;
+  await expect(loadLocalToggles(CHAT, USER)).rejects.toThrow('unreachable');
+  expect((await toggles.setLocalTogglesEnabled(CHAT, false, USER)).ok).toBe(false);
+  expect(writes).toEqual([]);
+  failRead = false;
+  expect((await toggles.writeToggleValue(CHAT, 'a', '5', USER)).ok).toBe(true);
+  expect(readLocalToggles(metadata)).toEqual({ enabled: true, values: { toggle_a: '5', toggle_b: '2' } });
+  expect(stored).toEqual({ toggle_shared: '1' });
+});
+
+test('a load that began before a save does not bring back the old pins', async () => {
+  const toggles = service();
+  metadata[LOCAL_TOGGLES_KEY] = { enabled: true, values: { toggle_a: '1' } };
+  await loadLocalToggles(CHAT, USER);
+  const get = (globalThis as any).spindle.chats.get;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  (globalThis as any).spindle.chats.get = async () => { const seen = { metadata }; await held; return seen; };
+  const slow = loadLocalToggles(CHAT, USER);
+  (globalThis as any).spindle.chats.get = get;
+  await toggles.writeToggleValue(CHAT, 'a', '9', USER);
+  release(); await slow;
+  expect(pinnedToggleValues(CHAT, USER)).toEqual({ toggle_a: '9' });
+  await toggles.writeToggleValue(CHAT, 'b', '3', USER);
+  expect(readLocalToggles(metadata).values).toEqual({ toggle_a: '9', toggle_b: '3' });
 });

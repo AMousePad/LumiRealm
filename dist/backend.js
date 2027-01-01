@@ -27949,12 +27949,27 @@ function readLocalToggles(metadata) {
     values: Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("toggle_") && typeof value === "string"))
   };
 }
+async function loadLocalToggles(chatId, userId) {
+  const before = chats.get(chatId);
+  const chat = await spindle.chats.get(chatId, userId);
+  if (!chat)
+    return null;
+  if (chats.get(chatId) === before)
+    recordLocalToggles(chatId, userId, readLocalToggles(chat.metadata));
+  return localToggles(chatId, userId);
+}
 function recordLocalToggles(chatId, userId, toggles) {
   chats.set(chatId, { ownerUserId: userId, toggles });
 }
 function localToggles(chatId, userId) {
   const hit = chats.get(chatId);
   return hit && userId && hit.ownerUserId === userId ? hit.toggles : NONE;
+}
+function withoutPin(toggles, key) {
+  if (!Object.hasOwn(toggles.values, key))
+    return toggles;
+  const { [key]: _removed, ...values } = toggles.values;
+  return { ...toggles, values };
 }
 function pinnedToggleValues(chatId, userId) {
   return Object.fromEntries(Object.entries(localToggles(chatId, userId).values).filter(([, value]) => value !== "" && value !== "null"));
@@ -33576,11 +33591,11 @@ function createActiveCardLoader(deps) {
     }
     const attachedIds = resolveEffectiveModuleIds(getGlobalModuleIds(userId), fetched.data.user_overrides.attached_module_ids);
     const tModules0 = Date.now();
-    const [attachedForRuntime, pinned] = await Promise.all([
+    const [attachedForRuntime] = await Promise.all([
       attachedIds.length > 0 ? loadAttachedModulesForRuntime(userId, attachedIds) : [],
-      spindle.chats.get(chatId, userId).then((chat) => readLocalToggles(chat?.metadata), (err) => {
+      loadLocalToggles(chatId, userId).catch((err) => {
         log.error(`ensureActiveCardForChat: local toggles of chat=${chatId} could not be read: ${errMsg(err)}`);
-        return readLocalToggles(null);
+        toastFor(userId, "error", `Local Toggles could not be read: ${errMsg(err)}`, { title: "lumirealm" });
       })
     ]);
     if (!current())
@@ -33608,7 +33623,6 @@ function createActiveCardLoader(deps) {
     pending.get(chatId).active = active;
     activeCardByChat.set(chatId, active);
     recordToggleDefaults(chatId, userId, card.toggle_defaults);
-    recordLocalToggles(chatId, userId, pinned);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
     let loreEntries;
     try {
@@ -34135,15 +34149,13 @@ function createVariablesTogglesService(deps) {
     const meta = chat?.metadata ?? {};
     const legacyGlobals = sanitizeVarMap(meta["macro_variables"]?.global);
     const storeKey = `toggle_${trimmedKey}`;
-    const local = localToggles(chatId, userId);
-    if (local.enabled && value !== null) {
-      return updateLocalToggles(active, chatId, userId, (current) => ({ ...current, values: { ...current.values, [storeKey]: value } }));
-    }
-    if (Object.hasOwn(local.values, storeKey)) {
-      const removed = await removeLocalToggle(chatId, trimmedKey, userId);
-      if (!removed.ok)
-        return removed;
-    }
+    let pinned = false;
+    const local = await updateLocalToggles(active, chatId, userId, (current) => {
+      pinned = current.enabled && value !== null;
+      return pinned ? { ...current, values: { ...current.values, [storeKey]: value } } : withoutPin(current, storeKey);
+    });
+    if (!local.ok || pinned)
+      return local;
     try {
       await writeTogglePreference(userId, storeKey, value, legacyGlobals);
     } catch (err) {
@@ -34157,18 +34169,31 @@ function createVariablesTogglesService(deps) {
     log.info(`toggles.write: chat=${chatId} key=${storeKey} ` + (value === null ? "deleted" : `len=${String(value).length}`));
     return { ok: true };
   }
+  const localToggleUpdates = new Map;
   async function updateLocalToggles(active, chatId, userId, change) {
-    const previous = localToggles(chatId, userId);
-    const next = change(previous);
-    recordLocalToggles(chatId, userId, next);
-    try {
+    const update = async () => {
+      const previous = await loadLocalToggles(chatId, userId);
+      if (!previous)
+        throw new Error("chat not found");
+      const next = change(previous);
+      if (next === previous)
+        return false;
       const host = spindle;
       expectChatChange(chatId);
       await host.runtimeState.write(chatId, { kind: "chat.metadata", key: LOCAL_TOGGLES_KEY, value: next }, userId);
+      recordLocalToggles(chatId, userId, next);
+      return true;
+    };
+    const queued = (localToggleUpdates.get(chatId) ?? Promise.resolve()).then(update, update);
+    localToggleUpdates.set(chatId, queued);
+    try {
+      if (!await queued)
+        return { ok: true };
     } catch (err) {
-      if (localToggles(chatId, userId) === next)
-        recordLocalToggles(chatId, userId, previous);
-      return { ok: false, reason: `local toggles write failed: ${errMsg(err)}` };
+      return { ok: false, reason: `local toggles update failed: ${errMsg(err)}` };
+    } finally {
+      if (localToggleUpdates.get(chatId) === queued)
+        localToggleUpdates.delete(chatId);
     }
     invalidateMacroInterceptorForChat(chatId);
     await refreshBgHtml(active, chatId, userId);
@@ -34185,10 +34210,7 @@ function createVariablesTogglesService(deps) {
     const active = await ensureActiveCardForChat(chatId, null, userId);
     if (!active)
       return { ok: false, reason: "not a Risu-imported chat" };
-    return updateLocalToggles(active, chatId, userId, (current) => {
-      const { [`toggle_${key}`]: _removed, ...values } = current.values;
-      return { ...current, values };
-    });
+    return updateLocalToggles(active, chatId, userId, (current) => withoutPin(current, `toggle_${key}`));
   }
   return { refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, setLocalTogglesEnabled, removeLocalToggle };
 }
