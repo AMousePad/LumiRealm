@@ -193,10 +193,28 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
     );
   }
 
-  async function activeRuleWithFind(text: string, characterId: string, chatId: string, userId: string) {
-    const rows = await Promise.all((['prompt', 'response', 'display'] as const).map(target =>
-      spindle.regex_scripts.getActive({ target, characterId, chatId, userId })));
-    return rows.flat().find(row => row.find_regex === text);
+  type ActiveRule = Awaited<ReturnType<typeof spindle.regex_scripts.getActive>>[number];
+  let activeRules: { readonly key: string; readonly at: number; readonly rows: Promise<readonly ActiveRule[]> } | null = null;
+
+  async function activeRuleWithFind(text: string, characterId: string, chatId: string, userId: string): Promise<ActiveRule | undefined> {
+    const key = JSON.stringify([characterId, chatId, userId]);
+    // One host pass evaluates many rules, so its lookups share a read.
+    if (activeRules?.key !== key || Date.now() - activeRules.at > 1_000) {
+      const reads = (['prompt', 'response', 'display'] as const).map(target =>
+        spindle.regex_scripts.getActive({ target, characterId, chatId, userId }));
+      activeRules = { key, at: Date.now(), rows: Promise.all(reads).then(rows => rows.flat()) };
+    }
+    let rows: readonly ActiveRule[];
+    try {
+      rows = await activeRules.rows;
+    } catch (err) {
+      activeRules = null;
+      log.error(`macroInterceptor: active regex rules of chat=${chatId} could not be read, evaluating as rule output: ${errMsg(err)}`);
+      return undefined;
+    }
+    // A replacement made only of macros can equal another rule's find pattern.
+    if (rows.some(row => row.replace_string === text)) return undefined;
+    return rows.find(row => row.find_regex === text && row.substitute_macros !== 'none');
   }
 
   function registerMacroInterceptor(): void {

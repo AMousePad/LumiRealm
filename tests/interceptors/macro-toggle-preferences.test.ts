@@ -8,7 +8,7 @@ import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../s
 type MacroHandler = (ctx: any) => Promise<{ text: string; touchedVars: string[]; volatile: boolean }>;
 
 let macroInterceptor: MacroHandler | null = null;
-let ownedRules: unknown[] = [];
+let ownedRules: unknown[] = [], lookups = 0, failLookup = false;
 const prefs: Record<string, Record<string, string> | null> = { user: { toggle_imgmode: '1', toggle_auto: '0' } };
 
 function install(userId = 'user'): void {
@@ -16,7 +16,7 @@ function install(userId = 'user'): void {
   (globalThis as any).spindle = {
     registerMacroInterceptor(handler: MacroHandler) { macroInterceptor = handler; },
     registerMessageContentProcessor() {},
-    regex_scripts: { getActive: async ({ target }: { target: string }) => target === 'prompt' ? ownedRules : [] },
+    regex_scripts: { getActive: async ({ target }: { target: string }) => { lookups++; if (failLookup) throw new Error('unavailable'); return target === 'prompt' ? ownedRules : []; } },
     registerInterceptor() {},
     registerWorldInfoInterceptor() {},
     registerContextHandler() {},
@@ -114,11 +114,29 @@ test('owned regex rules resolve macros returned by macros, owned preset text doe
   expect((await resolve(nested, 'user', { sourceOwner })).text).toBe('k');
   expect((await resolve(nested, 'user', preset)).text).toBe('{{getglobalvar::other}}');
 
+});
+
+test('owned find patterns follow the cbs flag, and everything else is rule output', async () => {
+  prefs.user = {};
+  const sourceOwner = { extensionIdentifier: 'lumirealm' };
+  const nested = '{{getglobalvar::outer}}';
   ownedRules = [
-    { find_regex: `a${nested}`, flags: 'g', metadata: { _risu: {} } },
-    { find_regex: `b${nested}`, flags: 'g', metadata: { _risu: { flag_actions: ['cbs'] } } },
+    { find_regex: `a${nested}`, flags: 'g', substitute_macros: 'escaped', metadata: { _risu: {} } },
+    { find_regex: `b${nested}`, flags: 'g', substitute_macros: 'find', metadata: { _risu: { flag_actions: ['cbs'] } } },
+    { find_regex: `d${nested}`, flags: 'g', substitute_macros: 'escaped', metadata: { _risu: {} } },
+    { find_regex: `e${nested}`, flags: 'g', substitute_macros: 'none', metadata: { _risu: {} } },
+    { find_regex: 'x', replace_string: `d${nested}`, flags: 'g', substitute_macros: 'escaped', metadata: { _risu: {} } },
   ];
+  install();
+  lookups = 0;
   expect((await resolve(`a${nested}`, 'user', { sourceOwner })).text).toBe(`a${nested}`);
   expect((await resolve(`b${nested}`, 'user', { sourceOwner })).text).toBe('b{{getglobalvar::other}}');
-  expect((await resolve(`c${nested}`, 'user', { sourceOwner })).text).toBe('ck');
+  for (const output of ['c', 'd', 'e']) expect((await resolve(`${output}${nested}`, 'user', { sourceOwner })).text).toBe(`${output}k`);
+  expect(lookups).toBe(3);
+  failLookup = true;
+  install();
+  expect((await resolve(`f${nested}`, 'user', { sourceOwner })).text).toBe('fk');
+  failLookup = false;
+  expect((await resolve(`g${nested}`, 'user', { sourceOwner })).text).toBe('gk');
+  expect(lookups).toBe(9);
 });

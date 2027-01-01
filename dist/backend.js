@@ -30106,9 +30106,24 @@ function createLumiInterceptors(deps) {
     const ratio = lookups > 0 ? Math.round(stats.hits / lookups * 100) : 0;
     log.info(`[macro-interceptor-cache] size=${stats.size} hits=${stats.hits} misses=${stats.misses} ratio=${ratio}%`);
   }
+  let activeRules = null;
   async function activeRuleWithFind(text, characterId, chatId, userId) {
-    const rows = await Promise.all(["prompt", "response", "display"].map((target) => spindle.regex_scripts.getActive({ target, characterId, chatId, userId })));
-    return rows.flat().find((row) => row.find_regex === text);
+    const key = JSON.stringify([characterId, chatId, userId]);
+    if (activeRules?.key !== key || Date.now() - activeRules.at > 1000) {
+      const reads = ["prompt", "response", "display"].map((target) => spindle.regex_scripts.getActive({ target, characterId, chatId, userId }));
+      activeRules = { key, at: Date.now(), rows: Promise.all(reads).then((rows) => rows.flat()) };
+    }
+    let rows;
+    try {
+      rows = await activeRules.rows;
+    } catch (err) {
+      activeRules = null;
+      log.error(`macroInterceptor: active regex rules of chat=${chatId} could not be read, evaluating as rule output: ${errMsg(err)}`);
+      return;
+    }
+    if (rows.some((row) => row.replace_string === text))
+      return;
+    return rows.find((row) => row.find_regex === text && row.substitute_macros !== "none");
   }
   function registerMacroInterceptor() {
     spindle.registerMacroInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
