@@ -8,6 +8,7 @@ import type { StoredRisuCard } from '../payload/types.js';
 import type { RunPipelineInput, PipelinePhase } from '../interpreter/evaluator/pipeline.js';
 import { runPipeline } from '../interpreter/evaluator/pipeline.js';
 import { applyRegexScriptsCore, type RegexCoreScript } from '../display/regex-core.js';
+import { risuRuleFields } from '../display/regex-apply.js';
 import { getActiveAssetIndexes } from '../interpreter/asset-cache.js';
 import { getScreenDims } from '../interpreter/screen-dims-cache.js';
 import { imageUrlFromId } from '../interpreter/image-cache.js';
@@ -356,11 +357,13 @@ function rowToPromptScript(r: unknown): RegexCoreScript | null {
           || action === 'repeat_back',
       )
     : [];
+  const flags = typeof row.flags === 'string' ? row.flags : 'g';
   return {
     ...(typeof row.name === 'string' ? { name: row.name } : {}),
     find_regex: row.find_regex,
     replace_string: typeof row.replace_string === 'string' ? row.replace_string : '',
-    flags: typeof row.flags === 'string' ? row.flags : 'g',
+    flags,
+    ...risuRuleFields({ flags, ...(metadata ? { metadata } : {}) }),
     substitute_macros:
       mode === 'find' || mode === 'escaped' || mode === 'after' || mode === 'raw'
         ? mode

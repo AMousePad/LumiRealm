@@ -62,7 +62,8 @@ import {
   listLivePromptRegexScripts,
 } from './prompt-regex-apply.js';
 import type { RunnerDispatchResult } from './prompt-regex-runner-client.js';
-import { formatRuleTimings } from '../display/regex-core.js';
+import { evaluateScriptText, formatRuleTimings } from '../display/regex-core.js';
+import { risuRuleFields } from '../display/regex-apply.js';
 import { applyRisuChatRanges } from './risu-chat-ranges.js';
 
 export interface CreateLumiInterceptorsDeps {
@@ -192,6 +193,12 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
     );
   }
 
+  async function activeRuleWithFind(text: string, characterId: string, chatId: string, userId: string) {
+    const rows = await Promise.all((['prompt', 'response', 'display'] as const).map(target =>
+      spindle.regex_scripts.getActive({ target, characterId, chatId, userId })));
+    return rows.flat().find(row => row.find_regex === text);
+  }
+
   function registerMacroInterceptor(): void {
     spindle.registerMacroInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
       const callId = ++diagInterceptorCall;
@@ -204,6 +211,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const sourceHint = (ctx as { sourceHint?: string }).sourceHint;
       const characterPromptSource = sourceHint?.startsWith('prompt_source:character.') === true;
       const ownedSource = ctx.sourceOwner?.extensionIdentifier === 'lumirealm';
+      // The host sends owned regex rules without a source hint, and Risu evaluates rule output in several passes.
+      const ownedRegexRule = ownedSource && sourceHint === undefined;
       log.trace(
         `macroInterceptor.enter #${callId} chat=${chatId ?? '<none>'} active_present=${activeBefore} ` +
           `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? '<none>'} userId=${ctx.userId ?? '<none>'} ` +
@@ -256,7 +265,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       );
 
       const micDynForKey = (ctx.env as { dynamicMacros?: Record<string, string> }).dynamicMacros;
-      const micCtxKey = `${micDynForKey?.chat_index ?? ''}|${micDynForKey?.role ?? ''}|${ownedSource}|${JSON.stringify(effectiveGlobals)}`;
+      const micCtxKey = `${micDynForKey?.chat_index ?? ''}|${micDynForKey?.role ?? ''}|${ownedSource}|${ownedRegexRule}|${JSON.stringify(effectiveGlobals)}`;
       const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
       if (hit !== null) {
         maybeEmitMicCacheStats();
@@ -318,8 +327,8 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const recorder: VarReadRecorder = { touched: new Set<string>(), volatile: false };
       const __ppT0 = perfEnabled() ? Date.now() : 0;
       try {
-        resolved = runPipeline({
-          template: ctx.template,
+        const evaluate = (template: string): string => runPipeline({
+          template,
           reparseMacroResults: !ownedSource,
           phase: ctx.commit ? 'commit' : 'display',
           chatId,
@@ -379,6 +388,10 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
             ? { positionPt: readDecoratorBuffers(chatId)!.positionPt }
             : {}),
         }, { recorder });
+        // The host sends find patterns the same way as rule output. Risu evaluates those once, and only with the cbs flag.
+        const findOf = ownedRegexRule ? await activeRuleWithFind(ctx.template, active.card.character_id, chatId, ownerUserId) : undefined;
+        if (findOf && risuRuleFields(findOf).risuActions?.includes('cbs') === false) resolved = ctx.template;
+        else resolved = ownedRegexRule && !findOf ? evaluateScriptText(ctx.template, evaluate) : evaluate(ctx.template);
       } catch (err) {
         log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
         return;

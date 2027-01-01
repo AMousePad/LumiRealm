@@ -15410,6 +15410,16 @@ function isRisuRegexScript(script) {
   const source = script.metadata?.["_risu"];
   return source !== null && typeof source === "object" && !Array.isArray(source);
 }
+function risuRuleFields(script) {
+  if (!isRisuRegexScript(script))
+    return {};
+  const risu = script.metadata["_risu"];
+  const unicodeFlags = risu["unicode_flags"];
+  return {
+    ...typeof unicodeFlags === "string" && script.flags === (unicodeFlags.replace(/u/g, "") || "u") ? { flags: unicodeFlags } : {},
+    risuActions: Array.isArray(risu["flag_actions"]) ? risu["flag_actions"].filter((action) => typeof action === "string") : []
+  };
+}
 function compileRegex(pattern, flags) {
   try {
     return new RegExp(pattern, flags);
@@ -22952,13 +22962,12 @@ function toCoreScript(script, nativeEval, prepared) {
   const matchActions = readRegexMatchActions(script.metadata);
   const actions = script.actions;
   const isRisu = isRisuRegexScript(script);
-  const risu = script.metadata?.["_risu"];
-  const unicodeFlags = risu?.["unicode_flags"];
   return {
     ...script.name !== undefined ? { name: script.name } : {},
     find_regex: script.find_regex,
     replace_string: script.replace_string,
-    flags: isRisu && typeof unicodeFlags === "string" && script.flags === (unicodeFlags.replace(/u/g, "") || "u") ? unicodeFlags : script.flags,
+    flags: script.flags,
+    ...risuRuleFields(script),
     substitute_macros: script.substitute_macros,
     placement: script.placement,
     target: "display",
@@ -22966,7 +22975,6 @@ function toCoreScript(script, nativeEval, prepared) {
     max_depth: script.max_depth,
     trim_strings: script.trim_strings,
     reResolveAfterRule: isRisu,
-    ...isRisu ? { risuActions: Array.isArray(risu?.["flag_actions"]) ? risu["flag_actions"].filter((action) => typeof action === "string") : [] } : {},
     ...typeof prepared.get(script.id) === "string" ? { preResolvedFind: prepared.get(script.id) } : {},
     ...!isRisu ? { evalTemplate: nativeEval } : {},
     ...actions && actions.length > 0 ? {

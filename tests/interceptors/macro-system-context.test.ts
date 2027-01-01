@@ -117,7 +117,7 @@ describe('macro interceptor system context', () => {
       env: { ...ctx.env, variables: { local: { weather: 'native' }, global: {}, chat: { weather: 'Rain', nested: '{{char}}' } } },
     };
     expect((await macroInterceptor!(stateCtx)).text).toBe('Rain|{{setvar::weather::Clear}}|Character');
-    expect((await macroInterceptor!({ ...stateCtx, sourceOwner: { extensionIdentifier: 'lumirealm' } })).text)
+    expect((await macroInterceptor!({ ...stateCtx, sourceHint: 'prompt_source:preset_block', sourceOwner: { extensionIdentifier: 'lumirealm' } })).text)
       .toBe('Rain|{{setvar::weather::Clear}}|{{char}}');
 
     expect((await macroInterceptor!({

@@ -27,9 +27,22 @@ export interface FeRegexMatch {
   readonly namedGroups?: Record<string, string | undefined>;
 }
 
-export function isRisuRegexScript(script: FeRegexScript): boolean {
+export function isRisuRegexScript(script: Pick<FeRegexScript, 'metadata'>): boolean {
   const source = script.metadata?.['_risu'];
   return source !== null && typeof source === 'object' && !Array.isArray(source);
+}
+
+/** Fields that make the shared rule loop follow Risu's processScriptFull, for rules translated from Risu. */
+export function risuRuleFields(script: Pick<FeRegexScript, 'metadata' | 'flags'>): { flags?: string; risuActions?: readonly string[] } {
+  if (!isRisuRegexScript(script)) return {};
+  const risu = script.metadata!['_risu'] as Record<string, unknown>;
+  const unicodeFlags = risu['unicode_flags'];
+  return {
+    ...(typeof unicodeFlags === 'string' && script.flags === (unicodeFlags.replace(/u/g, '') || 'u') ? { flags: unicodeFlags } : {}),
+    risuActions: Array.isArray(risu['flag_actions'])
+      ? risu['flag_actions'].filter((action): action is string => typeof action === 'string')
+      : [],
+  };
 }
 
 export function compileRegex(pattern: string, flags: string): RegExp | null {

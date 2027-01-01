@@ -27344,6 +27344,23 @@ var init_strip_setvar = __esm(() => {
   init_cbs();
   SETVAR_FAMILY = new Set(["setvar", "addvar", "setdefaultvar"].map(normalizeMacroName));
 });
+
+// src/display/regex-apply.ts
+function isRisuRegexScript(script) {
+  const source = script.metadata?.["_risu"];
+  return source !== null && typeof source === "object" && !Array.isArray(source);
+}
+function risuRuleFields(script) {
+  if (!isRisuRegexScript(script))
+    return {};
+  const risu = script.metadata["_risu"];
+  const unicodeFlags = risu["unicode_flags"];
+  return {
+    ...typeof unicodeFlags === "string" && script.flags === (unicodeFlags.replace(/u/g, "") || "u") ? { flags: unicodeFlags } : {},
+    risuActions: Array.isArray(risu["flag_actions"]) ? risu["flag_actions"].filter((action) => typeof action === "string") : []
+  };
+}
+
 // src/display/regex-core.ts
 function hasCbsSyntax(s) {
   return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
@@ -29342,11 +29359,13 @@ function rowToPromptScript(r) {
   const metadata = row.metadata && typeof row.metadata === "object" ? row.metadata : undefined;
   const rawMatchActions = metadata?.["match_actions"];
   const matchActions = Array.isArray(rawMatchActions) ? rawMatchActions.filter((action) => action === "move_top" || action === "move_bottom" || action === "repeat_back") : [];
+  const flags = typeof row.flags === "string" ? row.flags : "g";
   return {
     ...typeof row.name === "string" ? { name: row.name } : {},
     find_regex: row.find_regex,
     replace_string: typeof row.replace_string === "string" ? row.replace_string : "",
-    flags: typeof row.flags === "string" ? row.flags : "g",
+    flags,
+    ...risuRuleFields({ flags, ...metadata ? { metadata } : {} }),
     substitute_macros: mode === "find" || mode === "escaped" || mode === "after" || mode === "raw" ? mode : "none",
     placement: Array.isArray(row.placement) ? row.placement : [],
     target: "prompt",
@@ -30065,6 +30084,10 @@ function createLumiInterceptors(deps) {
     const ratio = lookups > 0 ? Math.round(stats.hits / lookups * 100) : 0;
     log.info(`[macro-interceptor-cache] size=${stats.size} hits=${stats.hits} misses=${stats.misses} ratio=${ratio}%`);
   }
+  async function activeRuleWithFind(text, characterId, chatId, userId) {
+    const rows = await Promise.all(["prompt", "response", "display"].map((target) => spindle.regex_scripts.getActive({ target, characterId, chatId, userId })));
+    return rows.flat().find((row) => row.find_regex === text);
+  }
   function registerMacroInterceptor() {
     spindle.registerMacroInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
       const callId = ++diagInterceptorCall;
@@ -30077,6 +30100,7 @@ function createLumiInterceptors(deps) {
       const sourceHint = ctx.sourceHint;
       const characterPromptSource = sourceHint?.startsWith("prompt_source:character.") === true;
       const ownedSource = ctx.sourceOwner?.extensionIdentifier === "lumirealm";
+      const ownedRegexRule = ownedSource && sourceHint === undefined;
       log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
       if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
         log.trace(`macroInterceptor.exit #${callId} path=no_cbs elapsed=${Date.now() - t0}ms`);
@@ -30106,7 +30130,7 @@ function createLumiInterceptors(deps) {
       });
       const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, baseToggleValues(chatId, ownerUserId), pinnedToggleValues(chatId, ownerUserId));
       const micDynForKey = ctx.env.dynamicMacros;
-      const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${JSON.stringify(effectiveGlobals)}`;
+      const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${ownedRegexRule}|${JSON.stringify(effectiveGlobals)}`;
       const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
       if (hit !== null) {
         maybeEmitMicCacheStats();
@@ -30135,8 +30159,8 @@ function createLumiInterceptors(deps) {
       const recorder = { touched: new Set, volatile: false };
       const __ppT0 = perfEnabled() ? Date.now() : 0;
       try {
-        resolved = runPipeline({
-          template: ctx.template,
+        const evaluate = (template) => runPipeline({
+          template,
           reparseMacroResults: !ownedSource,
           phase: ctx.commit ? "commit" : "display",
           chatId,
@@ -30188,6 +30212,11 @@ function createLumiInterceptors(deps) {
           ...deps.modulesByNamespaceFromCard(active.card) ? { modulesByNamespace: deps.modulesByNamespaceFromCard(active.card) } : {},
           ...getDecoratorBuffers(chatId)?.positionPt ? { positionPt: getDecoratorBuffers(chatId).positionPt } : {}
         }, { recorder });
+        const findOf = ownedRegexRule ? await activeRuleWithFind(ctx.template, active.card.character_id, chatId, ownerUserId) : undefined;
+        if (findOf && risuRuleFields(findOf).risuActions?.includes("cbs") === false)
+          resolved = ctx.template;
+        else
+          resolved = ownedRegexRule && !findOf ? evaluateScriptText(ctx.template, evaluate) : evaluate(ctx.template);
       } catch (err) {
         log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
         return;

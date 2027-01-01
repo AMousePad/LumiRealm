@@ -8,6 +8,7 @@ import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../s
 type MacroHandler = (ctx: any) => Promise<{ text: string; touchedVars: string[]; volatile: boolean }>;
 
 let macroInterceptor: MacroHandler | null = null;
+let ownedRules: unknown[] = [];
 const prefs: Record<string, Record<string, string> | null> = { user: { toggle_imgmode: '1', toggle_auto: '0' } };
 
 function install(userId = 'user'): void {
@@ -15,6 +16,7 @@ function install(userId = 'user'): void {
   (globalThis as any).spindle = {
     registerMacroInterceptor(handler: MacroHandler) { macroInterceptor = handler; },
     registerMessageContentProcessor() {},
+    regex_scripts: { getActive: async ({ target }: { target: string }) => target === 'prompt' ? ownedRules : [] },
     registerInterceptor() {},
     registerWorldInfoInterceptor() {},
     registerContextHandler() {},
@@ -45,7 +47,7 @@ function install(userId = 'user'): void {
 
 afterEach(() => { resetMacroInterceptorCache(); resetListenEditPreloadCache(); delete (globalThis as any).spindle; });
 
-async function resolve(template = '{{getglobalvar::toggle_imgmode}}/{{getglobalvar::toggle_auto}}', userId = 'user') {
+async function resolve(template = '{{getglobalvar::toggle_imgmode}}/{{getglobalvar::toggle_auto}}', userId = 'user', extra: Record<string, unknown> = {}) {
   return await macroInterceptor!({
     template,
     env: {
@@ -54,13 +56,14 @@ async function resolve(template = '{{getglobalvar::toggle_imgmode}}/{{getglobalv
       character: { name: 'Char', firstMessage: '', alternateGreetings: [] },
       chat: { id: 'chat', greetingIndex: 0, messageCount: 1, lastMessageId: 0 },
       system: {},
-      variables: { local: {}, global: { toggle_imgmode: '0', toggle_auto: '1', other: 'k' }, chat: {} },
+      variables: { local: {}, global: { toggle_imgmode: '0', toggle_auto: '1', other: 'k', outer: '{{getglobalvar::other}}' }, chat: {} },
       dynamicMacros: {},
       extra: {},
     },
     commit: false,
     phase: 'prompt',
     userId,
+    ...extra,
   });
 }
 
@@ -99,4 +102,23 @@ test('preference read errors reject instead of returning stale cached output', a
   await resolve();
   (globalThis as any).spindle.userStorage.getJson = async () => { throw new Error('unavailable'); };
   await expect(resolve()).rejects.toThrow('Toggle preferences could not be read');
+});
+
+test('owned regex rules resolve macros returned by macros, owned preset text does not', async () => {
+  prefs.user = {};
+  install();
+  const sourceOwner = { extensionIdentifier: 'lumirealm' };
+  const nested = '{{getglobalvar::outer}}';
+  const preset = { sourceOwner, sourceHint: 'prompt_source:preset_block' };
+  expect((await resolve(nested, 'user', preset)).text).toBe('{{getglobalvar::other}}');
+  expect((await resolve(nested, 'user', { sourceOwner })).text).toBe('k');
+  expect((await resolve(nested, 'user', preset)).text).toBe('{{getglobalvar::other}}');
+
+  ownedRules = [
+    { find_regex: `a${nested}`, flags: 'g', metadata: { _risu: {} } },
+    { find_regex: `b${nested}`, flags: 'g', metadata: { _risu: { flag_actions: ['cbs'] } } },
+  ];
+  expect((await resolve(`a${nested}`, 'user', { sourceOwner })).text).toBe(`a${nested}`);
+  expect((await resolve(`b${nested}`, 'user', { sourceOwner })).text).toBe('b{{getglobalvar::other}}');
+  expect((await resolve(`c${nested}`, 'user', { sourceOwner })).text).toBe('ck');
 });
