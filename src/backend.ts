@@ -395,7 +395,7 @@ const { ensureActiveCardForChat, invalidatePending } = createActiveCardLoader({
   setActiveAssetIndexes,
   setActiveScriptstateDefaults,
   setActiveLorebook,
-  fetchLorebookForCharacter: (worldBookIds, userId) => fetchLorebookForCharacter(worldBookIds, userId),
+  fetchLorebookForCharacter,
   hasActiveLorebookForCharacter,
   getActiveLorebookByCharacter,
   setActiveCharacterImage: (chatId, url) => setActiveCharacterImage(chatId, url ?? ''),

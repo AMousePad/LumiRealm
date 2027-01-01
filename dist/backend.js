@@ -37915,7 +37915,7 @@ var init_backend4 = __esm(() => {
     setActiveAssetIndexes,
     setActiveScriptstateDefaults,
     setActiveLorebook,
-    fetchLorebookForCharacter: (worldBookIds, userId) => fetchLorebookForCharacter(worldBookIds, userId),
+    fetchLorebookForCharacter,
     hasActiveLorebookForCharacter,
     getActiveLorebookByCharacter,
     setActiveCharacterImage: (chatId, url) => setActiveCharacterImage(chatId, url ?? ""),
