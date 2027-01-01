@@ -50,6 +50,13 @@ describe("assetlist (cbs.ts:1340)", () => {
 });
 
 describe("prefillsupported (cbs.ts:1356)", () => {
+  test.each([
+    ["claude-opus-5", "0"], ["claude-opus-4-8", "0"], ["claude-opus-4-6", "0"], ["claude-sonnet-4-6", "0"], ["claude-haiku-5-5", "0"], ["claude-opus-4.6", "0"],
+    ["claude-opus-4-5-20251101", "1"], ["claude-haiku-4-5-20251001", "1"], ["claude-opus-4-1-20250805", "1"], ["claude-sonnet-4-20250514", "1"],
+    ["claude-3-7-sonnet-latest", "1"], ["claude-2.1", "1"], ["claude-instant-v1-100k", "1"], ["", "0"],
+  ])("%s -> %s", (aiModel, expected) => {
+    expect(call("prefillsupported", [], makeMockContext({ aiModel }))).toBe(expected);
+  });
   test("claude model → '1'", () => {
     expect(call("prefillsupported", [], makeMockContext({ aiModel: "claude-opus-4" }))).toBe("1");
     expect(call("prefillsupported", [], makeMockContext({ aiModel: "claude-haiku" }))).toBe("1");

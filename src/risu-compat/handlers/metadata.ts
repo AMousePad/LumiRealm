@@ -22,8 +22,12 @@ register("assetlist", (ctx) => {
 
 // cbs.ts.
 register("prefillsupported", (ctx) => {
-  return ctx.aiModel.startsWith("claude") ? "1" : "0";
-}, "'1' if the current AI model id starts with 'claude' (Claude supports prefill).");
+  if (!ctx.aiModel.startsWith("claude")) return "0";
+  // Risu's model list stops granting prefill from Claude 4.6 on, and a trailing date is not a minor version.
+  const version = /^claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(ctx.aiModel);
+  const major = Number(version?.[1] ?? 0);
+  return major > 4 || (major === 4 && Number(version?.[2] ?? 0) >= 6) ? "0" : "1";
+}, "'1' if the current AI model is a Claude model that accepts a prefilled reply.");
 
 register("file", (ctx, a) => {
   const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
