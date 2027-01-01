@@ -575,12 +575,12 @@ export function computeInjectAndPositionPlans(
     };
   });
 
-  // Targets pool: non-injector entries. Working content map so injectors stack.
+  // Targets pool: everything Risu keeps after the inject_lore pass. Working content map so injectors stack.
   // getStrippedContent returns the post-decorator body for entries with empty
   // stash; pass-through for properly-stashed entries.
   const targetContent: Map<string, string> = new Map();
   for (const c of classified) {
-    if (c.plan === null) {
+    if (!c.plan?.lore) {
       targetContent.set(c.entry.id, getStrippedContent(c.entry));
     }
   }
@@ -591,7 +591,7 @@ export function computeInjectAndPositionPlans(
     if (c.plan === null) continue;
     if (!c.plan.lore || !isActive(c.entry)) continue;
 
-    const targets = classified.filter((t) => t.plan === null && t.entry.comment === c.plan!.location);
+    const targets = classified.filter((t) => !t.plan?.lore && t.entry.comment === c.plan!.location);
     const target = targets.length > 1 ? targets.find((t) => isActive(t.entry)) ?? targets[0] : targets[0];
     if (!target) continue;
 
@@ -611,9 +611,7 @@ export function computeInjectAndPositionPlans(
   classified.reverse();
   for (const c of classified) {
     if (c.posPt === null || !isActive(c.entry)) continue;
-    const content = c.plan === null
-      ? (targetContent.get(c.entry.id) ?? getStrippedContent(c.entry))
-      : getStrippedContent(c.entry);
+    const content = targetContent.get(c.entry.id) ?? getStrippedContent(c.entry);
     const list = positionPtByName.get(c.posPt) ?? [];
     list.push(content);
     positionPtByName.set(c.posPt, list);
@@ -627,7 +625,7 @@ export function computeInjectAndPositionPlans(
       entryId: c.entry.id,
       loc: c.plan.location,
       operation: c.plan.operation,
-      content: getStrippedContent(c.entry),
+      content: targetContent.get(c.entry.id)!,
       param: c.plan.param,
     });
   }

@@ -50,6 +50,14 @@ describe('injected lore needs a key match, like Risu loadLoreBookV3Prompt', () =
     expect(run([{ ...entries[0]!, prevent_recursion: true }, entries[1]!], undefined, 1).positionPt).toEqual([]);
   });
 
+  test('an entry placed with inject_at can be extended too', () => {
+    const at = entry('note', { key: ['dragon'], content: '@@inject_at description\nAT' });
+    const lore = entry('lore', { constant: true, content: '@@inject_lore note\nEXTRA' });
+    expect(run([at, lore]).injectAt.map(plan => plan.content)).toEqual(['AT EXTRA']);
+    const other = entry('b', { comment: 'note', key: ['dragon'], content: 'B', priority: -1 });
+    expect(run([{ ...at, key: ['phoenix'] }, other, lore]).mutated).toEqual([{ entryId: 'b', content: 'B EXTRA' }]);
+  });
+
   test('of two targets with one name the active one is extended', () => {
     const result = run([
       entry('a', { comment: 'target', key: ['phoenix'], content: 'A', priority: 2 }),
