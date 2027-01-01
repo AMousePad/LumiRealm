@@ -95,7 +95,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     },
     onUnconfirmed: () => showUnsaved(NO_ANSWER),
     keepsText: isText,
-    // The backend stores the trimmed key, so a padded one never reads back as saved.
     // An empty local value counts as absent, so the shared one shows through.
     yields: (_key, value) => local.enabled && (value === '' || value === 'null'),
   });

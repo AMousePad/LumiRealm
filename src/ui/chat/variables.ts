@@ -36,6 +36,8 @@ export interface VariablesView {
   reset(): void;
   /** Returns whether the message was about a write or delete made here in this chat. */
   handleError(message: string): boolean;
+  /** Call when the answer to a refresh will not come. */
+  stopRefreshing(): void;
   resend(): void;
   destroy(): void;
 }
@@ -253,6 +255,7 @@ export function createVariablesView(deps: VariablesDeps): VariablesView {
       }
       return set !== undefined || removed !== undefined;
     },
+    stopRefreshing,
     resend() {
       edits.resend();
       for (const key of [...deleting.keys()]) remove(key);

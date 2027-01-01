@@ -17,7 +17,7 @@ export interface VariablesHandlerDeps {
     active: ActiveCard,
     chatId: string,
     userId: string,
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; required?: boolean },
   ) => Promise<void>;
 }
 
@@ -50,7 +50,7 @@ export function createVariablesHandlers(deps: VariablesHandlerDeps): {
     request_variables_snapshot: async (msg, ctx) => {
       const active = await deps.ensureActiveCardForChat(msg.chatId, null, ctx.userId);
       if (active) {
-        await deps.refreshVariables(active, msg.chatId, ctx.userId, { force: true });
+        await deps.refreshVariables(active, msg.chatId, ctx.userId, { force: true, required: true });
       } else {
         ctx.send({
           type: 'set_variables',

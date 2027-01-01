@@ -147,7 +147,7 @@ export interface VariablesTogglesService {
     active: ActiveCard,
     chatId: string,
     userId: string | undefined,
-    opts?: { force?: boolean; guiReload?: boolean },
+    opts?: { force?: boolean; guiReload?: boolean; required?: boolean },
   ) => Promise<void>;
   readonly writeLocalVariable: (
     chatId: string,
@@ -189,7 +189,8 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     active: ActiveCard,
     chatId: string,
     userId: string | undefined,
-    opts?: { force?: boolean; guiReload?: boolean },
+    /** `required` rejects instead of only logging when the chat cannot be read. */
+    opts?: { force?: boolean; guiReload?: boolean; required?: boolean },
   ): Promise<void> {
     if (userId === undefined) {
       log.debug(`variables.refresh: skip chat=${chatId},userId not yet captured`);
@@ -200,6 +201,7 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
       chat = (await spindle.chats.get(chatId, userId)) as { metadata?: unknown } | null;
     } catch (err) {
       log.warn(`variables.refresh: chats.get failed chat=${chatId}: ${errMsg(err)}`);
+      if (opts?.required) throw err;
       return;
     }
     const meta = (chat?.metadata ?? {}) as {
@@ -434,32 +436,22 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
       return { ok: false, reason: 'not a Risu-imported chat' };
     }
 
-    let chat: { metadata?: unknown } | null;
-    try {
-      chat = (await spindle.chats.get(deps.visibleChatForUser?.(userId) ?? chatId, userId)) as { metadata?: unknown } | null;
-    } catch (err) {
-      return { ok: false, reason: `chats.get failed: ${errMsg(err)}` };
-    }
-    const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-    const legacyGlobals = sanitizeVarMap((meta['macro_variables'] as { global?: unknown } | undefined)?.global);
     const storeKey = `toggle_${key}`;
-    let pinned = false;
-    const local = await updateLocalToggles(active, chatId, userId, (current) => {
-      pinned = current.enabled && value !== null;
-      return pinned ? { ...current, values: { ...current.values, [storeKey]: value! } } : withoutPin(current, storeKey);
+    let shared = false;
+    const { changed, ...result } = await updateLocalToggles(chatId, userId, async (current) => {
+      if (current.enabled && value !== null) return { ...current, values: { ...current.values, [storeKey]: value } };
+      const chat = (await spindle.chats.get(deps.visibleChatForUser?.(userId) ?? chatId, userId)) as { metadata?: { macro_variables?: { global?: unknown } } } | null;
+      // Saved before the pin goes, so a failure cannot leave the chat on an older shared value.
+      await writeTogglePreference(userId, storeKey, value, sanitizeVarMap(chat?.metadata?.macro_variables?.global));
+      shared = true;
+      return withoutPin(current, storeKey);
     });
-    if (!local.ok || pinned) return local;
-    try {
-      await writeTogglePreference(userId, storeKey, value, legacyGlobals);
-    } catch (err) {
-      return { ok: false, reason: `toggle preferences write failed: ${errMsg(err)}` };
+    if (shared) {
+      deps.invalidateUserToggleReaders?.(userId);
+      send({ type: 'toggle_preferences_changed', chatId }, userId);
     }
-
-    deps.invalidateUserToggleReaders?.(userId);
-    send({ type: 'toggle_preferences_changed', chatId }, userId);
-    invalidateMacroInterceptorForChat(chatId);
-    await refreshBgHtml(active, chatId, userId);
-    await refreshVariables(active, chatId, userId, { force: true });
+    if (shared || changed) await refreshAfterToggleChange(active, chatId, userId);
+    if (!result.ok) return result;
 
     log.info(
       `toggles.write: chat=${chatId} key=${storeKey} ` +
@@ -468,19 +460,23 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     return { ok: true };
   }
 
-  const localToggleUpdates = new Map<string, Promise<boolean>>();
+  async function refreshAfterToggleChange(active: ActiveCard, chatId: string, userId: string): Promise<void> {
+    invalidateMacroInterceptorForChat(chatId);
+    await refreshBgHtml(active, chatId, userId);
+    await refreshVariables(active, chatId, userId, { force: true });
+  }
 
+  /** Variable writes replace the whole chat metadata, so pins share their queue. */
   async function updateLocalToggles(
-    active: ActiveCard,
     chatId: string,
     userId: string,
-    change: (current: LocalToggles) => LocalToggles,
-  ): Promise<{ ok: boolean; reason?: string }> {
+    change: (current: LocalToggles) => LocalToggles | Promise<LocalToggles>,
+  ): Promise<{ ok: boolean; changed: boolean; reason?: string }> {
     const update = async (): Promise<boolean> => {
       // Built from the saved state because the in-memory copy can be stale, and this replaces the whole value.
       const previous = await loadLocalToggles(chatId, userId);
       if (!previous) throw new Error('chat not found');
-      const next = change(previous);
+      const next = await change(previous);
       if (next === previous) return false;
       const host = spindle as typeof spindle & { runtimeState: { write(chatId: string, command: RuntimeStateCommand, userId: string): Promise<unknown> } };
       expectChatChange(chatId);
@@ -488,32 +484,26 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
       recordLocalToggles(chatId, userId, next);
       return true;
     };
-    const queued = (localToggleUpdates.get(chatId) ?? Promise.resolve()).then(update, update);
-    localToggleUpdates.set(chatId, queued);
     try {
-      if (!await queued) return { ok: true };
+      return { ok: true, changed: await runChatMetadataExclusive(chatId, update) };
     } catch (err) {
-      return { ok: false, reason: `local toggles update failed: ${errMsg(err)}` };
-    } finally {
-      if (localToggleUpdates.get(chatId) === queued) localToggleUpdates.delete(chatId);
+      return { ok: false, changed: false, reason: errMsg(err) };
     }
-    invalidateMacroInterceptorForChat(chatId);
-    await refreshBgHtml(active, chatId, userId);
-    await refreshVariables(active, chatId, userId, { force: true });
-    return { ok: true };
   }
 
-  async function setLocalTogglesEnabled(chatId: string, enabled: boolean, userId: string): Promise<{ ok: boolean; reason?: string }> {
+  async function changeLocalToggles(chatId: string, userId: string, change: (current: LocalToggles) => LocalToggles): Promise<{ ok: boolean; reason?: string }> {
     const active = await ensureActiveCardForChat(chatId, null, userId);
     if (!active) return { ok: false, reason: 'not a Risu-imported chat' };
-    return updateLocalToggles(active, chatId, userId, (current) => ({ ...current, enabled }));
+    const { changed, ...result } = await updateLocalToggles(chatId, userId, change);
+    if (changed) await refreshAfterToggleChange(active, chatId, userId);
+    return result;
   }
 
-  async function removeLocalToggle(chatId: string, key: string, userId: string): Promise<{ ok: boolean; reason?: string }> {
-    const active = await ensureActiveCardForChat(chatId, null, userId);
-    if (!active) return { ok: false, reason: 'not a Risu-imported chat' };
-    return updateLocalToggles(active, chatId, userId, (current) => withoutPin(current, `toggle_${key}`));
-  }
+  const setLocalTogglesEnabled = (chatId: string, enabled: boolean, userId: string) =>
+    changeLocalToggles(chatId, userId, (current) => ({ ...current, enabled }));
+
+  const removeLocalToggle = (chatId: string, key: string, userId: string) =>
+    changeLocalToggles(chatId, userId, (current) => withoutPin(current, `toggle_${key}`));
 
   return { refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, setLocalTogglesEnabled, removeLocalToggle };
 }

@@ -27044,6 +27044,8 @@ function setButtonBusy(button, label, busy, disabled = busy) {
 var OWNERS = {
   request_settings: "settings",
   update_settings: "settings",
+  request_toggle_definitions: "chat",
+  request_variables_snapshot: "chat",
   set_toggle: "chat",
   set_local_toggles: "chat",
   remove_local_toggle: "chat",
@@ -34849,6 +34851,7 @@ class Edits {
     this.revert(key);
     const pending = this.#pending.get(key) ?? { base: this.options.read(key), values: [], timer: undefined };
     pending.values.push(value);
+    this.#pending.delete(key);
     this.#pending.set(key, pending);
     this.#dispatch(key, pending, value);
   }
@@ -35908,6 +35911,7 @@ function createVariablesView(deps) {
       }
       return set !== undefined || removed !== undefined;
     },
+    stopRefreshing,
     resend() {
       edits.resend();
       for (const key of [...deleting.keys()])
@@ -36010,6 +36014,17 @@ function mountChat({ root, sendToBackend, log }) {
     failures.replaceChildren(notice(next.body, { tone: "bad", title: next.title, onDismiss: clearFailure }));
     failures.hidden = false;
   }
+  function showLoadFailure(what, message) {
+    const held = what === "toggles" ? definitions : snapshot;
+    showFailure({
+      title: `Could not load the ${what}`,
+      body: el("div", "lr-stack lr-stack-tight", message, el("div", "lr-actions", button("Try again", () => {
+        clearFailure();
+        requestState();
+      }, { small: true, icon: "refresh" }))),
+      resolved: () => (what === "toggles" ? definitions : snapshot) !== held
+    });
+  }
   function requestState() {
     if (chatId === null)
       return;
@@ -36063,8 +36078,11 @@ function mountChat({ root, sendToBackend, log }) {
         if (!accepts(definitions, msg))
           return;
         definitions = msg;
-        if (chatId !== null)
-          applyDefinitions();
+        if (chatId === null)
+          return;
+        applyDefinitions();
+        if (failure?.resolved())
+          clearFailure();
       } else if (msg.type === "set_variables") {
         if (!accepts(snapshot, msg))
           return;
@@ -36081,6 +36099,15 @@ function mountChat({ root, sendToBackend, log }) {
       } else if (msg.type === "error") {
         if (errorOwner(msg) !== "chat")
           return;
+        if (msg.request === "request_toggle_definitions") {
+          showLoadFailure("toggles", errorText(msg));
+          return;
+        }
+        if (msg.request === "request_variables_snapshot") {
+          variables.stopRefreshing();
+          showLoadFailure("variables", errorText(msg));
+          return;
+        }
         const variable = msg.request === "set_variable" || msg.request === "delete_variable";
         if (variable ? variables.handleError(msg.message) : toggles.handleError(errorText(msg)))
           log.warn(`chat: ${msg.message}`);

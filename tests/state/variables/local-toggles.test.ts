@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { createDisplayWritebackHandlers } from '../../../src/handlers/display-writeback.js';
 import { createVariablesTogglesService } from '../../../src/state/variables/variables-toggles.js';
 import { VariableStateStore } from '../../../src/state/variables/variables-state.js';
 import { ToggleStateStore } from '../../../src/state/variables/toggle-state.js';
@@ -64,7 +65,7 @@ test('a failed write is reported and keeps the previous value', async () => {
   const toggles = service();
   await toggles.setLocalTogglesEnabled(CHAT, true, USER);
   fail = true;
-  expect(await toggles.writeToggleValue(CHAT, 'shared', '0', USER)).toEqual({ ok: false, reason: 'local toggles update failed: offline' });
+  expect(await toggles.writeToggleValue(CHAT, 'shared', '0', USER)).toEqual({ ok: false, reason: 'offline' });
   expect(pinnedToggleValues(CHAT, USER)).toEqual({});
 });
 
@@ -117,4 +118,46 @@ test('a load that began before a save does not bring back the old pins', async (
   expect(pinnedToggleValues(CHAT, USER)).toEqual({ toggle_a: '9' });
   await toggles.writeToggleValue(CHAT, 'b', '3', USER);
   expect(readLocalToggles(metadata).values).toEqual({ toggle_a: '9', toggle_b: '3' });
+});
+
+test('a pin set while another write replaces the chat metadata is kept', async () => {
+  const toggles = service();
+  metadata[LOCAL_TOGGLES_KEY] = { enabled: true, values: { toggle_a: '0' } };
+  (globalThis as any).spindle.chats.update = async (_chat: string, patch: { metadata: Record<string, unknown> }) => { await Bun.sleep(3); metadata = patch.metadata; };
+  const ctx = { userId: USER, log: { info() {}, warn() {} }, errMsg: String } as never;
+  await Promise.all([
+    createDisplayWritebackHandlers().display_writeback({ type: 'display_writeback', chatId: CHAT, vars: { x: '1' } } as never, ctx),
+    toggles.writeToggleValue(CHAT, 'a', '7', USER),
+    toggles.writeLocalVariable(CHAT, 'y', '2', USER),
+  ]);
+  expect(readLocalToggles(metadata).values).toEqual({ toggle_a: '7' });
+  expect(metadata['chat_variables']).toEqual({ x: '1', y: '2' });
+});
+
+test('a shared change is saved before the pin it replaces goes away', async () => {
+  const toggles = service();
+  metadata[LOCAL_TOGGLES_KEY] = { enabled: false, values: { toggle_shared: '0' } };
+  const { setJson } = (globalThis as any).spindle.userStorage;
+  (globalThis as any).spindle.userStorage.setJson = async () => { throw new Error('disk full'); };
+  expect(await toggles.writeToggleValue(CHAT, 'shared', '7', USER)).toMatchObject({ ok: false, reason: 'disk full' });
+  expect(readLocalToggles(metadata).values).toEqual({ toggle_shared: '0' });
+  (globalThis as any).spindle.userStorage.setJson = setJson;
+  sent.length = 0;
+  await toggles.writeToggleValue(CHAT, 'shared', '7', USER);
+  expect(sent.flatMap(message => message.type === 'set_variables' ? [message.scopes.global.toggle_shared] : [])).toEqual(['7']);
+});
+
+test('a change sent before local toggles are turned on stays shared', async () => {
+  const toggles = service();
+  await Promise.all([toggles.writeToggleValue(CHAT, 'shared', '7', USER), toggles.setLocalTogglesEnabled(CHAT, true, USER)]);
+  expect(stored).toEqual({ toggle_shared: '7' });
+  expect(readLocalToggles(metadata)).toEqual({ enabled: true, values: {} });
+});
+
+test('an unreadable chat rejects a refresh the user asked for, and only that one', async () => {
+  const toggles = service();
+  failRead = true;
+  const active = { lumirealm: { user_overrides: {} }, card: { character_id: 'c', risuPayload: {} } } as unknown as ActiveCard;
+  await toggles.refreshVariables(active, CHAT, USER, { force: true });
+  await expect(toggles.refreshVariables(active, CHAT, USER, { force: true, required: true })).rejects.toThrow('unreachable');
 });

@@ -385,6 +385,31 @@ test('the translate switch swaps labels, options and sources in place without to
   }
 });
 
+test('unanswered writes are repeated in the order they were last made', () => {
+  const h = loaded();
+  h.control('Background music').click();
+  h.root.querySelector<HTMLInputElement>('input[aria-label="Local Toggles"]')!.click();
+  h.control('Background music').click();
+  h.take();
+  h.panel.onReconnect!();
+  expect(h.take().slice(0, 2).map(msg => msg.type)).toEqual(['set_local_toggles', 'set_toggle']);
+});
+
+test.each([
+  ['request_toggle_definitions', 'toggles'], ['request_variables_snapshot', 'variables'],
+] as const)('a failed %s is shown with a retry until the answer comes', (request, what) => {
+  const h = mount();
+  h.take();
+  h.push({ type: 'error', request, message: 'unreadable' });
+  expect(h.root.querySelector('[role=alert]')!.textContent).toContain(`Could not load the ${what}`);
+  h.button('Try again').click();
+  expect(h.take().map(msg => msg.type)).toEqual(['request_toggle_definitions', 'request_variables_snapshot']);
+  h.push({ type: 'error', request, message: 'unreadable' });
+  if (what === 'toggles') h.definitions(TOGGLES);
+  else h.values(2, { global: BASE });
+  expect(h.root.querySelector('[role=alert]')).toBeNull();
+});
+
 describe('unconfirmed writes', () => {
   let timers: ReturnType<typeof holdTimers>;
   beforeEach(() => { timers = holdTimers(CONFIRM_MS); });

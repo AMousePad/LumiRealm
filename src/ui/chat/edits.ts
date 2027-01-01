@@ -84,6 +84,8 @@ export class Edits {
     this.revert(key);
     const pending = this.#pending.get(key) ?? { base: this.options.read(key), values: [], timer: undefined };
     pending.values.push(value);
+    // Resending follows this order, and turning Local Toggles on changes where later writes go.
+    this.#pending.delete(key);
     this.#pending.set(key, pending);
     this.#dispatch(key, pending, value);
   }

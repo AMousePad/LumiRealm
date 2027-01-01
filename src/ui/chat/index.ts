@@ -1,5 +1,5 @@
 import type { BackendToFrontend } from '../../types/messages.js';
-import { el, emptyState, notice, segments } from '../kit/elements.js';
+import { button, el, emptyState, notice, segments } from '../kit/elements.js';
 import type { Panel, PanelDeps } from '../panel.js';
 import { errorOwner, errorText } from '../request-errors.js';
 import type { Failure } from './failure.js';
@@ -98,6 +98,16 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
     failures.hidden = false;
   }
 
+  function showLoadFailure(what: 'toggles' | 'variables', message: string): void {
+    const held = what === 'toggles' ? definitions : snapshot;
+    showFailure({
+      title: `Could not load the ${what}`,
+      body: el('div', 'lr-stack lr-stack-tight', message, el('div', 'lr-actions',
+        button('Try again', () => { clearFailure(); requestState(); }, { small: true, icon: 'refresh' }))),
+      resolved: () => (what === 'toggles' ? definitions : snapshot) !== held,
+    });
+  }
+
   function requestState(): void {
     if (chatId === null) return;
     sendToBackend({ type: 'request_toggle_definitions', chatId });
@@ -152,7 +162,9 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
       if (msg.type === 'set_toggle_definitions') {
         if (!accepts(definitions, msg)) return;
         definitions = msg;
-        if (chatId !== null) applyDefinitions();
+        if (chatId === null) return;
+        applyDefinitions();
+        if (failure?.resolved()) clearFailure();
       } else if (msg.type === 'set_variables') {
         if (!accepts(snapshot, msg)) return;
         const { seq, scopes, defaults, defaultsCardSide = defaults, characterId = null, ts, localToggles } = msg;
@@ -165,6 +177,12 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
         if (chatId !== null && msg.chatId !== chatId) sendToBackend({ type: 'request_variables_snapshot', chatId });
       } else if (msg.type === 'error') {
         if (errorOwner(msg) !== 'chat') return;
+        if (msg.request === 'request_toggle_definitions') { showLoadFailure('toggles', errorText(msg)); return; }
+        if (msg.request === 'request_variables_snapshot') {
+          variables.stopRefreshing();
+          showLoadFailure('variables', errorText(msg));
+          return;
+        }
         const variable = msg.request === 'set_variable' || msg.request === 'delete_variable';
         if (variable ? variables.handleError(msg.message) : toggles.handleError(errorText(msg))) log.warn(`chat: ${msg.message}`);
       }

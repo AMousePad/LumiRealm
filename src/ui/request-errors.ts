@@ -7,6 +7,8 @@ type Owner = 'settings' | 'chat' | 'inspect' | 'library';
 const OWNERS: Partial<Record<FrontendToBackend['type'], Owner>> = {
   request_settings: 'settings',
   update_settings: 'settings',
+  request_toggle_definitions: 'chat',
+  request_variables_snapshot: 'chat',
   set_toggle: 'chat',
   set_local_toggles: 'chat',
   remove_local_toggle: 'chat',
