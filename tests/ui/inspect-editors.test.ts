@@ -182,13 +182,11 @@ describe('replies that do not match the latest text', () => {
     jest.useFakeTimers();
     h.data(C1, { backgroundHtml: 'card' });
     h.section('HTML');
-    for (const act of [() => h.control('Reset to card').click(), () => { h.type(h.editor(), ''); ctrlEnter(); }]) {
-      act();
-      h.data(C1, { backgroundHtml: 'card' });
-      jest.advanceTimersByTime(31_000);
-      expect([h.editor().value, stateText()]).toEqual(['card', 'The card already uses this text']);
-      expect(h.root.querySelector('[role=alert]')).toBeNull();
-    }
+    h.control('Reset to card').click();
+    h.data(C1, { backgroundHtml: 'card' });
+    jest.advanceTimersByTime(31_000);
+    expect([h.editor().value, stateText()]).toEqual(['card', 'The card already uses this text']);
+    expect(h.root.querySelector('[role=alert]')).toBeNull();
   });
 });
 
@@ -299,10 +297,10 @@ describe('background HTML', () => {
     h.data(C1, { backgroundHtml: '<i>y</i>' });
     h.type(h.editor(), '');
     h.control('Save').click();
-    expect(h.sent.at(-1)).toEqual({ type: 'set_background_html', characterId: 'c1', html: null });
-    h.data(C1, { backgroundHtml: '<b>x</b>' });
-    expect(h.editor().value).toBe('<b>x</b>');
-    expect(stateText()).toBe('Saved');
+    expect(h.sent.at(-1)).toEqual({ type: 'set_background_html', characterId: 'c1', html: '' });
+    h.data(C1, { backgroundHtml: null });
+    expect(h.editor().value).toBe('');
+    expect(stateText()).toBe('Empty');
     h.control('Reset to card').click();
     expect(h.sent.at(-1)).toEqual({ type: 'set_background_html', characterId: 'c1', html: null });
   });
@@ -318,6 +316,15 @@ describe('background HTML', () => {
     h.type(h.editor(), '<p>');
     ctrlEnter();
     expect(h.sent.at(-1)).toEqual({ type: 'set_module_background_embedding', moduleId: 'm1', html: '<p>' });
+  });
+
+  test('a reset the backend refuses says why', () => {
+    h.data(C1, { backgroundHtml: 'mine' });
+    h.section('HTML');
+    h.control('Reset to card').click();
+    h.push({ type: 'error', request: 'set_background_html', message: 'Import it again to get it back.' });
+    expect(h.root.querySelector('[role=alert]')!.textContent).toContain('Import it again');
+    expect(h.editor().value).toBe('mine');
   });
 
   test('stored text with Windows line endings is not seen as an edit', () => {

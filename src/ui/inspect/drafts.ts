@@ -26,8 +26,8 @@ interface TriggerMark {
   open: boolean;
 }
 
-/** `exact` stores the sent text. `empty` and `reset` make the card's own text come back, which cannot be predicted. */
-export type SaveMode = 'exact' | 'empty' | 'reset';
+/** `exact` stores the sent text. `reset` makes the card's own text come back, which cannot be predicted. */
+export type SaveMode = 'exact' | 'reset';
 
 interface SentSave {
   text: string;
@@ -157,7 +157,7 @@ export function createDraftStore(onChange: () => void): DraftStore {
       return false;
     }
     const confirmed = save.mode === 'exact' ? value === save.text && save.after === null
-      : (save.mode === 'empty' && value === '') || (cardText ?? (value !== save.from && !draft.sent.includes(value)));
+      : cardText ?? (value !== save.from && !draft.sent.includes(value));
     const untouched = draft.text === save.text;
     draft.base = value;
     if (!confirmed) {

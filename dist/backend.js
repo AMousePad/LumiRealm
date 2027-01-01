@@ -1172,7 +1172,7 @@ function buildSyntheticStoredCard(characterId, data, risuai, attachedModules = [
   const cardUtilityBot = typeof lumiUtilityBot === "boolean" ? lumiUtilityBot : typeof risuai.utilityBot === "boolean" ? risuai.utilityBot : false;
   const utilityBot = data.user_overrides.utility_bot_override ?? cardUtilityBot;
   const lumiBg = data.payload.background_html;
-  const backgroundHtml = typeof lumiBg === "string" && lumiBg.length > 0 ? lumiBg : typeof risuai.backgroundHTML === "string" && risuai.backgroundHTML.length > 0 ? risuai.backgroundHTML : null;
+  const backgroundHtml = typeof lumiBg === "string" && lumiBg.length > 0 ? lumiBg : data.payload.background_html_source !== "" && typeof risuai.backgroundHTML === "string" && risuai.backgroundHTML.length > 0 ? risuai.backgroundHTML : null;
   const baseRequires = data.payload.requires;
   const baseTrigCount = data.payload.triggers.length;
   const baseLuaCount = data.payload.lua_scripts.length;
@@ -19101,22 +19101,18 @@ function createViewerHandlers(deps) {
       if (deps.blockedByRepair(ctx.userId, msg.type))
         throw new Error(REPAIR_IN_PROGRESS);
       const characterId = msg.characterId;
-      const raw = typeof msg.html === "string" && msg.html.length > 0 ? msg.html : null;
+      const raw = msg.html;
       let characterName = characterId;
       let prepared = null;
       const updated = await deps.updateLumirealm(deps.charactersApi(), characterId, ctx.userId, (cur) => {
         if (raw === null) {
-          const cardSide = extractCardSideBackgroundHtml(cur);
-          if (cardSide !== null) {
-            prepared = prepareBackgroundHtmlForRuntime(cardSide, {
-              regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? "")
-            });
-          }
-          const { background_html_source: _omit, ...restPayload } = {
-            ...cur.payload,
-            background_html: cardSide === null ? cur.payload.background_html : prepared.translated
-          };
-          return { ...cur, payload: restPayload };
+          if (!cur.source)
+            throw new Error("This card was imported before 0.3.0, so its own background is not stored. Import it again to get it back.");
+          prepared = prepareBackgroundHtmlForRuntime(extractCardSideBackgroundHtml(cur), {
+            regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? "")
+          });
+          const { background_html_source: _omit, ...restPayload } = cur.payload;
+          return { ...cur, payload: { ...restPayload, background_html: prepared.translated } };
         }
         prepared = prepareBackgroundHtmlForRuntime(raw, {
           regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? "")

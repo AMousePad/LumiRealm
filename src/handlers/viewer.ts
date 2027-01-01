@@ -103,25 +103,20 @@ export function createViewerHandlers(deps: ViewerHandlerDeps): {
     set_background_html: async (msg, ctx) => {
       if (deps.blockedByRepair(ctx.userId, msg.type)) throw new Error(REPAIR_IN_PROGRESS);
       const characterId = msg.characterId;
-      const raw = typeof msg.html === 'string' && msg.html.length > 0 ? msg.html : null;
+      const raw = msg.html;
 
       let characterName = characterId;
       let prepared: ReturnType<typeof prepareBackgroundHtmlForRuntime> | null = null;
 
       const updated = await deps.updateLumirealm(deps.charactersApi(), characterId, ctx.userId, (cur) => {
         if (raw === null) {
-          const cardSide = extractCardSideBackgroundHtml(cur);
-          if (cardSide !== null) {
-            prepared = prepareBackgroundHtmlForRuntime(cardSide, {
-              regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? ''),
-            });
-          }
-          const { background_html_source: _omit, ...restPayload } = {
-            ...cur.payload,
-            background_html: cardSide === null ? cur.payload.background_html : (prepared!.translated),
-          };
+          if (!cur.source) throw new Error('This card was imported before 0.3.0, so its own background is not stored. Import it again to get it back.');
+          prepared = prepareBackgroundHtmlForRuntime(extractCardSideBackgroundHtml(cur), {
+            regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? ''),
+          });
+          const { background_html_source: _omit, ...restPayload } = cur.payload;
           void _omit;
-          return { ...cur, payload: restPayload };
+          return { ...cur, payload: { ...restPayload, background_html: prepared.translated } };
         }
         prepared = prepareBackgroundHtmlForRuntime(raw, {
           regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? ''),

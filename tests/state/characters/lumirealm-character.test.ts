@@ -650,6 +650,11 @@ describe('buildSyntheticStoredCard', () => {
     });
   });
 
+  test('a background the user saved as empty stays empty', () => {
+    const data = buildLumirealmData(makePayload({ background_html: null, background_html_source: '' }), '0.1.0');
+    expect(buildSyntheticStoredCard('c-1', data, { backgroundHTML: '<bg />' }).risuPayload.background_html).toBeNull();
+  });
+
   test('falls back to extensions[risuai].backgroundHTML when lumirealm.payload.background_html is null', () => {
     // Realistic case: lumirealm.payload was written by an old version
     // of the extension before the regression fix put background_html

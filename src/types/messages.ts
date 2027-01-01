@@ -376,7 +376,7 @@ export type FrontendToBackend =
       triggerIndex: number;
       lua: string;
     }
-  // Empty string OR null clears. Triggers active-card invalidation so next chat-tick repaints.
+  // `null` restores the card's own background. An empty string leaves the card without one.
   | {
       type: 'set_background_html';
       characterId: string;

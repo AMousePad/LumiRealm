@@ -32662,7 +32662,7 @@ function createDraftStore(onChange) {
         discard(draft);
       return false;
     }
-    const confirmed = save.mode === "exact" ? value === save.text && save.after === null : save.mode === "empty" && value === "" || (cardText ?? (value !== save.from && !draft.sent.includes(value)));
+    const confirmed = save.mode === "exact" ? value === save.text && save.after === null : cardText ?? (value !== save.from && !draft.sent.includes(value));
     const untouched = draft.text === save.text;
     draft.base = value;
     if (!confirmed) {
@@ -34000,7 +34000,7 @@ function createTextSection(field, deps) {
       const draft = deps.drafts.get(data.source, field.id);
       if (!draft)
         return;
-      deps.drafts.saving(draft, field.fallsBack(data, draft.text) ? "empty" : "exact");
+      deps.drafts.saving(draft, "exact");
       deps.send(field.message(data, draft.text));
       deps.changed();
     },
@@ -34041,8 +34041,7 @@ affection=0`,
       type: "set_default_variables_text",
       characterId: data.source.characterId,
       text
-    }),
-    fallsBack: () => false
+    })
   }, deps);
 }
 function createHtmlSection(deps) {
@@ -34059,8 +34058,7 @@ function createHtmlSection(deps) {
     read: (data) => data.backgroundHtml ?? "",
     idle: (data) => data.backgroundHtml ? "Saved" : "Empty",
     canReset: (data) => data.source.kind === "character",
-    message: ({ source }, text) => source.kind === "character" ? { type: "set_background_html", characterId: source.characterId, html: text || null } : { type: "set_module_background_embedding", moduleId: source.moduleId, html: text || null },
-    fallsBack: (data, text) => data.source.kind === "character" && text === ""
+    message: ({ source }, text) => source.kind === "character" ? { type: "set_background_html", characterId: source.characterId, html: text } : { type: "set_module_background_embedding", moduleId: source.moduleId, html: text }
   }, deps);
 }
 

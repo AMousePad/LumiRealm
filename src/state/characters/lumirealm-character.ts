@@ -436,7 +436,7 @@ export function buildSyntheticStoredCard(
   const backgroundHtml =
     typeof lumiBg === 'string' && lumiBg.length > 0
       ? lumiBg
-      : typeof risuai.backgroundHTML === 'string' && risuai.backgroundHTML.length > 0
+      : data.payload.background_html_source !== '' && typeof risuai.backgroundHTML === 'string' && risuai.backgroundHTML.length > 0
         ? risuai.backgroundHTML
         : null;
 
