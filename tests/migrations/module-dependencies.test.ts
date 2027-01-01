@@ -38,9 +38,9 @@ function makeDeps(overrides: Partial<ModuleMigrationDeps> = {}): ModuleMigration
 describe('module migration dependencies', () => {
   test('keeps the historical migration registry', () => {
     expect(MODULE_MIGRATIONS.map(({ version }) => version)).toEqual([
-      5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+      5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
     ]);
-    expect(CURRENT_MODULE_SCHEMA_VERSION).toBe(21);
+    expect(CURRENT_MODULE_SCHEMA_VERSION).toBe(22);
   });
 
   test('v5 refreshes attachments and keeps operational failures nonfatal', async () => {

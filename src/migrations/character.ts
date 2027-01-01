@@ -10,6 +10,7 @@ import { stripLegacyIslandWrappers } from '../core/mappers/island-merge.js';
 import { regexRowTargetsDisplay } from './regex-row.js';
 import { unicodeRegexPatch } from './regex-unicode.js';
 import { lorePriorityPatch, lorePriorityTargets } from './lore-priority.js';
+import { anySecondaryKeyPatch, anySecondaryKeyTargets, beforeAnySecondaryKey } from './lore-secondary-keys.js';
 import { createEmbeddedSourceRetirementPatch, embeddedSourceScriptId, isCharacterSource } from './embedded-sources.js';
 import type { LumiBundle } from '../core/pipeline/index.js';
 import type { SvgRasterTask } from '../core/svg-rasterize.js';
@@ -32,6 +33,7 @@ import {
 export interface LiveWorldBookEntry {
   readonly id: string;
   readonly priority?: number;
+  readonly selective_logic?: number;
   readonly exclude_greeting: boolean;
   readonly extensions: Readonly<Record<string, unknown>> | null;
 }
@@ -68,6 +70,7 @@ export interface MigrationDeps {
     input: {
       readonly exclude_greeting: boolean;
       readonly priority?: number;
+      readonly selective_logic?: number;
       readonly extensions: Readonly<Record<string, unknown>>;
     },
     userId: string,
@@ -463,7 +466,7 @@ async function applyV6BackfillArrayIndex(
   // _risu_array_index is excluded from _risu_source_hash (lorebook-hash.ts),
   // so old + new hashes match for the same source row.
   const indexBySourceHash = new Map<string, number>();
-  for (const e of args.newBundle.worldBookEntries) {
+  for (const e of beforeAnySecondaryKey(args.newBundle.worldBookEntries)) {
     const ext = (e.extensions ?? {}) as Record<string, unknown>;
     const hash = ext['_risu_source_hash'];
     const idx = ext['_risu_array_index'];
@@ -724,7 +727,7 @@ async function applyV15ExcludeGreetingPerEntry(
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
   const targetBySourceHash = new Map<string, string>();
-  for (const entry of args.newBundle.worldBookEntries) {
+  for (const entry of beforeAnySecondaryKey(args.newBundle.worldBookEntries)) {
     const record = entry as unknown as Record<string, unknown>;
     const extensions = entry.extensions as Record<string, unknown>;
     const currentHash = extensions['_risu_source_hash'];
@@ -833,7 +836,7 @@ async function applyV26RestoreLorePriority(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  const targets = lorePriorityTargets(args.newBundle.worldBookEntries as unknown as Record<string, unknown>[]);
+  const targets = lorePriorityTargets(beforeAnySecondaryKey(args.newBundle.worldBookEntries) as unknown as Record<string, unknown>[]);
   let updated = 0;
   for (const bookId of await deps.getCharacterWorldBookIds(args.characterId, args.userId)) {
     for (const entry of await deps.listWorldBookEntries(bookId, args.userId)) {
@@ -847,6 +850,25 @@ async function applyV26RestoreLorePriority(
     }
   }
   return { nextEnvelope: args.envelope, notes: [`restored priority on ${updated} lore entries`] };
+}
+
+async function applyV29MatchAnySecondaryKey(
+  args: CharacterMigrationStepArgs,
+  deps: MigrationDeps,
+): Promise<CharacterMigrationStepResult> {
+  const targets = anySecondaryKeyTargets(args.newBundle.worldBookEntries as unknown as Record<string, unknown>[]);
+  if (targets.size === 0) return { nextEnvelope: args.envelope, notes: ['no lore entries with secondary keys'] };
+  let updated = 0;
+  for (const bookId of await deps.getCharacterWorldBookIds(args.characterId, args.userId)) {
+    for (const entry of await deps.listWorldBookEntries(bookId, args.userId)) {
+      if (entry.extensions?.['_risu_module_id']) continue;
+      const patch = anySecondaryKeyPatch(entry, targets);
+      if (!patch) continue;
+      await deps.updateWorldBookEntryActivation(entry.id, { ...patch, exclude_greeting: entry.exclude_greeting }, args.userId);
+      updated += 1;
+    }
+  }
+  return { nextEnvelope: args.envelope, notes: [`updated secondary key matching on ${updated} lore entries`] };
 }
 
 export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
@@ -1056,6 +1078,12 @@ export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
         notes: [`retired ${retired.size} unchanged character regex rows; refreshed trigger ownership`],
       };
     },
+  },
+  {
+    version: 29,
+    description: 'Match any secondary key on source-matched lore entries, like Risu, instead of requiring all of them.',
+    touches: ['world_book_entries'],
+    apply: applyV29MatchAnySecondaryKey,
   },
 ];
 

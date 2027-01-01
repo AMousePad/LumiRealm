@@ -110,6 +110,7 @@ describe('key matching', () => {
     expect(active({ key: ['/DRAG\\w+/i'], use_regex: true })).toBe(true);
     expect(active({ key: ['('], use_regex: true })).toBe(false);
     expect(active({ key: ['dragon'], selective: true, selective_logic: 2, keysecondary: ['wakes', 'sleeps'] })).toBe(true);
+    expect(active({ key: ['dragon'], selective: true, selective_logic: 0, keysecondary: ['wakes', 'sleeps'] })).toBe(false);
     expect(active({ key: ['dragon'], selective: true, selective_logic: 1, keysecondary: ['wakes', 'sleeps'] })).toBe(false);
     expect(active({ key: ['dragon'], selective: true, selective_logic: 3, keysecondary: ['wakes', 'sleeps'] })).toBe(true);
     expect(active({ key: ['dragon'], selective: true, keysecondary: ['wakes'] })).toBe(false);

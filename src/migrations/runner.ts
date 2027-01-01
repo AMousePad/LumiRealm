@@ -309,6 +309,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         const out: {
           id: string;
           priority?: number;
+          selective_logic?: number;
           exclude_greeting: boolean;
           extensions: Record<string, unknown> | null;
         }[] = [];
@@ -329,6 +330,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
             out.push({
               id,
               priority: e.priority,
+              selective_logic: e.selective_logic,
               exclude_greeting: ee.exclude_greeting === true,
               extensions: ext,
             });
@@ -489,6 +491,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         const out: {
           id: string;
           priority?: number;
+          selective_logic?: number;
           exclude_greeting: boolean;
           extensions: Record<string, unknown> | null;
         }[] = [];
@@ -511,6 +514,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
             out.push({
               id: entry.id,
               priority: entry.priority,
+              selective_logic: entry.selective_logic,
               exclude_greeting: entryRecord.exclude_greeting === true,
               extensions,
             });

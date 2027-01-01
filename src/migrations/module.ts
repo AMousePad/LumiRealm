@@ -10,6 +10,7 @@ import { stripLegacyIslandWrappers } from '../core/mappers/island-merge.js';
 import { regexRowTargetsDisplay } from './regex-row.js';
 import { unicodeRegexPatch } from './regex-unicode.js';
 import { lorePriorityPatch, lorePriorityTargets } from './lore-priority.js';
+import { anySecondaryKeyPatch, anySecondaryKeyTargets, beforeAnySecondaryKey } from './lore-secondary-keys.js';
 import {
   computeEntrySourceHash,
   LEGACY_ENTRY_HASH_FIELDS_V1,
@@ -19,6 +20,7 @@ import {
 interface LiveModuleWorldBookEntry {
   readonly id: string;
   readonly priority?: number;
+  readonly selective_logic?: number;
   readonly exclude_greeting: boolean;
   readonly extensions: Readonly<Record<string, unknown>> | null;
 }
@@ -48,6 +50,7 @@ export interface ModuleMigrationDeps {
     input: {
       readonly exclude_greeting: boolean;
       readonly priority?: number;
+      readonly selective_logic?: number;
       readonly extensions: Readonly<Record<string, unknown>>;
     },
   ) => Promise<void>;
@@ -270,11 +273,11 @@ async function applyV10ExcludeGreetingPerEntry(
     };
   }
 
-  const projected = projectModuleLorebookForCreate(
+  const projected = beforeAnySecondaryKey(projectModuleLorebookForCreate(
     lorebook,
     args.env.id,
     worldBookId,
-  );
+  ));
   const targetBySourceHash = new Map<string, string>();
   for (const entry of projected) {
     const extensions = entry['extensions'];
@@ -410,7 +413,7 @@ async function applyV20RestoreLorePriority(
 ): Promise<ModuleMigrationStepResult> {
   const bookId = args.env.installed_world_book_id;
   if (!bookId) return { nextEnv: args.env, notes: ['module has no installed world book'] };
-  const projected = projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId);
+  const projected = beforeAnySecondaryKey(projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId));
   const targets = lorePriorityTargets(projected);
   let updated = 0;
   for (const entry of await deps.listWorldBookEntries(bookId)) {
@@ -423,6 +426,25 @@ async function applyV20RestoreLorePriority(
     updated += 1;
   }
   return { nextEnv: args.env, notes: [`restored priority on ${updated} lore entries`] };
+}
+
+async function applyV22MatchAnySecondaryKey(
+  args: ModuleMigrationStepArgs,
+  deps: ModuleMigrationDeps,
+): Promise<ModuleMigrationStepResult> {
+  const bookId = args.env.installed_world_book_id;
+  if (!bookId) return { nextEnv: args.env, notes: ['module has no installed world book'] };
+  const targets = anySecondaryKeyTargets(projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId));
+  if (targets.size === 0) return { nextEnv: args.env, notes: ['no lore entries with secondary keys'] };
+  let updated = 0;
+  for (const entry of await deps.listWorldBookEntries(bookId)) {
+    if (entry.extensions?.['_risu_module_id'] !== args.env.id) continue;
+    const patch = anySecondaryKeyPatch(entry, targets);
+    if (!patch) continue;
+    await deps.updateWorldBookEntryActivation(entry.id, { ...patch, exclude_greeting: entry.exclude_greeting });
+    updated += 1;
+  }
+  return { nextEnv: args.env, notes: [`updated secondary key matching on ${updated} lore entries`] };
 }
 
 export const MODULE_MIGRATIONS: readonly ModuleMigrationStep[] = [
@@ -544,6 +566,12 @@ export const MODULE_MIGRATIONS: readonly ModuleMigrationStep[] = [
       if (result.failed > 0) throw new Error(`failed to restore Unicode flags on ${result.failed} module regex rows`);
       return { nextEnv: args.env, notes: [`restored Unicode flags on ${result.updated} regex rows`] };
     },
+  },
+  {
+    version: 22,
+    description: 'Match any secondary key on source-matched module lore, like Risu, instead of requiring all of them.',
+    touches: ['world_book_entries'],
+    apply: applyV22MatchAnySecondaryKey,
   },
 ];
 

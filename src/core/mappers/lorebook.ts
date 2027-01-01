@@ -115,6 +115,8 @@ export interface MappedLoreBookEntry {
   };
 }
 
+export const ANY_SECONDARY_KEY = 2;
+
 export function mapLoreBookEntry(
   entry: LoreBook,
   worldBookId: string,
@@ -162,12 +164,13 @@ export function mapLoreBookEntryWithStats(
     dropped: applied.dropped.length,
   };
 
+  const secondaryKeys = splitKeywords(entry.secondkey);
   const built: LumiWorldBookEntry = {
     id: uuid(),
     world_book_id: worldBookId,
     uid: entry.id ?? uuid(),
     key: finalKey,
-    keysecondary: splitKeywords(entry.secondkey),
+    keysecondary: secondaryKeys,
 
     content: finalContent,
     comment: entry.comment,
@@ -203,7 +206,8 @@ export function mapLoreBookEntryWithStats(
     sticky: 0,
     cooldown: 0,
     delay: 0,
-    selective_logic: 0,
+    // Risu needs any one secondary key. Entries without them keep the default and so their source hash.
+    selective_logic: entry.selective && secondaryKeys.length > 0 ? ANY_SECONDARY_KEY : 0,
     use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
 
     vectorized: false,

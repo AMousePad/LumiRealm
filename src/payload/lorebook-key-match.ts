@@ -154,7 +154,7 @@ export function createLoreMatcher(input: LoreMatcherInput) {
   function prepare(entry: ActivatableEntry): PreparedEntry {
     const mode = modeOf(entry);
     const secondary = entry.selective ? entry.keysecondary.filter(key => key.trim()) : [];
-    const anyOf = entry.selective_logic !== 1 && entry.selective_logic !== 3;
+    const anyOf = entry.selective_logic === 2;
     return {
       entry, mode, primary: prepareQuery(entry.key, entry, mode),
       secondary: secondary.length === 0 ? []

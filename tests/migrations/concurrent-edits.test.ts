@@ -24,7 +24,7 @@ function characterData(): LumirealmCharacterData {
   } }, module: null };
   const payload = translateFromStoredSource(structuredClone(source), { mode: 'full' }).risuPayload!;
   return buildLumirealmData({ ...payload, triggers: [] }, 'old', [], {}, {}, 1, {},
-    { schema_version: 1, captured_at: 1, ...source, path_to_image_id: {} }, CURRENT_CHARACTER_SCHEMA_VERSION - 1);
+    { schema_version: 1, captured_at: 1, ...source, path_to_image_id: {} }, 27);
 }
 
 test('a character migration keeps edits made after its snapshot was taken', async () => {
@@ -55,7 +55,7 @@ function moduleRun(during: (stored: ModuleEnvelope) => ModuleEnvelope | null) {
   let stored: ModuleEnvelope | null = {
     schema_version: MODULE_SCHEMA_VERSION, id: 'mod', filename: 'mod.risum', uploaded_at: 1, asset_index: {},
     module: { id: 'mod', name: 'Mod', description: '' } as ModuleEnvelope['module'],
-    translator_schema_version: CURRENT_MODULE_SCHEMA_VERSION - 1,
+    translator_schema_version: 20,
   };
   (globalThis as { spindle?: unknown }).spindle = { regex_scripts: { list: async () => {
     if (stored) stored = during(stored);

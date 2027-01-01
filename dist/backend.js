@@ -8829,12 +8829,13 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     stashed: applied.stashed.length,
     dropped: applied.dropped.length
   };
+  const secondaryKeys = splitKeywords(entry.secondkey);
   const built = {
     id: uuid(),
     world_book_id: worldBookId,
     uid: entry.id ?? uuid(),
     key: finalKey,
-    keysecondary: splitKeywords(entry.secondkey),
+    keysecondary: secondaryKeys,
     content: finalContent,
     comment: entry.comment,
     position: applied.patch.position ?? position,
@@ -8861,7 +8862,7 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     sticky: 0,
     cooldown: 0,
     delay: 0,
-    selective_logic: 0,
+    selective_logic: entry.selective && secondaryKeys.length > 0 ? ANY_SECONDARY_KEY : 0,
     use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
     vectorized: false,
     vector_index_status: "not_enabled",
@@ -8914,6 +8915,7 @@ function mapLoreBookWithStats(entries, opts) {
     }
   };
 }
+var ANY_SECONDARY_KEY = 2;
 var init_lorebook2 = __esm(() => {
   init_lorebook_decorators();
   init_lorebook_hash();
@@ -11304,6 +11306,37 @@ var init_lore_priority = __esm(() => {
   init_lorebook_hash();
 });
 
+// src/migrations/lore-secondary-keys.ts
+function beforeAnySecondaryKey(projected) {
+  return projected.map((entry) => {
+    const row = entry;
+    if (row["selective_logic"] !== ANY_SECONDARY_KEY)
+      return entry;
+    const old = { ...row, selective_logic: 0 };
+    return { ...old, extensions: { ...row["extensions"], _risu_source_hash: computeEntrySourceHash(old) } };
+  });
+}
+function anySecondaryKeyTargets(projected) {
+  const targets = new Map;
+  for (const entry of projected) {
+    if (entry["selective_logic"] !== ANY_SECONDARY_KEY)
+      continue;
+    targets.set(computeEntrySourceHash({ ...entry, selective_logic: 0 }), computeEntrySourceHash(entry));
+  }
+  return targets;
+}
+function anySecondaryKeyPatch(entry, targets) {
+  const stamp = entry.extensions?.["_risu_source_hash"];
+  const target = typeof stamp === "string" ? targets.get(stamp) : undefined;
+  if (target === undefined || entry.selective_logic !== 0)
+    return null;
+  return { selective_logic: ANY_SECONDARY_KEY, extensions: { ...entry.extensions, _risu_source_hash: target } };
+}
+var init_lore_secondary_keys = __esm(() => {
+  init_lorebook_hash();
+  init_lorebook2();
+});
+
 // src/migrations/embedded-sources.ts
 function embeddedSourceScriptId(row) {
   return typeof row["script_id"] === "string" ? row["script_id"].toLowerCase().replace(/[\s\-]+/g, "_").replace(/[^a-z0-9_]/g, "") : "";
@@ -11686,7 +11719,7 @@ async function applyV24StripLegacyIslandWrappers(args, deps) {
 }
 async function applyV6BackfillArrayIndex(args, deps) {
   const indexBySourceHash = new Map;
-  for (const e of args.newBundle.worldBookEntries) {
+  for (const e of beforeAnySecondaryKey(args.newBundle.worldBookEntries)) {
     const ext = e.extensions ?? {};
     const hash = ext["_risu_source_hash"];
     const idx = ext["_risu_array_index"];
@@ -11886,7 +11919,7 @@ async function applyV13FixEscapedPerMessageGate(args, deps) {
 }
 async function applyV15ExcludeGreetingPerEntry(args, deps) {
   const targetBySourceHash = new Map;
-  for (const entry of args.newBundle.worldBookEntries) {
+  for (const entry of beforeAnySecondaryKey(args.newBundle.worldBookEntries)) {
     const record = entry;
     const extensions = entry.extensions;
     const currentHash = extensions["_risu_source_hash"];
@@ -11970,7 +12003,7 @@ async function applyV17UseFindMacroMode(args, deps) {
   };
 }
 async function applyV26RestoreLorePriority(args, deps) {
-  const targets = lorePriorityTargets(args.newBundle.worldBookEntries);
+  const targets = lorePriorityTargets(beforeAnySecondaryKey(args.newBundle.worldBookEntries));
   let updated = 0;
   for (const bookId of await deps.getCharacterWorldBookIds(args.characterId, args.userId)) {
     for (const entry of await deps.listWorldBookEntries(bookId, args.userId)) {
@@ -11987,6 +12020,24 @@ async function applyV26RestoreLorePriority(args, deps) {
     }
   }
   return { nextEnvelope: args.envelope, notes: [`restored priority on ${updated} lore entries`] };
+}
+async function applyV29MatchAnySecondaryKey(args, deps) {
+  const targets = anySecondaryKeyTargets(args.newBundle.worldBookEntries);
+  if (targets.size === 0)
+    return { nextEnvelope: args.envelope, notes: ["no lore entries with secondary keys"] };
+  let updated = 0;
+  for (const bookId of await deps.getCharacterWorldBookIds(args.characterId, args.userId)) {
+    for (const entry of await deps.listWorldBookEntries(bookId, args.userId)) {
+      if (entry.extensions?.["_risu_module_id"])
+        continue;
+      const patch = anySecondaryKeyPatch(entry, targets);
+      if (!patch)
+        continue;
+      await deps.updateWorldBookEntryActivation(entry.id, { ...patch, exclude_greeting: entry.exclude_greeting }, args.userId);
+      updated += 1;
+    }
+  }
+  return { nextEnvelope: args.envelope, notes: [`updated secondary key matching on ${updated} lore entries`] };
 }
 async function migrateCharacterIfNeeded(args, deps) {
   const stored = args.envelope.translator_schema_version ?? 1;
@@ -12084,6 +12135,7 @@ var init_character2 = __esm(() => {
   init_island_merge();
   init_regex_unicode();
   init_lore_priority();
+  init_lore_secondary_keys();
   init_embedded_sources();
   init_lorebook_hash();
   CHARACTER_MIGRATIONS = [
@@ -12268,6 +12320,12 @@ var init_character2 = __esm(() => {
           notes: [`retired ${retired.size} unchanged character regex rows; refreshed trigger ownership`]
         };
       }
+    },
+    {
+      version: 29,
+      description: "Match any secondary key on source-matched lore entries, like Risu, instead of requiring all of them.",
+      touches: ["world_book_entries"],
+      apply: applyV29MatchAnySecondaryKey
     }
   ];
   CURRENT_CHARACTER_SCHEMA_VERSION = CHARACTER_MIGRATIONS.length > 0 ? Math.max(...CHARACTER_MIGRATIONS.map((m) => m.version)) : 1;
@@ -26476,7 +26534,7 @@ function createLoreMatcher(input) {
   function prepare(entry) {
     const mode = modeOf(entry);
     const secondary = entry.selective ? entry.keysecondary.filter((key) => key.trim()) : [];
-    const anyOf = entry.selective_logic !== 1 && entry.selective_logic !== 3;
+    const anyOf = entry.selective_logic === 2;
     return {
       entry,
       mode,
@@ -30276,7 +30334,7 @@ async function applyV10ExcludeGreetingPerEntry(args, deps) {
       notes: [worldBookId ? "module has no lorebook entries" : "module has no installed world book"]
     };
   }
-  const projected = projectModuleLorebookForCreate(lorebook, args.env.id, worldBookId);
+  const projected = beforeAnySecondaryKey(projectModuleLorebookForCreate(lorebook, args.env.id, worldBookId));
   const targetBySourceHash = new Map;
   for (const entry of projected) {
     const extensions = entry["extensions"];
@@ -30396,7 +30454,7 @@ async function applyV20RestoreLorePriority(args, deps) {
   const bookId = args.env.installed_world_book_id;
   if (!bookId)
     return { nextEnv: args.env, notes: ["module has no installed world book"] };
-  const projected = projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId);
+  const projected = beforeAnySecondaryKey(projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId));
   const targets = lorePriorityTargets(projected);
   let updated = 0;
   for (const entry of await deps.listWorldBookEntries(bookId)) {
@@ -30412,6 +30470,25 @@ async function applyV20RestoreLorePriority(args, deps) {
     updated += 1;
   }
   return { nextEnv: args.env, notes: [`restored priority on ${updated} lore entries`] };
+}
+async function applyV22MatchAnySecondaryKey(args, deps) {
+  const bookId = args.env.installed_world_book_id;
+  if (!bookId)
+    return { nextEnv: args.env, notes: ["module has no installed world book"] };
+  const targets = anySecondaryKeyTargets(projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId));
+  if (targets.size === 0)
+    return { nextEnv: args.env, notes: ["no lore entries with secondary keys"] };
+  let updated = 0;
+  for (const entry of await deps.listWorldBookEntries(bookId)) {
+    if (entry.extensions?.["_risu_module_id"] !== args.env.id)
+      continue;
+    const patch = anySecondaryKeyPatch(entry, targets);
+    if (!patch)
+      continue;
+    await deps.updateWorldBookEntryActivation(entry.id, { ...patch, exclude_greeting: entry.exclude_greeting });
+    updated += 1;
+  }
+  return { nextEnv: args.env, notes: [`updated secondary key matching on ${updated} lore entries`] };
 }
 async function migrateModuleIfNeeded(env, deps) {
   const stored = env.translator_schema_version ?? 1;
@@ -30462,6 +30539,7 @@ var init_module4 = __esm(() => {
   init_island_merge();
   init_regex_unicode();
   init_lore_priority();
+  init_lore_secondary_keys();
   init_lorebook_hash();
   MODULE_MIGRATIONS = [
     {
@@ -30565,6 +30643,12 @@ var init_module4 = __esm(() => {
           throw new Error(`failed to restore Unicode flags on ${result.failed} module regex rows`);
         return { nextEnv: args.env, notes: [`restored Unicode flags on ${result.updated} regex rows`] };
       }
+    },
+    {
+      version: 22,
+      description: "Match any secondary key on source-matched module lore, like Risu, instead of requiring all of them.",
+      touches: ["world_book_entries"],
+      apply: applyV22MatchAnySecondaryKey
     }
   ];
   CURRENT_MODULE_SCHEMA_VERSION = MODULE_MIGRATIONS.length > 0 ? Math.max(...MODULE_MIGRATIONS.map((m) => m.version)) : 4;
@@ -30855,6 +30939,7 @@ function createMigrationsRunner(deps) {
             out.push({
               id,
               priority: e.priority,
+              selective_logic: e.selective_logic,
               exclude_greeting: ee.exclude_greeting === true,
               extensions: ext
             });
@@ -30981,6 +31066,7 @@ function createMigrationsRunner(deps) {
             out.push({
               id: entry.id,
               priority: entry.priority,
+              selective_logic: entry.selective_logic,
               exclude_greeting: entryRecord.exclude_greeting === true,
               extensions
             });

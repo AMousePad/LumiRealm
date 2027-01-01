@@ -100,7 +100,7 @@ test('existing imports retire unchanged rows before persisting aligned embedded 
   });
   const args = { envelope, characterId: 'character', characterName: 'Synthetic', userId: 'user' };
   expect((await migrateCharacterIfNeeded(args, deps)).kind).toBe('migrated');
-  expect(order).toEqual(['patch', 'persist']);
+  expect(order).toEqual(['patch', 'persist', 'persist']);
   expect(saved?.regex_scripts[0]?.disabled).toBe(true);
   expect(saved?.regex_scripts[1]?.disabled).toBe(false);
   expect(saved?.payload.triggers).toMatchObject([{ comment: 'Embedded' }]);
