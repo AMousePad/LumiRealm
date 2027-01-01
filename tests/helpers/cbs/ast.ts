@@ -18,7 +18,7 @@ export interface TextNode {
 
 export interface MacroNode {
   readonly type: "macro";
-  /** Normalized name (Risu parser.svelte.ts). Used for dispatch. */
+  /** Normalized name. Used for dispatch. */
   readonly name: string;
   /** `::`-split arguments after the name token. Empty if no args. */
   readonly args: readonly string[];

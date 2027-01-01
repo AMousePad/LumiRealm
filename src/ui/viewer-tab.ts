@@ -28,7 +28,7 @@ import { createSearchableSelect, type SearchableSelectItem } from './searchable-
 import { renderDescription } from '../realm/markdown.js';
 
 // Viewer for both characters and standalone .risum modules.
-// Mounts into a host element provided by ui/sidebar.ts.
+// Mounts into a host element provided by the sidebar.
 
 // Matches Lumi /api/v1/images route cap and Risu's MAX_ASSET_SIZE_BYTES.
 const MAX_ASSET_MB = 50;
@@ -1295,7 +1295,7 @@ export function mountViewerPanel(opts: MountViewerPanelOptions): ViewerPanelHand
     await uploadAssetsBatch(files);
   }
 
-  // Mirrors payload/import.ts asset uploader: 6-worker pool, count-based progress.
+  // Mirrors the card import asset uploader: 6-worker pool, count-based progress.
   // Single backend mutation at the end → one envelope write + one viewer re-push.
   async function uploadAssetsBatch(files: readonly File[]): Promise<void> {
     if (!viewerData) return;

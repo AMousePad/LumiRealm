@@ -105,7 +105,7 @@ export interface IframePolicyResult {
  *   rules; disallowed params are silently dropped to keep the embed
  *   alive (vs. Lumi's "reject whole iframe" behavior).
  * - Any other iframe → stripped entirely (matches Risu's removeChild
- *   behavior at parser.svelte.ts:50).
+ *   behavior).
  *
  * Idempotent: rewriting an already-canonical youtube-nocookie.com iframe
  * produces the same output.

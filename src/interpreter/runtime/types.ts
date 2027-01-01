@@ -121,7 +121,6 @@ export interface TriggerRuntimePreloaded {
   /** Risu's application-global chat variables (Lumiverse macro_variables.global). */
   readonly globalVars?: Readonly<Record<string, string | null>>;
   readonly scriptstateDefaults?: Readonly<Record<string, string>>;
-  /** Host messages before the shift to Risu's indexes. */
   readonly messagesRaw?: readonly HostMessage[];
   readonly lorebook?: LorebookCache;
   readonly luaState?: LuaHostState;

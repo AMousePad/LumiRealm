@@ -1,4 +1,4 @@
-// Risu parity: scriptings.ts `declareAPI('request', ...)`.
+// Risu parity: `declareAPI('request', ...)`.
 //
 // https-only GET through the host's permission-gated CORS proxy
 // (`spindle.cors`, declared as `cors_proxy` in spindle.json). Every outcome —

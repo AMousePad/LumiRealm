@@ -25,7 +25,7 @@ type LoreEntryFields = Partial<Pick<WorldBookEntryDTO, 'content' | 'comment' | '
 
 const joinKeys = (value: string | readonly string[] | undefined): string => typeof value === 'string' ? value : (value ?? []).join(',');
 
-// Risu's loreBook shape (storage/database.svelte.ts): key/secondkey are single
+// Risu's loreBook shape: key/secondkey are single
 // comma-joined strings, not arrays. {{lorebook}} JSON.stringifies each entry and
 // cards read lore.key as a string, so join here at the boundary.
 //
@@ -53,7 +53,7 @@ export function lumiEntryToRisuLore(e: LoreEntryFields): LorebookEntry {
 }
 
 // Mirrors {{lorebook}} = characterLore.concat(chatLore, moduleLore): the raw
-// entry list with no disabled/activation filtering (Risu cbs.ts).
+// entry list with no disabled/activation filtering.
 export async function fetchLorebookForCharacter(
   worldBookIds: readonly string[],
   userId: string,

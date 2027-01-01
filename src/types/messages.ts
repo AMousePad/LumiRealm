@@ -172,7 +172,7 @@ export type FrontendToBackend =
       confirmed: boolean;
     }
   | { type: 'delete_card'; characterId: string }
-  // Mirrors Risu's Chat.svelte click delegation:
+  // Mirrors Risu's click delegation:
   // `runTrigger(char, 'manual', {manualName: attrValue})` → Lua `onButtonClick(triggerId, triggerName)`.
   | {
       type: 'manual_trigger';
@@ -183,7 +183,7 @@ export type FrontendToBackend =
       /** Chat the click came from. Must be active-Risu-card. */
       chatId: string;
     }
-  // Risu Chat.svelte runLuaButtonTrigger path, separate from runTrigger:
+  // Risu runLuaButtonTrigger path, separate from runTrigger:
   // iterates every triggerlua trigger, invokes Lua `onButtonClick(id, btn)`.
   | {
       type: 'manual_button_click';
@@ -197,7 +197,7 @@ export type FrontendToBackend =
   // Cards branch PC vs mobile CSS in bg-html (`{{? {{screen_width}} > 768 }}`).
   // Backend has no viewport; frontend reports once at setup + on debounced resize;
   // backend caches per-user, plumbs into `resolveReadonlyInWorker`.
-  // Risu reads window.inner* (cbs.ts).
+  // Risu reads window.inner*.
   | {
       type: 'screen_dims';
       /** `window.innerWidth` at report time. */
@@ -446,7 +446,6 @@ export type FrontendToBackend =
   // `rasterize_svgs` push) and POSTing each PNG to /api/v1/images. Maps marker
   // index to image_id so backend can substitute `<img data-lumirealm-svg-pending="N">`.
   // Failed rasters report `null`. Backend leaves no src and sanitizer passes through.
-  // See `src/core/svg-rasterize.ts` for the full rasterization spec.
   | {
       type: 'register_svg_raster_index';
       characterId: string;
@@ -886,8 +885,8 @@ export interface LogEventWire {
 
 export type LogLevelWire = 'silent' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
 
-/** Wire shape for one parsed toggle row. Mirrors `SidebarToggle` from
- *  `src/core/toggle-syntax.ts`, duplicated here to avoid a dep on `core/`. */
+/** Wire shape for one parsed toggle row. Mirrors `SidebarToggle`,
+ *  duplicated here to avoid a dep on the core layer. */
 /** Per-toggle-key attribution: which module contributed this toggle. */
 export interface AttributionWire {
   readonly name: string;

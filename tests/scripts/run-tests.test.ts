@@ -14,7 +14,6 @@ test('the suite runner executes selected files without matching backup copies', 
     writeFileSync(join(root, 'local/tests/private.test.ts'), "import {test} from 'bun:test'; test('selected local case', () => {});");
     writeFileSync(join(root, 'backup/tests/example.test.ts'), "throw new Error('Backup must not execute');");
     writeFileSync(join(root, 'tests/omitted.slow.test.ts'), "throw new Error('Slow test must not execute');");
-    // Bun hides passing test names when it detects a coding agent.
     const { CLAUDECODE: _claude, AGENT: _agent, AI_AGENT: _ai, REPL_ID: _repl, ...env } = process.env;
     const result = Bun.spawnSync([process.execPath, 'scripts/run-tests.ts', '--fast'], { cwd: root, env });
     const output = result.stdout.toString() + result.stderr.toString();

@@ -8,7 +8,7 @@ import {
 } from '../../src/interpreter/at-actions-runtime.js';
 import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
 
-// Risu source: `processScriptFull` per-action switch case, Risu's scripts.ts:160-289.
+// Risu source: `processScriptFull` per-action switch case.
 
 interface MockApiState {
   expressionsSet: string[];

@@ -81,7 +81,7 @@ export function makeCharacterNoteApi(
       // served from that memo.
       invalidateAuthorsNoteCache();
       vars.setVar('__risu_author_note__', v);
-      // Lumi prompt-assembly.service.ts reads from authors_note; preserve existing depth/role/position.
+      // Lumi reads from authors_note; preserve existing depth/role/position.
       try {
         const prev = (await api.chat.getMetadata('authors_note')) as
           | { depth?: unknown; role?: unknown; position?: unknown }

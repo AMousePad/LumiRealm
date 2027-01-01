@@ -282,7 +282,6 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   cleanups.push(() => onboarding.destroy());
 
   // BGM player: singleton <audio> driven by `risu-ctrl="bgm___volume___url"` markers.
-  // Risu observer.svelte.ts
   const bgmPlayer = setupBgmPlayer(flog);
   cleanups.push(() => bgmPlayer.destroy());
 

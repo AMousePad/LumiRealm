@@ -1,4 +1,4 @@
-// Handler dispatch table. Names normalised per Risu parser.svelte.ts.
+// Handler dispatch table. Names normalised per Risu's `matcher()`.
 
 import { registry } from "../../risu-compat/index.js";
 import {
@@ -45,7 +45,7 @@ function init(): void {
     registerInto(reg.name, reg.handler, reg.scoped);
   }
 
-  // 2. Catalog aliases (Risu cbs.ts).
+  // 2. Catalog aliases.
   try {
     const catalog = new CatalogIndex(parseCatalog(catalogJson as unknown));
     for (const entry of catalog.entries) {

@@ -2,7 +2,7 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { parseArray, parseDict, makeArray } from "../risu-helpers.js";
 
-// JSON array and dict helpers. Risu source: cbs.ts.
+// JSON array and dict helpers.
 
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Arrays", scoped: false });
@@ -59,7 +59,7 @@ register("objectassert", (_c, a) => {
 }, "Sets obj[key] = value if missing or falsy; returns JSON.");
 
 register("element", (_c, a) => {
-  // cbs.ts. Walks each successive arg as a key.
+  // Walks each successive arg as a key.
   try {
     let current: unknown = a[0] ?? "";
     for (const step of a.slice(1)) {
@@ -87,7 +87,6 @@ register("makedict", (_c, a) => {
   return JSON.stringify(d);
 }, "Creates a JSON object from key=value arguments.");
 
-// cbs.ts.
 register("range", (_c, a) => {
   const arr = parseArray(a[0]!);
   const start = arr.length > 1 ? Number(arr[0]) : 0;
@@ -100,7 +99,6 @@ register("range", (_c, a) => {
   return makeArray(out);
 }, "Creates a range. [n] → [0,1,…,n-1]. [a,b] → [a,…,b-1]. [a,b,s] → step s.");
 
-// cbs.ts.
 register("filter", (_c, a) => {
   const arr = parseArray(a[0]!);
   const mode = ["all", "nonempty", "unique"].indexOf(a[1] ?? "all");

@@ -8,7 +8,7 @@ import { parseBgmCtrl } from '../../src/audio/bgm.js';
 // pure — pin it here so a corner-case marker format doesn't silently
 // stop matching a card.
 //
-// Risu source: observer.svelte.ts:57-63
+// Risu source:
 //   const split = ctrlName.split('___');
 //   if (split[0] === 'bgm') {
 //     const volume = split[1] === 'auto' ? 0.5 : parseFloat(split[1]);

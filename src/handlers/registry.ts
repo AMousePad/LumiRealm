@@ -21,8 +21,6 @@ import type { HandlerRegistry } from './types.js';
 import { createVariablesHandlers, type VariablesHandlerDeps } from './variables.js';
 import { createViewerHandlers, type ViewerHandlerDeps } from './viewer.js';
 
-// Every handler group draws from one service set, so a name means the same
-// service in all of them.
 export type HandlerDeps =
   & AssetsHandlerDeps
   & ConnectionsHandlerDeps

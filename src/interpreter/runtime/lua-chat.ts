@@ -19,7 +19,6 @@ const _logAddChat     = makeSafeLogger('runtime.addChat');
 
 export interface LuaChatDeps {
   readonly api: HostApi;
-  /** Greeting-excluded messages, mutated in place like Risu's `chat.message`. */
   readonly messages: HostMessage[];
   readonly shared: TriggerRuntimeOpts['luaChat'];
   readonly chatId: string | undefined;
@@ -28,7 +27,6 @@ export interface LuaChatDeps {
 }
 
 export interface LuaChat {
-  /** Waits for queued row writes and throws the failures they recorded. */
   readonly drain: () => Promise<void>;
   readonly globals: Record<string, unknown>;
 }
@@ -205,7 +203,6 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
         const n = Math.trunc(Number(index)) || 0;
         const real = n >= 0 ? n : messages.length + n;
         if (!messages[real]) {
-          // Risu ignores an out-of-range index without an error.
           _logSetChat.warn(
             `out-of-range index=${index} ` +
               `(real=${real}, messages.length=${messages.length}): ignored`,

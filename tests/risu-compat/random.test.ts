@@ -3,7 +3,7 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Random / dice / pick macros. Risu source: cbs.ts:1803-2108.
+// Random / dice / pick macros.
 // Deterministic via SeededRng (seed = 0x6d2b79f5 default).
 
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {

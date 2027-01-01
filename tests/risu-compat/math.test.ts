@@ -3,8 +3,7 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Diff tests for the math batch. Each case is a direct mirror of the
-// behavior in Risu's cbs.ts (lines cited inline).
+// Diff tests for the math batch. Each case mirrors Risu's behavior.
 
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);

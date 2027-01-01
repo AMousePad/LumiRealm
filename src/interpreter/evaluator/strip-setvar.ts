@@ -4,7 +4,7 @@
 
 import { normalizeMacroName } from "../../core/cbs/index.js";
 
-// Exactly Risu's runVar-gated macros (cbs.ts setvar/addvar/setdefaultvar).
+// Exactly Risu's runVar-gated macros (setvar/addvar/setdefaultvar).
 // deletevar/flushvar/setchatvar are NOT Risu CBS macros, they stay literal in
 // message text there, so they must stay literal here too.
 const SETVAR_FAMILY = new Set(

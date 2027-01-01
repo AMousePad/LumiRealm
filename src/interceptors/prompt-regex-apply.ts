@@ -214,16 +214,15 @@ export async function applyPromptRegexToArray(
     ? new Map<number, number>()
     : null;
   // Per-message Risu chat index: history turns are 0-based in chat-history order
-  // (Risu's editprocess loop `index`, index.svelte.ts:817-818). Non-history blocks
+  // (Risu's editprocess loop `index`). Non-history blocks
   // (system / WI / preset depth injections) have no message context → -1.
   //
-  // GREETING FRAME-SHIFT (message-index-frames.md): the host tags the greeting as
+  // GREETING FRAME-SHIFT: the host tags the greeting as
   // chat-history (it's message[0], __isChatHistory), so it's historyIndices[0]. Risu
-  // EXCLUDES the greeting from chat.message[] and processes it at chatID=-1
-  // (index.svelte.ts:789), with the first REAL turn at index 0 (:816-818). So the
+  // EXCLUDES the greeting from chat.message[] and processes it at chatID=-1,
+  // with the first REAL turn at index 0. So the
   // Risu index is the history position MINUS 1 (greeting pos 0 → -1, first real → 0),
-  // matching the editInput path's `userIdx - 1 // Risu chat index excludes greeting`
-  // (lumi-hooks.ts). The evaluator clamps at -1 (context.ts).
+  // matching the editInput path's `userIdx - 1`. The evaluator clamps at -1.
   const risuIndexByArrayIndex = new Map<number, number>();
   for (let pos = 0; pos < historyIndices.length; pos++) {
     depthByIndex.set(historyIndices[pos]!, historyIndices.length - 1 - pos);
@@ -232,7 +231,7 @@ export async function applyPromptRegexToArray(
   }
 
   // Per-message macro frame: Risu resolves {{chatindex}}/{{role}} per message
-  // (cbs.ts:418 matcherArg.chatID, cbs.ts:671-684 cbsConditions.chatRole). A single
+  // (matcherArg.chatID, cbsConditions.chatRole). A single
   // fixed evalTemplate would stamp the last message's index/role on every message.
   // Only genuine chat-history messages get a role override (Risu's editprocess sees
   // only 'user'/'char'); non-history blocks (system/WI/preset depth) carry no message

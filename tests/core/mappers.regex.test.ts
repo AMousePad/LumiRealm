@@ -438,7 +438,7 @@ describe("mapRegex — display-wrap (portal-only; no auto data-no-island)", () =
   // markdown-bypass mechanism. For arbitrary card content we can't
   // guarantee markdown safety (indented HTML/CSS becomes code blocks),
   // so the translator emits replacements unwrapped and lets Lumi island
-  // them naturally. See mappers/regex.ts inline comment.
+  // them naturally.
   test("editdisplay with <style> in replacement → NOT wrapped (lets Lumi island)", () => {
     reset();
     const r = mapRegex([mk({ type: "editdisplay", in: "★", out: STYLED_PANEL })], {

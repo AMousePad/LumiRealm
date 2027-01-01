@@ -112,7 +112,6 @@ export interface BuildEvaluatorCtxInput {
   readonly userName: string;
   readonly charName: string;
   readonly personaText?: string;
-  // Risu parser.svelte.ts
   readonly personaImage?: string;
   readonly character: {
     readonly description?: string;
@@ -131,7 +130,6 @@ export interface BuildEvaluatorCtxInput {
     readonly selectedGreeting?: string;
     readonly additionalAssets?: Readonly<Record<string, AssetIndexEntry>>;
     readonly emotionImages?: Readonly<Record<string, AssetIndexEntry>>;
-    // Risu parser.svelte.ts
     readonly image?: string;
   };
   readonly chat: {
@@ -167,13 +165,13 @@ export interface BuildEvaluatorCtxInput {
   /** Risu cbs() call context. See RisuRuntimeContext.cbsContext. */
   readonly cbsContext?: boolean;
   readonly visualize?: boolean;
-  /** Risu Chat.svelte display render: setvar family hides without executing. */
+  /** Risu display render: setvar family hides without executing. */
   readonly rmVar?: boolean;
   /** Risu runCurrentChatFunction pass: setvar family executes. */
   readonly runVar?: boolean;
   readonly recorder?: VarReadRecorder;
   // Fires on every local-scope write (null = delete) during the runVar strip pass
-  // so the caller can persist to chat_variables (see strip-setvar.ts).
+  // so the caller can persist to chat_variables.
   readonly localVarSink?: (name: string, value: string | null) => void;
 }
 
@@ -183,7 +181,6 @@ function indexToCharacterAssets(
   if (!index) return [];
   const out: CharacterAsset[] = [];
   for (const [name, entry] of Object.entries(index)) {
-    // Risu parser.svelte.ts
     for (const imageId of entry.imageIds) {
       out.push({
         name,
@@ -236,7 +233,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
         if (scope === "global" && overlay.global.has(name)) return overlay.global.get(name)!;
         if (scope === "local" && overlay.chat.has(name)) return overlay.chat.get(name)!;
       }
-      // Risu chatVar.svelte.ts: unset returns "null", not "".
+      // Risu: unset returns "null", not "".
       // Character defaults shadow "null" on local scope.
       if (scope === "global") return envGlobal[name] ?? "null";
       const fromChat = envChat[name];
@@ -259,13 +256,13 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
         return;
       }
       // In-prompt setvar is overlay-only. The runVar strip pass is the one path
-      // that persists message-text setvar, via localVarSink (see strip-setvar.ts).
+      // that persists message-text setvar, via localVarSink.
       overlay.chat.set(name, value);
       if (input.localVarSink) input.localVarSink(name, value);
     },
     add(scope: VarScope, name: string, delta: number): void {
       if (scope !== "temp" && !commit) return;
-      // Risu cbs.ts addvar: raw Number coercion, a missing var ("null") yields "NaN".
+      // Risu addvar: raw Number coercion, a missing var ("null") yields "NaN".
       this.set(scope, name, String(Number(this.get(scope, name)) + delta));
     },
     has(scope: VarScope, name: string): boolean {
@@ -404,7 +401,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
     maxContext: Number(input.system?.maxContext ?? 0),
     language: RISU_LANGUAGE,
     appVersion: RISU_APP_VERSION,
-    // Risu cbs.ts,1375. Backend populates from screen-dims-cache when available.
+    // Backend populates from screen-dims-cache when available.
     screenWidth: Number(input.screenWidth ?? 0),
     screenHeight: Number(input.screenHeight ?? 0),
     commit,

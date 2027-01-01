@@ -1,4 +1,4 @@
-// Risu triggers.ts, scriptings.ts. V2 runLLM opcode + Lua prompt-arg parser.
+// V2 runLLM opcode + Lua prompt-arg parser.
 
 import { toStr } from '../../util/coerce.js';
 import { makeSafeLogger } from '../../log/safe-log.js';
@@ -14,7 +14,7 @@ export interface SubmodelRouting {
   /** Optional debug-capture sink. When set + Settings → Debug → Capture
    *  toggles enabled, the V2 submodel path emits request/response/error
    *  events tagged `channel: 'submodel'`. (Aux channel is wired separately
-   *  in runtime.ts axLLMMain.) */
+   *  in axLLMMain.) */
   readonly auxDebugCapture?: ((event: AuxDebugCaptureEvent) => void) | undefined;
   readonly submodelPrefillCompat?: boolean;
   readonly auxPrefillCompat?: boolean;

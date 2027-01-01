@@ -1,4 +1,4 @@
-// Port of Risu's CharX asset path layout (characterCards.ts export branch) plus
+// Port of Risu's CharX asset path layout plus
 // CharXWriter's filename sanitizer. Both dedup independently, so an export must
 // run them in the same order Risu writes entries or paths drift.
 

@@ -1,4 +1,4 @@
-// Risu triggers.ts,2364,2367. Chat-message accessors and mutators.
+// Chat-message accessors and mutators.
 // Reads from messagesCache; writes through host API.
 
 import { luaPlainTextEditOptions } from '../lua-message-data.js';
@@ -35,7 +35,7 @@ export async function recoverFailedChatCut(api: HostApi, messages: HostMessage[]
 export interface ChatState {
   readonly messagesCache: HostMessage[];
   readonly loopCounter: { value: number };
-  // Risu triggers.ts systemPrompt accumulator.
+  // Risu systemPrompt accumulator.
   readonly additionalSysPrompt: Record<'start' | 'historyend' | 'promptend', string>;
   readonly deferSystemPrompt?: boolean;
   // Risu's `char.firstMessage`: the greeting, excluded from `chat.message[]`.

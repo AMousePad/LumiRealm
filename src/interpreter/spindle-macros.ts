@@ -190,7 +190,7 @@ async function resolveAuthornoteMacro(ctx: unknown): Promise<string> {
 
 // ─── Chat history reads (`{{previous_chat_log::N}}`) ─────────────────────────
 
-// Risu's previouschatlog reads chat.message[Number(arg)] (cbs.ts), the same
+// Risu's previouschatlog reads chat.message[Number(arg)], the same
 // array its lastmessageid counts. The host already serializes that array onto
 // env.extra.messages, so the read is served from it: one frame with
 // {{lastmessageid}}, one source of truth, and no RPC per occurrence.
@@ -289,7 +289,7 @@ export function registerSpindleMacros(): void {
     })),
     {
       name: 'previous_chat_log',
-      // Risu's primary spelling for the same macro (cbs.ts previouschatlog).
+      // Risu's primary spelling for the same macro.
       aliases: ['previouschatlog'],
       category: MACRO_CATEGORY,
       description: 'Reads one message of the chat history by index, like Risu chat.message[INDEX].',
@@ -298,7 +298,7 @@ export function registerSpindleMacros(): void {
     },
     {
       name: 'authornote',
-      // Risu's own alias for the same macro (cbs.ts authornote/author_note).
+      // Risu's own alias for the same macro.
       aliases: ['author_note'],
       category: MACRO_CATEGORY,
       description: "Reads the chat's author's note (chat metadata authors_note.content).",

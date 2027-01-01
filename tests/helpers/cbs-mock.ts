@@ -19,7 +19,7 @@ export class MockVariableStore implements VariableStore {
     this.data[scope].set(name, value);
   }
   add(scope: VarScope, name: string, delta: number): void {
-    // Risu cbs.ts addvar: raw Number coercion, non-numeric current yields "NaN".
+    // Risu addvar: raw Number coercion, non-numeric current yields "NaN".
     this.data[scope].set(name, String(Number(this.data[scope].get(name) ?? "0") + delta));
   }
   has(scope: VarScope, name: string): boolean {

@@ -215,7 +215,7 @@ export function readCharxEntries(
       continue;
     }
 
-    // Risu ignores other .json files (processzip.ts).
+    // Risu ignores other .json files.
     if (path.endsWith(".json")) {
       issues.push({ path, message: "unrecognized .json file (Risu also ignores)" });
       continue;

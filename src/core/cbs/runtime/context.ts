@@ -1,6 +1,6 @@
 
 
-// Risu parser.svelte.ts matcher() scopes: local=getvar/setvar, global=getglobalvar, temp=tempVar
+// Risu matcher() scopes: local=getvar/setvar, global=getglobalvar, temp=tempVar
 export type VarScope = "local" | "global" | "temp";
 
 export interface VariableStore {
@@ -116,8 +116,7 @@ export interface RisuRuntimeContext {
   /** Tier 3 lorebook decorator support: per-chat map of `{{position::NAME}}` →
    *  joined content from active entries with `@@position pt_<NAME>` decorator.
    *  Populated at worldInfoInterceptor time and read by the `position` macro
-   *  handler in `risu-compat/handlers/display.ts`. Risu source:
-   *  index.svelte.ts:575-584 (positionParser pt_* substitution). */
+   *  handler. Mirrors Risu's positionParser pt_* substitution. */
   readonly positionPt?: Readonly<Record<string, string>>;
   /** Set when built for a Lua `cbs(value)` call. Handlers branch to match
    *  Risu output (setvar/asset return literal, chatindex returns "-1"). */

@@ -156,7 +156,7 @@ async function getAttachedModuleIdsForCharacter(spindle: SpindleAPI, userId: str
 // Refuses writes to layers LumiRealm regenerates (source, translator
 // projections, payload mirrors of canonical character fields, user-UI
 // configuration). Each refusal redirects to the right authoring surface.
-// Migrated verbatim from LumiAgent's former in-tree `_lumirealm-gates.ts`,
+// Migrated verbatim from LumiAgent's former in-tree copy,
 // so future authoring-rule changes happen here, not there.
 
 const CANONICAL_MIRROR_FIELDS: readonly string[] = [

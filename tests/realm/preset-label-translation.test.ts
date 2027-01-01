@@ -1,5 +1,5 @@
 /**
- * Pin the preset label-translation path in `realm/backend.ts`: the importer
+ * Pin the preset label-translation path: the importer
  * forwards the user's connection choice to the label translator, rewrites only
  * display labels, and fails loudly instead of importing a half-translated
  * preset. No live model call: the generator is a mock.

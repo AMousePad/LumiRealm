@@ -1,5 +1,5 @@
 /**
- * Pin the Presets panel's opt-in label translation (`ui/modules-tab.ts`):
+ * Pin the Presets panel's opt-in label translation:
  *   - opening the Presets subtab asks the host for the user's connection list,
  *   - the profile select stays disabled until a profile exists and the user
  *     opts in,

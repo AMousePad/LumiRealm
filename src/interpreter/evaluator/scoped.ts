@@ -1,4 +1,4 @@
-// Risu parser.svelte.ts blockStartMatcher / blockEndMatcher / trimLines / risuEscape.
+// Risu blockStartMatcher / blockEndMatcher / trimLines / risuEscape.
 
 import type { BlockMatch, EvaluatorCtx, BlockKind } from "./types.js";
 
@@ -177,7 +177,6 @@ export function blockStartMatcher(input: string, ctx: EvaluatorCtx): BlockMatch 
   return { type: "nothing" };
 }
 
-// parser.svelte.ts.
 export function blockEndMatcher(
   p1: string,
   type: { type: BlockKind; type2?: string; mode?: string },

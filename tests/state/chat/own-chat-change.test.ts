@@ -1,8 +1,7 @@
 /**
  * Unit tests for the own-CHAT_CHANGED counter.
  *
- * `spindle.chats.update` always emits CHAT_CHANGED (Lumi
- * chats.service.ts:288). To distinguish our own writes from external
+ * `spindle.chats.update` always emits CHAT_CHANGED. To distinguish our own writes from external
  * ones (Lumi-native commit-mode `{{setvar}}`, REST PUT, theme swap,
  * other extensions), we increment a per-chat counter before each of
  * our own updates; the CHAT_CHANGED handler decrements + skips

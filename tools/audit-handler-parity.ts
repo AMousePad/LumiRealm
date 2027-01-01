@@ -6,7 +6,7 @@ import { runPipeline } from "../src/interpreter/evaluator/pipeline.js";
 
 interface ParserCheck { passed: boolean; reason: string }
 
-// Risu cbs.ts callbacks for bkspc/erase mutate the parser buffer; declare uses matcherArg.var.
+// Risu callbacks for bkspc/erase mutate the parser buffer; declare uses matcherArg.var.
 const PARSER_CASES = [
   { name: 'bkspc', reason: 'scanner output-buffer rewind', cases: [
     ['hello world {{bkspc}} user', 'hello user'], ['single{{bkspc}}replacement', 'replacement'],

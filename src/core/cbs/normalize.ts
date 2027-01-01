@@ -1,5 +1,5 @@
 /**
- * Normalize a macro name per Risu's `matcher()` rule. // Risu parser.svelte.ts
+ * Normalize a macro name per Risu's `matcher()` rule.
  * Strips `[-_ ]` and lowercases. Byte scan, no regex.
  */
 export function normalizeMacroName(raw: string): string {

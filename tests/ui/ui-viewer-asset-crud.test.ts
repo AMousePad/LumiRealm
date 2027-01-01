@@ -17,8 +17,8 @@
  *
  * Add-asset flow (file pick → /api/v1/images POST → add_assets WS) is
  * not covered here — file picker requires real browser surface +
- * fetch. Backend mutation correctness is pinned by
- * `state-asset-index-mutate.test.ts`.
+ * fetch. Backend mutation correctness is pinned
+ * separately.
  */
 
 import { describe, test, expect, beforeEach, afterEach, mock } from 'bun:test';

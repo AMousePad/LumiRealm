@@ -70,7 +70,7 @@ export interface LifecycleEventHandlerDeps {
     userId: string | undefined,
     frontendSessionId?: string,
   ) => Promise<{ stopSending: boolean }>;
-  // Risu runVar pass: strip + persist message-text setvar (see message-var-pass.ts).
+  // Risu runVar pass: strip + persist message-text setvar.
   readonly runMessageVarPass: (chatId: string, characterId: string, userId: string) => Promise<void>;
   readonly generationEndedBindings: readonly RisuBinding[];
 

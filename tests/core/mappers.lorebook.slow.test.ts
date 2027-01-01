@@ -130,9 +130,9 @@ describe("mapLoreBookEntry — field mapping", () => {
   });
 
   test("@@probability decorator → probability + use_probability=true (Risu parity for the dice roll)", () => {
-    // Without use_probability=true, Lumi's world-info-activation.service.ts:502
-    // skips the dice roll entirely — the entry always activates regardless
-    // of the field. Risu (lorebook.svelte.ts:487-491) ALWAYS rolls when
+    // Without use_probability=true, Lumi's world info activation
+    // skips the dice roll entirely, the entry always activates regardless
+    // of the field. Risu ALWAYS rolls when
     // @@probability is present, so we must flip the flag.
     const out = mapLoreBookEntry(
       parseLoreBook({ ...baseEntry, content: "@@probability 25\nbody" }),

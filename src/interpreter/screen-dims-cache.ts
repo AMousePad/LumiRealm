@@ -1,4 +1,4 @@
-// Risu cbs.ts,1375 screen_width / screen_height cache.
+// Risu screen_width / screen_height cache.
 // Keyed by userId; populated from screen_dims WS messages. Null before first report.
 
 export interface ScreenDims {

@@ -4,7 +4,7 @@ import { registry } from "../../src/risu-compat/index.js";
 import { runPipeline } from "../../src/interpreter/evaluator/pipeline.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Array / dict helpers. Risu source: cbs.ts:1064-1294 + 1639-1665.
+// Array / dict helpers.
 
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
@@ -104,7 +104,7 @@ describe("element (cbs.ts:1211)", () => {
   });
   test("deep walk fails gracefully (Risu parity)", () => {
     // Nested object: first step returns an object, second JSON.parse throws
-    // → caught and returns 'null'. Matches Risu cbs.ts:1228.
+    // → caught and returns 'null'. Matches Risu.
     expect(call("element", ['{"user":{"name":"John"}}', "user", "name"])).toBe("null");
   });
 });

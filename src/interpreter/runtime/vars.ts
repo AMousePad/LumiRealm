@@ -1,4 +1,3 @@
-// Risu chatVar.svelte.ts, triggers.ts,2812.
 // Chat-scope vars + indented local scopes.
 
 import { toStr } from '../../util/coerce.js';
@@ -79,7 +78,7 @@ export function makeVarsApi(state: VarsState): VarsApi {
   function storedVar(n: string, cache = state.varsCache): string | undefined {
     const fromCache = cache['$' + n];
     if (fromCache != null) return toStr(fromCache);
-    // Risu chatVar.svelte.ts: consult defaultVariables before returning 'null'.
+    // Risu: consult defaultVariables before returning 'null'.
     const defaults = state.scriptstateDefaults
       ?? getScriptstateDefaultsByCharacter(state.characterId);
     const fromDefaults = defaults?.[n];

@@ -2,7 +2,7 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { makeArray } from "../risu-helpers.js";
 
-// Chat-context macros. Risu uses 'char' for assistant role (cbs.ts); normalized to 'assistant', mapped both ways.
+// Chat-context macros. Risu uses 'char' for assistant role; normalized to 'assistant', mapped both ways.
 
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Chat", scoped: false });
@@ -31,7 +31,6 @@ function toSerializableMsg(m: { role: "user" | "assistant" | "system"; content: 
   return out;
 }
 
-// cbs.ts.
 register("lorebook", (ctx) => {
   return makeArray(ctx.lorebook.map((e) => JSON.stringify(e)));
 }, "Returns all active lorebook entries as a JSON array (character + chat + module lore concatenated).");
@@ -65,7 +64,6 @@ register("charhistory", (ctx) => {
   return makeArray(filtered);
 }, "Returns all character (assistant) messages as a JSON array, each .data recursively parsed.");
 
-// cbs.ts.
 register("history", (ctx, a) => {
   const msgs = ctx.messages.all();
   if (a.length === 0) {
@@ -86,7 +84,6 @@ register("history", (ctx, a) => {
   return makeArray(msgs.map((m) => (withRole ? `${risuRole(m.role)}: ${m.content}` : m.content)));
 }, "No args → full JSON history with first-greeting at index 0. With 'role' arg → array of 'role: data' strings.");
 
-// cbs.ts.
 register("previouschatlog", (ctx, a) => {
   const idx = Number(a[0]);
   const msgs = ctx.messages.all();
@@ -118,7 +115,6 @@ register("previoususerchat", (ctx) => {
   return selectedGreeting(ctx);
 }, "Last user message before the current index; index -1 or no index returns empty.");
 
-// cbs.ts.
 register("lastmessage", (ctx) => {
   const last = ctx.messages.last();
   return last?.content ?? "";
@@ -130,11 +126,9 @@ register("lastmessageid", (ctx) => {
   return Math.max(-1, n - 1).toString();
 }, "Index of the last message in Risu's greeting-excluded frame. Returns -1 when no messages (matches Risu cbs.ts (n-1).toString()).");
 
-// cbs.ts.
 register("jbtoggled", (ctx) => ctx.jailbreakToggle ? "1" : "0",
   "Returns '1' when the global jailbreak toggle is on.");
 
-// cbs.ts.
 register("maxcontext", (ctx) => ctx.maxContext.toString(),
   "Returns the configured max-context length as a string.");
 

@@ -319,7 +319,7 @@ export function transformPresetTemplate(template: string): string {
   result = result.replace(/\{\{any::/g, '{{risuAny::');
   result = result.replace(/\{\{not::/g, '{{risuNot::');
   result = result.replace(/\{\{equal::/g, '{{risuEqual::');
-  // Risu's primary name and its alias both mean the same macro (cbs.ts notequal).
+  // Risu's primary name and its alias both mean the same macro.
   result = result.replace(/\{\{notequal::/g, '{{risuNotEqual::');
   result = result.replace(/\{\{not_equal::/g, '{{risuNotEqual::');
 

@@ -152,7 +152,7 @@ function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
   // Fallback: parse decorators inline from content. Translate-time stash isn't
   // populated for entries authored manually in Lumi's UI or for entries imported
   // before the decorator-aware pipeline shipped. Risu re-parses on every
-  // activation (lorebook.svelte.ts:299) so this matches its semantic.
+  // activation so this matches its semantic.
   return parseInlineDecorators(entry.content).decorators;
 }
 

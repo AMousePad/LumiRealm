@@ -19,7 +19,7 @@ export interface EvaluatorOptions {
   readonly callStack?: number;
 }
 
-// Risu's blockStartMatcher return kinds  - parser.svelte.ts.
+// Risu's blockStartMatcher return kinds.
 export type BlockKind =
   | "ignore"
   | "parse"

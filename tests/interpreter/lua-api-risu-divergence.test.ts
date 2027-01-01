@@ -3,7 +3,7 @@ import { captureLuaRuntime, divergenceLuaScriptNS, makeLuaDivergenceHost } from 
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 
 
-// RisuAI e565563a288ebe4c65b6099a1645ba477d1c84b4, src/ts/process/scriptings.ts: runScripted declareAPI callbacks.
+// RisuAI e565563a288ebe4c65b6099a1645ba477d1c84b4: runScripted declareAPI callbacks.
 // Expected failures assert Risu's contract; promote each divergence to test when its adapter is fixed.
 describe('Lua API Risu divergences', () => {
   test('control: reads and persists chat variables', async () => {

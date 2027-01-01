@@ -98,7 +98,7 @@ export function extractEmotionImages(
   const out: RisuAsset[] = [];
   for (const raw of emotions as unknown[]) {
     if (Array.isArray(raw)) {
-      // Risu rpack.ts legacy tuple form [name, src, ext?]
+      // Risu legacy tuple form [name, src, ext?]
       const [n, s, e] = raw as unknown[];
       const name = typeof n === "string" ? n : "";
       const rawSrc = typeof s === "string" ? s : "";

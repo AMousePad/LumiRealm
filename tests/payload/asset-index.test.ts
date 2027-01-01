@@ -64,7 +64,7 @@ describe("buildAssetIndexes", () => {
   });
 
   test("multi-source-per-name accumulates imageIds (Risu parity, Phase 3)", () => {
-    // Risu's `getAssetSrc` (parser.svelte.ts:410-420) accumulates
+    // Risu's `getAssetSrc` accumulates
     // matching-ext entries into `srcPaths[]`. Mirror with imageIds[].
     const result = buildAssetIndexes(
       payload([
@@ -82,8 +82,8 @@ describe("buildAssetIndexes", () => {
   });
 
   test("multi-source: ext-mismatch entries are silently dropped (Risu ext-binding)", () => {
-    // Risu only accumulates if `assetPaths[key].ext === asset[2]`
-    // (parser.svelte.ts:417). First-seen ext binds the bucket; later
+    // Risu only accumulates if `assetPaths[key].ext === asset[2]`.
+    // First-seen ext binds the bucket; later
     // mismatches are dropped — preserving this quirk so video/image
     // branching in `{{asset::name}}` matches Risu when authors ship
     // mixed extensions under one logical name.
@@ -132,7 +132,7 @@ describe("buildAssetIndexes", () => {
   });
 
   test("emotions are last-wins on duplicate names (Risu getEmoSrc parity)", () => {
-    // Risu's `getEmoSrc` (parser.svelte.ts:423-428) always overwrites
+    // Risu's `getEmoSrc` always overwrites
     // with `srcPaths:[one]` — emotions don't accumulate. Mirror with
     // last-wins.
     const result = buildAssetIndexes(

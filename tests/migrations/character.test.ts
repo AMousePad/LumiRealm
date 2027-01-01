@@ -11,7 +11,7 @@ import type {
   AssetIndexEntry,
 } from "../../src/core/payload/types.js";
 
-// Pinned by the user's broken-PNG-import scenario: a card imported under v4
+// Broken PNG import: a card imported under v4
 // (pre-`__asset:` strip / `ccdefault:` / data: URI / CCSv2 fallback fixes)
 // stored an empty asset_index. The migration rebuild path must repair the
 // index from the captured `source.path_to_image_id` without re-import.
@@ -75,7 +75,7 @@ function makeEnvelope(opts: {
 }
 
 describe("migrateCharacterIfNeeded — asset_index rebuild", () => {
-  test("rebuilds empty asset_index for PNG card with __asset:N URIs (the user's broken-import case)", async () => {
+  test("rebuilds empty asset_index for PNG card with __asset:N URIs", async () => {
     const card = {
       spec: "chara_card_v3",
       spec_version: "3.0",

@@ -1,4 +1,4 @@
-/** Lumiverse Character, from [Lumiverse src/types/character.ts]. */
+/** Lumiverse Character. */
 export interface LumiCharacter {
   id: string;
   name: string;
@@ -21,7 +21,7 @@ export interface LumiCharacter {
 }
 
 
-/** Lumiverse WorldBook header, from [Lumiverse src/types/world-book.ts]. */
+/** Lumiverse WorldBook header. */
 export interface LumiWorldBook {
   id: string;
   name: string;
@@ -79,16 +79,15 @@ export interface LumiWorldBookEntry {
 
 export type LumiRegexTarget = "display" | "prompt" | "response";
 
-/** Lumiverse placement axis — matches [Lumiverse src/types/regex-script.ts]. */
+/** Lumiverse placement axis. */
 export type LumiRegexPlacement = "user_input" | "ai_output" | "world_info" | "reasoning";
 
-/** Scope of a regex script — matches [Lumiverse src/types/regex-script.ts]. */
+/** Lumiverse regex script scope. */
 export type LumiRegexScope = "global" | "character" | "chat";
 
-/** Macro-substitution mode — matches [Lumiverse src/types/regex-script.ts]. */
+/** Lumiverse macro-substitution mode. */
 export type LumiRegexMacroMode = "none" | "find" | "raw" | "escaped" | "after";
 
-// Lumiverse src/types/regex-script.ts
 export interface LumiRegexScript {
   id: string;
   user_id: string;

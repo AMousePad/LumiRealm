@@ -62,8 +62,6 @@ export function createActiveChat(deps: ActiveChatDeps) {
       if (nowOwned) {
         if (prevOwned !== activeChatId) {
           promptRegexOwnedByUser.set(userId, activeChatId!);
-          // The host now skips its own regex pass, so a runner that cannot start must give the claim back
-          // or prompts ship without regex. Not awaited, because opening a chat must not wait for the spawn.
           const claimedChat = activeChatId!;
           const claimingUser = userId;
           void deps.warmUpPromptRegexRunner(claimingUser).then((ok) => {

@@ -1,7 +1,7 @@
 /**
  * Step 4 evidence — interpreter dispatcher end-to-end.
  *
- * The 29-test suite at `packages/core/tests/runtime.integration.test.ts` stays
+ * The core runtime integration suite stays
  * the authoritative proof of Risu-semantic parity for emitted trigger code.
  * This file duplicates the critical subset through the extension's dispatcher
  * path — compileTriggers → AsyncFunction → TS runtime — so a regression in the

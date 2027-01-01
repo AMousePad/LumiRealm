@@ -1,5 +1,5 @@
 // Pure shape-conversion: Risu module body → Lumi world_book / regex_script wire shapes.
-// Lifted from backend.ts for unit-testability. Synchronous + side-effect-free.
+// Synchronous + side-effect-free.
 
 import type {
   ModuleLorebookEntry,
@@ -129,8 +129,8 @@ export function projectModuleLorebookEntries(
         : [];
     if (key.length === 0 && content.length === 0) continue;
     // Risu native shape uses alwaysActive + mode='constant' for the
-    // constant flag and mode='folder' for display headers. See
-    // mappers/lorebook.ts mapMode(). Also accept the CCSv3 shape
+    // constant flag and mode='folder' for display headers.
+    // Also accept the CCSv3 shape
     // (`constant: bool`) for FE-shaped inputs / re-installs.
     const isConstant =
       eo['constant'] === true ||

@@ -459,7 +459,7 @@ async function applyV6BackfillArrayIndex(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // _risu_array_index is excluded from _risu_source_hash (lorebook-hash.ts),
+  // _risu_array_index is excluded from _risu_source_hash,
   // so old + new hashes match for the same source row.
   const indexBySourceHash = new Map<string, number>();
   for (const e of args.newBundle.worldBookEntries) {

@@ -144,7 +144,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   // carried a `@@`-decorator block. Tells us at a glance whether decorator
   // mapping fired + how many were Tier 1 (mapped) vs Tier 2/3 (stashed for
   // a future runtime intercept) vs dropped (Risu would have suspended).
-  // See src/core/mappers/lorebook-decorators.ts.
   if (bundle.decoratorStats.decorators_seen > 0) {
     logInfo(
       `(2.1) lorebook decorators: ` +
@@ -199,7 +198,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     );
   }
 
-  // Risu parity: characterCards.ts alertConfirm gate for lowLevelAccess.
+  // Risu parity: alertConfirm gate for lowLevelAccess.
   // Grant recorded on user_overrides.low_level_access_granted.
   const userOverrides: {
     -readonly [K in keyof LumirealmUserOverrides]: LumirealmUserOverrides[K];
@@ -238,8 +237,8 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
 
   // Create world book before character so CHARACTER_CREATED already carries the lore attachment.
   // metadata.source='character' + source_character_id matches Lumi's native
-  // CharX importer (services/world-books.service.ts:1254-1262) so the
-  // "From character" badge shows up in WorldBookPanel.tsx:618.
+  // CharX importer so the
+  // "From character" badge shows up in Lumi's world book panel.
   // source_character_id is patched in post-character-create (we don't have
   // the id yet at this point).
   let worldBookId: string | null = null;
@@ -559,7 +558,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
       `extensionManaged=${partitionedOut}`,
   );
 
-  // Lumi shallow-merges extensions (worker-host.ts); only the lumirealm key is overwritten.
+  // Lumi shallow-merges extensions; only the lumirealm key is overwritten.
   progress('saving_payload', 'Saving lumirealm payload…', 0.92);
   const tSave = Date.now();
   // Store ALL rules (managed + plain + stubs) so the backend portal resolver
@@ -636,7 +635,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   }
   logInfo(`(9) writeLumirealm done in ${Date.now() - tSave}ms regex_scripts=${storedRegexScripts.length}`);
 
-  // Caller (backend.ts importCardFromBytes) emits phase=done after asset upload completes.
+  // importCardFromBytes emits phase=done after asset upload completes.
   progress('saving_payload', `Saved ${bundle.character.name}`, 1);
   logInfo(`done file=${args.fileName} characterId=${characterId} total=${Date.now() - tImport}ms warnings=${warnings.length}`);
 

@@ -1,5 +1,5 @@
 /**
- * Pin `core/preset/preset-labels.ts`: an imported preset's toggle group,
+ * Pin preset label translation: an imported preset's toggle group,
  * variable and option labels are the only strings the translator rewrites.
  * Variable names, option ids/values, defaults and block content must survive
  * verbatim, because they drive prompt behavior and the user's stored choices.

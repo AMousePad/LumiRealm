@@ -5,7 +5,7 @@ import { triggerIdHandler } from "../../src/risu-compat/handlers/trigger-id.js";
 /**
  * `{{trigger_id}}` diff-test.
  *
- * Oracle: Risu's handler at `cbs.ts:184-192`, which is
+ * Oracle: Risu's handler, which is
  * effectively `currentTriggerId ?? 'null'`. That one line is our full spec
  * for this macro; each test case below pins a slice of that spec.
  *

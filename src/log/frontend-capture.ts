@@ -1,5 +1,5 @@
 // Console shim, DOM/CSS snapshot, bundle download.
-// Pairs with store.ts and the backend log_request_export round-trip.
+// Pairs with the log store and the backend log_request_export round-trip.
 
 import { logStore, redact } from './store.js';
 import type { LogEventWire } from '../types/messages.js';

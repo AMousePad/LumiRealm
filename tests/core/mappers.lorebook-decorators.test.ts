@@ -11,7 +11,7 @@ import { loreBookSchema } from "../../src/core/schemas/lorebook.js";
 import type { LumiWorldBookEntry } from "../../src/core/lumiverse/types.js";
 
 // Risu source under test: ccardlib's decorator parser (function `Ce`) and
-// lorebook.svelte.ts's per-decorator switch.
+// the lorebook loader's per-decorator switch.
 
 // Test helper: minimal LumiWorldBookEntry skeleton sufficient for
 // applyDecoratorsToEntry. We only read `key` + `extensions`.
@@ -286,14 +286,14 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
 
   // ─── @@unrecursive / @@recursive / @@no_recursive_search ────────────
   // Risu has THREE recursion knobs that map to two distinct Lumi fields:
-  //   - `@@unrecursive`/`@@recursive` (Risu lorebook.svelte.ts:498-505) gates
-  //     `recursivePrompt.push` at :593 — i.e. whether THIS entry's content
+  //   - `@@unrecursive`/`@@recursive` gates
+  //     `recursivePrompt.push`, i.e. whether THIS entry's content
   //     propagates to subsequent recursive scan passes. Lumi field:
   //     `prevent_recursion`.
-  //   - `@@no_recursive_search` (Risu :506-509) gates the
-  //     `recursivePrompt`-concat in `searchMatch` at :136-142 — i.e. whether
+  //   - `@@no_recursive_search` gates the
+  //     `recursivePrompt`-concat in `searchMatch`, i.e. whether
   //     THIS entry's keys are matched against accumulated lorebook content.
-  //     Lumi field: `exclude_recursion` (per :485-488 "cannot be activated by
+  //     Lumi field: `exclude_recursion` ("cannot be activated by
   //     a recursion pass").
 
   test("@@unrecursive → prevent_recursion=true", () => {

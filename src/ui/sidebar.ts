@@ -293,7 +293,7 @@ export function createSidebar(opts: CreateSidebarOptions): SidebarHandle {
       }
       case 'settings': {
         // Settings tab is self-contained: Auxiliary / Sub / Debug subtabs
-        // (logs panel embedded under Debug). See ui/settings-tab.ts.
+        // (logs panel embedded under Debug).
         const settingsHandle = mountSettingsPanel({ root: host, sendToBackend, log });
         handle = {
           handleBackendMessage(msg) {

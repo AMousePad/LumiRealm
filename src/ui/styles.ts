@@ -1,4 +1,4 @@
-// Loaded via Bun's text-loader. STYLES re-export kept for frontend.ts call site.
+// Loaded via Bun's text-loader. STYLES re-export kept for the frontend entry.
 
 import css from './styles.css' with { type: 'text' };
 
