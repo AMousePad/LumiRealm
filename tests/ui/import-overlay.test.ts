@@ -1,90 +1,209 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { Window } from 'happy-dom';
 import { setupImportOverlay, type ImportOverlayHandle } from '../../src/ui/import-overlay.js';
+import { currentTask, finishTask, startTask } from '../../src/ui/busy.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
-import { currentTask } from '../../src/ui/busy.js';
+import { button, closeBrowser, openBrowser, quietLog, tick } from './library-dom.js';
 
-let window: Window;
 let overlay: ImportOverlayHandle;
-let originalDocument: PropertyDescriptor | undefined;
 const sent: unknown[] = [];
 
 beforeEach(() => {
-  originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  window = new Window();
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: window.document });
+  openBrowser();
   sent.length = 0;
-  overlay = setupImportOverlay({ info() {}, warn() {} }, message => sent.push(message));
+  overlay = setupImportOverlay(quietLog, message => sent.push(message));
+});
+afterEach(() => { overlay.destroy(); closeBrowser(); });
+
+const dialog = (): HTMLElement => document.querySelector<HTMLElement>('[role=dialog][aria-label="Operation progress"]')!;
+const bar = (): string | null => dialog().querySelector('[role=progressbar]')!.getAttribute('aria-valuenow');
+const title = (): string => dialog().querySelector('strong')!.textContent!;
+const progress = (phase: Extract<BackendToFrontend, { type: 'import_progress' }>['phase'], more: object = {}): void =>
+  overlay.handleBackendMessage({ type: 'import_progress', phase, message: '', fraction: null, ...more });
+const operation = (operationId: string, phase: 'started' | 'progress' | 'done' | 'error', more: object = {}): void =>
+  overlay.handleBackendMessage({ type: 'operation_progress', operationId, phase, title: operationId, message: '', fraction: null, ...more });
+const askConsent = (requestId = 'ask'): void => overlay.handleBackendMessage({
+  type: 'consent_prompt', requestId, title: 'Low-level access', message: 'Line one\nLine two', confirmLabel: 'Grant', cancelLabel: 'Decline',
+});
+
+test('is a polite, non-modal dialog that starts hidden', () => {
+  expect(dialog().hidden).toBe(true);
+  expect(dialog().getAttribute('aria-live')).toBe('polite');
+  expect(dialog().hasAttribute('aria-modal')).toBe(false);
+});
+
+test.each([
+  ['progress', () => progress('decoding')],
+  ['an error', () => progress('error', { error: 'Broken' })],
+  ['a consent request', () => askConsent()],
+])('a finished import does not hide %s that follows it', async (_name, next) => {
   overlay.notifyImportStart('First', 'drawer');
-  overlay.handleBackendMessage({ type: 'import_progress', phase: 'done', message: '', fraction: 1 });
+  progress('done', { fraction: 1 });
+  next();
+  await tick(1300);
+  expect(dialog().hidden).toBe(false);
 });
 
-afterEach(() => {
-  overlay.destroy();
-  window.happyDOM.cancelAsync();
-  if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
-  else Reflect.deleteProperty(globalThis, 'document');
+test('finished imports close by themselves', async () => {
+  overlay.notifyImportStart('First', 'drawer');
+  progress('done', { fraction: 1 });
+  expect(bar()).toBe('100');
+  await tick(1300);
+  expect(dialog().hidden).toBe(true);
 });
 
-const nextMessages: BackendToFrontend[] = [
-  { type: 'import_progress', phase: 'decoding', message: 'Next import', fraction: null },
-  { type: 'import_progress', phase: 'error', message: 'Next import failed', fraction: null },
-  { type: 'consent_prompt', requestId: 'next', title: 'Next import', message: 'Allow?', confirmLabel: 'Grant', cancelLabel: 'Decline' },
-];
-
-test.each(nextMessages)('previous completion cannot hide $type/$phase', async message => {
-  overlay.handleBackendMessage(message);
-  await Bun.sleep(1300);
-  expect(window.document.querySelector('.lr-import-overlay')!.hasAttribute('hidden')).toBe(false);
-  if (message.type === 'consent_prompt') {
-    window.document.querySelector('.lr-import-consent-buttons .lrm-btn-primary')!.dispatchEvent(new window.MouseEvent('click'));
-    expect(sent).toEqual([{ type: 'consent_response', requestId: 'next', confirmed: true }]);
-  }
-});
-
-test('completed imports still close automatically', async () => {
-  await Bun.sleep(1300);
-  expect(window.document.querySelector('.lr-import-overlay')!.hasAttribute('hidden')).toBe(true);
-});
-
-test('keeps the progress bar when minimized and expands errors', () => {
+test('keeps the bar when minimized and expands for errors', () => {
   expect(overlay.notifyImportStart('Example', 'module')).toBe(true);
   expect(overlay.notifyImportStart('Duplicate', 'drawer')).toBe(false);
   overlay.setUploadProgress(25, 100);
-  const panel = window.document.querySelector('.lr-import-overlay')!;
-  expect(panel.querySelector('[aria-modal="true"]')).toBeNull();
-  const minimize = panel.querySelector('button.lr-import-minimize')!;
-  minimize.dispatchEvent(new window.MouseEvent('click'));
-  expect(panel.classList.contains('lr-import-minimized')).toBe(true);
-  expect(panel.querySelector('.lr-import-progress-fill')!.getAttribute('style')).toContain('width: 25%');
+  expect(bar()).toBe('25');
+  expect(dialog().textContent).toContain('Sent 25 B of 100 B…');
+  button('Minimize').click();
+  expect(button('Expand').getAttribute('aria-expanded')).toBe('false');
+  expect(bar()).toBe('25');
   overlay.notifyImportError('Upload failed');
-  expect(panel.classList.contains('lr-import-minimized')).toBe(false);
-  expect(panel.textContent).toContain('Upload failed');
+  expect(button('Minimize').getAttribute('aria-expanded')).toBe('true');
+  expect(dialog().textContent).toContain('Upload failed');
+  expect(button('Dismiss').hidden).toBe(false);
   expect(currentTask()).toBeNull();
 });
 
-test('unrelated errors and cleanup cannot replace or finish an import', () => {
+test('background work waits for the import and its error', () => {
   overlay.notifyImportStart('Example', 'module');
   overlay.handleBackendMessage({ type: 'error', message: 'Unrelated failure' });
-  const cleanup = { type: 'operation_progress', operationId: 'cleanup', title: 'Cleanup', message: '', fraction: null } as const;
-  overlay.handleBackendMessage({ ...cleanup, phase: 'started' });
-  overlay.handleBackendMessage({ ...cleanup, phase: 'error', error: 'Cleanup failed' });
-  expect(window.document.querySelector('.lr-import-title')!.textContent).toBe('Importing Example');
+  operation('Cleanup', 'started');
+  operation('Cleanup', 'error', { error: 'Cleanup failed' });
+  expect(title()).toBe('Importing Example');
   expect(currentTask()?.id).toBe('import');
   overlay.notifyImportError('Import failed');
-  const dismiss = Array.from(window.document.querySelectorAll('button')).find(button => button.textContent === 'Dismiss')!;
-  dismiss.click();
-  expect(window.document.querySelector('.lr-import-title')!.textContent).toBe('Cleanup');
-  expect(window.document.querySelector('.lr-import-message')!.textContent).toBe('Cleanup failed');
+  operation('Later', 'started');
+  operation('Later', 'progress');
+  expect(title()).toBe('Importing Example');
+  expect(dialog().textContent).toContain('Import failed');
+  button('Dismiss').click();
+  expect(title()).toBe('Cleanup');
+  expect(dialog().textContent).toContain('Cleanup failed');
+  button('Dismiss').click();
+  expect(title()).toBe('Later');
+  expect(button('Dismiss').hidden).toBe(true);
 });
 
-test('cancel unlocks the upload and late transport progress cannot reopen it', () => {
-  let cancelled = false;
-  overlay.notifyImportStart('Example', 'drawer', () => { cancelled = true; });
-  const cancel = Array.from(window.document.querySelectorAll('button')).find(button => button.textContent === 'Cancel')!;
-  cancel.click();
-  overlay.setUploadProgress(30, 100);
-  expect(cancelled).toBe(true);
+test('a queued result still releases its own lock', () => {
+  askConsent();
+  startTask({ id: 'op', kind: 'module', label: 'Deleting module' });
+  operation('op', 'done');
   expect(currentTask()).toBeNull();
-  expect(window.document.querySelector('.lr-import-overlay')!.hasAttribute('hidden')).toBe(true);
+  expect(title()).toBe('Low-level access');
+});
+
+test('progress after an undismissed error starts clean', () => {
+  overlay.notifyImportStart('Example', 'drawer');
+  progress('error', { error: 'Broken' });
+  progress('decoding', { message: 'Reading' });
+  expect(button('Dismiss').hidden).toBe(true);
+  expect(dialog().textContent).not.toContain('Broken');
+  expect(dialog().dataset['tone']).toBe('busy');
+});
+
+test('consent is answered once and shown in full', () => {
+  overlay.notifyImportStart('Example', 'drawer');
+  button('Minimize').click();
+  askConsent();
+  expect(button('Minimize').getAttribute('aria-expanded')).toBe('true');
+  expect(dialog().textContent).toContain('Line one\nLine two');
+  const grant = button('Grant');
+  grant.click();
+  grant.click();
+  expect(sent).toEqual([{ type: 'consent_response', requestId: 'ask', confirmed: true }]);
+  expect(dialog().hidden).toBe(false);
+  expect(title()).toBe('Importing Example');
+});
+
+test('consent outside an import closes once answered', () => {
+  askConsent();
+  button('Decline').click();
+  expect(sent).toEqual([{ type: 'consent_response', requestId: 'ask', confirmed: false }]);
+  expect(dialog().hidden).toBe(true);
+});
+
+test('cancel frees the lock, late upload progress cannot reopen, and an open consent does not block later work', () => {
+  let cancelled = 0;
+  overlay.notifyImportStart('Example', 'drawer', () => { cancelled++; });
+  askConsent();
+  button('Cancel').click();
+  overlay.setUploadProgress(30, 100);
+  expect(cancelled).toBe(1);
+  expect(currentTask()).toBeNull();
+  expect(dialog().hidden).toBe(true);
+  expect(sent).toEqual([]);
+  operation('Cleanup', 'started');
+  expect(title()).toBe('Cleanup');
+});
+
+test('cancel disappears once the upload is complete and returns only when the backend allows it', () => {
+  overlay.notifyImportStart('Example', 'module', () => true);
+  overlay.setUploadProgress(99, 100);
+  expect(button('Cancel').hidden).toBe(false);
+  overlay.setUploadProgress(100, 100);
+  expect(button('Cancel').hidden).toBe(true);
+  progress('translating');
+  expect(button('Cancel').hidden).toBe(true);
+  progress('uploading_assets', { cancellable: true });
+  expect(button('Cancel').hidden).toBe(false);
+  button('Cancel').click();
+  expect(dialog().textContent).toContain('Cancelling');
+  expect(currentTask()?.id).toBe('import');
+  progress('done', { cancelled: true });
+  expect(dialog().textContent).toContain('Cancelled');
+  expect(bar()).toBe('0');
+  expect(currentTask()).toBeNull();
+});
+
+test('a foreign download result cannot end an upload', () => {
+  overlay.notifyImportStart('Example', 'drawer', () => {}, 100);
+  overlay.handleBackendMessage({ type: 'realm_download_started', requestId: 'r', id: 'x', ok: false, error: 'Gone' });
+  overlay.handleBackendMessage({ type: 'realm_download_started', requestId: 'r', id: 'x', ok: true, fileName: 'other.charx' });
+  expect(currentTask()?.id).toBe('import');
+  expect(title()).toBe('Importing Example');
+});
+
+test('saving drops the cancel for good', () => {
+  overlay.notifyImportStart('Example', 'module', () => true);
+  progress('saving_payload', { cancellable: false });
+  progress('uploading_assets', { cancellable: true });
+  expect(button('Cancel').hidden).toBe(true);
+});
+
+test('realm downloads name the file, except for placeholder names', () => {
+  overlay.notifyImportStart('Nice card', 'realm');
+  const started = { type: 'realm_download_started', requestId: 'r', id: 'x', ok: true } as const;
+  overlay.handleBackendMessage({ ...started, fileName: 'realm-0a1b.charx' });
+  expect(title()).toBe('Importing Nice card');
+  overlay.handleBackendMessage({ ...started, fileName: 'real.charx' });
+  expect(title()).toBe('Importing real.charx');
+  overlay.handleBackendMessage({ ...started, ok: false, error: 'Gone' });
+  expect(dialog().textContent).toContain('Gone');
+  expect(currentTask()).toBeNull();
+});
+
+test('an operation covered by an import comes back afterwards', async () => {
+  operation('Cleanup', 'started');
+  overlay.notifyImportStart('Example', 'drawer');
+  expect(title()).toBe('Importing Example');
+  progress('done', { fraction: 1 });
+  await tick(1300);
+  expect(title()).toBe('Cleanup');
+});
+
+test('teardown cancels its import but leaves a lock it does not own', () => {
+  let cancelled = 0;
+  overlay.notifyImportStart('Example', 'drawer', () => { cancelled++; });
+  overlay.destroy();
+  expect(cancelled).toBe(1);
+  expect(currentTask()).toBeNull();
+  expect(dialog()).toBeNull();
+  const other = setupImportOverlay(quietLog, () => {});
+  startTask({ id: 'repair', kind: 'repair', label: 'Repair' });
+  other.destroy();
+  expect(currentTask()?.id).toBe('repair');
+  finishTask('repair');
 });

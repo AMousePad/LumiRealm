@@ -1,0 +1,28 @@
+.lr-progress-card { box-sizing: border-box; position: fixed; z-index: 10005; right: 12px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 12px 14px 14px; border: 1px solid var(--lr-line); border-radius: 14px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
+.lr-progress-card[hidden] { display: none; }
+.lr-progress-card[data-tone=bad] { border-color: color-mix(in srgb, var(--lr-bad) 45%, var(--lr-line)); }
+.lr-progress-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.lr-progress-state { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--tone, var(--lr-accent)); }
+.lr-progress-title { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.lr-progress-toggle { width: 26px; height: 26px; margin-right: -5px; border-radius: 8px; }
+.lr-progress-toggle.lr-progress-toggle { border-color: transparent; background: none; color: var(--lr-muted); }
+.lr-progress-toggle.lr-progress-toggle:hover { background: var(--lr-soft); color: var(--lr-text); }
+.lr-progress-toggle > .lr-icon { transition: transform .16s; }
+.lr-progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; font-weight: 550; }
+.lr-progress-percent { font-variant-numeric: tabular-nums; }
+.lr-progress-card > .lr-progress-message { margin-top: -6px; max-height: 30vh; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.lr-progress-message:empty { display: none; }
+.lr-progress-card[data-tone=bad] .lr-progress-message { color: var(--lr-bad-text); font-size: 12px; }
+.lr-progress-card[data-tone=bad] .lr-progress-percent { display: none; }
+.lr-progress-card[data-tone=bad] .lr-progress > i { background: var(--lr-bad); }
+.lr-progress-card[data-tone=good] .lr-progress > i { background: var(--lr-good); }
+.lr-progress-consent { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.lr-progress-consent-text { min-height: 0; max-height: 40vh; overflow-y: auto; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--lr-warn) 42%, var(--lr-line)); border-radius: 10px; background: color-mix(in srgb, var(--lr-warn) 7%, transparent); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.lr-progress-actions:not(:has(> :not([hidden]))) { display: none; }
+.lr-progress-card[data-minimized] { gap: 9px; padding-block: 9px 11px; }
+.lr-progress-card[data-minimized] > :not(.lr-progress-head, .lr-progress) { display: none; }
+.lr-progress-card[data-minimized] .lr-progress-title { display: block; text-overflow: ellipsis; white-space: nowrap; }
+.lr-progress-card[data-minimized] .lr-progress-toggle > .lr-icon { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .lr-progress-state::before { animation: none; }
+}

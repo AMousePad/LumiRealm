@@ -25,7 +25,7 @@ Full guide on the **[Wiki](https://github.com/AMousePad/LumiRealm/wiki)**.
 - Import character cards from `.charx`, `.png`, `.json`, and `.jpg`/`.jpeg` files, or browse RisuRealm in the extension.
 - Import `.risum` and `.charx` modules, standalone lorebooks, and regex scripts. Attach modules to individual characters or enable them globally.
 - Run CBS macros, Lua and V2 triggers, display regex, and lorebooks. Display regex runs in the browser.
-- Inspect card contents in **Viewer**, manage chat variables and toggles in **State**, and export cards and modules from **Import**. Export attached modules separately from the card.
+- Inspect card contents in **Inspect**, manage toggles and variables in **Chat**, and import or export cards and modules in **Library**. Export attached modules separately from the card.
 
 ## Screenshots
 
@@ -73,7 +73,7 @@ With the host formatting-healing opt-out, LumiRealm preserves authored whitespac
 
 Include your LumiRealm and Lumiverse versions and branches, browser/device, reproduction steps, and how the same content behaves in RisuAI.
 
-To capture a log, open **LumiRealm → Settings → Debug → Logs**, turn on **Enable logging**, reproduce the problem, then click **Download**. Downloading turns logging off. Enable **Include chat data** only if you intend to share message content, and review the file before posting it.
+To capture a log, open **LumiRealm → gear button → Diagnostics**, turn on **Enable logging**, reproduce the problem, then click **Download**. Downloading turns logging off. Enable **Include chat data** only if you intend to share message content, and review the file before posting it.
 
 For development and testing instructions, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

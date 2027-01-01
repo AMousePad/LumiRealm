@@ -1,5 +1,6 @@
 import { setupUuid } from './util/uuid.js';
 import { setupHostServices } from './host-services/client.js';
+import { createArtifactInstaller } from './ui/artifact-installer.js';
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend, FrontendToBackend } from './types/messages.js';
 import { createDisplayResolver } from './display/resolver.js';
@@ -10,6 +11,7 @@ import {
   getDisplaySnapshot,
 } from './display/snapshot.js';
 import { STYLES } from './ui/styles.js';
+import { showToast } from './ui/kit/toast.js';
 import { createSidebar } from './ui/sidebar.js';
 import { createAuxDebugPanel } from './ui/aux-debug.js';
 import { setupBgHtmlRenderer } from './bghtml/render.js';
@@ -251,12 +253,18 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   const importOverlay = setupImportOverlay(flog, sendToBackend);
   cleanups.push(() => importOverlay.destroy());
 
+  const handleArtifactMessage = createArtifactInstaller({ sendToBackend, log: flog });
+  let realm: ReturnType<typeof setupRealmModal> | null = null;
   let sidebar: ReturnType<typeof createSidebar> | null = null;
   try {
     sidebar = createSidebar({
       ctx,
       sendToBackend,
       log: flog,
+      onBrowseRealm: () => {
+        if (realm) realm.open();
+        else showToast('The RisuRealm browser could not start. Reload the page to try again.');
+      },
       onImportStart: (fileName, onCancel, totalBytes) =>
         importOverlay.notifyImportStart(fileName, 'drawer', onCancel, totalBytes),
       onUploadProgress: (sent, total) => importOverlay.setUploadProgress(sent, total),
@@ -308,14 +316,11 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   const bridgeBanner = setupBridgeStatusBanner({ ctx, log: flog });
   cleanups.push(() => bridgeBanner.destroy());
 
-  let realm: ReturnType<typeof setupRealmModal> | null = null;
   try {
-    if (!sidebar) throw new Error('realm: sidebar required');
     realm = setupRealmModal({
       ctx,
       sendToBackend,
       log: flog,
-      mountTarget: sidebar.headerRoot,
       onImportStart: (label) => importOverlay.notifyImportStart(label, 'realm'),
     });
     cleanups.push(() => realm?.destroy());
@@ -325,7 +330,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   }
 
   const translateToggle = setupTranslateToggle({
-    mountTarget: sidebar.headerRoot,
+    mountTarget: sidebar.headerActions,
     sendToBackend,
     log: flog,
   });
@@ -574,6 +579,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       bridgeBanner.handleBackendMessage(msg);
       return;
     }
+    if (handleArtifactMessage(msg)) return;
     if (isRealmBackendMessage(msg)) {
       realm?.handleBackendMessage(msg);
       // Realm replies feed the overlay too (download-started ack, etc.)

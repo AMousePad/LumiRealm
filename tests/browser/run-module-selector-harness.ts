@@ -4,7 +4,7 @@ import { chromium, firefox } from 'playwright';
 const built = await Bun.build({ entrypoints: ['src/ui/searchable-select.ts'], target: 'browser' });
 assert(built.success, built.logs.join('\n'));
 const script = await built.outputs[0]!.text();
-const styles = await Bun.file('src/ui/styles.css').text();
+const styles = await Bun.file('src/ui/styles/base.css').text();
 
 for (const engine of [chromium, firefox]) {
   const browser = await engine.launch({ headless: true });
@@ -40,7 +40,7 @@ for (const engine of [chromium, firefox]) {
       await page.keyboard.press('Escape');
       assert.equal(await page.getByRole('button', { name: 'Example module' }).getAttribute('aria-expanded'), 'false');
       await page.evaluate(() => (window as any).selector.destroy());
-      assert.equal(await page.locator('.lr-ss-panel').count(), 0);
+      assert.equal(await page.getByRole('listbox', { includeHidden: true }).count(), 0);
       assert.deepEqual(errors, []);
       console.log(`${engine.name()} ${width}px: selector visible, selectable, keyboard accessible, and cleaned up`);
       await page.close();

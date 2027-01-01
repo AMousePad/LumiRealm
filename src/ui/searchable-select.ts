@@ -1,3 +1,5 @@
+import { icon } from './kit/icons.js';
+
 export interface SearchableSelectItem {
   readonly value: string;
   readonly label: string;
@@ -48,44 +50,42 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
 
   const root = document.createElement('button');
   root.type = 'button';
-  root.className = 'lr-ss-trigger' + (opts.className ? ' ' + opts.className : '');
+  root.className = 'lr-select' + (opts.className ? ' ' + opts.className : '');
   root.setAttribute('aria-haspopup', 'listbox');
   root.setAttribute('aria-expanded', 'false');
   root.setAttribute('aria-controls', componentId + '-panel');
   if (opts.id) root.id = opts.id;
 
   const triggerLabel = document.createElement('span');
-  triggerLabel.className = 'lr-ss-trigger-label';
+  triggerLabel.className = 'lr-select-label';
   root.appendChild(triggerLabel);
 
-  const chevron = document.createElement('span');
-  chevron.className = 'lr-ss-chevron';
-  chevron.setAttribute('aria-hidden', 'true');
-  chevron.textContent = '▾';
-  root.appendChild(chevron);
+  root.appendChild(icon('down'));
 
   const panel = document.createElement('div');
-  panel.className = 'lr-ss-panel';
+  panel.className = 'lr-surface lr-select-panel';
   panel.id = componentId + '-panel';
   panel.style.display = 'none';
   panel.setAttribute('role', 'dialog');
 
   const searchWrap = document.createElement('div');
-  searchWrap.className = 'lr-ss-search-wrap';
+  searchWrap.className = 'lr-select-search';
   const searchInput = document.createElement('input');
   searchInput.type = 'text';
-  searchInput.className = 'lr-ss-search';
+  searchInput.className = 'lr-input';
   searchInput.placeholder = opts.searchPlaceholder ?? 'Search…';
   searchInput.autocomplete = 'off';
   searchInput.spellcheck = false;
   searchInput.setAttribute('role', 'combobox');
   searchInput.setAttribute('aria-autocomplete', 'list');
+  searchInput.setAttribute('aria-expanded', 'true');
+  searchInput.setAttribute('aria-label', opts.searchPlaceholder ?? 'Search');
   searchInput.setAttribute('aria-controls', componentId + '-list');
   searchWrap.appendChild(searchInput);
   panel.appendChild(searchWrap);
 
   const listEl = document.createElement('ul');
-  listEl.className = 'lr-ss-list';
+  listEl.className = 'lr-select-list';
   listEl.id = componentId + '-list';
   listEl.setAttribute('role', 'listbox');
   panel.appendChild(listEl);
@@ -101,12 +101,12 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
     const sel = selectedItem();
     if (sel) {
       triggerLabel.textContent = sel.label;
-      triggerLabel.classList.remove('lr-ss-placeholder');
+      triggerLabel.classList.remove('lr-select-placeholder');
       if (sel.title) root.title = sel.title;
       else root.removeAttribute('title');
     } else {
       triggerLabel.textContent = opts.placeholder ?? 'Select…';
-      triggerLabel.classList.add('lr-ss-placeholder');
+      triggerLabel.classList.add('lr-select-placeholder');
       root.removeAttribute('title');
     }
   }
@@ -129,14 +129,15 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
         return false;
       });
     }
-    activeIndex = filtered.length > 0 ? 0 : -1;
+    activeIndex = filtered.findIndex(it => !it.disabled);
   }
 
   function renderList(): void {
     listEl.replaceChildren();
+    syncActiveDescendant();
     if (filtered.length === 0) {
       const empty = document.createElement('li');
-      empty.className = 'lr-ss-empty';
+      empty.className = 'lr-select-empty';
       empty.textContent = opts.emptyMessage ?? 'No matches';
       listEl.appendChild(empty);
       return;
@@ -146,31 +147,29 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
       const it = filtered[i]!;
       if (it.group !== undefined && it.group !== lastGroup) {
         const header = document.createElement('li');
-        header.className = 'lr-ss-group';
+        header.className = 'lr-select-group';
         header.setAttribute('role', 'presentation');
         header.textContent = it.group;
         listEl.appendChild(header);
         lastGroup = it.group;
       }
       const li = document.createElement('li');
-      li.className = 'lr-ss-option';
+      li.className = 'lr-select-option';
+      li.id = `${componentId}-option-${i}`;
       li.setAttribute('role', 'option');
       li.setAttribute('data-value', it.value);
       li.setAttribute('data-index', String(i));
       if (it.disabled) li.setAttribute('aria-disabled', 'true');
       if (it.value === value) {
-        li.classList.add('lr-ss-option-selected');
         li.setAttribute('aria-selected', 'true');
       }
-      if (i === activeIndex) li.classList.add('lr-ss-option-active');
+      if (i === activeIndex) li.classList.add('lr-select-option-active');
       if (it.title) li.title = it.title;
       const labelEl = document.createElement('span');
-      labelEl.className = 'lr-ss-option-label';
       labelEl.textContent = it.label;
       li.appendChild(labelEl);
       if (it.secondary) {
-        const sec = document.createElement('span');
-        sec.className = 'lr-ss-option-secondary';
+        const sec = document.createElement('small');
         sec.textContent = it.secondary;
         li.appendChild(sec);
       }
@@ -191,14 +190,20 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
     }
   }
 
+  function syncActiveDescendant(): void {
+    if (activeIndex >= 0) searchInput.setAttribute('aria-activedescendant', `${componentId}-option-${activeIndex}`);
+    else searchInput.removeAttribute('aria-activedescendant');
+  }
+
   function updateActiveHighlight(): void {
-    const options = listEl.querySelectorAll<HTMLLIElement>('.lr-ss-option');
+    const options = listEl.querySelectorAll<HTMLLIElement>('.lr-select-option');
     options.forEach((el) => {
       const idx = Number(el.getAttribute('data-index'));
-      el.classList.toggle('lr-ss-option-active', idx === activeIndex);
+      el.classList.toggle('lr-select-option-active', idx === activeIndex);
     });
+    syncActiveDescendant();
     if (activeIndex >= 0) {
-      const target = listEl.querySelector<HTMLLIElement>(`.lr-ss-option[data-index="${activeIndex}"]`);
+      const target = listEl.querySelector<HTMLLIElement>(`.lr-select-option[data-index="${activeIndex}"]`);
       if (target) {
         const lt = target.offsetTop;
         const lb = lt + target.offsetHeight;
@@ -218,15 +223,10 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
   }
 
   function moveActive(delta: number): void {
-    if (filtered.length === 0) return;
-    let i = activeIndex < 0 ? 0 : activeIndex + delta;
-    if (i < 0) i = filtered.length - 1;
-    if (i >= filtered.length) i = 0;
-    while (filtered[i] && filtered[i]!.disabled) {
-      i = (i + (delta >= 0 ? 1 : -1) + filtered.length) % filtered.length;
-      if (i === activeIndex) break;
-    }
-    activeIndex = i;
+    const enabled = filtered.flatMap((item, index) => item.disabled ? [] : [index]);
+    if (enabled.length === 0) return;
+    const at = enabled.indexOf(activeIndex);
+    activeIndex = at < 0 ? enabled[0]! : enabled[(at + delta + enabled.length) % enabled.length]!;
     updateActiveHighlight();
   }
 
@@ -296,6 +296,8 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
     if (!isOpen) return;
     if (e.key === 'Escape') {
       e.preventDefault();
+      // A surrounding host modal would close on the same key.
+      e.stopImmediatePropagation();
       close();
     }
   }
@@ -306,6 +308,7 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
     renderList();
   });
   searchInput.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       moveActive(1);
@@ -314,22 +317,17 @@ export function createSearchableSelect(opts: SearchableSelectOptions): Searchabl
       moveActive(-1);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (activeIndex < 0 && filtered.length > 0) activeIndex = 0;
       if (activeIndex >= 0) commitSelection(activeIndex);
     } else if (e.key === 'Tab') {
       close();
     } else if (e.key === 'Home') {
       e.preventDefault();
-      if (filtered.length > 0) {
-        activeIndex = 0;
-        updateActiveHighlight();
-      }
+      activeIndex = filtered.findIndex(it => !it.disabled);
+      updateActiveHighlight();
     } else if (e.key === 'End') {
       e.preventDefault();
-      if (filtered.length > 0) {
-        activeIndex = filtered.length - 1;
-        updateActiveHighlight();
-      }
+      activeIndex = filtered.map(it => !it.disabled).lastIndexOf(true);
+      updateActiveHighlight();
     }
   });
 

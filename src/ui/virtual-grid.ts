@@ -11,6 +11,8 @@ export interface VirtualGridMountOpts<T> {
   getItems(): readonly T[];
   renderItem(item: T, index: number): HTMLElement;
   pinnedIndices?(): readonly number[];
+  /** Unique identity per item. With it, mounted nodes follow their item through data and size changes instead of being rebuilt. */
+  itemKey?(item: T): string;
 }
 
 export interface VirtualGridHandle {
@@ -38,6 +40,7 @@ export function createVirtualGrid<T>(opts: VirtualGridMountOpts<T>): VirtualGrid
   host.appendChild(inner);
 
   const tileNodes = new Map<number, HTMLElement>();
+  const nodeKeys = new WeakMap<HTMLElement, string>();
   const state: InternalState = { columns: 1, tileW: 0 };
   const overscan = opts.overscanRows ?? 2;
   const rowH = opts.rowHeight;
@@ -61,6 +64,21 @@ export function createVirtualGrid<T>(opts: VirtualGridMountOpts<T>): VirtualGrid
     node.style.width = `${state.tileW}px`;
     node.style.height = `${rowH}px`;
     node.style.boxSizing = 'border-box';
+  }
+
+  function followItems(): void {
+    const itemKey = opts.itemKey;
+    if (!itemKey) return;
+    const byKey = new Map([...tileNodes.values()].map(node => [nodeKeys.get(node)!, node]));
+    tileNodes.clear();
+    opts.getItems().forEach((item, i) => {
+      const key = itemKey(item);
+      const node = byKey.get(key);
+      if (!node) return;
+      tileNodes.set(i, node);
+      byKey.delete(key);
+    });
+    for (const node of byKey.values()) node.remove();
   }
 
   function renderWindow(): void {
@@ -92,18 +110,20 @@ export function createVirtualGrid<T>(opts: VirtualGridMountOpts<T>): VirtualGrid
         tileNodes.delete(i);
       }
     }
-    for (const i of wanted) {
-      const existing = tileNodes.get(i);
-      if (existing) {
-        placeTile(existing, i);
-        continue;
+    // Last to first, so each new node lands before its successor and tab order matches visual order.
+    let successor: HTMLElement | null = null;
+    for (const i of [...wanted].sort((a, b) => b - a)) {
+      let tile = tileNodes.get(i);
+      if (!tile) {
+        const item = items[i];
+        if (item === undefined) continue;
+        tile = opts.renderItem(item, i);
+        if (opts.itemKey) nodeKeys.set(tile, opts.itemKey(item));
+        inner.insertBefore(tile, successor);
+        tileNodes.set(i, tile);
       }
-      const item = items[i];
-      if (item === undefined) continue;
-      const tile = opts.renderItem(item, i);
       placeTile(tile, i);
-      inner.appendChild(tile);
-      tileNodes.set(i, tile);
+      successor = tile;
     }
   }
 
@@ -134,16 +154,17 @@ export function createVirtualGrid<T>(opts: VirtualGridMountOpts<T>): VirtualGrid
   if (typeof ResizeObserver !== 'undefined') {
     let firstObservation = true;
     ro = new ResizeObserver(() => {
-      if (destroyed) return;
+      // A hidden host measures zero, and laying out for that would throw away the mounted window.
+      if (destroyed || (!firstObservation && host.clientWidth === 0)) return;
       const prevColumns = state.columns;
       const prevTileW = state.tileW;
       recomputeLayout();
-      if (firstObservation || state.columns !== prevColumns || Math.abs(state.tileW - prevTileW) > 0.5) {
+      if (!opts.itemKey && (firstObservation || state.columns !== prevColumns || Math.abs(state.tileW - prevTileW) > 0.5)) {
         rerenderAll();
-        firstObservation = false;
       } else {
         renderWindow();
       }
+      firstObservation = false;
     });
     ro.observe(host);
   } else {
@@ -156,6 +177,7 @@ export function createVirtualGrid<T>(opts: VirtualGridMountOpts<T>): VirtualGrid
   }
 
   function invalidate(): void {
+    followItems();
     recomputeLayout();
     renderWindow();
   }

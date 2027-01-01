@@ -1,3 +1,4 @@
+import { badge, button, el, iconButton } from './kit/elements.js';
 import {
   createSearchableSelect,
   type SearchableSelectHandle,
@@ -30,9 +31,6 @@ export interface ChipMultiSelectHandle {
   destroy(): void;
 }
 
-/** Searchable multi-select composed from the shared single-select and the
- * removable chip idiom first used by module attachments. Large selections
- * collapse to a bounded chip preview until explicitly expanded. */
 export function createChipMultiSelect(opts: ChipMultiSelectOptions): ChipMultiSelectHandle {
   let items = opts.items.slice();
   let selected = new Set(opts.selectedValues ?? []);
@@ -41,29 +39,12 @@ export function createChipMultiSelect(opts: ChipMultiSelectOptions): ChipMultiSe
   let destroyed = false;
   const collapsedLimit = Math.max(1, opts.collapsedChipLimit ?? 8);
 
-  const root = document.createElement('div');
-  root.className = 'lr-chip-select' + (opts.className ? ` ${opts.className}` : '');
-
-  const chips = document.createElement('div');
-  chips.className = 'lr-chip-select-chips';
-  root.appendChild(chips);
-
-  const toolbar = document.createElement('div');
-  toolbar.className = 'lr-chip-select-toolbar';
-  root.appendChild(toolbar);
-
-  const count = document.createElement('span');
-  count.className = 'lr-chip-select-count';
-
-  const selectAllBtn = document.createElement('button');
-  selectAllBtn.type = 'button';
-  selectAllBtn.className = 'lr-chip-select-action';
-  selectAllBtn.textContent = 'Select all';
-
-  const clearBtn = document.createElement('button');
-  clearBtn.type = 'button';
-  clearBtn.className = 'lr-chip-select-action';
-  clearBtn.textContent = 'Clear';
+  const chips = el('div', 'lr-chips-list');
+  const toolbar = el('div', 'lr-toolbar');
+  const root = el('div', 'lr-chips' + (opts.className ? ` ${opts.className}` : ''), chips, toolbar);
+  const count = badge('');
+  const selectAllBtn = button('Select all', selectAll, { variant: 'quiet', small: true });
+  const clearBtn = button('Clear', clearAll, { variant: 'quiet', small: true });
 
   let selector: SearchableSelectHandle;
 
@@ -104,7 +85,6 @@ export function createChipMultiSelect(opts: ChipMultiSelectOptions): ChipMultiSe
     placeholder: opts.placeholder ?? 'Search and select…',
     searchPlaceholder: opts.searchPlaceholder ?? 'Search…',
     emptyMessage: opts.emptySearchMessage ?? 'No matches',
-    className: 'lr-chip-select-trigger',
     onChange(value) {
       if (value !== null) toggleValue(value);
     },
@@ -117,30 +97,19 @@ export function createChipMultiSelect(opts: ChipMultiSelectOptions): ChipMultiSe
   }
 
   function makeChip(value: string, item: ChipMultiSelectItem | undefined): HTMLElement {
-    const chip = document.createElement('span');
-    chip.className = 'lr-chip-select-chip';
-    chip.setAttribute('data-value', value);
-    if (!item || item.danger) chip.classList.add('lr-chip-select-chip-missing');
-
-    const label = document.createElement('span');
-    label.className = 'lr-chip-select-chip-label';
-    label.textContent = item?.label ?? value;
-    label.title = item?.title ?? item?.label ?? value;
-    chip.appendChild(label);
-
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'lr-chip-select-chip-x';
-    remove.textContent = '×';
-    remove.title = `Remove ${label.textContent}`;
-    remove.disabled = disabled;
-    remove.addEventListener('click', () => {
+    const text = item?.label ?? value;
+    const label = el('span', 'lr-chip-label', text);
+    label.title = item?.title ?? text;
+    const remove = iconButton('close', `Remove ${text}`, () => {
       if (disabled) return;
       selected.delete(value);
       sync();
       emitChange();
     });
-    chip.appendChild(remove);
+    remove.disabled = disabled;
+    const chip = el('span', 'lr-chip', label, remove);
+    chip.dataset['value'] = value;
+    if (!item || item.danger) chip.classList.add('lr-chip-missing');
     return chip;
   }
 
@@ -148,11 +117,7 @@ export function createChipMultiSelect(opts: ChipMultiSelectOptions): ChipMultiSe
     chips.replaceChildren();
     const values = selectedValues();
     if (values.length === 0) {
-      const empty = document.createElement('span');
-      empty.className = 'lr-chip-select-empty';
-      empty.textContent = opts.emptySelectionMessage ?? 'None selected';
-      chips.appendChild(empty);
-      chips.classList.remove('lr-chip-select-chips-expanded');
+      chips.appendChild(el('span', 'lr-muted', opts.emptySelectionMessage ?? 'None selected'));
       return;
     }
 
@@ -161,18 +126,13 @@ export function createChipMultiSelect(opts: ChipMultiSelectOptions): ChipMultiSe
     for (const value of visible) chips.appendChild(makeChip(value, byValue.get(value)));
 
     if (values.length > collapsedLimit) {
-      const toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'lr-chip-select-more';
-      toggle.textContent = expanded ? 'Show less' : `+${values.length - collapsedLimit} more`;
-      toggle.disabled = disabled;
-      toggle.addEventListener('click', () => {
+      const toggle = button(expanded ? 'Show less' : `+${values.length - collapsedLimit} more`, () => {
         expanded = !expanded;
         renderChips();
-      });
+      }, { variant: 'quiet', small: true });
+      toggle.disabled = disabled;
       chips.appendChild(toggle);
     }
-    chips.classList.toggle('lr-chip-select-chips-expanded', expanded);
   }
 
   function sync(): void {
@@ -187,22 +147,22 @@ export function createChipMultiSelect(opts: ChipMultiSelectOptions): ChipMultiSe
     renderChips();
   }
 
-  selectAllBtn.addEventListener('click', () => {
+  function selectAll(): void {
     if (disabled) return;
     for (const item of items) {
       if (!item.disabled) selected.add(item.value);
     }
     sync();
     emitChange();
-  });
+  }
 
-  clearBtn.addEventListener('click', () => {
+  function clearAll(): void {
     if (disabled || selected.size === 0) return;
     selected.clear();
     expanded = false;
     sync();
     emitChange();
-  });
+  }
 
   sync();
 

@@ -5447,6 +5447,701 @@ async function uploadImageFile(file, name) {
   }
 }
 
+// src/core/mappers/iframe-policy.ts
+var BOOL_PARAMS = new Set(["autoplay", "controls", "loop", "mute", "playsinline", "rel"]);
+var NUMBER_PARAMS = new Set(["end", "start"]);
+var TOKEN_PARAMS = new Set(["si"]);
+var ALLOWED_QUERY_PARAMS = new Set([...BOOL_PARAMS, ...NUMBER_PARAMS, ...TOKEN_PARAMS]);
+
+// src/core/mappers/html-classes.ts
+var CLASS_PREFIX = "x-risu-";
+function shouldSkipHtmlClassToken(tok) {
+  return tok.startsWith("hljs") || tok.startsWith(CLASS_PREFIX);
+}
+function shouldSkipCssClassName(name) {
+  return name.startsWith(CLASS_PREFIX);
+}
+function rewriteClassValue(value) {
+  if (!value)
+    return value;
+  return value.split(/\s+/).filter((t) => t.length > 0).map((t) => shouldSkipHtmlClassToken(t) ? t : CLASS_PREFIX + t).join(" ");
+}
+var HTML_TAG_RE = /<[a-z](?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
+var CLASS_ATTR_RE = /(?<=[\s"'/])class\s*=\s*(?:("[^"]*"|'[^']*')|([^\s"'>]+))|"[^"]*"|'[^']*'/gi;
+function rewriteHtmlClasses(html) {
+  return html.replace(HTML_TAG_RE, (tag) => tag.replace(CLASS_ATTR_RE, (match, quoted, bare) => {
+    if (bare !== undefined)
+      return `class="${rewriteClassValue(bare)}"`;
+    if (quoted === undefined)
+      return match;
+    return `class=${quoted[0]}${rewriteClassValue(quoted.slice(1, -1))}${quoted[0]}`;
+  }));
+}
+function unprefixHtmlClassValue(value) {
+  if (!value)
+    return value;
+  const PREFIX = "x-risu-";
+  return value.split(/(\s+)/).map((seg) => seg.startsWith(PREFIX) ? seg.slice(PREFIX.length) : seg).join("");
+}
+function unprefixHtmlClasses(html) {
+  if (!html || html.length === 0)
+    return html;
+  return html.replace(/\bclass\s*=\s*(["'])([\s\S]*?)\1/g, (_match, quote, value) => `class=${quote}${unprefixHtmlClassValue(value)}${quote}`);
+}
+function unprefixCssClassSelectors(css) {
+  if (!css || css.length === 0)
+    return css;
+  try {
+    return rewriteCss(css, {
+      rewriteClassNames: false,
+      unprefixClassNames: true,
+      rewriteUniversalToHost: false,
+      scopePrefix: "",
+      killDataImports: true
+    });
+  } catch {
+    return css;
+  }
+}
+var DEFAULT_OPTS = {
+  scopePrefix: ".chattext ",
+  rewriteUniversalToHost: true,
+  hostSelector: ":host",
+  killDataImports: true,
+  rewriteClassNames: true,
+  unprefixClassNames: false
+};
+function rewriteCss(css, opts = {}) {
+  const o = { ...DEFAULT_OPTS, ...opts };
+  const parser = new CssParser(css);
+  const nodes = parser.parseBlock(true);
+  return serializeNodes(nodes, o, false);
+}
+var NESTING_AT_RULES = new Set([
+  "media",
+  "supports",
+  "container",
+  "document",
+  "-moz-document",
+  "host",
+  "layer",
+  "scope"
+]);
+var DECLARATION_AT_RULES = new Set([
+  "font-face",
+  "page",
+  "property",
+  "counter-style",
+  "viewport",
+  "-ms-viewport"
+]);
+var KEYFRAMES_AT_RULES = new Set(["keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes"]);
+
+class CssParser {
+  src;
+  pos = 0;
+  constructor(src) {
+    this.src = src;
+  }
+  parseBlock(topLevel) {
+    const out = [];
+    while (this.pos < this.src.length) {
+      const ch = this.src[this.pos];
+      if (ch === undefined)
+        break;
+      if (isWs(ch)) {
+        const start = this.pos;
+        while (this.pos < this.src.length && isWs(this.src[this.pos]))
+          this.pos++;
+        out.push({ kind: "raw", text: this.src.slice(start, this.pos) });
+        continue;
+      }
+      if (ch === "/" && this.src[this.pos + 1] === "*") {
+        out.push({ kind: "raw", text: this.readComment() });
+        continue;
+      }
+      if (!topLevel && ch === "}") {
+        this.pos++;
+        return out;
+      }
+      if (ch === "@") {
+        out.push(this.parseAtRule());
+        continue;
+      }
+      out.push(this.parseStyleRule());
+    }
+    return out;
+  }
+  readComment() {
+    const start = this.pos;
+    this.pos += 2;
+    while (this.pos < this.src.length) {
+      if (this.src[this.pos] === "*" && this.src[this.pos + 1] === "/") {
+        this.pos += 2;
+        return this.src.slice(start, this.pos);
+      }
+      this.pos++;
+    }
+    return this.src.slice(start, this.pos);
+  }
+  parseAtRule() {
+    this.pos++;
+    const nameStart = this.pos;
+    while (this.pos < this.src.length) {
+      const c = this.src[this.pos];
+      if (isWs(c) || c === "{" || c === ";" || c === "(")
+        break;
+      this.pos++;
+    }
+    const name = this.src.slice(nameStart, this.pos);
+    const preludeStart = this.pos;
+    this.skipUntilBlockOrSemi();
+    const prelude = this.src.slice(preludeStart, this.pos);
+    const next = this.src[this.pos];
+    if (next === ";") {
+      this.pos++;
+      return { kind: "at", name, prelude, block: null };
+    }
+    if (next === "{") {
+      this.pos++;
+      const lname = name.toLowerCase();
+      if (DECLARATION_AT_RULES.has(lname)) {
+        const bodyStart = this.pos;
+        this.skipMatchingBrace();
+        const bodyText = this.src.slice(bodyStart, this.pos);
+        if (this.src[this.pos] === "}")
+          this.pos++;
+        return {
+          kind: "at",
+          name,
+          prelude,
+          block: [{ kind: "raw", text: bodyText }]
+        };
+      }
+      const block = this.parseBlock(false);
+      return { kind: "at", name, prelude, block };
+    }
+    return { kind: "at", name, prelude, block: null };
+  }
+  parseStyleRule() {
+    const selStart = this.pos;
+    this.skipUntilBlockOrSemi();
+    const endCh = this.src[this.pos];
+    if (endCh !== "{") {
+      const text = this.src.slice(selStart, this.pos);
+      if (this.src[this.pos] === ";")
+        this.pos++;
+      return { kind: "style", selectorList: text, declarations: "" };
+    }
+    const selectorList = this.src.slice(selStart, this.pos);
+    this.pos++;
+    const bodyStart = this.pos;
+    this.skipMatchingBrace();
+    const body = this.src.slice(bodyStart, this.pos);
+    if (this.src[this.pos] === "}")
+      this.pos++;
+    return { kind: "style", selectorList, declarations: body };
+  }
+  skipUntilBlockOrSemi() {
+    let parens = 0;
+    while (this.pos < this.src.length) {
+      const c = this.src[this.pos];
+      if (c === '"' || c === "'") {
+        this.skipString(c);
+        continue;
+      }
+      if (c === "/" && this.src[this.pos + 1] === "*") {
+        this.readComment();
+        continue;
+      }
+      if (c === "(") {
+        parens++;
+        this.pos++;
+        continue;
+      }
+      if (c === ")") {
+        if (parens > 0)
+          parens--;
+        this.pos++;
+        continue;
+      }
+      if (parens === 0 && (c === "{" || c === ";"))
+        return;
+      this.pos++;
+    }
+  }
+  skipMatchingBrace() {
+    let depth = 1;
+    while (this.pos < this.src.length) {
+      const c = this.src[this.pos];
+      if (c === '"' || c === "'") {
+        this.skipString(c);
+        continue;
+      }
+      if (c === "/" && this.src[this.pos + 1] === "*") {
+        this.readComment();
+        continue;
+      }
+      if (c === "{") {
+        depth++;
+        this.pos++;
+        continue;
+      }
+      if (c === "}") {
+        depth--;
+        if (depth === 0)
+          return;
+        this.pos++;
+        continue;
+      }
+      this.pos++;
+    }
+  }
+  skipString(quote) {
+    this.pos++;
+    while (this.pos < this.src.length) {
+      const c = this.src[this.pos];
+      if (c === "\\") {
+        this.pos += 2;
+        continue;
+      }
+      if (c === quote) {
+        this.pos++;
+        return;
+      }
+      if (c === `
+`)
+        return;
+      this.pos++;
+    }
+  }
+}
+function isWs(c) {
+  return c === " " || c === "\t" || c === `
+` || c === "\r" || c === "\f";
+}
+function serializeNodes(nodes, opts, inKeyframes) {
+  let out = "";
+  for (const n of nodes) {
+    if (n.kind === "raw") {
+      out += n.text;
+    } else if (n.kind === "at") {
+      out += serializeAtRule(n, opts, inKeyframes);
+    } else {
+      out += serializeStyleRule(n, opts, inKeyframes);
+    }
+  }
+  return out;
+}
+function serializeAtRule(at, opts, parentIsKeyframes) {
+  const name = at.name.toLowerCase();
+  if (name === "import" && opts.killDataImports) {
+    const prelude = at.prelude;
+    if (/\burl\(\s*['"]?data:/i.test(prelude) || /^\s*['"]?data:/i.test(prelude)) {
+      return `@import url('data:,');`;
+    }
+  }
+  const preludeStr = at.prelude;
+  if (at.block === null) {
+    return `@${at.name}${preludeStr};`;
+  }
+  if (NESTING_AT_RULES.has(name)) {
+    const inner = serializeNodes(at.block, opts, parentIsKeyframes);
+    return `@${at.name}${preludeStr}{${inner}}`;
+  }
+  if (KEYFRAMES_AT_RULES.has(name)) {
+    const inner = serializeNodes(at.block, opts, true);
+    return `@${at.name}${preludeStr}{${inner}}`;
+  }
+  if (DECLARATION_AT_RULES.has(name)) {
+    const inner = serializeNodes(at.block, opts, parentIsKeyframes);
+    return `@${at.name}${preludeStr}{${inner}}`;
+  }
+  const inner = serializeNodes(at.block, opts, parentIsKeyframes);
+  return `@${at.name}${preludeStr}{${inner}}`;
+}
+function serializeStyleRule(rule, opts, inKeyframes) {
+  if (inKeyframes) {
+    return `${rule.selectorList}{${rule.declarations}}`;
+  }
+  const rewritten = rewriteSelectorList(rule.selectorList, opts);
+  return `${rewritten}{${rule.declarations}}`;
+}
+function splitSelectorList(list) {
+  const parts = [];
+  let start = 0;
+  let parens = 0;
+  let brackets = 0;
+  let inStr = null;
+  for (let i = 0;i < list.length; i++) {
+    const c = list[i];
+    if (inStr) {
+      if (c === "\\") {
+        i++;
+        continue;
+      }
+      if (c === inStr)
+        inStr = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      inStr = c;
+      continue;
+    }
+    if (c === "(") {
+      parens++;
+      continue;
+    }
+    if (c === ")") {
+      if (parens > 0)
+        parens--;
+      continue;
+    }
+    if (c === "[") {
+      brackets++;
+      continue;
+    }
+    if (c === "]") {
+      if (brackets > 0)
+        brackets--;
+      continue;
+    }
+    if (c === "," && parens === 0 && brackets === 0) {
+      parts.push(list.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(list.slice(start));
+  return parts;
+}
+function rewriteSelector(selector, opts) {
+  const leadMatch = /^\s*/.exec(selector);
+  const tailMatch = /\s*$/.exec(selector);
+  const lead = leadMatch[0];
+  const tail = tailMatch[0];
+  let core = selector.slice(lead.length, selector.length - tail.length);
+  if (core.length === 0)
+    return selector;
+  if (opts.rewriteClassNames) {
+    core = core.replace(/(?<![\\])\.(-?[_a-zA-Z][\w-]*)/g, (_m, name) => {
+      if (shouldSkipCssClassName(name)) {
+        return `.${name}`;
+      }
+      return `.${CLASS_PREFIX}${name}`;
+    });
+  } else if (opts.unprefixClassNames) {
+    core = core.replace(/(?<![\\])\.x-risu-(-?[_a-zA-Z][\w-]*)/g, (_m, name) => `.${name}`);
+  }
+  const rewrittenUniversal = opts.rewriteUniversalToHost ? rewriteUniversalLead(core, opts.hostSelector) : null;
+  if (rewrittenUniversal !== null)
+    return lead + rewrittenUniversal + tail;
+  const startsAtHost = /^:host(\b|[^a-zA-Z_-])/.test(core);
+  if (opts.scopePrefix && !startsAtHost) {
+    core = opts.scopePrefix + core;
+  }
+  return lead + core + tail;
+}
+function rewriteUniversalLead(selector, hostSelector) {
+  const match = /^(body|html|:root|\*)(?=$|\s|[>+~,{.:\[#])/.exec(selector);
+  return match ? hostSelector + selector.slice(match[1].length) : null;
+}
+function rewriteSelectorList(list, opts) {
+  return splitSelectorList(list).map((s) => rewriteSelector(s, opts)).join(",");
+}
+var STYLE_BLOCK_RE = /<style(?:\s[^>]*)?>([\s\S]*?)<\/style\s*>/gi;
+function splitAndRewriteBgBundle(bgHtml, opts = {}) {
+  const styles = [];
+  const htmlWithoutStyles = bgHtml.replace(STYLE_BLOCK_RE, (_match, body) => {
+    styles.push(body);
+    return "";
+  });
+  const combinedCss = styles.join(`
+`);
+  const rewrittenCss = combinedCss.length > 0 ? rewriteCss(combinedCss, opts) : "";
+  const rewrittenHtml = rewriteHtmlClasses(htmlWithoutStyles);
+  return { css: rewrittenCss, html: rewrittenHtml };
+}
+
+// src/state/modules/module-artifact-project.ts
+function readRisuMetadata(row) {
+  if (!row.metadata || typeof row.metadata !== "object")
+    return null;
+  const risu = row.metadata["_risu"];
+  return risu && typeof risu === "object" ? risu : null;
+}
+function readModuleRegexSourceRow(row, moduleId) {
+  const metadata = readRisuMetadata(row);
+  const sourceRowIndex = metadata?.["source_row_index"];
+  return metadata?.["module_id"] === moduleId && typeof sourceRowIndex === "number" && Number.isInteger(sourceRowIndex) ? sourceRowIndex : null;
+}
+function recoverModuleRegexScriptIds(moduleId, projectedRows, liveRows) {
+  const moduleRows = liveRows.filter((row) => readRisuMetadata(row)?.["module_id"] === moduleId);
+  const cleanupIds = moduleRows.map((row) => row.id).filter((id) => typeof id === "string" && id.length > 0);
+  const idsBySourceRow = new Map;
+  for (const row of moduleRows) {
+    if (typeof row.id !== "string" || row.id.length === 0)
+      continue;
+    const sourceRow = readModuleRegexSourceRow(row, moduleId);
+    if (sourceRow === null)
+      continue;
+    const ids = idsBySourceRow.get(sourceRow) ?? [];
+    ids.push(row.id);
+    idsBySourceRow.set(sourceRow, ids);
+  }
+  const ordered = [];
+  for (const projected of projectedRows) {
+    const sourceRow = readModuleRegexSourceRow(projected, moduleId);
+    if (sourceRow === null)
+      return { ids: cleanupIds, exact: false };
+    const ids = idsBySourceRow.get(sourceRow);
+    if (ids?.length !== 1)
+      return { ids: cleanupIds, exact: false };
+    ordered.push(ids[0]);
+  }
+  if (new Set(ordered).size !== ordered.length) {
+    return { ids: cleanupIds, exact: false };
+  }
+  const boundIds = new Set(ordered);
+  return {
+    ids: [...ordered, ...cleanupIds.filter((id) => !boundIds.has(id))],
+    exact: true
+  };
+}
+
+// src/state/regex/regex-cleanup.ts
+function desiredIds(scripts) {
+  return new Set(scripts.map((script) => script.script_id).filter(Boolean));
+}
+function replacementsExist(rows, desired) {
+  const live = new Set(rows.map((row) => row.script_id).filter((id) => !!id));
+  return [...desired].every((id) => live.has(id));
+}
+function planCardRegexCleanup(rows, characterId, scripts) {
+  const scoped = rows.filter((row) => row.scope === "character" && row.scope_id === characterId);
+  const desired = desiredIds(scripts);
+  if (!replacementsExist(scoped, desired))
+    return { verified: false, staleIds: [] };
+  return {
+    verified: true,
+    staleIds: scoped.filter((row) => (row.metadata?._risu?.origin === "character" || row.metadata?._risu?.origin === "module") && !row.metadata?._risu?.module_id && !row.metadata?._risu?.imported_regex && !desired.has(row.script_id ?? "")).map((row) => row.id)
+  };
+}
+function planModuleRegexCleanup(rows, moduleId, scripts) {
+  const moduleRows = rows.filter((row) => row.metadata?._risu?.module_id === moduleId);
+  const desired = desiredIds(scripts);
+  if (!replacementsExist(moduleRows, desired))
+    return { verified: false, staleIds: [] };
+  return {
+    verified: true,
+    staleIds: moduleRows.filter((row) => !desired.has(row.script_id ?? "")).map((row) => row.id)
+  };
+}
+
+// src/ui/artifact-installer.ts
+function createArtifactInstaller(opts) {
+  const { sendToBackend, log } = opts;
+  async function listAllRegexRows(query) {
+    const params = new URLSearchParams(query);
+    const characterId = params.get("character_id");
+    const rows = [];
+    let total = 0;
+    do {
+      const page = await hostCall("regex.list", {
+        scope: characterId ? "character" : "global",
+        ...characterId ? { scopeId: characterId } : {},
+        limit: 200,
+        offset: rows.length
+      });
+      rows.push(...page.data);
+      total = page.total;
+      if (page.data.length === 0)
+        break;
+    } while (rows.length < total);
+    return rows;
+  }
+  async function deleteRegexRows(ids) {
+    const count = await hostCall("regex.delete", { ids: [...ids] });
+    if (count !== ids.length)
+      throw new Error(`Regex deletion count ${count}/${ids.length}`);
+  }
+  async function onInstallRegexScripts(msg) {
+    log.info(`artifacts: install_regex_scripts characterId=${msg.characterId} name=${msg.characterName} count=${msg.scripts.length}`);
+    const sampleDisplay = msg.scripts.find((s) => s.target === "display");
+    if (sampleDisplay) {
+      log.info(`artifacts: first display rule name=${sampleDisplay.name} ` + `scope=${sampleDisplay.scope} scope_id=${sampleDisplay.scope_id} ` + `sub_macros=${sampleDisplay.substitute_macros} find=${JSON.stringify(sampleDisplay.find_regex).slice(0, 100)} ` + `replace[0..400]=${JSON.stringify(sampleDisplay.replace_string).slice(0, 400)}`);
+    }
+    let replacementVerified = false;
+    let cleanupCompleted = !msg.cleanupStale;
+    try {
+      const rows = await listAllRegexRows(`scope=character&character_id=${encodeURIComponent(msg.characterId)}`);
+      const plan = planCardRegexCleanup(rows, msg.characterId, msg.scripts);
+      if (!plan.verified)
+        throw new Error("replacement rows could not be verified");
+      replacementVerified = true;
+      if (msg.cleanupStale) {
+        if (plan.staleIds.length > 0) {
+          await deleteRegexRows(plan.staleIds);
+          log.info(`artifacts: removed ${plan.staleIds.length} verified stale card regex row(s) char=${msg.characterId}`);
+        }
+        cleanupCompleted = true;
+      }
+    } catch (err) {
+      log.warn(`artifacts: post-install verification or stale cleanup failed; existing rows were kept`, err);
+    }
+    if (msg.requestId) {
+      sendToBackend({
+        type: "regex_scripts_installed",
+        requestId: msg.requestId,
+        ok: replacementVerified,
+        cleanupCompleted
+      });
+    }
+  }
+  async function cleanupCharacterArtifacts(characterId, worldBookIds) {
+    try {
+      const rows = await listAllRegexRows(`scope=character&character_id=${encodeURIComponent(characterId)}`);
+      const ids = rows.filter((row) => row.scope === "character" && row.scope_id === characterId).map((row) => row.id);
+      if (ids.length)
+        await deleteRegexRows(ids);
+    } catch (error) {
+      log.warn("Character regex cleanup failed", error);
+    }
+    for (const id of worldBookIds) {
+      try {
+        await hostCall("worldbook.delete", { id });
+      } catch (error) {
+        log.warn(`World book cleanup failed id=${id}`, error);
+      }
+    }
+  }
+  async function installModuleArtifacts(msg) {
+    log.info(`artifacts.installModuleArtifacts: char=${msg.characterId} module=${msg.moduleId} ` + `regexScripts=${msg.regexScripts.length}`);
+    const worldBookId = null;
+    const regexScriptIds = [];
+    let regexInstallOk = msg.cleanupStale;
+    let cleanupCompleted = !msg.cleanupStale;
+    let liveRows = [];
+    if (regexInstallOk) {
+      try {
+        const listQuery = msg.characterId === null ? "scope=global" : `scope=character&character_id=${encodeURIComponent(msg.characterId)}`;
+        liveRows = await listAllRegexRows(listQuery);
+        if (msg.cleanupStale) {
+          const plan = planModuleRegexCleanup(liveRows, msg.moduleId, msg.regexScripts);
+          if (!plan.verified)
+            throw new Error("replacement rows could not be verified");
+          if (plan.staleIds.length > 0) {
+            await deleteRegexRows(plan.staleIds);
+            const stale = new Set(plan.staleIds);
+            liveRows = liveRows.filter((row) => !stale.has(row.id));
+          }
+          cleanupCompleted = true;
+        }
+        const recovered = recoverModuleRegexScriptIds(msg.moduleId, msg.regexScripts, liveRows);
+        regexScriptIds.push(...recovered.ids);
+        if (!recovered.exact) {
+          regexInstallOk = false;
+          log.warn(`artifacts.installModuleArtifacts: could not verify one live row per source rule ` + `for module=${msg.moduleId}; previous tracking is preserved`);
+        }
+      } catch (err) {
+        regexInstallOk = false;
+        log.warn(`artifacts.installModuleArtifacts: verification/cleanup failed; existing rows were kept`, err);
+      }
+    }
+    sendToBackend({
+      type: "module_artifacts_installed",
+      ...msg.requestId ? { requestId: msg.requestId } : {},
+      characterId: msg.characterId,
+      moduleId: msg.moduleId,
+      worldBookId,
+      regexScriptIds,
+      ok: regexInstallOk,
+      cleanupCompleted
+    });
+  }
+  async function uninstallModuleArtifacts(msg) {
+    log.info(`artifacts.uninstallModuleArtifacts: char=${msg.characterId} module=${msg.moduleId} ` + `worldBookId=${msg.worldBookId ?? "null"} regex=${msg.regexScriptIds.length}`);
+    let ok = true;
+    if (msg.worldBookId && msg.characterId !== null) {
+      try {
+        const character = await hostCall("character.get", { id: msg.characterId });
+        if (character?.world_book_ids?.includes(msg.worldBookId)) {
+          await hostCall("character.linkBooks", {
+            id: msg.characterId,
+            worldBookIds: character.world_book_ids.filter((id) => id !== msg.worldBookId)
+          });
+        }
+        await hostCall("worldbook.delete", { id: msg.worldBookId });
+      } catch (error) {
+        ok = false;
+        log.warn("Module world book removal failed", error);
+      }
+    }
+    try {
+      const query = msg.characterId === null ? "scope=global" : `scope=character&character_id=${encodeURIComponent(msg.characterId)}`;
+      const rows = await listAllRegexRows(query);
+      const ids = new Set(msg.regexScriptIds);
+      for (const row of rows) {
+        const metadata = row.metadata?._risu;
+        if (row.scope === (msg.characterId === null ? "global" : "character") && (msg.characterId === null || row.scope_id === msg.characterId) && metadata?.module_id === msg.moduleId)
+          ids.add(row.id);
+      }
+      if (ids.size)
+        await deleteRegexRows([...ids]);
+    } catch (error) {
+      ok = false;
+      log.warn("Module regex removal failed", error);
+    }
+    sendToBackend({
+      type: "module_artifacts_uninstalled",
+      characterId: msg.characterId,
+      moduleId: msg.moduleId,
+      ok
+    });
+  }
+  async function deleteRepairRegexRows(msg) {
+    let deleted = 0;
+    let ok = false;
+    try {
+      const count = await hostCall("regex.delete", { ids: [...msg.ids] });
+      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+        throw new Error("bulk-delete returned an invalid count");
+      }
+      deleted = count;
+      ok = true;
+      log.info(`artifacts: repair regex cleanup deleted=${deleted}/${msg.ids.length}`);
+    } catch (error) {
+      log.warn(`artifacts: repair regex cleanup failed: ${String(error)}`);
+    }
+    sendToBackend({
+      type: "repair_regex_rows_deleted",
+      requestId: msg.requestId,
+      deleted,
+      ok
+    });
+  }
+  return (msg) => {
+    switch (msg.type) {
+      case "cleanup_character_artifacts":
+        cleanupCharacterArtifacts(msg.characterId, msg.worldBookIds);
+        return true;
+      case "install_module_artifacts":
+        installModuleArtifacts(msg);
+        return true;
+      case "uninstall_module_artifacts":
+        uninstallModuleArtifacts(msg);
+        return true;
+      case "install_regex_scripts":
+        onInstallRegexScripts(msg);
+        return true;
+      case "delete_repair_regex_rows":
+        deleteRepairRegexRows(msg);
+        return true;
+      default:
+        return false;
+    }
+  };
+}
+
 // src/interpreter/evaluator/scoped.ts
 function isTruthy(s) {
   return s === "true" || s === "1";
@@ -19656,6 +20351,17 @@ var SAMPLER_KEYS = [
   "presencePenalty",
   "repetitionPenalty"
 ];
+var DEFAULT_SAMPLERS = {
+  temperature: null,
+  maxTokens: null,
+  contextSize: null,
+  topP: null,
+  minP: null,
+  topK: null,
+  frequencyPenalty: null,
+  presencePenalty: null,
+  repetitionPenalty: null
+};
 var DEFAULT_NAI_SETTINGS = {
   model: null,
   resolution: "832x1216",
@@ -19669,6 +20375,168 @@ var DEFAULT_NAI_SETTINGS = {
   qualityToggle: true,
   ucPreset: 0
 };
+function normalizeNaiSettings(raw) {
+  if (!raw || typeof raw !== "object")
+    return DEFAULT_NAI_SETTINGS;
+  const r = raw;
+  let model = null;
+  if (typeof r.model === "string") {
+    const trimmed = r.model.trim();
+    model = trimmed.length > 0 ? trimmed : null;
+  }
+  const resolution = typeof r.resolution === "string" && r.resolution.trim().length > 0 ? r.resolution.trim() : DEFAULT_NAI_SETTINGS.resolution;
+  const sampler = typeof r.sampler === "string" && r.sampler.trim().length > 0 ? r.sampler.trim() : DEFAULT_NAI_SETTINGS.sampler;
+  let steps = DEFAULT_NAI_SETTINGS.steps;
+  if (typeof r.steps === "number" && Number.isFinite(r.steps)) {
+    steps = Math.max(1, Math.min(50, Math.round(r.steps)));
+  }
+  let guidance = DEFAULT_NAI_SETTINGS.guidance;
+  if (typeof r.guidance === "number" && Number.isFinite(r.guidance)) {
+    guidance = Math.max(1, Math.min(20, r.guidance));
+  }
+  let negativePrompt = null;
+  if (typeof r.negativePrompt === "string") {
+    const trimmed = r.negativePrompt.trim();
+    negativePrompt = trimmed.length > 0 ? trimmed : null;
+  }
+  const smea = r.smea === true;
+  const smeaDyn = r.smeaDyn === true;
+  let seed = null;
+  if (typeof r.seed === "number" && Number.isFinite(r.seed) && r.seed >= 0) {
+    seed = Math.floor(r.seed);
+  }
+  const qualityToggle = r.qualityToggle !== false;
+  let ucPreset = DEFAULT_NAI_SETTINGS.ucPreset;
+  if (typeof r.ucPreset === "number" && Number.isFinite(r.ucPreset)) {
+    ucPreset = Math.max(0, Math.floor(r.ucPreset));
+  }
+  return {
+    model,
+    resolution,
+    sampler,
+    steps,
+    guidance,
+    negativePrompt,
+    smea,
+    smeaDyn,
+    seed,
+    qualityToggle,
+    ucPreset
+  };
+}
+function normalizeSamplers(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const out = {
+    temperature: null,
+    maxTokens: null,
+    contextSize: null,
+    topP: null,
+    minP: null,
+    topK: null,
+    frequencyPenalty: null,
+    presencePenalty: null,
+    repetitionPenalty: null
+  };
+  for (const k of SAMPLER_KEYS) {
+    const v = r[k];
+    if (v === null || v === undefined)
+      continue;
+    if (typeof v === "number" && Number.isFinite(v))
+      out[k] = v;
+  }
+  return out;
+}
+function normalizeSettingsPatch(patch) {
+  if (!patch || typeof patch !== "object")
+    return {};
+  const p = patch;
+  const out = {};
+  if ("auxConnectionId" in p) {
+    const v = p.auxConnectionId;
+    if (v === null)
+      out.auxConnectionId = null;
+    else if (typeof v === "string") {
+      const trimmed = v.trim();
+      out.auxConnectionId = trimmed.length === 0 ? null : trimmed;
+    }
+  }
+  if ("auxModelOverride" in p) {
+    const v = p.auxModelOverride;
+    if (v === null)
+      out.auxModelOverride = null;
+    else if (typeof v === "string") {
+      const trimmed = v.trim();
+      out.auxModelOverride = trimmed.length === 0 ? null : trimmed;
+    }
+  }
+  if ("auxSamplers" in p) {
+    out.auxSamplers = normalizeSamplers(p.auxSamplers);
+  }
+  if ("submodelConnectionId" in p) {
+    const v = p.submodelConnectionId;
+    if (v === null)
+      out.submodelConnectionId = null;
+    else if (typeof v === "string") {
+      const trimmed = v.trim();
+      out.submodelConnectionId = trimmed.length === 0 ? null : trimmed;
+    }
+  }
+  if ("submodelModelOverride" in p) {
+    const v = p.submodelModelOverride;
+    if (v === null)
+      out.submodelModelOverride = null;
+    else if (typeof v === "string") {
+      const trimmed = v.trim();
+      out.submodelModelOverride = trimmed.length === 0 ? null : trimmed;
+    }
+  }
+  if ("submodelSamplers" in p) {
+    out.submodelSamplers = normalizeSamplers(p.submodelSamplers);
+  }
+  if ("auxPrefillCompat" in p) {
+    out.auxPrefillCompat = !!p.auxPrefillCompat;
+  }
+  if ("submodelPrefillCompat" in p) {
+    out.submodelPrefillCompat = !!p.submodelPrefillCompat;
+  }
+  if ("auxDebugCaptureRequest" in p) {
+    out.auxDebugCaptureRequest = !!p.auxDebugCaptureRequest;
+  }
+  if ("auxDebugCaptureResponse" in p) {
+    out.auxDebugCaptureResponse = !!p.auxDebugCaptureResponse;
+  }
+  if ("legacyMediaFindings" in p) {
+    out.legacyMediaFindings = !!p.legacyMediaFindings;
+  }
+  if ("translateEnabled" in p) {
+    out.translateEnabled = !!p.translateEnabled;
+  }
+  if ("skipAssetThumbnails" in p) {
+    out.skipAssetThumbnails = !!p.skipAssetThumbnails;
+  }
+  if ("imageConnectionId" in p) {
+    const v = p.imageConnectionId;
+    if (v === null)
+      out.imageConnectionId = null;
+    else if (typeof v === "string") {
+      const trimmed = v.trim();
+      out.imageConnectionId = trimmed.length === 0 ? null : trimmed;
+    }
+  }
+  if ("imageModelOverride" in p) {
+    const v = p.imageModelOverride;
+    if (v === null)
+      out.imageModelOverride = null;
+    else if (typeof v === "string") {
+      const trimmed = v.trim();
+      out.imageModelOverride = trimmed.length === 0 ? null : trimmed;
+    }
+  }
+  if ("naiSettings" in p) {
+    out.naiSettings = normalizeNaiSettings(p.naiSettings);
+  }
+  return out;
+}
 
 // src/interpreter/runtime/samplers-wire.ts
 var SAMPLER_WIRE_KEYS = {
@@ -22641,7 +23509,7 @@ function buildModuleDisplayPlan(scripts, actions) {
   const byLiveId = groupBy(moduleActions.filter((action) => typeof action.liveScriptId === "string" && action.liveScriptId.length > 0), (action) => action.liveScriptId);
   const bySource = groupBy(moduleActions.filter((action) => typeof action.sourceOrigin === "string" && typeof action.sourceRowIndex === "number" && Number.isInteger(action.sourceRowIndex)), (action) => sourceKey(action.sourceOrigin, action.sourceRowIndex));
   return scripts.map((script) => {
-    const rawMetadata = readRisuMetadata(script);
+    const rawMetadata = readRisuMetadata2(script);
     const identity = readModuleIdentity(rawMetadata);
     const idMatches = byLiveId.get(script.id) ?? [];
     if (!identity) {
@@ -22715,7 +23583,7 @@ function buildModuleDisplayPlan(scripts, actions) {
 function bindingMatches(action, identity, liveScriptId) {
   return action.liveScriptId === liveScriptId && action.sourceOrigin === `module:${identity.moduleId}` && action.sourceIndex === identity.sourceIndex && action.sourceRowIndex === identity.sourceRowIndex && action.phase === identity.phase;
 }
-function readRisuMetadata(script) {
+function readRisuMetadata2(script) {
   const metadata = script.metadata;
   if (!metadata || typeof metadata !== "object")
     return null;
@@ -24025,6 +24893,388 @@ function createFrontendHost(state, snapshot, settings, services, attachedModuleW
   };
 }
 
+// src/ui/kit/icons.ts
+var PATHS = {
+  library: '<path d="M4 5v14M8 5v14M12 5v14"/><path d="m15.5 5.6 4.6 12.9"/>',
+  inspect: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12Z"/><path d="M9 12h.01M13 12h.01M17 12h.01"/>',
+  settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"/>',
+  translate: '<path d="M4 5h9M8.5 3v2M11.5 5c-1 4-3.7 7-7.5 9M6 8c1 2.5 3.5 4.5 6 5.5"/><path d="m12 21 4.5-10L21 21M13.5 18h6"/>',
+  upload: '<path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/><path d="m7.5 8.5 4.5-4.5 4.5 4.5M12 4v12"/>',
+  download: '<path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/><path d="m7.5 11.5 4.5 4.5 4.5-4.5M12 16V4"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/>',
+  module: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
+  preset: '<path d="M6 3h9l4 4v14H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M9 11h6M9 15h6M9 7h2"/>',
+  book: '<path d="M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Z"/><path d="M12 6v14"/>',
+  regex: '<path d="M16 4v8M12.5 6l7 4M19.5 6l-7 4"/><rect x="4" y="15" width="5" height="5" rx="1"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 3 3 4-4 4 4"/>',
+  code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>',
+  bolt: '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z"/>',
+  note: '<path d="M5 3h14a1 1 0 0 1 1 1v11l-5 6H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M15 21v-5a1 1 0 0 1 1-1h4M8 8h8M8 12h5"/>',
+  sliders: '<path d="M6 4v6m0 4v6M12 4v3m0 4v9M18 4v9m0 4v3"/><path d="M4 12h4M10 9h4M16 15h4"/>',
+  variable: '<path d="M8 4c-4 3-4 13 0 16M16 4c4 3 4 13 0 16M9.5 9l5 6M14.5 9l-5 6"/>',
+  toggle: '<rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="2.5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/>',
+  wrench: '<path d="M14.5 6.5a4 4 0 0 1 5-3l-2.5 2.5 1 2 2 1 2.3-2.5a4 4 0 0 1-5.3 5L9 19.5a2.1 2.1 0 0 1-3-3l8-8a4 4 0 0 1 .5-2Z"/>',
+  activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 6a8 8 0 0 1 13 3M4.9 15a8 8 0 0 0 13 3"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  list: '<rect x="4" y="5" width="5" height="5" rx="1"/><rect x="4" y="14" width="5" height="5" rx="1"/><path d="M12.5 7.5H20M12.5 16.5H20"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4Z"/><path d="m13 7 4 4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  target: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  select: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  undo: '<path d="M8 5 4 9l4 4"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z"/><path d="M12 13v7"/>',
+  chevron: '<path d="m9 5 7 7-7 7"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/>',
+  warning: '<path d="M12 4 2.5 20h19L12 4Z"/><path d="M12 10v5M12 17.5v.5"/>',
+  spinner: '<path d="M12 3a9 9 0 1 0 9 9"/>'
+};
+function icon(name, className = "") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const attrs = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.6",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+    class: `lr-icon ${className}`.trim()
+  };
+  for (const [key, value] of Object.entries(attrs))
+    svg.setAttribute(key, value);
+  svg.innerHTML = PATHS[name];
+  return svg;
+}
+
+// src/ui/kit/elements.ts
+function el(tag, className = "", ...children) {
+  const node = document.createElement(tag);
+  if (className)
+    node.className = className;
+  for (const child of children)
+    if (child)
+      node.append(child);
+  return node;
+}
+function button(label, onClick, options = {}) {
+  const node = el("button", "lr-button", options.icon ? icon(options.icon) : null, el("span", "lr-button-label", label));
+  node.type = "button";
+  if (options.variant && options.variant !== "default")
+    node.classList.add(`lr-button-${options.variant}`);
+  if (options.small)
+    node.classList.add("lr-button-small");
+  if (options.title)
+    node.title = options.title;
+  node.addEventListener("click", onClick);
+  return node;
+}
+function iconButton(name, label, onClick, className = "") {
+  const node = el("button", `lr-icon-button ${className}`.trim(), icon(name));
+  node.type = "button";
+  node.title = label;
+  node.setAttribute("aria-label", label);
+  node.addEventListener("click", onClick);
+  return node;
+}
+function setButtonLabel(node, label) {
+  const target = node.querySelector(".lr-button-label");
+  if (target)
+    target.textContent = label;
+  else
+    node.textContent = label;
+}
+function badge(text, tone = "neutral", title) {
+  const node = el("span", "lr-badge", text);
+  node.dataset["tone"] = tone;
+  if (title)
+    node.title = title;
+  return node;
+}
+function notice(body, options = {}) {
+  const tone = options.tone ?? "neutral";
+  const copy = el("div", "lr-notice-copy", options.title ? el("strong", "", options.title) : null, el("div", "", body));
+  const node = el("div", "lr-notice", icon(tone === "good" ? "check" : tone === "warn" || tone === "bad" ? "warning" : "info"), copy);
+  node.dataset["tone"] = tone;
+  node.setAttribute("role", tone === "bad" ? "alert" : "status");
+  if (options.actions?.length)
+    copy.append(el("div", "lr-actions", ...options.actions));
+  if (options.onDismiss)
+    node.append(iconButton("close", "Dismiss", options.onDismiss));
+  return node;
+}
+function emptyState(name, title, text, ...actions) {
+  return el("div", "lr-empty", icon(name), el("h3", "", title), text ? el("p", "lr-muted", text) : null, actions.length ? el("div", "lr-actions", ...actions) : null);
+}
+function skeleton(rows = 3, label = "Loading") {
+  const node = el("div", "lr-skeleton");
+  node.setAttribute("role", "status");
+  node.setAttribute("aria-label", label);
+  for (let i = 0;i < rows; i++)
+    node.append(el("div"));
+  return node;
+}
+function group(title, hint, ...children) {
+  const node = el("section", "lr-group", el("header", "lr-group-head", el("h3", "", title), hint ? el("p", "lr-muted", hint) : null), ...children);
+  node.setAttribute("aria-label", title);
+  return node;
+}
+var fieldId = 0;
+function field(label, hint, control, className = "") {
+  const title = el("span", "lr-field-label", label);
+  const target = control.matches("input,select,textarea,button") ? control : control.querySelector("input,select,textarea,button");
+  if (target?.matches(".lr-select")) {
+    title.id = `lr-field-${++fieldId}`;
+    target.id ||= `${title.id}-value`;
+    target.setAttribute("aria-labelledby", `${title.id} ${target.id}`);
+  } else if (target && !target.hasAttribute("aria-label"))
+    target.setAttribute("aria-label", label);
+  return el("div", `lr-field ${className}`.trim(), el("div", "lr-field-copy", title, hint ? el("small", "lr-muted", hint) : null), control);
+}
+function switchField(label, hint, checked, onChange) {
+  const input = el("input", "lr-switch");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.setAttribute("role", "switch");
+  input.setAttribute("aria-label", label);
+  input.addEventListener("change", () => onChange(input.checked));
+  const root = el("label", "lr-field lr-field-switch", el("span", "lr-field-copy", el("span", "lr-field-label", label), hint ? el("small", "lr-muted", hint) : null), input);
+  return { root, input };
+}
+function disclosure(summary, options = {}) {
+  const head = el("summary", "lr-row", icon("chevron", "lr-chevron"), ...summary);
+  const body = el("div", "lr-row-body");
+  const root = el("details", `lr-disclosure ${options.className ?? ""}`.trim(), head, body);
+  root.open = options.open ?? false;
+  let known = root.open;
+  root.addEventListener("toggle", () => {
+    if (root.open === known)
+      return;
+    known = root.open;
+    options.onToggle?.(known);
+  });
+  return { root, summary: head, body };
+}
+function rowCopy(title, ...meta) {
+  return el("span", "lr-row-copy", el("strong", "", title), meta.some(Boolean) ? el("small", "lr-muted", ...meta) : null);
+}
+function searchField(placeholder, onInput) {
+  const input = el("input", "lr-input");
+  input.type = "search";
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", placeholder);
+  input.addEventListener("input", () => onInput(input.value));
+  return { root: el("div", "lr-search", icon("search"), input), input };
+}
+function segments(kind, label, items, onSelect) {
+  const root = el("div", `lr-${kind}`);
+  root.setAttribute("role", "tablist");
+  root.setAttribute("aria-label", label);
+  const buttons = new Map;
+  for (const item of items) {
+    const node = el("button", `lr-${kind === "tabs" ? "tab" : "pill"}`, item.icon ? icon(item.icon) : null, el("span", "", item.label));
+    node.type = "button";
+    node.dataset["id"] = item.id;
+    node.setAttribute("role", "tab");
+    node.setAttribute("aria-selected", "false");
+    node.tabIndex = -1;
+    if (item.title)
+      node.title = item.title;
+    node.addEventListener("click", () => onSelect(item.id));
+    buttons.set(item.id, node);
+    root.append(node);
+  }
+  root.addEventListener("keydown", (event) => {
+    const visible = [...buttons.values()].filter((node) => !node.hidden);
+    const at = visible.indexOf(event.target);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : event.key === "ArrowRight" ? at + 1 : event.key === "ArrowLeft" ? at - 1 : null;
+    if (at < 0 || next === null)
+      return;
+    event.preventDefault();
+    const target = visible[(next + visible.length) % visible.length];
+    target.click();
+    target.focus();
+  });
+  const first = () => [...buttons.values()].find((node) => !node.hidden);
+  const get = (id) => buttons.get(id);
+  return {
+    root,
+    button: get,
+    select(id) {
+      for (const [key, node] of buttons) {
+        node.setAttribute("aria-selected", String(key === id));
+        node.tabIndex = key === id ? 0 : -1;
+      }
+      if (id === null) {
+        const node = first();
+        if (node)
+          node.tabIndex = 0;
+      }
+    },
+    setCount(id, count) {
+      const node = get(id);
+      node.querySelector(".lr-count")?.remove();
+      if (count !== null)
+        node.append(el("span", "lr-count", String(count)));
+    },
+    setHidden(id, hidden) {
+      get(id).hidden = hidden;
+    }
+  };
+}
+
+// src/ui/kit/toast.ts
+var TOAST_MS = 5000;
+function showToast(message) {
+  let stack = document.querySelector("body > .lr-toasts");
+  if (!stack) {
+    stack = el("div", "lr-surface lr-toasts");
+    stack.setAttribute("role", "status");
+    document.body.append(stack);
+  }
+  const host = stack;
+  const node = el("div", "lr-toast", message);
+  host.append(node);
+  setTimeout(() => {
+    node.remove();
+    if (!host.childElementCount)
+      host.remove();
+  }, TOAST_MS);
+}
+
+// src/ui/modal-press-guard.ts
+function guardModalPressRelease(root) {
+  let pressTarget = null;
+  const onPress = (event) => {
+    pressTarget = event.composedPath()[0] ?? null;
+  };
+  const onClick = (event) => {
+    const target = event.target;
+    if (target !== pressTarget && target instanceof Node && target !== root && target.contains(root))
+      event.stopPropagation();
+  };
+  window.addEventListener("pointerdown", onPress, true);
+  window.addEventListener("click", onClick, true);
+  return () => {
+    window.removeEventListener("pointerdown", onPress, true);
+    window.removeEventListener("click", onClick, true);
+  };
+}
+
+// src/ui/owned-modal.ts
+var RETRY_MS = 250;
+function rememberFocus() {
+  const previous = document.activeElement;
+  return () => {
+    if (previous?.isConnected && previous !== document.body)
+      previous.focus({ preventScroll: true });
+  };
+}
+function dialogContent(body, actions) {
+  return el("div", "lr-surface lr-dialog", ...body, actions.length ? el("div", "lr-actions lr-actions-end", ...actions) : null);
+}
+function optionList(options, onPick) {
+  return el("div", "lr-list lr-dialog-options", ...options.map((label, index) => {
+    const node = el("button", "lr-row lr-dialog-option", label);
+    node.type = "button";
+    if (!label.trim())
+      node.setAttribute("aria-label", `Option ${index + 1}, no text`);
+    node.addEventListener("click", () => onPick(index));
+    return node;
+  }));
+}
+var waiting = [];
+var retryTimer;
+function retryWaiting() {
+  for (const entry of [...waiting])
+    if (entry.expire())
+      waiting.splice(waiting.indexOf(entry), 1);
+  while (waiting.length && waiting[0].attempt())
+    waiting.shift();
+  if (waiting.length)
+    return;
+  clearInterval(retryTimer);
+  retryTimer = undefined;
+}
+var isModalLimit = (err) => err instanceof Error && /maximum of \d+ stacked modals/i.test(err.message);
+function openOwnedModal(request) {
+  const { ctx, log, name } = request;
+  const deadline = request.waitMs === undefined ? Infinity : Date.now() + request.waitMs;
+  let modal = null;
+  let closed = false;
+  const finish = () => {
+    if (closed)
+      return;
+    closed = true;
+    request.onClosed?.();
+  };
+  function fail(reason) {
+    log.error(`${name}: showModal failed`, reason);
+    showToast(request.failure);
+    finish();
+  }
+  function attempt() {
+    if (closed)
+      return true;
+    const restoreFocus = rememberFocus();
+    try {
+      modal = ctx.ui.showModal(request.options);
+    } catch (err) {
+      if (isModalLimit(err))
+        return false;
+      fail(err);
+      return true;
+    }
+    const shown = modal;
+    const { content, focus } = request.build(() => shown.dismiss());
+    content.setAttribute("role", "dialog");
+    content.setAttribute("aria-label", request.label);
+    shown.root.append(content);
+    const removeGuard = guardModalPressRelease(shown.root);
+    shown.onDismiss(() => {
+      removeGuard();
+      restoreFocus();
+      finish();
+    });
+    request.onShown?.();
+    queueMicrotask(() => focus?.focus());
+    return true;
+  }
+  const entry = {
+    attempt,
+    expire() {
+      if (Date.now() < deadline)
+        return false;
+      fail("no other dialog closed in time");
+      return true;
+    }
+  };
+  if (waiting.length || !attempt()) {
+    log.info(`${name}: waiting for another dialog to close`);
+    waiting.push(entry);
+    retryTimer ??= setInterval(retryWaiting, RETRY_MS);
+  }
+  return () => {
+    const at = waiting.indexOf(entry);
+    if (at >= 0)
+      waiting.splice(at, 1);
+    if (modal)
+      modal.dismiss();
+    else
+      finish();
+  };
+}
+
 // src/frontend-lua/ui.ts
 function createFrontendLuaUi(ctx) {
   const pending = new Set;
@@ -24077,35 +25327,24 @@ function createFrontendLuaUi(ctx) {
         current.resolve("");
       current = waiter;
       value = null;
-      modal.root.replaceChildren();
-      modal.root.classList.remove("lr-pick-modal", "lr-alert-modal");
-      modal.root.classList.add(mode === "select" ? "lr-pick-modal" : "lr-alert-modal");
-      const description = document.createElement("p");
-      description.className = "lr-alert-message";
-      description.textContent = message;
-      modal.root.appendChild(description);
+      const choose = (index) => {
+        if (current !== waiter)
+          return;
+        value = mode === "select" ? String(index) : mode === "input" ? field.value : mode === "confirm" ? index === 0 ? "yes" : "no" : "";
+        modal.dismiss();
+      };
       let field;
       if (input !== undefined) {
-        field = document.createElement("input");
+        field = el("input", "lr-input");
         field.value = input;
-        modal.root.appendChild(field);
+        field.setAttribute("aria-label", message || title || "Answer");
       }
-      const actions = document.createElement("div");
-      actions.className = mode === "select" ? "lr-pick-list" : "lr-alert-actions";
-      modal.root.appendChild(actions);
-      for (const [index, choice] of choices.entries()) {
-        const button = document.createElement("button");
-        button.className = mode === "select" ? "lr-pick-option" : "lr-alert-ok";
-        button.type = "button";
-        button.textContent = choice;
-        button.addEventListener("click", () => {
-          if (current !== waiter)
-            return;
-          value = mode === "select" ? String(index) : mode === "input" ? field.value : mode === "confirm" ? index === 0 ? "yes" : "no" : "";
-          modal.dismiss();
-        });
-        actions.appendChild(button);
-      }
+      const body = [message ? el("p", "lr-dialog-message", message) : null, field, mode === "select" ? optionList(choices, choose) : null];
+      const actions = mode === "select" ? [] : choices.map((choice, index) => button(choice, () => choose(index), index === 0 ? { variant: "primary" } : {}));
+      const content = dialogContent(body, actions);
+      content.setAttribute("role", "dialog");
+      content.setAttribute("aria-label", title || "Message from this card");
+      modal.root.replaceChildren(content);
       field?.focus();
       if (mode !== "alert")
         (async () => {
@@ -24861,3929 +26100,881 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
   };
 }
 
-// src/ui/styles.css
-var styles_default = `.risu-compat-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 16px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 14px;
-  line-height: 1.45;
-}
+// src/ui/styles/base.css
+var base_default = `/* The host pads its drawer panel. This UI scrolls and pads itself. */
+:has(> [data-spindle-drawer-tab] > .lr-root),
+:has(> div > [data-spindle-drawer-tab] > .lr-root) { padding: 0 !important; }
+[data-spindle-drawer-tab]:has(> .lr-root) { height: 100%; min-height: 0; }
 
-.risu-compat-drawer .rc-intro {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-  margin: 0;
-}
-
-.risu-compat-drawer .rc-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.risu-compat-drawer .rc-btn {
-  appearance: none;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  color: var(--lumiverse-text, inherit);
-  padding: 8px 14px;
-  border-radius: 6px;
-  cursor: pointer;
-  font: inherit;
-  transition: background 120ms, border-color 120ms;
-}
-.risu-compat-drawer .rc-btn:hover:not([disabled]) {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-}
-.risu-compat-drawer .rc-btn[disabled] {
-  opacity: 0.6;
-  cursor: wait;
-}
-.risu-compat-drawer .rc-btn.rc-btn-danger {
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.5));
-  color: var(--lumiverse-danger, rgba(255, 120, 120, 1));
-}
-
-.risu-compat-drawer .rc-status {
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.1));
-  font-size: 13px;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.risu-compat-drawer .rc-status.rc-status-error {
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.6));
-  color: var(--lumiverse-danger, rgba(255, 120, 120, 1));
-}
-.risu-compat-drawer .rc-status.rc-status-warn {
-  border-color: var(--lumiverse-warning, rgba(255, 200, 100, 0.6));
-}
-
-.risu-compat-drawer .rc-progress-bar {
-  height: 4px;
-  background: var(--lumiverse-border, rgba(255, 255, 255, 0.1));
-  border-radius: 2px;
-  overflow: hidden;
-  margin-top: 6px;
-}
-.risu-compat-drawer .rc-progress-fill {
-  height: 100%;
-  background: var(--lumiverse-primary, #6c9cff);
-  transition: width 200ms;
-}
-
-.risu-compat-drawer h3.rc-section-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.6));
-}
-
-.risu-compat-drawer .rc-cards-empty {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  font-style: italic;
-}
-.risu-compat-drawer .rc-cards-note {
-  font-size: 12px;
-  font-style: italic;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  padding: 6px 10px;
-  margin-bottom: 4px;
-  border-left: 2px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-  background: var(--lumiverse-fill-subtle, rgba(120, 160, 255, 0.05));
-  border-radius: 0 4px 4px 0;
-}
-
-.risu-compat-drawer .rc-cards-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.risu-compat-drawer .rc-card-item {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-}
-.risu-compat-drawer .rc-card-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.lr-root, .lr-surface {
+  --lr-text: var(--lumiverse-text, #eee9f3);
+  --lr-muted: var(--lumiverse-text-muted, #b7afc5);
+  --lr-primary: var(--lumiverse-primary, #b9a2ed);
+  --lr-accent: var(--lumiverse-primary-text, var(--lr-primary));
+  --lr-on-primary: var(--lumiverse-primary-contrast, #191220);
+  --lr-bg: var(--lumiverse-bg, #15121c);
+  --lr-panel: var(--lumiverse-bg-elevated, #211c29);
+  --lr-line: var(--lumiverse-border, #38323f);
+  --lr-soft: color-mix(in srgb, var(--lr-text) 5%, transparent);
+  --lr-hover: color-mix(in srgb, var(--lr-accent) 8%, transparent);
+  --lr-good: var(--lumiverse-success, #55ba81);
+  --lr-warn: var(--lumiverse-warning, #d8aa55);
+  --lr-bad: var(--lumiverse-danger, #e05a6d);
+  --lr-bad-text: color-mix(in srgb, var(--lr-text) 35%, var(--lr-bad));
+  --lr-warn-text: color-mix(in srgb, var(--lr-text) 45%, var(--lr-warn));
+  --lr-good-text: color-mix(in srgb, var(--lr-text) 35%, var(--lr-good));
+  --lr-mono: var(--lumiverse-font-mono, ui-monospace, Consolas, monospace);
+  color: var(--lr-text);
+  font: 13px/1.5 var(--lumiverse-font-family, system-ui, sans-serif);
   min-width: 0;
 }
-.risu-compat-drawer .rc-card-name {
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.risu-compat-drawer .rc-card-sub {
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
+.lr-root { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--lr-bg); container: lr-root / inline-size; }
+:is(.lr-root, .lr-surface), :is(.lr-root, .lr-surface) *, :is(.lr-root, .lr-surface)::before, :is(.lr-root, .lr-surface)::after, :is(.lr-root, .lr-surface) *::before, :is(.lr-root, .lr-surface) *::after { box-sizing: border-box; }
+.lr-surface[hidden], :is(.lr-root, .lr-surface) [hidden] { display: none !important; }
+:is(.lr-root, .lr-surface) h3 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -.1px; }
+:is(.lr-root, .lr-surface) p { margin: 0; }
+:is(.lr-root, .lr-surface) :is(button, input, select, textarea, summary, a, [tabindex]):focus-visible { outline: 2px solid var(--lr-accent); outline-offset: 2px; }
+.lr-muted { color: var(--lr-muted); font-size: 11px; line-height: 1.55; }
+.lr-icon { width: 16px; height: 16px; flex: none; }
+.lr-link { color: var(--lr-accent); text-decoration: underline; text-underline-offset: 2px; }
+.lr-code { margin: 0; padding: 10px; max-height: 360px; overflow: auto; border: 1px solid var(--lr-line); border-radius: 9px; background: var(--lr-soft); font: 11px/1.6 var(--lr-mono); tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.risu-compat-drawer .rc-card-delete {
-  appearance: none;
-  background: transparent;
-  border: none;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font: inherit;
-  font-size: 12px;
-}
-.risu-compat-drawer .rc-card-delete:hover {
-  color: var(--lumiverse-danger, rgba(255, 120, 120, 1));
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.06));
-}
+/* Shell */
+.lr-bar { display: flex; align-items: center; gap: 4px; flex: none; padding: 12px; border-bottom: 1px solid var(--lr-line); }
+.lr-tabs { display: flex; flex: 1; min-width: 0; gap: 3px; margin-right: 4px; padding: 3px; border: 1px solid color-mix(in srgb, var(--lr-line) 75%, transparent); border-radius: 13px; background: var(--lr-soft); }
+.lr-tab { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: 1; min-width: 0; min-height: 36px; padding: 8px 5px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--lr-muted); font: inherit; font-size: 12px; font-weight: 550; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
+.lr-tab:hover { color: var(--lr-text); }
+.lr-tab[aria-selected=true] { color: var(--lr-accent); background: var(--lr-panel); border-color: color-mix(in srgb, var(--lr-accent) 22%, var(--lr-line)); box-shadow: 0 1px 5px #00000015; }
+.lr-banners { display: grid; flex: none; gap: 8px; padding: 10px 14px 0; }
+.lr-banners:empty { display: none; }
+.lr-views { flex: 1; min-height: 0; min-width: 0; }
+.lr-view { height: 100%; overflow: auto; overscroll-behavior: contain; padding: 16px 14px max(28px, env(safe-area-inset-bottom, 0px)); scrollbar-width: thin; scrollbar-color: var(--lr-line) transparent; }
+.lr-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.lr-stack-tight { gap: 8px; }
 
-.risu-compat-drawer .rc-footer {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.4));
-  font-size: 12px;
-}
+/* Controls */
+.lr-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 7px 12px; border: 1px solid var(--lr-line); border-radius: 10px; background: var(--lr-panel); color: inherit; font: inherit; font-size: 12px; font-weight: 550; line-height: 1.35; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.lr-button:hover:not(:disabled) { border-color: var(--lr-accent); background: color-mix(in srgb, var(--lr-accent) 8%, var(--lr-panel)); }
+.lr-button:disabled, .lr-icon-button:disabled { opacity: .5; cursor: default; }
+.lr-button-primary { border-color: transparent; background: var(--lr-primary); color: var(--lr-on-primary); font-weight: 600; }
+.lr-button-primary:hover:not(:disabled) { border-color: transparent; background: var(--lr-primary); filter: brightness(1.08); }
+.lr-button-danger { color: var(--lr-bad-text); border-color: color-mix(in srgb, var(--lr-bad) 35%, var(--lr-line)); background: transparent; }
+.lr-button-danger:hover:not(:disabled) { border-color: var(--lr-bad); background: color-mix(in srgb, var(--lr-bad) 12%, transparent); }
+.lr-button-quiet { border-color: transparent; background: transparent; color: var(--lr-muted); }
+.lr-button-small { min-height: 28px; padding: 4px 9px; border-radius: 8px; font-size: 11px; }
+.lr-button-small .lr-icon { width: 14px; height: 14px; }
+.lr-icon-button { display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--lr-muted); cursor: pointer; transition: background .15s, color .15s; }
+.lr-icon-button:hover:not(:disabled) { color: var(--lr-text); background: var(--lr-soft); }
+.lr-icon-button:is([aria-pressed=true], [aria-expanded=true]) { color: var(--lr-accent); background: var(--lr-hover); border-color: color-mix(in srgb, var(--lr-accent) 22%, var(--lr-line)); }
+.lr-icon-button-danger:hover:not(:disabled) { color: var(--lr-bad-text); background: color-mix(in srgb, var(--lr-bad) 12%, transparent); }
+.lr-busy > .lr-icon { display: none; }
+.lr-busy::before { content: ""; width: 13px; height: 13px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: lr-spin .9s linear infinite; }
+.lr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lr-actions-end { justify-content: flex-end; }
+.lr-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lr-toolbar > :is(.lr-search, .lr-select) { flex: 1 1 180px; }
+.lr-input, .lr-textarea { width: 100%; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--lr-line); border-radius: 10px; background: var(--lr-soft); color: var(--lr-text); font: inherit; font-size: 12px; transition: border-color .15s; }
+.lr-input:hover:not(:disabled), .lr-textarea:hover:not(:disabled) { border-color: color-mix(in srgb, var(--lr-accent) 45%, var(--lr-line)); }
+.lr-input::placeholder, .lr-textarea::placeholder { color: var(--lr-muted); opacity: .8; }
+.lr-input:disabled, .lr-textarea:disabled { opacity: .55; }
+.lr-textarea { display: block; min-height: 90px; resize: vertical; line-height: 1.55; }
+.lr-textarea-code { min-height: 240px; font: 11px/1.6 var(--lr-mono); tab-size: 2; }
+.lr-search { position: relative; min-width: 0; }
+.lr-search > .lr-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--lr-muted); pointer-events: none; }
+.lr-search > .lr-input { padding-left: 33px; }
+.lr-switch { appearance: none; position: relative; flex: none; width: 36px; height: 22px; margin: 0; border: 1px solid var(--lr-line); border-radius: 20px; background: var(--lr-panel); cursor: pointer; transition: background .15s; }
+.lr-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--lr-muted); transition: transform .15s; }
+.lr-switch:checked { background: var(--lr-primary); border-color: var(--lr-primary); }
+.lr-switch:checked::after { transform: translateX(14px); background: var(--lr-on-primary); }
+.lr-switch:disabled { opacity: .5; cursor: default; }
+.lr-check { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--lr-primary); cursor: pointer; }
+.lr-range { flex: 1; min-width: 0; accent-color: var(--lr-primary); cursor: pointer; }
 
-/* Native text-input cosmetics. Selects across the drawer use the
- * searchable-select component below, not native <select>. */
-.risu-settings-drawer .rs-input,
-.lr-modules-drawer .lrm-attach-input {
-  appearance: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  color: var(--lumiverse-text, inherit);
-  border-radius: 4px;
-  font: inherit;
-  min-width: 0;
-  transition: background 120ms, border-color 120ms;
-}
-.risu-settings-drawer .rs-input:focus,
-.lr-modules-drawer .lrm-attach-input:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.7));
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-}
+.lr-pills { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
+.lr-pills::-webkit-scrollbar { display: none; }
+.lr-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 32px; padding: 5px 11px; border: 1px solid var(--lr-line); border-radius: 16px; background: transparent; color: var(--lr-muted); font: inherit; font-size: 11px; font-weight: 550; white-space: nowrap; cursor: pointer; transition: background .15s, border-color .15s; }
+.lr-pill:hover { color: var(--lr-text); background: var(--lr-soft); }
+.lr-pill[aria-selected=true] { color: var(--lr-text); border-color: var(--lr-accent); background: var(--lr-panel); }
+.lr-pill .lr-icon { width: 14px; height: 14px; }
+.lr-count { min-width: 18px; padding: 0 5px; border-radius: 7px; background: var(--lr-soft); color: var(--lr-muted); font-size: 10px; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
 
-/* Shared searchable-select component. Trigger sits in-flow, panel is
- * portaled to <body> with position:fixed. */
-.lr-ss-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  appearance: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  color: var(--lumiverse-text, inherit);
-  border-radius: 4px;
-  padding: 5px 8px;
-  font: inherit;
-  font-size: 12px;
-  min-width: 0;
-  cursor: pointer;
-  text-align: left;
-  transition: background 120ms, border-color 120ms;
-}
-.lr-ss-trigger:hover:not([disabled]) {
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.45));
-}
-.lr-ss-trigger:focus,
-.lr-ss-trigger[aria-expanded="true"] {
-  outline: none;
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.7));
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-}
-.lr-ss-trigger[disabled] {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.lr-ss-trigger-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.lr-ss-trigger-label.lr-ss-placeholder {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.lr-ss-chevron {
-  flex: 0 0 auto;
-  font-size: 10px;
-  opacity: 0.7;
-  pointer-events: none;
-}
+/* Surfaces */
+.lr-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--lr-line); border-radius: 13px; background: color-mix(in srgb, var(--lr-panel) 55%, transparent); }
+.lr-group-head { display: grid; gap: 3px; }
+.lr-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; font-size: 12px; }
+.lr-field-copy { display: flex; flex: 1 1 45%; flex-direction: column; gap: 2px; min-width: 0; }
+.lr-field-label { font-weight: 550; overflow-wrap: anywhere; }
+.lr-field > :is(.lr-input, .lr-select) { flex: 0 1 55%; }
+.lr-field-switch { cursor: pointer; }
+.lr-field-wide { flex-direction: column; align-items: stretch; gap: 6px; }
+.lr-field-wide > * { flex: none; }
+.lr-list { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--lr-line); border-radius: 13px; background: color-mix(in srgb, var(--lr-panel) 55%, transparent); overflow: hidden; }
+.lr-list > * + * { border-top: 1px solid color-mix(in srgb, var(--lr-line) 70%, transparent); }
+:is(.lr-root, .lr-surface) summary { cursor: pointer; list-style: none; }
+:is(.lr-root, .lr-surface) summary::-webkit-details-marker { display: none; }
+.lr-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 46px; padding: 9px 12px; }
+summary.lr-row:hover { background: var(--lr-hover); }
+summary.lr-row:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.lr-row-copy { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.lr-row-copy > strong { font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
+.lr-row-copy > small { font-size: 10.5px; overflow-wrap: anywhere; }
+.lr-row-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 4px 12px 14px; }
+.lr-chevron { width: 13px; height: 13px; color: var(--lr-muted); transition: transform .16s; }
+details[open] > summary > .lr-chevron { transform: rotate(90deg); }
+.lr-badge { display: inline-flex; align-items: center; flex: none; padding: 1px 7px; border-radius: 7px; background: color-mix(in srgb, var(--tone, var(--lr-muted)) 14%, transparent); color: color-mix(in srgb, var(--lr-text) 40%, var(--tone, var(--lr-muted))); font-size: 10px; font-weight: 550; line-height: 17px; white-space: nowrap; }
+[data-tone=accent] { --tone: var(--lr-accent); }
+[data-tone=good] { --tone: var(--lr-good); }
+[data-tone=warn] { --tone: var(--lr-warn); }
+[data-tone=bad] { --tone: var(--lr-bad); }
+.lr-notice { display: flex; align-items: flex-start; gap: 9px; min-width: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--tone, var(--lr-line)) 42%, var(--lr-line)); border-radius: 11px; background: color-mix(in srgb, var(--tone, var(--lr-text)) 7%, transparent); font-size: 12px; }
+.lr-notice > .lr-icon { margin-top: 1px; color: var(--tone, var(--lr-muted)); }
+.lr-notice-copy { display: grid; flex: 1; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.lr-notice-copy > strong { font-weight: 600; }
+.lr-notice > .lr-icon-button { width: 24px; height: 24px; margin: -2px -4px 0 0; }
+.lr-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 200px; padding: 26px 16px; text-align: center; }
+.lr-empty > .lr-icon { box-sizing: content-box; width: 26px; height: 26px; margin-bottom: 4px; padding: 13px; border: 1px solid color-mix(in srgb, var(--lr-accent) 20%, var(--lr-line)); border-radius: 18px; background: var(--lr-soft); color: var(--lr-accent); }
+.lr-empty > p { max-width: 300px; }
+.lr-empty > .lr-actions { justify-content: center; margin-top: 6px; }
+.lr-skeleton { display: grid; gap: 10px; }
+.lr-skeleton > div { height: 48px; border-radius: 13px; background: linear-gradient(100deg, var(--lr-soft) 30%, color-mix(in srgb, var(--lr-text) 10%, transparent) 50%, var(--lr-soft) 70%); background-size: 200% 100%; animation: lr-shimmer 1.8s ease-in-out infinite; }
+.lr-progress { height: 6px; border-radius: 3px; overflow: hidden; background: var(--lr-soft); }
+.lr-progress > i { display: block; height: 100%; border-radius: 3px; background: var(--lr-primary); transition: width .2s; }
+.lr-progress[data-indeterminate] > i { width: 35% !important; animation: lr-slide 1.3s ease-in-out infinite; }
+.lr-avatar { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; overflow: hidden; background: var(--lr-soft); color: var(--lr-accent); }
+.lr-avatar > img { width: 100%; height: 100%; object-fit: cover; }
 
-.lr-ss-panel {
-  position: fixed;
-  z-index: 10005;
-  display: none;
-  flex-direction: column;
-  min-width: 200px;
-  max-width: min(480px, 90vw);
-  background: var(--lumiverse-bg-elevated, #1f1f23);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.18));
-  border-radius: 6px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-  font: inherit;
-  font-size: 12px;
-  color: var(--lumiverse-text, inherit);
-  overflow: hidden;
-}
-.lr-ss-search-wrap {
-  flex: 0 0 auto;
-  padding: 6px;
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-}
-.lr-ss-search {
-  width: 100%;
-  appearance: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  border-radius: 4px;
-  padding: 5px 8px;
-  font: inherit;
-  font-size: 12px;
-  color: inherit;
-  min-width: 0;
-}
-.lr-ss-search:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.7));
-}
-.lr-ss-list {
-  flex: 1 1 auto;
-  margin: 0;
-  padding: 4px 0;
-  list-style: none;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-.lr-ss-empty {
-  padding: 8px 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-style: italic;
-}
-.lr-ss-group {
-  padding: 6px 12px 2px 12px;
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.45));
-}
-.lr-ss-option {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 12px;
-  cursor: pointer;
-  border-left: 2px solid transparent;
-}
-.lr-ss-option[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.lr-ss-option-active:not([aria-disabled="true"]) {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.07));
-}
-.lr-ss-option-selected {
-  border-left-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.7));
-}
-.lr-ss-option-label {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.lr-ss-option-secondary {
-  font-size: 10.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* Select and chip picker. The option panel is attached to the body, outside .lr-root. */
+.lr-select { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--lr-line); border-radius: 10px; background: var(--lr-soft); color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.lr-select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--lr-accent) 45%, var(--lr-line)); }
+.lr-select[aria-expanded=true] { border-color: var(--lr-accent); }
+.lr-select:disabled { opacity: .55; cursor: default; }
+.lr-select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-select-placeholder { color: var(--lr-muted); }
+.lr-select > .lr-icon { width: 13px; height: 13px; color: var(--lr-muted); }
+.lr-select-panel { position: fixed; z-index: 10010; display: flex; flex-direction: column; max-width: calc(100vw - 16px); border: 1px solid var(--lr-line); border-radius: 12px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; overflow: hidden; }
+.lr-select-search { padding: 7px; border-bottom: 1px solid var(--lr-line); }
+.lr-select-list { flex: 1; min-height: 0; margin: 0; padding: 5px; overflow-y: auto; list-style: none; position: relative; scrollbar-width: thin; }
+.lr-select-group { padding: 8px 8px 3px; color: var(--lr-muted); font-size: 10px; font-weight: 600; }
+.lr-select-option { display: flex; flex-direction: column; padding: 7px 9px; border-radius: 8px; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; }
+.lr-select-option-active { background: var(--lr-hover); }
+.lr-select-option[aria-selected=true] { color: var(--lr-accent); }
+.lr-select-option[aria-disabled=true] { opacity: .45; cursor: default; }
+.lr-select-option > small { color: var(--lr-muted); font-size: 10px; }
+.lr-select-empty { padding: 14px; color: var(--lr-muted); font-size: 12px; text-align: center; }
+.lr-chips { display: grid; gap: 8px; min-width: 0; }
+.lr-chips-list { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.lr-chip { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 2px 3px 2px 9px; border: 1px solid var(--lr-line); border-radius: 13px; background: var(--lr-panel); font-size: 11px; }
+.lr-chip-missing { border-color: color-mix(in srgb, var(--lr-bad) 45%, var(--lr-line)); color: var(--lr-bad-text); }
+.lr-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-chip > .lr-icon-button { width: 20px; height: 20px; border-radius: 50%; }
+.lr-chip .lr-icon { width: 11px; height: 11px; }
 
-/* Shared searchable multi-select + removable chips. */
-.lr-chip-select {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
+@keyframes lr-spin { to { transform: rotate(360deg); } }
+@keyframes lr-shimmer { to { background-position: -200% 0; } }
+@keyframes lr-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+@container lr-root (max-width: 360px) {
+  .lr-bar { padding: 10px 8px; }
+  .lr-tab { font-size: 11px; }
+  .lr-tab > .lr-icon { display: none; }
+  .lr-view { padding-inline: 10px; }
+  .lr-group { padding: 12px; }
 }
-.lr-chip-select-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-height: 24px;
+@container lr-root (max-width: 440px) {
+  .lr-field:not(.lr-field-switch):has(> :is(.lr-select, .lr-input, .lr-chips)) { flex-direction: column; align-items: stretch; gap: 6px; }
+  .lr-field:not(.lr-field-switch):has(> :is(.lr-select, .lr-input, .lr-chips)) > * { flex: none; }
 }
-.lr-chip-select-chips-expanded {
-  max-height: 168px;
-  overflow-y: auto;
-  align-content: flex-start;
-  padding-right: 3px;
-  scrollbar-width: thin;
+@container lr-root (min-width: 820px) {
+  .lr-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
 }
-.lr-chip-select-chip,
-.lr-chip-select-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  min-height: 24px;
-  padding: 2px 4px 2px 8px;
-  border-radius: 999px;
-  background: var(--lumiverse-primary-subtle, rgba(120, 160, 255, 0.16));
-  border: 1px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.42));
-  color: var(--lumiverse-text, inherit);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.2;
-}
-.lr-chip-select-chip-missing {
-  background: rgba(255, 130, 130, 0.12);
-  border-color: var(--lumiverse-danger, rgba(255, 130, 130, 0.5));
-}
-.lr-chip-select-chip-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 220px;
-}
-.lr-chip-select-chip-x {
-  appearance: none;
-  background: none;
-  border: none;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1;
-  padding: 0 3px;
-  border-radius: 999px;
-  opacity: 0.68;
-}
-.lr-chip-select-chip-x:hover:not(:disabled) {
-  opacity: 1;
-  background: rgba(255, 255, 255, 0.12);
-}
-.lr-chip-select-more {
-  appearance: none;
-  cursor: pointer;
-  padding: 4px 8px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border-color: var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-}
-.lr-chip-select-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.lr-chip-select-trigger {
-  flex: 1 1 210px;
-}
-.lr-chip-select-count,
-.lr-chip-select-empty {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 11px;
-}
-.lr-chip-select-action {
-  appearance: none;
-  background: transparent;
-  border: none;
-  color: var(--lumiverse-primary, #8fb3ff);
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  padding: 4px 3px;
-}
-.lr-chip-select-action:hover:not(:disabled) {
-  text-decoration: underline;
-}
-.lr-chip-select-action:disabled,
-.lr-chip-select-more:disabled,
-.lr-chip-select-chip-x:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
+.lr-columns:not(:empty) { min-width: 0; }
 @media (hover: none) and (pointer: coarse) {
-  .lr-chip-select-chip-x {
-    padding: 2px 6px;
-    font-size: 15px;
-  }
+  :is(.lr-root, .lr-surface) :is(.lr-input, .lr-textarea) { font-size: 16px; }
+  .lr-icon-button, .lr-button { min-width: 38px; min-height: 38px; }
+  .lr-chip > .lr-icon-button { min-width: 28px; min-height: 28px; }
 }
-
-/* ─── Variables tab ───────────────────────────────────────────────────── */
-
-.risu-vars-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-  padding: 10px 8px 24px 8px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 13px;
-  line-height: 1.4;
-  min-width: 0;
-}
-.risu-vars-drawer .rv-intro {
-  margin: 0 0 8px 0;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-}
-.risu-vars-drawer .rv-status {
-  margin-top: 8px;
-}
-.risu-vars-drawer .rv-toolbar {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.risu-vars-drawer .rv-toolbar .rv-filter {
-  flex: 1 1 100%;
-  min-width: 0;
-}
-.risu-vars-drawer .rv-filter {
-  flex: 1 1 auto;
-  min-width: 0;
-  appearance: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  color: var(--lumiverse-text, inherit);
-  border-radius: 6px;
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 12.5px;
-}
-.risu-vars-drawer .rv-filter:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.7));
-}
-.risu-vars-drawer .rv-btn {
-  appearance: none;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: var(--lumiverse-text, inherit);
-  padding: 6px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  flex: 0 0 auto;
-}
-.risu-vars-drawer .rv-btn:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-}
-.risu-vars-drawer .rv-status {
-  font-size: 11.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  padding: 6px 8px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-  white-space: nowrap;
-  overflow-x: auto;
-}
-.risu-vars-drawer .rv-status-error {
-  color: var(--lumiverse-danger, rgba(255, 120, 120, 0.95));
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.5));
-}
-
-.risu-vars-drawer .rv-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.risu-vars-drawer .rv-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 8px 10px 8px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.025));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.07));
-  border-radius: 6px;
-  min-width: 0;
-}
-.risu-vars-drawer .rv-section-header {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: 4px;
-}
-.risu-vars-drawer .rv-section-title {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--lumiverse-text, inherit);
-}
-.risu-vars-drawer .rv-section-desc {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.45));
-}
-.risu-vars-drawer .rv-section-empty {
-  padding: 4px 0;
-  font-size: 11.5px;
-  font-style: italic;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.4));
-}
-
-.risu-vars-drawer .rv-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-}
-/* Each row stacks vertically: key/flags/actions on top, value full-width
- * below. The drawer is narrow (~250-350px in practice), so cramming key,
- * value, and buttons into one line gives every column ~20-30% width and
- * truncates everything. Stacking trades a bit of vertical space for
- * actually-readable values. */
-.risu-vars-drawer .rv-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.02);
-}
-.risu-vars-drawer .rv-row:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.05));
-}
-.risu-vars-drawer .rv-row-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-}
-.risu-vars-drawer .rv-row[data-kind="local"] .rv-row-actions {
-  margin-left: auto;
-  opacity: 0.4;
-  transition: opacity 80ms;
-}
-.risu-vars-drawer .rv-row[data-kind="local"]:hover .rv-row-actions,
-.risu-vars-drawer .rv-row[data-kind="local"]:focus-within .rv-row-actions {
-  opacity: 1;
-}
-.risu-vars-drawer .rv-row-editing {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.07)) !important;
-  outline: 1px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.45));
-}
-.risu-vars-drawer .rv-row:nth-child(odd) {
-  background: rgba(255, 255, 255, 0.02);
-}
-.risu-vars-drawer .rv-row:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.05));
-}
-.risu-vars-drawer .rv-key {
-  color: var(--lumiverse-primary, #8fb6ff);
-  font-weight: 500;
-  word-break: break-all;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.risu-vars-drawer .rv-flag {
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: rgba(140, 180, 255, 0.12);
-  color: rgba(140, 180, 255, 0.85);
-  text-transform: lowercase;
-  letter-spacing: 0.3px;
-  white-space: nowrap;
-}
-.risu-vars-drawer .rv-flag-lua {
-  background: rgba(255, 200, 100, 0.12);
-  color: rgba(255, 200, 100, 0.85);
-}
-.risu-vars-drawer .rv-value {
-  display: block;
-  color: var(--lumiverse-text, rgba(255, 255, 255, 0.85));
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: inherit;
-  padding: 4px 6px;
-  background: rgba(0, 0, 0, 0.18);
-  border-radius: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-.risu-vars-drawer .rv-value-long {
-  cursor: pointer;
-}
-.risu-vars-drawer .rv-value-long::after {
-  content: ' ↳';
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.4));
-}
-.risu-vars-drawer .rv-value-long.rv-value-expanded::after {
-  content: ' ↰';
-}
-
-.risu-vars-drawer .rv-empty {
-  padding: 12px;
-  font-size: 12px;
-  font-style: italic;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  text-align: center;
-}
-
-/* ─── Editable local rows ──────────────────────────────────────────── */
-
-.risu-vars-drawer .rv-row-actions,
-.risu-vars-drawer .rv-edit-actions {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-}
-.risu-vars-drawer .rv-row-btn {
-  appearance: none;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-  padding: 2px 7px;
-  border-radius: 3px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.4;
-}
-.risu-vars-drawer .rv-row-btn:hover {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.55));
-}
-.risu-vars-drawer .rv-row-btn-primary {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.25));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-  color: var(--lumiverse-text, inherit);
-}
-.risu-vars-drawer .rv-row-btn-primary:hover {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-}
-.risu-vars-drawer .rv-row-btn-danger:hover {
-  color: var(--lumiverse-danger, rgba(255, 120, 120, 1));
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.6));
-  background: rgba(255, 120, 120, 0.08);
-}
-
-.risu-vars-drawer .rv-edit-input {
-  appearance: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.55));
-  color: var(--lumiverse-text, inherit);
-  border-radius: 3px;
-  padding: 4px 6px;
-  width: 100%;
-  resize: vertical;
-  line-height: 1.4;
-  word-break: break-word;
-}
-.risu-vars-drawer textarea.rv-edit-input {
-  min-height: 22px;
-}
-.risu-vars-drawer .rv-edit-input:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.85));
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-}
-
-.risu-vars-drawer .rv-add-wrap {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px dashed var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-}
-.risu-vars-drawer .rv-add-btn {
-  width: 100%;
-  text-align: center;
-  font-style: italic;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.risu-vars-drawer .rv-add-btn:hover {
-  font-style: normal;
-}
-.risu-vars-drawer .rv-add-form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.04));
-  border-radius: 4px;
-  outline: 1px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-}
-.risu-vars-drawer .rv-add-form .rv-edit-actions {
-  justify-content: flex-end;
-}
-
-/* Inline variable row — shared between Default/Local subtabs (and viewer Default
-   editor in Phase F). Layout: name+flags | value-input | actions, all on one
-   line. Mirrors the Default-vars look the user prefers. */
-.lr-vars-body {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.lr-var-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.lr-var-section + .lr-var-section {
-  margin-top: 18px;
-}
-.lr-var-note {
-  margin: 0 0 4px 0;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.lr-var-subsection {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.lr-var-subsection + .lr-var-subsection {
-  margin-top: 14px;
-}
-.lr-var-subsection-title {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  padding-bottom: 4px;
-}
-.lr-var-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.lr-var-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 4px;
-}
-.lr-var-row:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.03));
-}
-.lr-var-row-overridden {
-  background: var(--lumiverse-fill, rgba(120, 160, 255, 0.05));
-}
-.lr-var-row-readonly {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-}
-.lr-var-row-add {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.04));
-  outline: 1px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-  padding: 6px 8px;
-}
-.lr-var-head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-.lr-var-name {
-  font-family: var(--lumiverse-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-var-flag {
-  font-size: 9px;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--lumiverse-fill, rgba(120, 160, 255, 0.15));
-  color: var(--lumiverse-text-muted, rgba(160, 200, 255, 0.85));
-  flex-shrink: 0;
-}
-.lr-var-flag-lua {
-  background: var(--lumiverse-fill, rgba(140, 100, 220, 0.18));
-  color: rgba(200, 180, 240, 0.9);
-}
-.lr-var-input,
-.lr-var-name-input {
-  appearance: none;
-  background: var(--lumiverse-bg-input, rgba(0, 0, 0, 0.25));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  color: var(--lumiverse-text, inherit);
-  font: inherit;
-  font-size: 12px;
-  font-family: var(--lumiverse-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  padding: 4px 6px;
-  border-radius: 4px;
-  min-width: 0;
-}
-.lr-var-input:focus,
-.lr-var-name-input:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, #6c9cff);
-  background: var(--lumiverse-bg-input-focus, rgba(0, 0, 0, 0.35));
-}
-.lr-var-value-readonly {
-  font-family: var(--lumiverse-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-  color: var(--lumiverse-text, inherit);
-  word-break: break-word;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  padding: 4px 6px;
-  background: var(--lumiverse-bg-input, rgba(0, 0, 0, 0.18));
-  border-radius: 4px;
-}
-.lr-var-value-long {
-  cursor: pointer;
-}
-.lr-var-value-long::after {
-  content: ' (click to expand)';
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.45));
-  font-size: 10px;
-}
-.lr-var-value-long.lr-var-value-expanded::after {
-  content: ' (click to collapse)';
-}
-.lr-var-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-.lr-var-action {
-  appearance: none;
-  background: transparent;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.1));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  font: inherit;
-  font-size: 11px;
-  padding: 3px 8px;
-  border-radius: 3px;
-  cursor: pointer;
-  transition: background 80ms, color 80ms, border-color 80ms;
-}
-.lr-var-action:hover {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.06));
-  border-color: var(--lumiverse-border, rgba(255, 255, 255, 0.2));
-}
-.lr-var-action-primary {
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.5));
-  color: var(--lumiverse-primary, #b6cdff);
-}
-.lr-var-action-primary:hover {
-  background: var(--lumiverse-fill, rgba(120, 160, 255, 0.12));
-}
-.lr-var-action-danger:hover {
-  border-color: rgba(220, 100, 100, 0.4);
-  color: rgba(255, 160, 160, 0.95);
-}
-.lr-var-add-btn {
-  align-self: flex-start;
-  margin-top: 4px;
-  font-size: 12px;
-}
-
-/* ─── Settings tab ────────────────────────────────────────────────────── */
-
-.risu-settings-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 10px 8px 24px 8px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 13px;
-  line-height: 1.45;
-  min-width: 0;
-}
-
-
-/* Settings subtab body. */
-.lr-settings-tab-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  min-width: 0;
-}
-.lr-settings-tab-body[hidden] { display: none; }
-.lr-settings-intro {
-  margin: 0 0 4px 0;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-/* Inline-logs host inside the Debug subtab. */
-.lr-settings-logs-host .lr-logs {
-  background: transparent;
-  border: none;
-  padding: 0;
-}
-
-/* Canonical subtab bar — shared across State/Variables/Settings/Import/Viewer.
-   Pill-style: rounded top corners, transparent background, light bottom rule
-   spans the bar. Active tab gets an elevated fill + bordered outline. The
-   \`.lrv-subtab-*\` rules below mirror these for backwards compat with
-   viewer-tab.ts; both class trees produce identical visuals. */
-.lr-subtabs,
-.lr-subnav {
-  display: flex;
-  gap: 2px;
-  padding: 6px 10px 0;
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.lr-subtab,
-.lr-subnav-btn {
-  appearance: none;
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font: inherit;
-  font-size: 12px;
-  padding: 5px 10px 6px;
-  border-radius: 5px 5px 0 0;
-  cursor: pointer;
-  transition: background 80ms, color 80ms, border-color 80ms;
-}
-.lr-subtab:hover,
-.lr-subnav-btn:hover {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-bg-elevated, rgba(255, 255, 255, 0.04));
-}
-.lr-subtab-active,
-.lr-subnav-btn-active {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-bg-elevated, rgba(255, 255, 255, 0.06));
-  border-color: var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-}
-.lr-subnav-panels,
-.lr-subtab-panels { min-width: 0; }
-.lr-subnav-panel,
-.lr-subtab-panel {
-  display: block;
-  min-width: 0;
-}
-.lr-subnav-panel[hidden],
-.lr-subtab-panel[hidden] {
-  display: none;
-}
-.risu-settings-drawer .rs-intro {
-  margin: 0;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-}
-
-.risu-settings-drawer .rs-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.risu-settings-drawer .rs-row-buttons {
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-.risu-settings-drawer .rs-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-}
-.risu-settings-drawer .rs-input {
-  width: 100%;
-  padding: 6px 8px;
-  font-size: 12px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.risu-settings-drawer .rs-trigger {
-  width: 100%;
-  padding: 6px 8px;
-  font-size: 12px;
-}
-
-.risu-settings-drawer .rs-btn {
-  appearance: none;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.8));
-  padding: 5px 10px;
-  border-radius: 4px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-}
-.risu-settings-drawer .rs-btn:hover {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.55));
-}
-.risu-settings-drawer .rs-btn-primary {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.25));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-  color: var(--lumiverse-text, inherit);
-}
-.risu-settings-drawer .rs-btn-primary:hover {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-}
-
-.lr-compat-warnings {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 6px;
-}
-.lr-compat-warnings[hidden] {
-  display: none;
-}
-.lr-compat-warning {
-  font-size: 12px;
-  line-height: 1.35;
-  padding: 5px 8px;
-  border: 1px solid var(--lumiverse-warning, rgba(255, 200, 100, 0.5));
-  border-radius: 4px;
-  color: var(--lumiverse-warning, rgba(255, 200, 100, 0.9));
-}
-
-.risu-settings-drawer .rs-status {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  padding: 5px 7px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 3px;
-  margin-top: 2px;
-}
-.risu-settings-drawer .rs-status-ok { color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65)); }
-.risu-settings-drawer .rs-status-warn {
-  border-color: var(--lumiverse-warning, rgba(255, 200, 100, 0.5));
-  color: var(--lumiverse-warning, rgba(255, 200, 100, 0.9));
-}
-
-/* ─── Subsection (Samplers, etc.) ─────────────────────────────────────── */
-
-.risu-settings-drawer .rs-subsection {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  margin-top: 4px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-}
-.risu-settings-drawer .rs-subsection-header {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-bottom: 4px;
-}
-.risu-settings-drawer .rs-subsection-title {
-  margin: 0;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  color: var(--lumiverse-text, inherit);
-}
-.risu-settings-drawer .rs-subsection-desc {
-  margin: 0;
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  line-height: 1.4;
-}
-.risu-settings-drawer .rs-samplers-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
-}
-.risu-settings-drawer .rs-samplers-placeholder {
-  font-size: 11px;
-  font-style: italic;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-}
-
-/* ─── Sampler slider widget ────────────────────────────────────────── */
-
-.risu-settings-drawer .rs-slider-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.risu-settings-drawer .rs-slider-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.risu-settings-drawer .rs-slider-label {
-  flex: 1 1 auto;
-  font-size: 11.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  min-width: 0;
-}
-.risu-settings-drawer .rs-slider-label-set {
-  color: var(--lumiverse-text, inherit);
-}
-.risu-settings-drawer .rs-slider-input {
-  flex: 0 0 80px;
-  width: 80px;
-  appearance: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  border-radius: 3px;
-  padding: 3px 6px;
-  font: inherit;
-  font-size: 11.5px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  text-align: right;
-}
-.risu-settings-drawer .rs-slider-input::-webkit-outer-spin-button,
-.risu-settings-drawer .rs-slider-input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-.risu-settings-drawer .rs-slider-input[type=number] { -moz-appearance: textfield; }
-.risu-settings-drawer .rs-slider-input-set {
-  color: var(--lumiverse-text, inherit);
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.5));
-}
-.risu-settings-drawer .rs-slider-input:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.85));
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-}
-.risu-settings-drawer .rs-slider-track {
-  position: relative;
-  height: 14px;
-  background: rgba(255, 255, 255, 0.06);
-  border-radius: 7px;
-  cursor: pointer;
-  opacity: 0.6;
-  user-select: none;
-  touch-action: none;
-}
-.risu-settings-drawer .rs-slider-track-set {
-  opacity: 1;
-}
-.risu-settings-drawer .rs-slider-fill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.5));
-  border-radius: 7px 0 0 7px;
-  pointer-events: none;
-  width: 0%;
-}
-.risu-settings-drawer .rs-slider-thumb {
-  position: absolute;
-  top: 50%;
-  left: 0%;
-  transform: translate(-50%, -50%);
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--lumiverse-primary, #6c9cff);
-  border: 2px solid var(--lumiverse-bg, rgba(20, 20, 25, 1));
-  pointer-events: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-}
-.risu-settings-drawer .rs-slider-track:hover {
-  opacity: 1;
-}
-
-/* ─── Settings tab — debug-capture checkboxes ────────────────────────── */
-
-.risu-settings-drawer .rs-checkbox-row {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: auto auto;
-  gap: 2px 10px;
-  padding: 6px 0;
-  cursor: pointer;
-  align-items: start;
-}
-.risu-settings-drawer .rs-checkbox {
-  grid-row: 1 / span 2;
-  margin-top: 2px;
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-  accent-color: var(--lumiverse-primary, #6c9cff);
-}
-.risu-settings-drawer .rs-checkbox-label {
-  grid-column: 2;
-  grid-row: 1;
-  font-weight: 500;
-  color: var(--lumiverse-text, inherit);
-}
-.risu-settings-drawer .rs-checkbox-hint {
-  grid-column: 2;
-  grid-row: 2;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  line-height: 1.4;
-}
-
-.risu-settings-drawer .rs-cleanup-summary {
-  margin: 8px 0 6px;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-}
-
-.risu-settings-drawer .rs-repair-section {
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-}
-.risu-settings-drawer .rs-repair-header {
-  font-size: 14px;
-  font-weight: 600;
-  margin: 0 0 6px;
-  color: var(--lumiverse-text, inherit);
-}
-.risu-settings-drawer .rs-repair-result {
-  margin-top: 12px;
-  padding: 10px 12px;
-  background: rgba(0, 0, 0, 0.18);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.risu-settings-drawer .rs-repair-summary {
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-}
-.risu-settings-drawer .rs-repair-error {
-  color: var(--lumiverse-danger, rgba(255, 130, 130, 0.95));
-}
-.risu-settings-drawer .rs-repair-row {
-  display: grid;
-  grid-template-columns: 20px 1fr auto;
-  gap: 8px;
-  align-items: center;
-  font-size: 12px;
-  padding: 4px 0;
-}
-.risu-settings-drawer .rs-repair-row-empty {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.4));
-}
-.risu-settings-drawer .rs-repair-row-danger {
-  color: var(--lumiverse-warning, rgba(255, 200, 120, 0.9));
-}
-.risu-settings-drawer .rs-repair-count {
-  font-variant-numeric: tabular-nums;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 11px;
-}
-.risu-settings-drawer .rs-repair-scope {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.025);
-}
-.risu-settings-drawer .rs-repair-scope-intro,
-.risu-settings-drawer .rs-repair-target-hint {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.58));
-  font-size: 11px;
-  line-height: 1.4;
-}
-.risu-settings-drawer .rs-repair-scope-columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
-  gap: 12px;
-  align-items: start;
-}
-.risu-settings-drawer .rs-repair-target-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-.risu-settings-drawer .rs-repair-target-heading {
-  color: var(--lumiverse-text, inherit);
-  font-size: 12px;
-  font-weight: 600;
-}
-.risu-settings-drawer .rs-cleanup-list {
-  max-height: 60vh;
-  overflow-y: auto;
-  padding: 4px;
-  background: rgba(0, 0, 0, 0.18);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-}
-.risu-settings-drawer .rs-cleanup-list-inner {
-  position: relative;
-}
-.risu-settings-drawer .rs-cleanup-row {
-  display: grid;
-  grid-template-columns: 24px 64px 1fr;
-  gap: 10px;
-  align-items: center;
-  padding: 6px 8px;
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-  cursor: pointer;
-}
-.risu-settings-drawer .rs-cleanup-row:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-.risu-settings-drawer .rs-cleanup-check {
-  margin: 0;
-}
-.risu-settings-drawer .rs-cleanup-thumb {
-  width: 64px;
-  height: 64px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 3px;
-  overflow: hidden;
-}
-.risu-settings-drawer .rs-cleanup-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.risu-settings-drawer .rs-cleanup-thumb-placeholder {
-  font-size: 10px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  text-align: center;
-  padding: 4px;
-  word-break: break-all;
-}
-.risu-settings-drawer .rs-cleanup-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.risu-settings-drawer .rs-cleanup-name {
-  font-size: 12px;
-  color: var(--lumiverse-text, inherit);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.risu-settings-drawer .rs-cleanup-sub,
-.risu-settings-drawer .rs-cleanup-id {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.risu-settings-drawer .rs-cleanup-id {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-/* ─── Aux-model debug capture panel (floating) ─────────────────────── */
-/* A bottom-right floating panel listing recent aux-model calls.
-   Hidden when no captures and the user hasn't pinned it open. Each
-   entry is collapsible JSON with a copy button. */
-
-.risu-aux-debug-host {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 999999;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  pointer-events: auto;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 13px;
-  color: var(--lumiverse-text, #f0f0f5);
-}
-.risu-aux-debug-host[hidden] { display: none; }
-
-.risu-aux-debug-toggle {
-  align-self: flex-end;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: rgba(20, 20, 28, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 8px;
-  color: inherit;
-  cursor: pointer;
-  user-select: none;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
-.risu-aux-debug-toggle:hover {
-  border-color: rgba(255, 255, 255, 0.35);
-}
-.risu-aux-debug-toggle-badge {
-  background: var(--lumiverse-primary, #6c9cff);
-  color: #fff;
-  border-radius: 10px;
-  padding: 1px 7px;
-  font-size: 11px;
-  font-weight: 600;
-  min-width: 18px;
-  text-align: center;
-}
-.risu-aux-debug-toggle-badge[hidden] { display: none; }
-
-.risu-aux-debug-panel {
-  width: min(560px, calc(100vw - 32px));
-  max-height: min(70vh, 800px);
-  background: rgba(15, 15, 22, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 10px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.risu-aux-debug-panel[hidden] { display: none; }
-
-.risu-aux-debug-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.04);
-}
-.risu-aux-debug-title {
-  flex: 1;
-  font-weight: 600;
-  font-size: 13px;
-}
-.risu-aux-debug-action {
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 6px;
-  padding: 3px 8px;
-  font-size: 12px;
-  color: inherit;
-  cursor: pointer;
-}
-.risu-aux-debug-action:hover {
-  border-color: rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.risu-aux-debug-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 6px;
-}
-.risu-aux-debug-empty {
-  padding: 24px 12px;
-  text-align: center;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  font-size: 12px;
-}
-
-.risu-aux-debug-entry {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.025);
-  overflow: hidden;
-}
-.risu-aux-debug-entry-header {
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 10px;
-  cursor: pointer;
-  user-select: none;
-  font-size: 12px;
-}
-.risu-aux-debug-entry-header:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-.risu-aux-debug-kind {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.risu-aux-debug-kind-request {
-  background: rgba(120, 160, 255, 0.2);
-  color: #a8c0ff;
-}
-.risu-aux-debug-kind-response {
-  background: rgba(120, 220, 140, 0.2);
-  color: #a8e0b0;
-}
-.risu-aux-debug-kind-error {
-  background: rgba(255, 110, 110, 0.2);
-  color: #ffb0b0;
-}
-.risu-aux-debug-channel {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-right: 4px;
-}
-.risu-aux-debug-channel-aux {
-  background: rgba(180, 140, 220, 0.2);
-  color: #d4b8e8;
-}
-.risu-aux-debug-channel-submodel {
-  background: rgba(220, 180, 120, 0.2);
-  color: #e8d0a0;
-}
-.risu-aux-debug-meta {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.risu-aux-debug-elapsed {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.risu-aux-debug-copy {
-  background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 11px;
-  color: inherit;
-  cursor: pointer;
-}
-.risu-aux-debug-copy:hover {
-  border-color: rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.06);
-}
-.risu-aux-debug-body {
-  display: none;
-  padding: 8px 10px 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(0, 0, 0, 0.25);
-}
-.risu-aux-debug-entry.is-open .risu-aux-debug-body {
-  display: block;
-}
-.risu-aux-debug-json {
-  margin: 0;
-  font-family: 'Consolas', 'Menlo', 'Monaco', monospace;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #e0e0ea;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-/* ─── Portal decisions tab ─────────────────────────────────────────────── */
-.lr-portal-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 12px;
-  font-size: 13px;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-portal-drawer .lrp-intro {
-  margin: 0;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, #aaa);
-  line-height: 1.5;
-}
-.lr-portal-drawer .lrp-toolbar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.lr-portal-drawer .lrp-card-label {
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, #aaa);
-}
-.lr-portal-drawer .lrp-card-select {
-  flex: 1 1 200px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 4px;
-  color: inherit;
-  padding: 4px 8px;
-  font-size: 13px;
-}
-.lr-portal-drawer .lrp-card-select:focus {
-  border-color: rgba(255, 255, 255, 0.4);
-  outline: none;
-}
-.lr-portal-drawer .lrp-card-select:disabled {
-  opacity: 0.5;
-}
-.lr-portal-drawer .lrp-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 4px;
-  padding: 4px 10px;
-  font-size: 12px;
-  color: inherit;
-  cursor: pointer;
-}
-.lr-portal-drawer .lrp-btn:hover {
-  border-color: rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.08);
-}
-.lr-portal-drawer .lrp-status {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, #888);
-  padding: 4px 0;
-}
-.lr-portal-drawer .lrp-status-error {
-  color: rgb(255, 130, 130);
-}
-.lr-portal-drawer .lrp-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.lr-portal-drawer .lrp-section {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.02);
-}
-.lr-portal-drawer .lrp-section[open] {
-  background: rgba(255, 255, 255, 0.04);
-}
-.lr-portal-drawer .lrp-section-summary {
-  cursor: pointer;
-  padding: 8px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  list-style: none;
-}
-.lr-portal-drawer .lrp-section-summary::-webkit-details-marker { display: none; }
-.lr-portal-drawer .lrp-section-summary::before {
-  content: '▶';
-  font-size: 9px;
-  color: #888;
-  margin-right: 8px;
-}
-.lr-portal-drawer .lrp-section[open] > .lrp-section-summary::before {
-  content: '▼';
-}
-.lr-portal-drawer .lrp-section-title {
-  font-size: 13px;
-  font-weight: 600;
-}
-.lr-portal-drawer .lrp-section-sub {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, #888);
-}
-.lr-portal-drawer .lrp-candidate {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.lr-portal-drawer .lrp-candidate-pending {
-  opacity: 0.5;
-  pointer-events: none;
-}
-.lr-portal-drawer .lrp-candidate-head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.lr-portal-drawer .lrp-source {
-  font-weight: 600;
-  font-size: 12px;
-}
-.lr-portal-drawer .lrp-conf {
-  font-size: 10px;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 3px;
-  letter-spacing: 0.04em;
-  font-weight: 600;
-}
-.lr-portal-drawer .lrp-conf-high-yes {
-  background: rgba(80, 200, 120, 0.15);
-  color: rgb(120, 220, 160);
-  border: 1px solid rgba(80, 200, 120, 0.4);
-}
-.lr-portal-drawer .lrp-conf-ambiguous {
-  background: rgba(220, 170, 80, 0.15);
-  color: rgb(240, 195, 100);
-  border: 1px solid rgba(220, 170, 80, 0.4);
-}
-.lr-portal-drawer .lrp-conf-high-no {
-  background: rgba(120, 120, 120, 0.15);
-  color: var(--lumiverse-text-muted, #aaa);
-  border: 1px solid rgba(120, 120, 120, 0.4);
-}
-.lr-portal-drawer .lrp-decision {
-  margin-left: auto;
-}
-.lr-portal-drawer .lrp-decision-select {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 4px;
-  color: inherit;
-  padding: 3px 6px;
-  font-size: 12px;
-}
-.lr-portal-drawer .lrp-decision-select:disabled {
-  opacity: 0.5;
-}
-.lr-portal-drawer .lrp-trigger-hint {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, #999);
-}
-.lr-portal-drawer .lrp-trigger-hint code {
-  background: rgba(255, 255, 255, 0.06);
-  padding: 1px 4px;
-  border-radius: 3px;
-  font-family: 'Consolas', 'Menlo', monospace;
-  font-size: 11px;
-  color: #c9d4dd;
-}
-.lr-portal-drawer .lrp-preview {
-  font-size: 12px;
-}
-.lr-portal-drawer .lrp-preview > summary {
-  cursor: pointer;
-  color: var(--lumiverse-text-muted, #aaa);
-  font-size: 11px;
-  list-style: none;
-}
-.lr-portal-drawer .lrp-preview > summary::-webkit-details-marker { display: none; }
-.lr-portal-drawer .lrp-preview > summary::before {
-  content: '▶';
-  font-size: 9px;
-  margin-right: 6px;
-}
-.lr-portal-drawer .lrp-preview[open] > summary::before {
-  content: '▼';
-}
-.lr-portal-drawer .lrp-preview-body {
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.lr-portal-drawer .lrp-preview-shadow-host {
-  /* The shadow root carries its own UA-reset + box; the host element
-   * just needs to be a block-level container. CSS inside the shadow
-   * tree controls everything visible. Lumiverse blocks iframes, so we
-   * use shadow DOM for style isolation instead. */
-  display: block;
-  width: 100%;
-  min-height: 40px;
-}
-.lr-portal-drawer .lrp-raw {
-  font-size: 11px;
-}
-.lr-portal-drawer .lrp-raw > summary {
-  cursor: pointer;
-  color: var(--lumiverse-text-muted, #888);
-  font-size: 11px;
-  list-style: none;
-}
-.lr-portal-drawer .lrp-raw > summary::-webkit-details-marker { display: none; }
-.lr-portal-drawer .lrp-raw > summary::before {
-  content: '▶';
-  font-size: 9px;
-  margin-right: 6px;
-}
-.lr-portal-drawer .lrp-raw[open] > summary::before {
-  content: '▼';
-}
-.lr-portal-drawer .lrp-raw-pre {
-  margin: 6px 0 0;
-  padding: 8px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: 4px;
-  font-family: 'Consolas', 'Menlo', monospace;
-  font-size: 11px;
-  line-height: 1.4;
-  color: #c9d4dd;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 240px;
-  overflow-y: auto;
-}
-
-/* ─── Unified sidebar — sub-tab nav + panel hosts ───────────────────── */
-
-.lr-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0;
-  color: var(--lumiverse-text, inherit);
-  font-size: 13px;
-  min-width: 0;
-  min-height: 100%;
-}
-.lr-sidebar-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 8px 8px 0 8px;
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.02));
-  flex: 0 0 auto;
-}
-.lr-sidebar-nav-btn {
-  appearance: none;
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.6));
-  cursor: pointer;
-  padding: 8px 12px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 4px 4px 0 0;
-  transition: color 100ms, background 100ms, border-color 100ms;
-}
-.lr-sidebar-nav-btn:hover {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.04));
-}
-.lr-sidebar-nav-btn-active {
-  color: var(--lumiverse-text, inherit);
-  border-bottom-color: var(--lumiverse-primary, #6c9cff);
-  background: var(--lumiverse-fill, rgba(120, 160, 255, 0.08));
-}
-.lr-sidebar-panels {
-  flex: 0 0 auto;
-  min-height: 0;
-  overflow: visible;
-}
-.lr-sidebar-panel {
-  display: block;
-}
-.lr-sidebar-panel[hidden] {
-  display: none;
-}
-
-/* ─── Modules panel ──────────────────────────────────────────────────── */
-
-.lr-modules-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 4px 8px 24px 8px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 13px;
-  min-width: 0;
-}
-.lr-modules-drawer .lrm-intro {
-  margin: 0;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  line-height: 1.5;
-}
-.lr-modules-drawer .lrm-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.02));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.07));
-  border-radius: 6px;
-  min-width: 0;
-}
-.lr-modules-drawer .lrm-section-header {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-}
-.lr-modules-drawer .lrm-section-header::-webkit-details-marker { display: none; }
-.lr-modules-drawer .lrm-section-header::before {
-  content: '\\25B6';
-  font-size: 9px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  flex: 0 0 auto;
-}
-.lr-modules-drawer .lrm-section[open] > .lrm-section-header::before {
-  content: '\\25BC';
-}
-.lr-modules-drawer .lrm-section-header:hover .lrm-section-title {
-  color: var(--lumiverse-text, inherit);
-  opacity: 0.85;
-}
-.lr-modules-drawer .lrm-section[open] > .lrm-section-header {
-  margin-bottom: 4px;
-}
-.lr-modules-drawer .lrm-section:not([open]) > .lrm-section-header {
-  margin-bottom: 0;
-}
-.lr-modules-drawer .lrm-section-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-/* Subtab body — same as section-body but no inherited dropdown chrome. */
-.lr-modules-drawer .lrm-tab-body {
-  padding: 6px 0 0 0;
-}
-.lr-modules-drawer .lrm-tab-body[hidden] { display: none; }
-.lr-modules-drawer .lrm-lorebook-status {
-  margin-top: 8px;
-  padding: 8px 10px;
-  font-size: 12px;
-  border-radius: 4px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.025));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  min-height: 1em;
-}
-.lr-modules-drawer .lrm-lorebook-status:empty {
-  background: transparent;
-  padding: 0;
-  min-height: 0;
-}
-.lr-modules-drawer .lrm-lorebook-status-error {
-  background: rgba(255, 110, 110, 0.12);
-  color: rgba(255, 180, 180, 0.95);
-}
-.lr-modules-drawer .lrm-section-title {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-modules-drawer .lrm-section-desc {
-  font-size: 11.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-}
-.lr-modules-drawer .lrm-toolbar {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-/* Preset label translation: opt-in checkbox + the connection it runs on. */
-.lr-modules-drawer .lrm-preset-labels {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-}
-.lr-modules-drawer .lrm-preset-translate-check {
-  margin: 0;
-  accent-color: var(--lumiverse-primary, #6c9cff);
-}
-.lr-modules-drawer .lrm-preset-translate-text {
-  cursor: pointer;
-}
-.lr-modules-drawer .lrm-preset-connection {
-  width: 100%;
-  max-width: none;
-}
-.lr-modules-drawer .lrm-list-filter {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 0 4px 0;
-}
-.lr-modules-drawer .lrm-list-search {
-  flex: 1 1 auto;
-  appearance: none;
-  background: var(--lumiverse-bg-input, rgba(0, 0, 0, 0.25));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  color: var(--lumiverse-text, inherit);
-  font: inherit;
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  min-width: 100px;
-}
-.lr-modules-drawer .lrm-list-search:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, #6c9cff);
-  background: var(--lumiverse-bg-input-focus, rgba(0, 0, 0, 0.35));
-}
-.lr-modules-drawer .lrm-list-filter-count {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-variant-numeric: tabular-nums;
-}
-.lrm-btn,
-.lrm-btn-mini {
-  appearance: none;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.85));
-  border-radius: 4px;
-  cursor: pointer;
-  font: inherit;
-}
-.lrm-btn { padding: 6px 10px; font-size: 12px; }
-.lrm-btn-mini { padding: 3px 7px; font-size: 11px; }
-.lrm-btn:hover,
-.lrm-btn-mini:hover {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.55));
-}
-.lrm-btn:disabled,
-.lrm-btn-mini:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.lrm-btn-primary,
-.lrm-btn-mini.lrm-btn-primary {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.25));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-  color: var(--lumiverse-text, inherit);
-}
-.lrm-btn-primary:hover {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-}
-.lrm-btn-danger,
-.lrm-btn-mini.lrm-btn-danger {
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.4));
-  color: var(--lumiverse-danger, rgba(255, 130, 130, 0.95));
-}
-.lrm-btn-danger:hover,
-.lrm-btn-mini.lrm-btn-danger:hover {
-  background: rgba(255, 120, 120, 0.12);
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.7));
-}
-.lr-modules-drawer .lrm-status {
-  font-size: 11px;
-  padding: 6px 8px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 3px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-}
-.lr-modules-drawer .lrm-status-error {
-  color: var(--lumiverse-danger, rgba(255, 130, 130, 0.95));
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.5));
-}
-.lr-modules-drawer .lrm-empty {
-  padding: 8px 4px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.45));
-  font-style: italic;
-  font-size: 12px;
-}
-.lr-modules-drawer .lrm-modules-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.lr-modules-drawer .lrm-module {
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-  min-width: 0;
-}
-.lr-modules-drawer .lrm-module[open] {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.04));
-}
-.lr-modules-drawer .lrm-module-summary {
-  cursor: pointer;
-  padding: 8px 10px;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  list-style: none;
-  font-size: 12.5px;
-}
-.lr-modules-drawer .lrm-module-summary::-webkit-details-marker { display: none; }
-.lr-modules-drawer .lrm-module-summary::before {
-  content: '\\25B6';
-  font-size: 8px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-}
-.lr-modules-drawer .lrm-module[open] > .lrm-module-summary::before {
-  content: '\\25BC';
-}
-.lr-modules-drawer .lrm-module-name {
-  flex: 1 1 auto;
-  font-weight: 600;
-  color: var(--lumiverse-text, inherit);
-  word-break: break-word;
-}
-.lr-modules-drawer .lrm-module-attached-badge {
-  font-size: 10.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.6));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  white-space: nowrap;
-  background: rgba(120, 160, 255, 0.12);
-  border-radius: 3px;
-  padding: 1px 6px;
-}
-.lr-modules-drawer .lrm-module-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 10px 10px 10px;
-}
-.lr-modules-drawer .lrm-module-sub {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.lr-modules-drawer .lrm-module-desc {
-  font-size: 11.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  line-height: 1.4;
-}
-/* Rendered markdown / HTML. Descriptions are card-authored, so headings and
-   spacing are damped down to card-body scale rather than document scale. */
-.lr-modules-drawer .lrm-module-desc > *:first-child { margin-top: 0; }
-.lr-modules-drawer .lrm-module-desc > *:last-child { margin-bottom: 0; }
-.lr-modules-drawer .lrm-module-desc p,
-.lr-modules-drawer .lrm-module-desc ul,
-.lr-modules-drawer .lrm-module-desc ol,
-.lr-modules-drawer .lrm-module-desc blockquote {
-  margin: 4px 0;
-}
-.lr-modules-drawer .lrm-module-desc ul,
-.lr-modules-drawer .lrm-module-desc ol {
-  padding-left: 18px;
-}
-.lr-modules-drawer .lrm-module-desc h1,
-.lr-modules-drawer .lrm-module-desc h2,
-.lr-modules-drawer .lrm-module-desc h3,
-.lr-modules-drawer .lrm-module-desc h4,
-.lr-modules-drawer .lrm-module-desc h5,
-.lr-modules-drawer .lrm-module-desc h6 {
-  margin: 6px 0 3px 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--lumiverse-text, rgba(255, 255, 255, 0.85));
-}
-.lr-modules-drawer .lrm-module-desc code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10.5px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.06));
-  border-radius: 3px;
-  padding: 0 3px;
-}
-.lr-modules-drawer .lrm-module-desc pre {
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-  padding: 6px 8px;
-  overflow-x: auto;
-  margin: 4px 0;
-}
-.lr-modules-drawer .lrm-module-desc pre code {
-  background: none;
-  padding: 0;
-}
-.lr-modules-drawer .lrm-module-desc blockquote {
-  border-left: 2px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  padding-left: 8px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.lr-modules-drawer .lrm-module-desc hr {
-  border: none;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  margin: 6px 0;
-}
-.lr-modules-drawer .lrm-module-desc a {
-  color: var(--lumiverse-primary, #6c9cff);
-}
-.lr-modules-drawer .lrm-module-desc img {
-  max-width: 100%;
-  height: auto;
-  border-radius: 3px;
-}
-.lr-modules-drawer .lrm-module-desc summary {
-  cursor: pointer;
-  color: var(--lumiverse-text, rgba(255, 255, 255, 0.8));
-  font-weight: 600;
-  margin: 4px 0;
-}
-.lr-modules-drawer .lrm-module-desc details {
-  margin: 4px 0;
-}
-/* Long license tables shouldn't widen the drawer. */
-.lr-modules-drawer .lrm-module-desc table {
-  display: block;
-  overflow-x: auto;
-  border-collapse: collapse;
-  max-width: 100%;
-  margin: 4px 0;
-}
-.lr-modules-drawer .lrm-module-desc th,
-.lr-modules-drawer .lrm-module-desc td {
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  padding: 2px 6px;
-  text-align: left;
-}
-.lr-modules-drawer .lrm-module-actions {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  margin-top: 4px;
-}
-
-/* Global modules pillbox */
-.lr-modules-drawer .lrm-globalbox {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  margin-bottom: 6px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  border-radius: 5px;
-}
-.lr-modules-drawer .lrm-globalbox-head {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  flex-wrap: wrap;
-}
-.lr-modules-drawer .lrm-globalbox-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-modules-drawer .lrm-globalbox-hint {
-  font-size: 10.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.lr-modules-drawer .lrm-characters-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.lr-modules-drawer .lrm-character {
-  background: rgba(255, 255, 255, 0.02);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 4px;
-}
-.lr-modules-drawer .lrm-character[open] {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.04));
-}
-.lr-modules-drawer .lrm-character-summary {
-  cursor: pointer;
-  padding: 8px 10px;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  list-style: none;
-  font-size: 12.5px;
-}
-.lr-modules-drawer .lrm-character-summary::-webkit-details-marker { display: none; }
-.lr-modules-drawer .lrm-character-summary::before {
-  content: '\\25B6';
-  font-size: 8px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-}
-.lr-modules-drawer .lrm-character[open] > .lrm-character-summary::before {
-  content: '\\25BC';
-}
-.lr-modules-drawer .lrm-character-name {
-  flex: 1 1 auto;
-  font-weight: 500;
-  color: var(--lumiverse-text, inherit);
-  word-break: break-word;
-}
-.lr-modules-drawer .lrm-character-count {
-  font-size: 10.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  white-space: nowrap;
-}
-.lr-modules-drawer .lrm-character-body {
-  padding: 6px 10px 10px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.lr-modules-drawer .lrm-character-empty {
-  font-size: 11.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  font-style: italic;
-  padding: 4px 0;
-}
-.lr-modules-drawer .lrm-attached-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.lr-modules-drawer .lrm-attached-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px;
-  background: rgba(255, 255, 255, 0.02);
-  border-radius: 3px;
-}
-.lr-modules-drawer .lrm-attached-name {
-  font-size: 12px;
-  color: var(--lumiverse-text, inherit);
-  flex: 1 1 auto;
-  word-break: break-word;
-}
-.lr-modules-drawer .lrm-attach-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  padding: 6px 0 0 0;
-  border-top: 1px dashed var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-}
-.lr-modules-drawer .lrm-attach-label {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.lr-modules-drawer .lrm-attach-input,
-.lr-modules-drawer .lrm-attach-trigger {
-  flex: 1 1 160px;
-  padding: 5px 8px;
-  font-size: 12px;
-}
-
-/* ─── Viewer panel ───────────────────────────────────────────────────── */
-
-.lr-viewer-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 12px 8px 24px 8px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 13px;
-  min-width: 0;
-}
-.lr-viewer-drawer .lrv-intro {
-  margin: 0;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  line-height: 1.5;
-}
-.lr-viewer-drawer .lrv-toolbar {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.lr-viewer-drawer .lrv-source-label {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-}
-.lr-viewer-drawer .lrv-source-trigger {
-  flex: 1 1 200px;
-  padding: 4px 8px;
-  font-size: 12px;
-}
-.lr-viewer-drawer .lrv-btn {
-  appearance: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.15));
-  color: inherit;
-  border-radius: 4px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.lr-viewer-drawer .lrv-btn:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.55));
-}
-.lr-viewer-drawer .lrv-current-btn {
-  appearance: none;
-  border: 0;
-  background: var(--lumiverse-primary, #5b8cff);
-  color: #ffffff;
-  border-radius: 4px;
-  padding: 6px 10px;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.lr-viewer-drawer .lrv-current-btn:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-.lr-viewer-drawer .lrv-current-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.lr-viewer-drawer .lrv-notes {
-  padding: 4px 12px 12px;
-}
-.lr-viewer-drawer .lrv-notes-body {
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-viewer-drawer .lrv-notes-body p { margin: 0 0 0.7em; }
-.lr-viewer-drawer .lrv-notes-body p:last-child { margin-bottom: 0; }
-.lr-viewer-drawer .lrv-notes-body h1,
-.lr-viewer-drawer .lrv-notes-body h2,
-.lr-viewer-drawer .lrv-notes-body h3,
-.lr-viewer-drawer .lrv-notes-body h4,
-.lr-viewer-drawer .lrv-notes-body h5,
-.lr-viewer-drawer .lrv-notes-body h6 {
-  margin: 0.9em 0 0.4em;
-  font-weight: 600;
-  line-height: 1.3;
-}
-.lr-viewer-drawer .lrv-notes-body h1 { font-size: 1.35em; }
-.lr-viewer-drawer .lrv-notes-body h2 { font-size: 1.2em; }
-.lr-viewer-drawer .lrv-notes-body h3 { font-size: 1.08em; }
-.lr-viewer-drawer .lrv-notes-body h4,
-.lr-viewer-drawer .lrv-notes-body h5,
-.lr-viewer-drawer .lrv-notes-body h6 { font-size: 1em; }
-.lr-viewer-drawer .lrv-notes-body ul,
-.lr-viewer-drawer .lrv-notes-body ol { margin: 0 0 0.7em 1.4em; padding: 0; }
-.lr-viewer-drawer .lrv-notes-body li { margin: 0.15em 0; }
-.lr-viewer-drawer .lrv-notes-body code {
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.06));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  border-radius: 3px;
-  padding: 1px 4px;
-  font-size: 0.9em;
-}
-.lr-viewer-drawer .lrv-notes-body blockquote {
-  margin: 0 0 0.7em;
-  padding: 4px 10px;
-  border-left: 3px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.03));
-  border-radius: 0 4px 4px 0;
-}
-.lr-viewer-drawer .lrv-notes-body a {
-  color: var(--lumiverse-primary, #5b8cff);
-  text-decoration: underline;
-}
-.lr-viewer-drawer .lrv-notes-body img {
-  max-width: 100%;
-  height: auto;
-  border-radius: 4px;
-}
-.lr-viewer-drawer .lrv-notes-body hr {
-  border: 0;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.1));
-  margin: 1em 0;
-}
-.lr-viewer-drawer .lrv-status {
-  font-size: 11px;
-  padding: 6px 8px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.03));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  border-radius: 3px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.lr-viewer-drawer .lrv-status-error {
-  color: var(--lumiverse-danger, rgba(255, 130, 130, 0.95));
-  border-color: var(--lumiverse-danger, rgba(255, 120, 120, 0.5));
-}
-.lr-viewer-drawer .lrv-warning {
-  font-size: 11px;
-  padding: 6px 8px;
-  background: rgba(255, 200, 100, 0.08);
-  border: 1px solid var(--lumiverse-warning, rgba(255, 200, 100, 0.4));
-  border-radius: 3px;
-  color: var(--lumiverse-warning, rgba(255, 200, 100, 0.9));
-}
-.lr-viewer-drawer .lrv-empty {
-  padding: 8px;
-  font-style: italic;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.45));
-  font-size: 11.5px;
-}
-.lr-viewer-drawer .lrv-surfaces {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.lr-viewer-drawer .lrv-section {
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.07));
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.02);
-}
-.lr-viewer-drawer .lrv-section[open] {
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-}
-.lr-viewer-drawer .lrv-section-summary {
-  cursor: pointer;
-  padding: 8px 12px;
-  font-weight: 600;
-  font-size: 12px;
-  list-style: none;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-viewer-drawer .lrv-section-summary::-webkit-details-marker { display: none; }
-.lr-viewer-drawer .lrv-section-summary::before {
-  content: '\\25B6';
-  font-size: 8px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  margin-right: 6px;
-}
-.lr-viewer-drawer .lrv-section[open] > .lrv-section-summary::before {
-  content: '\\25BC';
-}
-
-.lr-viewer-drawer .lrv-redirect-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 8px 10px 10px;
-  flex-wrap: wrap;
-}
-
-/* Sub-tab bar inside the viewer panel — picks one section to render at a time. */
-.lr-viewer-drawer .lrv-subtab-bar {
-  display: flex;
-  gap: 2px;
-  padding: 6px 10px 0;
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.lr-viewer-drawer .lrv-subtab {
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 12px;
-  padding: 5px 10px 6px;
-  border-radius: 5px 5px 0 0;
-  cursor: pointer;
-  transition: background 80ms, color 80ms;
-}
-.lr-viewer-drawer .lrv-subtab:hover {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-bg-elevated, rgba(255, 255, 255, 0.04));
-}
-.lr-viewer-drawer .lrv-subtab-active {
-  color: var(--lumiverse-text, inherit);
-  background: var(--lumiverse-bg-elevated, rgba(255, 255, 255, 0.06));
-  border-color: var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-}
-
-/* "Show more" pagination button under the asset grid. */
-.lr-viewer-drawer .lrv-asset-show-more {
-  display: block;
-  margin: 8px auto;
-}
-
-/* Default-variables section: name → value rows with optional Reset button. */
-.lr-viewer-drawer .lrv-section-note {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.6));
-  margin: 4px 10px 8px;
-  line-height: 1.45;
-}
-
-/* Asset toolbar (Add asset button + upload status) */
-.lr-viewer-drawer .lrv-asset-toolbar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.05));
-  flex-wrap: wrap;
-}
-.lr-viewer-drawer .lrv-btn-primary {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.25));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-  color: var(--lumiverse-text, inherit);
-}
-.lr-viewer-drawer .lrv-btn-primary:hover {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.4));
-}
-.lr-viewer-drawer .lrv-btn-active {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.3));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-  color: var(--lumiverse-text, inherit);
-}
-.lr-viewer-drawer .lrv-btn-danger {
-  border-color: var(--lumiverse-danger, rgba(255, 130, 130, 0.5));
-  color: var(--lumiverse-danger, rgba(255, 130, 130, 0.95));
-}
-.lr-viewer-drawer .lrv-btn-danger:hover {
-  background: rgba(255, 130, 130, 0.12);
-}
-
-/* Bulk-selection bar, shown under the toolbar while in select mode */
-.lr-viewer-drawer .lrv-asset-selbar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 10px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.05));
-  flex-wrap: wrap;
-}
-.lr-viewer-drawer .lrv-asset-selbar-count {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-viewer-drawer .lrv-asset-selbar .lrv-asset-action {
-  flex: 0 0 auto;
-}
-.lr-viewer-drawer .lrv-asset-selbar .lrv-asset-action:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.lr-viewer-drawer .lrv-asset-selbar-hint {
-  margin-left: auto;
-  font-size: 10px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-
-/* Selection affordances on tiles */
-.lr-viewer-drawer .lrv-asset-tile-selectable {
-  cursor: pointer;
-  position: relative;
-}
-.lr-viewer-drawer .lrv-asset-tile-selected {
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.85));
-  background: var(--lumiverse-primary-subtle, rgba(120, 160, 255, 0.12));
-}
-.lr-viewer-drawer .lrv-asset-tile-check {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 2;
-  width: 16px;
-  height: 16px;
-  cursor: pointer;
-  accent-color: var(--lumiverse-primary, #6c9cff);
-  /* Media fills the tile, so the box needs its own backing to stay visible. */
-  background: rgba(0, 0, 0, 0.55);
-  border-radius: 3px;
-}
-/* Touch: the whole tile toggles, so the box is an indicator, but keep it a
-   usable target for people who aim at it anyway. */
-@media (hover: none) and (pointer: coarse) {
-  .lr-viewer-drawer .lrv-asset-tile-check {
-    width: 22px;
-    height: 22px;
-  }
-  .lr-viewer-drawer .lrv-asset-selbar .lrv-asset-action {
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-  /* Long-press is ours. Without these iOS raises the copy/share callout and
-     starts a text selection partway through the hold. */
-  .lr-viewer-drawer .lrv-asset-tile {
-    -webkit-touch-callout: none;
-    -webkit-user-select: none;
-    user-select: none;
-  }
-  .lr-viewer-drawer .lrv-asset-tile img {
-    -webkit-touch-callout: none;
-  }
-}
-.lr-viewer-drawer .lrv-asset-upload-status {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.lr-viewer-drawer .lrv-asset-upload-status-error {
-  color: var(--lumiverse-danger, rgba(255, 130, 130, 0.95));
-}
-
-/* Asset action buttons (per-tile rename/delete) */
-.lr-viewer-drawer .lrv-asset-actions {
-  display: flex;
-  gap: 4px;
-  margin-top: 4px;
-  opacity: 0.55;
-  transition: opacity 100ms;
-}
-.lr-viewer-drawer .lrv-asset-tile:hover .lrv-asset-actions,
-.lr-viewer-drawer .lrv-asset-tile:focus-within .lrv-asset-actions {
-  opacity: 1;
-}
-.lr-viewer-drawer .lrv-asset-action {
-  appearance: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.75));
-  border-radius: 3px;
-  padding: 2px 6px;
-  font-size: 10px;
-  cursor: pointer;
-  flex: 1 1 auto;
-  text-decoration: none;
-  text-align: center;
-  display: inline-block;
-}
-.lr-viewer-drawer .lrv-asset-action:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  color: var(--lumiverse-text, inherit);
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.55));
-}
-.lr-viewer-drawer .lrv-asset-action-primary {
-  background: var(--lumiverse-primary, rgba(120, 160, 255, 0.3));
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-}
-.lr-viewer-drawer .lrv-asset-action-danger:hover {
-  color: var(--lumiverse-danger, rgba(255, 130, 130, 0.95));
-  border-color: var(--lumiverse-danger, rgba(255, 130, 130, 0.5));
-  background: rgba(255, 130, 130, 0.08);
-}
-.lr-viewer-drawer .lrv-asset-rename-input {
-  appearance: none;
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-  border: 1px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.6));
-  color: var(--lumiverse-text, inherit);
-  border-radius: 3px;
-  padding: 2px 6px;
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  width: 100%;
-  min-width: 0;
-}
-
-/* Asset grid */
-.lr-viewer-drawer .lrv-asset-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-  gap: 8px;
-  padding: 8px;
-}
-/* Windowed asset list — only the visible row range is mounted at any time.
-   Scrollable host + absolute-positioned tiles inside an explicit-height
-   spacer. Mirrors tanstack-virtual's principle in vanilla DOM. */
-.lr-viewer-drawer .lrv-asset-virt-host {
-  position: relative;
-  overflow-y: auto;
-  max-height: 60vh;
-  min-height: 240px;
-  background: rgba(0, 0, 0, 0.12);
-  border-radius: 4px;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.06));
-  margin: 8px 10px;
-}
-.lr-viewer-drawer .lrv-asset-virt-inner {
-  position: relative;
-  width: 100%;
-}
-/* Tiles rendered inside the virt-inner host get absolute positioning by JS;
-   neutralise any flex-related defaults from the legacy \`.lrv-asset-tile\`
-   rules so the JS-set top/left/width/height take effect cleanly. */
-.lr-viewer-drawer .lrv-asset-virt-inner > .lrv-asset-tile {
-  position: absolute;
-  margin: 0;
-  box-sizing: border-box;
-}
-.lr-viewer-drawer .lrv-asset-search {
-  appearance: none;
-  background: var(--lumiverse-bg-input, rgba(0, 0, 0, 0.25));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  color: var(--lumiverse-text, inherit);
-  font: inherit;
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: 4px;
-  flex: 1 1 auto;
-  min-width: 100px;
-}
-.lr-viewer-drawer .lrv-asset-search:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, #6c9cff);
-  background: var(--lumiverse-bg-input-focus, rgba(0, 0, 0, 0.35));
-}
-.lr-viewer-drawer .lrv-asset-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  border-radius: 4px;
-  padding: 4px;
-  min-width: 0;
-}
-.lr-viewer-drawer .lrv-asset-media {
-  width: 100%;
-  flex: 1 1 auto;
-  min-height: 0;
-  object-fit: cover;
-  background: rgba(255, 255, 255, 0.04);
-  border-radius: 3px;
-}
-.lr-viewer-drawer .lrv-asset-media-video {
-  object-fit: contain;
-  background: rgba(0, 0, 0, 0.45);
-}
-.lr-viewer-drawer .lrv-asset-media-audio {
-  height: 38px;
-  flex: 0 0 auto;
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.lr-viewer-drawer .lrv-defaults-section {
-  padding: 10px 12px 12px 12px;
-}
-.lr-viewer-drawer .lrv-defaults-note {
-  margin: 0 0 8px 0;
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-}
-.lr-viewer-drawer .lrv-defaults-textarea {
-  appearance: none;
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  border-radius: 4px;
-  color: var(--lumiverse-text, inherit);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 8px 10px;
-  resize: vertical;
-}
-.lr-viewer-drawer .lrv-defaults-textarea:focus {
-  outline: none;
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.7));
-}
-.lr-viewer-drawer .lrv-defaults-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-.lr-viewer-drawer .lrv-defaults-status {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  margin-right: auto;
-}
-.lr-viewer-drawer .lrv-defaults-status-dirty {
-  color: var(--lumiverse-primary, rgba(120, 160, 255, 0.85));
-}
-.lr-viewer-drawer .lrv-asset-caption {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.lr-viewer-drawer .lrv-asset-name {
-  font-size: 11px;
-  color: var(--lumiverse-text, inherit);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.lr-viewer-drawer .lrv-asset-meta {
-  font-size: 10px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-}
-
-/* Trigger rows */
-.lr-viewer-drawer .lrv-trigger-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 12px;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.05));
-}
-.lr-viewer-drawer .lrv-trigger-head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.lr-viewer-drawer .lrv-trigger-name {
-  font-weight: 500;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.lr-viewer-drawer .lrv-trigger-tag {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.lr-viewer-drawer .lrv-trigger-lua > summary {
-  cursor: pointer;
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.6));
-}
-
-/* Regex rows */
-.lr-viewer-drawer .lrv-regex-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 6px 12px;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.05));
-}
-.lr-viewer-drawer .lrv-regex-row-disabled { opacity: 0.55; }
-.lr-viewer-drawer .lrv-regex-head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.lr-viewer-drawer .lrv-regex-name {
-  font-weight: 500;
-  flex: 1 1 auto;
-  min-width: 0;
-  word-break: break-word;
-}
-.lr-viewer-drawer .lrv-regex-tag {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.lr-viewer-drawer .lrv-regex-module {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: rgba(120, 160, 255, 0.12);
-  color: rgba(140, 180, 255, 0.85);
-}
-.lr-viewer-drawer .lrv-regex-line {
-  display: flex;
-  gap: 6px;
-  align-items: baseline;
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  min-width: 0;
-}
-.lr-viewer-drawer .lrv-regex-line-label {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-  flex: 0 0 auto;
-}
-.lr-viewer-drawer .lrv-regex-line code {
-  background: rgba(0, 0, 0, 0.3);
-  padding: 1px 4px;
-  border-radius: 3px;
-  color: #c9d4dd;
-  white-space: pre-wrap;
-  word-break: break-all;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.lr-viewer-drawer .lrv-regex-divider {
-  display: flex;
-  align-items: center;
-  padding: 10px 12px 6px;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.05));
-}
-.lr-viewer-drawer .lrv-regex-divider-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  font-weight: 600;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  flex: 0 0 auto;
-  padding-right: 8px;
-}
-.lr-viewer-drawer .lrv-regex-divider::after {
-  content: '';
-  flex: 1 1 auto;
-  height: 1px;
-  background: var(--lumiverse-border, rgba(255, 255, 255, 0.1));
-}
-
-/* Lorebook */
-
-/* Risu-faithful lorebook viewer: one line per entry, expand for read-only detail. */
-.lr-viewer-drawer .lrv-lb-section {
-  padding: 0;
-}
-.lr-viewer-drawer .lrv-lb-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.07));
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.025));
-}
-.lr-viewer-drawer .lrv-lb-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  font-size: 10.5px;
-}
-.lr-viewer-drawer .lrv-lb-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-.lr-viewer-drawer .lrv-lb-open-lumiverse {
-  margin-left: auto;
-  white-space: nowrap;
-}
-.lr-viewer-drawer .lrv-lb-action-error {
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--lumiverse-danger, rgba(255, 120, 120, 0.35));
-  background: rgba(255, 100, 100, 0.08);
-  color: var(--lumiverse-danger, rgba(255, 170, 170, 0.95));
-  font-size: 11px;
-  line-height: 1.4;
-}
-.lr-viewer-drawer .lrv-lb-group {
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.05));
-}
-.lr-viewer-drawer .lrv-lb-group-summary {
-  cursor: pointer;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-}
-.lr-viewer-drawer .lrv-lb-group-summary::-webkit-details-marker { display: none; }
-.lr-viewer-drawer .lrv-lb-group-summary::marker { content: ''; }
-.lr-viewer-drawer .lrv-lb-group-summary::before {
-  content: '▸';
-  display: inline-block;
-  width: 1em;
-  margin-right: 2px;
-  font-size: 10px;
-  transition: transform 0.1s;
-}
-.lr-viewer-drawer .lrv-lb-group[open] > .lrv-lb-group-summary::before {
-  transform: rotate(90deg);
-}
-
-.lr-viewer-drawer .lrv-lb-row {
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.04));
-}
-.lr-viewer-drawer .lrv-lb-row:first-of-type {
-  border-top: none;
-}
-.lr-viewer-drawer .lrv-lb-row-summary {
-  cursor: pointer;
-  padding: 4px 16px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  list-style: none;
-}
-.lr-viewer-drawer .lrv-lb-row-summary::-webkit-details-marker { display: none; }
-.lr-viewer-drawer .lrv-lb-row-summary::marker { content: ''; }
-.lr-viewer-drawer .lrv-lb-row-summary:hover {
-  background: var(--lumiverse-surface-2, rgba(255, 255, 255, 0.03));
-}
-.lr-viewer-drawer .lrv-lb-row-disabled .lrv-lb-name { opacity: 0.5; }
-.lr-viewer-drawer .lrv-lb-status {
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-.lr-viewer-drawer .lrv-lb-status-constant {
-  background: #f5b73a;
-}
-.lr-viewer-drawer .lrv-lb-status-enabled {
-  background: #45bd72;
-}
-.lr-viewer-drawer .lrv-lb-status-disabled {
-  background: #e85d68;
-}
-.lr-viewer-drawer .lrv-lb-name {
-  flex: 1 1 auto;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--lumiverse-text, inherit);
-}
-
-.lr-viewer-drawer .lrv-lb-body {
-  padding: 6px 16px 10px 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 11.5px;
-}
-.lr-viewer-drawer .lrv-lb-field {
-  display: flex;
-  gap: 6px;
-}
-.lr-viewer-drawer .lrv-lb-field-label {
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.6));
-  text-transform: uppercase;
-  font-size: 10px;
-  letter-spacing: 0.4px;
-  padding-top: 1px;
-}
-.lr-viewer-drawer .lrv-lb-field > .lrv-lb-field-label {
-  flex: 0 0 100px;
-}
-.lr-viewer-drawer .lrv-lb-field-value {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  word-break: break-word;
-}
-.lr-viewer-drawer .lrv-lb-content {
-  margin: 0;
-  padding: 6px 8px;
-  background: var(--lumiverse-surface-2, rgba(255, 255, 255, 0.04));
-  border-radius: 3px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.45;
-  font-family: inherit;
-  max-height: 300px;
-  overflow: auto;
-}
-.lr-viewer-drawer .lrv-lb-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  padding-top: 2px;
-}
-.lr-viewer-drawer .lrv-lb-toggle-entry {
-  min-width: 92px;
-}
-.lr-viewer-drawer .lrv-lb-toggle-entry:disabled,
-.lr-viewer-drawer .lrv-lb-open-lumiverse:disabled {
-  cursor: wait;
-  opacity: 0.55;
-}
-
-.lr-viewer-drawer .lrv-lb-useradds-head {
-  padding: 10px 16px 4px;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  border-top: 1px dashed var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  margin-top: 4px;
-}
-
-.lr-viewer-drawer .lrv-lb-legacy {
-  padding: 16px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.lr-translate-toggle.lr-translate-toggle-on {
-  border-color: var(--lumiverse-primary, #5b8cff);
-  color: var(--lumiverse-primary, #5b8cff);
-}
-.lr-translate-toggle.lr-translate-toggle-disabled,
-.lr-translate-toggle.lr-translate-toggle-disabled:hover {
-  cursor: not-allowed;
-  opacity: 0.45;
-  transform: none;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  border-color: var(--lumiverse-border, #2a2a2a);
-}
-
-/* Folder group: collapsible <details> wrapping its children. */
-.lr-viewer-drawer .lrv-lb-folder-group {
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-}
-.lr-viewer-drawer .lrv-lb-folder-summary {
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 16px;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-  list-style: none;
-}
-.lr-viewer-drawer .lrv-lb-folder-summary::-webkit-details-marker { display: none; }
-.lr-viewer-drawer .lrv-lb-folder-summary::marker { content: ''; }
-.lr-viewer-drawer .lrv-lb-folder-summary::before {
-  content: '▸';
-  display: inline-block;
-  width: 1em;
-  margin-right: 2px;
-  font-size: 10px;
-  transition: transform 0.1s;
-}
-.lr-viewer-drawer .lrv-lb-folder-group[open] > .lrv-lb-folder-summary::before {
-  transform: rotate(90deg);
-}
-.lr-viewer-drawer .lrv-lb-folder-summary:hover {
-  background: var(--lumiverse-surface-2, rgba(255, 255, 255, 0.03));
-}
-.lr-viewer-drawer .lrv-lb-folder-name {
-  flex: 1 1 auto;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--lumiverse-text, inherit);
-}
-.lr-viewer-drawer .lrv-lb-folder-count {
-  flex: 0 0 auto;
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.5));
-}
-.lr-viewer-drawer .lrv-lb-folder-body {
-  padding-left: 14px;
-  border-left: 1px dashed var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  margin-left: 22px;
-}
-
-/* Fallback: standalone folder row when no children are present in the list. */
-.lr-viewer-drawer .lrv-lb-folder {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 16px;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-.lr-viewer-drawer .lrv-lb-row + .lrv-lb-folder {
-  margin-top: 4px;
-}
-.lr-viewer-drawer .lrv-lb-folder-icon {
-  display: inline-block;
-  width: 10px;
-  height: 8px;
-  background: currentColor;
-  border-radius: 1px;
-  position: relative;
-  opacity: 0.7;
-}
-.lr-viewer-drawer .lrv-lb-folder-icon::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: -3px;
-  width: 5px;
-  height: 3px;
-  background: currentColor;
-  border-radius: 1px 1px 0 0;
-}
-
-/* Child link row: an entry that lives elsewhere, linked into this list. */
-.lr-viewer-drawer .lrv-lb-child {
-  padding: 4px 16px 4px 28px;
-  font-size: 11.5px;
-  font-style: italic;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-}
-
-/* "Lumiverse handles this" redirect block */
-.lr-viewer-drawer .lrv-section-redirect {
-  padding: 0;
-}
-.lr-viewer-drawer .lrv-section-redirect .lrv-section-summary {
-  cursor: default;
-  padding: 8px 12px;
-}
-.lr-viewer-drawer .lrv-section-redirect .lrv-section-summary::before {
-  content: '';
-  margin-right: 0;
-}
-.lr-viewer-drawer .lrv-redirect-body {
-  padding: 0 12px 10px 12px;
-  font-size: 11.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  line-height: 1.5;
-}
-
-/* Trigger / bg-html inline editor */
-.lr-viewer-drawer .lrv-trigger-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 12px 10px 12px;
-}
-.lr-viewer-drawer .lrv-trigger-textarea {
-  appearance: none;
-  background: rgba(0, 0, 0, 0.32);
-  border: 1px solid var(--lumiverse-primary, rgba(120, 160, 255, 0.5));
-  color: #c9d4dd;
-  border-radius: 4px;
-  padding: 8px 10px;
-  font-family: 'Consolas', 'Menlo', monospace;
-  font-size: 11.5px;
-  line-height: 1.45;
-  resize: vertical;
-  min-height: 120px;
-  width: 100%;
-  box-sizing: border-box;
-  outline: none;
-}
-.lr-viewer-drawer .lrv-trigger-textarea:focus {
-  border-color: var(--lumiverse-primary, rgba(120, 160, 255, 0.85));
-  background: rgba(0, 0, 0, 0.42);
-}
-.lr-viewer-drawer .lrv-trigger-edit-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-/* Pre block (CJS, Lua) */
-.lr-viewer-drawer .lrv-pre {
-  margin: 0;
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, 0.32);
-  border-radius: 0 0 4px 4px;
-  font-family: 'Consolas', 'Menlo', monospace;
-  font-size: 11px;
-  line-height: 1.45;
-  color: #c9d4dd;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-/* ─── Custom Toggles tab ─────────────────────────────────────────── */
-
-.lr-toggles-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px;
-}
-
-.lr-toggles-intro {
-  margin: 0;
-  font-size: 11px;
-  color: #99a4ad;
-  line-height: 1.45;
-}
-
-.lr-toggles-status {
-  font-size: 11px;
-  color: #7d8a93;
-  font-style: italic;
-}
-
-.lr-toggles-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.lr-toggle-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.lr-toggle-row-stacked {
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.lr-toggle-label {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font-size: 12px;
-  color: #d3dce3;
-}
-
-.lr-toggle-label-text {
-  flex: 1;
-}
-
-.lr-toggle-attribution {
-  font-size: 10px;
-  color: #7d8a93;
-  font-style: italic;
-  padding: 0 8px 6px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  line-height: 1.35;
-}
-
-.lr-toggle-checkbox {
-  margin: 0;
-  cursor: pointer;
-}
-
-.lr-toggle-pin {
-  border: 0;
-  padding: 0;
-  background: none;
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.lr-toggles-drawer [hidden] {
-  display: none;
-}
-
-.lr-toggle-select,
-.lr-toggle-text,
-.lr-toggle-textarea {
-  background: rgba(0, 0, 0, 0.32);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 3px;
-  color: #d3dce3;
-  font-size: 12px;
-  padding: 3px 6px;
-  font-family: inherit;
-}
-
-.lr-toggle-select {
-  min-width: 100px;
-}
-
-.lr-toggle-text {
-  min-width: 120px;
-  max-width: 180px;
-}
-
-.lr-toggle-textarea {
-  width: 100%;
-  resize: vertical;
-  min-height: 50px;
-  font-family: 'Consolas', 'Menlo', monospace;
-}
-
-.lr-toggle-caption {
-  font-size: 10px;
-  color: #7d8a93;
-  padding: 2px 6px;
-  font-style: italic;
-}
-
-.lr-toggle-divider {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0;
-}
-
-.lr-toggle-divider-label {
-  font-size: 10px;
-  color: #7d8a93;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  white-space: nowrap;
-}
-
-.lr-toggle-divider hr {
-  flex: 1;
-  border: none;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  margin: 0;
-}
-
-.lr-toggle-group {
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.015);
-  padding: 0;
-}
-
-.lr-toggle-group-summary {
-  cursor: pointer;
-  padding: 6px 8px;
-  font-size: 12px;
-  color: #d3dce3;
-  font-weight: 500;
-  user-select: none;
-}
-
-.lr-toggle-group-body {
-  padding: 4px 8px 6px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  border-top: 1px solid rgba(255, 255, 255, 0.04);
-}
-
-/* ─── Logs panel ─────────────────────────────────────────────────────── */
-
-.lr-logs {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 13px;
-  min-width: 0;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.025));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.07));
-  border-radius: 6px;
-}
-.lr-logs-intro {
-  margin: 0;
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  line-height: 1.5;
-}
-.lr-logs-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.lr-logs-row label {
-  cursor: pointer;
-  user-select: none;
-}
-.lr-logs-row-disabled label {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.lr-logs-trigger {
-  flex: 1;
-  padding: 4px 8px;
-  font-size: 12px;
-}
-.lr-logs-status {
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.65));
-  padding: 6px 0;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.07));
-}
-.lr-logs-download,
-.lr-logs-clear {
-  align-self: flex-start;
-  padding: 6px 12px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  border-radius: 4px;
-  color: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.lr-logs-download:hover,
-.lr-logs-clear:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.08));
-}
-.lr-logs-flash {
-  font-size: 12px;
-  color: var(--lumiverse-primary, #7fbfff);
-  min-height: 1.4em;
-}
-
-.lr-import-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 2147483700;
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  -webkit-tap-highlight-color: transparent;
-  overscroll-behavior: contain;
-}
-.lr-import-overlay[hidden] {
-  display: none;
-}
-.lr-import-card {
-  pointer-events: auto;
-  max-height: calc(100dvh - 48px);
-  overflow-y: auto;
-  background: var(--lumiverse-card-bg, #1c1f24);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.1));
-  border-radius: 10px;
-  padding: 22px 24px;
-  width: min(440px, 100%);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-  color: var(--lumiverse-text, #e6e6e6);
-  font-family: inherit;
-}
-.lr-import-minimize { align-self: flex-end; }
-.lr-import-minimized { align-items: flex-end; justify-content: flex-end; }
-.lr-import-minimized .lr-import-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.lr-import-minimized .lr-import-card .lr-import-minimize { grid-column: 2; grid-row: 1; margin-top: 0; align-self: center; }
-.lr-import-minimized .lr-import-title { grid-column: 1; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lr-import-minimized .lr-import-progress { grid-column: 1 / -1; }
-.lr-import-minimized .lr-import-card > :not(.lr-import-title):not(.lr-import-progress):not(.lr-import-minimize) { display: none; }
-.lr-busy::before {
-  content: '';
-  display: inline-block;
-  width: 0.85em;
-  height: 0.85em;
-  margin-inline-end: 0.5em;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  vertical-align: -0.1em;
-  animation: lr-busy-spin 800ms linear infinite;
-}
-@keyframes lr-busy-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .lr-busy::before, .lr-import-progress.lr-import-progress-indeterminate .lr-import-progress-fill { animation: none; }
-}
-.lr-import-title {
-  font-size: 16px;
-  font-weight: 700;
-  word-break: break-word;
-}
-.lr-import-phase {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-}
-.lr-import-message {
-  font-size: 13px;
-  color: var(--lumiverse-text, #e6e6e6);
-  word-break: break-word;
-  min-height: 1.4em;
-}
-.lr-import-progress {
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-  position: relative;
-}
-.lr-import-progress-fill {
-  height: 100%;
-  width: 0%;
-  background: var(--lumiverse-primary, #6c9cff);
-  transition: width 200ms ease;
-  border-radius: inherit;
-}
-.lr-import-progress.lr-import-progress-error .lr-import-progress-fill {
-  background: var(--lumiverse-danger, #ff7878);
-}
-.lr-import-progress.lr-import-progress-indeterminate .lr-import-progress-fill {
-  animation: lr-import-marquee 1.6s linear infinite;
-}
-@keyframes lr-import-marquee {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(310%); }
-}
-.lr-import-note {
-  font-size: 11.5px;
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.55));
-  line-height: 1.45;
-}
-.lr-import-card .lrm-btn {
-  align-self: flex-end;
-  margin-top: 4px;
-}
-.lr-import-consent {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
-}
-.lr-import-consent[hidden] {
-  display: none;
-}
-.lr-import-consent-message {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--lumiverse-text, #e6e6e6);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.lr-import-consent-buttons {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-.lr-import-consent-buttons .lrm-btn {
-  align-self: auto;
-  margin-top: 0;
-}
-
-.lr-alert-modal {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px 16px 20px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 14px;
-}
-.lr-alert-message {
-  margin: 0;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.lr-alert-error .lr-alert-message {
-  color: var(--lumiverse-danger, #f47272);
-}
-.lr-alert-actions {
-  display: flex;
-  justify-content: flex-start;
-}
-.lr-alert-ok {
-  padding: 7px 18px;
-  background: var(--lumiverse-primary, #9370db);
-  border: none;
-  border-radius: 6px;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.lr-alert-ok:hover {
-  filter: brightness(1.08);
-}
-.lr-alert-ok:focus-visible {
-  outline: 2px solid var(--lumiverse-primary, #9370db);
-  outline-offset: 2px;
-}
-
-.lr-alert-lead {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.45;
-}
-.lr-alert-card-name {
-  font-weight: 600;
-  color: var(--lumiverse-primary, #9370db);
-}
-.lr-alert-note {
-  margin: 4px 0 0 0;
-  padding: 10px 12px;
-  background: var(--lumiverse-surface-alt, rgba(147, 112, 219, 0.08));
-  border-left: 3px solid var(--lumiverse-primary, #9370db);
-  border-radius: 4px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--lumiverse-text-muted, inherit);
-}
-.lr-alert-note-label {
-  font-weight: 600;
-  margin-right: 4px;
-}
-.lr-alert-perm-list {
-  margin: 0;
-  padding: 0 0 0 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  line-height: 1.5;
-}
-.lr-alert-perm-list li {
-  list-style: disc;
-}
-.lr-alert-emphasize {
-  display: inline-block;
-  padding: 1px 7px;
-  background: var(--lumiverse-warning, #f5a623);
-  color: #1a1a1a;
-  border-radius: 4px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  font-size: 0.95em;
-}
-
-.lr-pick-modal {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px 14px 18px;
-  color: var(--lumiverse-text, inherit);
-  font-size: 14px;
-}
-.lr-pick-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 60vh;
-  overflow-y: auto;
-}
-.lr-pick-option {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 10px 14px;
-  background: var(--lumiverse-fill-medium, #2a2a2a);
-  color: var(--lumiverse-text, #eee);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  border-radius: 6px;
-  cursor: pointer;
-  font: inherit;
-}
-.lr-pick-option:hover {
-  background: var(--lumiverse-fill-heavy, #333);
-  border-color: var(--lumiverse-primary, #9370db);
-}
-.lr-pick-option:focus-visible {
-  outline: 2px solid var(--lumiverse-primary, #9370db);
-  outline-offset: 2px;
-}
-.lr-pick-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-.lr-pick-cancel {
-  padding: 6px 14px;
-  background: transparent;
-  color: var(--lumiverse-text-muted, #888);
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  border-radius: 6px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 13px;
-}
-.lr-pick-cancel:hover {
-  color: var(--lumiverse-text, #eee);
+  :is(.lr-root, .lr-surface), :is(.lr-root, .lr-surface) *, :is(.lr-root, .lr-surface)::before, :is(.lr-root, .lr-surface)::after, :is(.lr-root, .lr-surface) *::before, :is(.lr-root, .lr-surface) *::after { animation: none !important; transition: none !important; }
 }
 `;
 
+// src/ui/styles/library.css
+var library_default = `.lr-library-errors:empty { display: none; }
+.lr-library-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.lr-library-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.lr-library-attach { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.lr-library-attach > .lr-field { flex: 1; }
+.lr-library-attach > .lr-button { flex: none; }
+.lr-chip > .lr-icon-button.lr-busy::before { width: 11px; height: 11px; }
+
+.lr-library-description { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.lr-library-description > div { display: grid; gap: 8px; min-width: 0; }
+.lr-library-description :is(h1, h2, h3, h4, h5, h6) { margin: 0; font-size: 13px; font-weight: 600; }
+.lr-library-description :is(ul, ol) { margin: 0; padding-left: 20px; list-style: revert; }
+.lr-library-description :is(img, video) { max-width: 100%; height: auto; border-radius: 9px; }
+.lr-library-description a { color: var(--lr-accent); text-decoration: underline; text-underline-offset: 2px; }
+.lr-library-description pre { margin: 0; max-width: 100%; overflow-x: auto; font: 11px/1.6 var(--lr-mono); }
+.lr-library-description table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 11px; }
+.lr-library-description :is(th, td) { padding: 5px 9px; border: 1px solid var(--lr-line); text-align: left; }
+.lr-library-description blockquote { margin: 0; padding-left: 10px; border-left: 2px solid var(--lr-line); color: var(--lr-muted); }
+.lr-library-description summary { display: list-item; list-style: disclosure-closed inside; }
+.lr-library-description [open] > summary { list-style-type: disclosure-open; }
+.lr-library-file { overflow-wrap: anywhere; }
+
+.lr-library-import-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.lr-library-import-head > .lr-icon { width: 20px; height: 20px; color: var(--lr-accent); }
+.lr-library-import-head > .lr-group-head { flex: 1; min-width: 0; gap: 1px; }
+.lr-library-import-head > .lr-button { flex: none; }
+.lr-library-status { overflow-wrap: anywhere; }
+/* An empty status stays in the layout so screen readers hear its first text. */
+.lr-group > .lr-library-status:empty { margin-top: -12px; }
+.lr-library-count:empty { margin-left: -8px; }
+.lr-library-status[data-tone=good] { color: var(--lr-good-text); }
+.lr-library-status[data-tone=bad] { color: var(--lr-bad-text); }
+`;
+
+// src/ui/styles/inspect.css
+var inspect_default = `.lr-inspect-source { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.lr-inspect-source > .lr-select { flex: 1; margin-right: 4px; }
+.lr-inspect > .lr-pills { flex-wrap: wrap; gap: 4px; overflow: visible; }
+.lr-inspect .lr-pill { gap: 5px; min-height: 30px; padding: 4px 7px; }
+.lr-pill[data-unsaved] { position: relative; }
+.lr-pill[data-unsaved]::after { content: ""; position: absolute; top: -1px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--lr-warn); }
+.lr-inspect-elsewhere .lr-notice { align-items: center; }
+.lr-inspect-elsewhere .lr-notice > .lr-icon { margin: 0; }
+.lr-inspect-elsewhere .lr-notice-copy { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.lr-inspect-page { min-width: 0; }
+.lr-inspect-announcer { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.lr-inspect-block { display: grid; gap: 4px; min-width: 0; }
+.lr-inspect-heading { min-height: 34px; background: var(--lr-soft); color: var(--lr-muted); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
+[data-off] > summary .lr-row-copy { opacity: .6; }
+
+.lr-inspect .lr-notice .lr-actions > .lr-select { flex: 1 1 160px; }
+
+/* Creator notes */
+.lr-inspect-notes { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.lr-inspect-notes > * { margin: 0; max-width: 100%; }
+.lr-inspect-notes :is(h1, h2, h3, h4, h5, h6) { margin: 6px 0 0; font-size: 13px; font-weight: 600; line-height: 1.4; }
+.lr-inspect-notes h1 { font-size: 16px; }
+.lr-inspect-notes h2 { font-size: 14.5px; }
+.lr-inspect-notes :is(ul, ol) { margin: 0; padding-left: 20px; }
+.lr-inspect-notes ul { list-style: disc; }
+.lr-inspect-notes ol { list-style: decimal; }
+.lr-inspect-notes a { color: var(--lr-accent); text-decoration: underline; text-underline-offset: 2px; }
+.lr-inspect-notes img { max-width: 100%; height: auto; border-radius: 9px; }
+.lr-inspect-notes blockquote { margin: 0; padding-left: 12px; border-left: 2px solid var(--lr-line); color: var(--lr-muted); }
+.lr-inspect-notes :is(code, pre) { font: 11px/1.6 var(--lr-mono); background: var(--lr-soft); border-radius: 5px; }
+.lr-inspect-notes code { padding: 1px 4px; }
+.lr-inspect-notes pre { padding: 10px; overflow: auto; white-space: pre-wrap; }
+.lr-inspect-notes hr { width: 100%; border: 0; border-top: 1px solid var(--lr-line); }
+.lr-inspect-notes table { display: block; overflow-x: auto; border-collapse: collapse; }
+.lr-inspect-notes :is(th, td) { padding: 5px 8px; border: 1px solid var(--lr-line); text-align: left; }
+
+/* Code editors */
+.lr-editor { display: grid; gap: 10px; min-width: 0; }
+.lr-editor-foot > .lr-actions { margin-left: auto; }
+.lr-editor-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.lr-editor-state { flex: 1 1 110px; min-width: 0; color: var(--lr-muted); font-size: 11px; overflow-wrap: anywhere; }
+.lr-editor-state[data-tone=warn] { color: var(--lr-warn-text); }
+.lr-editor-state[data-tone=bad] { flex-basis: 100%; color: var(--lr-bad-text); }
+
+/* Assets. The grid scrolls on its own, and the page only scrolls when the drawer is too short for it. */
+.lr-inspect-fill, .lr-inspect-fill > .lr-inspect { display: flex; flex-direction: column; }
+.lr-inspect-fill { padding-bottom: 0; }
+.lr-inspect-fill > .lr-inspect { flex: 1 0 auto; height: 0; min-height: 420px; }
+.lr-inspect-fill > .lr-inspect > * { flex: none; }
+.lr-inspect-fill .lr-inspect-page { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.lr-assets { display: flex; flex: 1; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+.lr-assets-tools { flex-wrap: nowrap; }
+.lr-assets-tools > .lr-search { flex: 1 1 0; }
+.lr-assets-bar { justify-content: space-between; min-height: 28px; }
+.lr-assets-select { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--lr-accent) 30%, var(--lr-line)); border-radius: 11px; background: var(--lr-hover); }
+.lr-assets-select .lr-toolbar { gap: 6px; }
+.lr-assets-select strong { flex: 1 0 auto; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lr-assets-grid { flex: 1; min-height: 0; margin: 0 -14px 0 -4px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--lr-line) transparent; scrollbar-gutter: stable; }
+.lr-assets-tiles { margin-bottom: 14px; }
+.lr-tile { padding: 4px; }
+.lr-tile-card { position: relative; display: flex; flex-direction: column; height: 100%; border: 1px solid var(--lr-line); border-radius: 11px; background: color-mix(in srgb, var(--lr-panel) 55%, transparent); overflow: hidden; transition: border-color .15s; }
+.lr-tile:is(:hover, :focus-within) > .lr-tile-card { border-color: color-mix(in srgb, var(--lr-accent) 45%, var(--lr-line)); }
+.lr-tile[data-selecting] { cursor: pointer; user-select: none; }
+.lr-tile[data-selected] > .lr-tile-card { border-color: var(--lr-accent); box-shadow: inset 0 0 0 1px var(--lr-accent); background: var(--lr-hover); }
+.lr-tile-media { position: relative; display: grid; flex: 1; place-items: center; min-height: 0; background: var(--lr-soft); color: var(--lr-muted); }
+.lr-tile-media > :is(img, video) { position: absolute; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.lr-tile-media > video { object-fit: contain; }
+.lr-tile-media > audio { position: absolute; inset: auto 4px 4px; width: calc(100% - 8px); height: 32px; }
+.lr-tile-media > .lr-icon { width: 22px; height: 22px; }
+.lr-tile-caption { display: grid; flex: none; padding: 4px 8px 5px; }
+.lr-tile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; }
+.lr-tile-caption > small { min-height: 14px; font-size: 10px; line-height: 14px; }
+.lr-tile-check { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; }
+.lr-tile-tools { position: absolute; top: 5px; right: 5px; display: flex; gap: 1px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--lr-bg) 88%, transparent); opacity: 0; transition: opacity .12s; }
+.lr-tile:is(:hover, :focus-within) .lr-tile-tools { opacity: 1; }
+.lr-tile-tools > .lr-icon-button { width: 25px; height: 25px; border-radius: 7px; color: var(--lr-text); }
+.lr-tile-tools .lr-icon { width: 14px; height: 14px; }
+.lr-tile-rename { position: absolute; inset: auto 0 0; display: grid; gap: 5px; padding: 7px; border-top: 1px solid var(--lr-line); background: var(--lr-bg); }
+.lr-tile-rename > .lr-input { min-height: 28px; padding: 4px 7px; border-radius: 8px; }
+.lr-tile-rename > .lr-actions { flex-wrap: nowrap; gap: 4px; }
+.lr-tile-rename .lr-button { flex: 1; min-width: 0; padding-inline: 4px; }
+.lr-tile-note { color: var(--lr-bad-text); font-size: 10px; line-height: 1.35; }
+
+/* Lore */
+.lr-lore-bar { justify-content: space-between; }
+.lr-lore-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--lr-muted); font-size: 11px; }
+.lr-lore-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.lr-lore-dot { width: 8px; height: 8px; flex: none; border: 1.5px solid var(--lr-good); border-radius: 50%; background: var(--lr-good); }
+.lr-lore-dot[data-status=constant] { border-color: var(--lr-accent); border-radius: 2px; background: var(--lr-accent); transform: rotate(45deg); }
+.lr-lore-dot[data-status=disabled] { border-color: var(--lr-muted); background: transparent; }
+.lr-lore-book > summary { background: var(--lr-soft); }
+.lr-lore-book > summary strong { font-weight: 600; }
+:is(.lr-lore-book, .lr-lore-folder) > summary > .lr-icon:not(.lr-chevron) { color: var(--lr-muted); }
+:is(.lr-lore-book, .lr-lore-folder) > .lr-row-body { gap: 0; padding: 0; }
+:is(.lr-lore-book, .lr-lore-folder) > .lr-row-body > * { border-top: 1px solid color-mix(in srgb, var(--lr-line) 70%, transparent); }
+.lr-lore-folder > .lr-row-body { margin-left: 18px; border-left: 1px solid var(--lr-line); }
+.lr-lore-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 14px; margin: 0; font-size: 12px; }
+.lr-lore-facts > dt { color: var(--lr-muted); font-size: 11px; line-height: 18px; }
+.lr-lore-facts > dd { margin: 0; overflow-wrap: anywhere; }
+
+@container lr-root (max-width: 360px) {
+  .lr-assets-grid { margin-right: -10px; }
+}
+/* Touch has no hover, so the tile actions sit beside the file type instead of over the picture. */
+@media (hover: none) and (pointer: coarse) {
+  .lr-assets-grid { margin-right: -4px; }
+  .lr-tile { user-select: none; -webkit-touch-callout: none; }
+  .lr-tile-caption > small { height: 30px; padding-right: 88px; overflow: hidden; line-height: 28px; text-overflow: ellipsis; white-space: nowrap; }
+  .lr-tile-tools { inset: auto 2px 2px auto; gap: 0; padding: 0; background: none; opacity: 1; }
+  .lr-tile-tools > .lr-icon-button { width: 32px; min-width: 32px; height: 32px; min-height: 32px; color: var(--lr-muted); }
+  .lr-tile-check { width: 22px; height: 22px; }
+}
+`;
+
+// src/ui/styles/chat.css
+var chat_default = `/* Toggles */
+.lr-toggle-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lr-toggle-source { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--lr-muted); font-size: 11px; overflow-wrap: anywhere; }
+.lr-toggle-block > .lr-toggle-source { margin-top: 8px; font-size: 11px; }
+.lr-toggle-source .lr-icon { display: block; width: 13px; height: 13px; }
+.lr-list > .lr-toggle-row { padding: 9px 12px; min-height: 46px; }
+.lr-list > .lr-toggle-caption { min-height: 0; }
+.lr-list > .lr-toggle-divider { min-height: 0; }
+.lr-list > :is(.lr-toggle-divider, .lr-toggle-divider + *) { border-top: 0; }
+.lr-toggle-divider { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.lr-toggle-divider::before, .lr-toggle-divider::after { content: ""; flex: 1; height: 1px; background: var(--lr-line); }
+.lr-toggle-divider::before { flex: 0 0 10px; }
+.lr-toggle-divider > span { min-width: 0; overflow-wrap: anywhere; }
+.lr-toggle-caption { white-space: pre-line; overflow-wrap: anywhere; }
+.lr-toggle-row .lr-textarea { min-height: 0; }
+.lr-toggle-row label.lr-field-label { cursor: pointer; }
+:is(.lr-input, .lr-textarea)[data-unsaved] { border-color: var(--lr-bad); }
+
+.lr-toggle-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.lr-toggle-name > .lr-field-label { min-width: 0; }
+.lr-toggle-name > .lr-toggle-pin { width: 24px; height: 24px; margin-block: -4px; border-radius: 7px; color: var(--lr-accent); }
+
+/* Variables */
+.lr-var-toolbar { flex-wrap: nowrap; gap: 4px; }
+.lr-var-toolbar > .lr-search { flex: 1 1 auto; margin-right: 4px; }
+.lr-var-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.lr-var-bar > .lr-pills { min-width: 0; }
+.lr-var-bar > .lr-button { flex: none; }
+.lr-var { display: grid; grid-template-columns: minmax(0, 1fr) 30px; grid-template-areas: "head delete" "value value" "confirm confirm"; align-items: center; column-gap: 8px; row-gap: 2px; padding: 4px 12px 9px; }
+.lr-var-head { grid-area: head; display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 28px; }
+.lr-var-name { min-width: 0; font: 11.5px/1.5 var(--lr-mono); overflow-wrap: anywhere; }
+label.lr-var-name { cursor: text; }
+.lr-var-editor, .lr-var-mono { font-family: var(--lr-mono); font-size: 11.5px; }
+.lr-var > .lr-var-editor { grid-area: value; }
+.lr-var-editor { min-height: 32px; max-height: 200px; field-sizing: content; padding: 6px 9px; line-height: 1.6; overflow-wrap: anywhere; scrollbar-width: thin; }
+/* Dragging the handle sets an inline height, which may go past the limit. */
+.lr-var-editor[style*="height"] { max-height: none; }
+.lr-var-editor[rows="1"] { resize: none; }
+.lr-var-delete { grid-area: delete; width: 28px; height: 28px; border-radius: 8px; opacity: 0; }
+.lr-var:is(:hover, :focus-within) > .lr-var-delete { opacity: 1; }
+.lr-var[aria-busy=true] { opacity: .5; }
+.lr-var-confirm { grid-area: confirm; display: grid; gap: 8px; padding-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.lr-var-value { grid-area: value; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.lr-var-text { max-width: 100%; font: 11.5px/1.6 var(--lr-mono); color: var(--lr-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lr-var-readonly { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "value"; row-gap: 0; }
+.lr-var-readonly .lr-button { margin-left: -9px; }
+.lr-var-scope { display: flex; align-items: center; gap: 7px; }
+.lr-var-none { padding: 16px 0; text-align: center; overflow-wrap: anywhere; }
+.lr-var-status { display: flex; gap: 10px; min-height: 17px; }
+.lr-var-add-fields { display: grid; gap: 5px; font-size: 12px; }
+.lr-var-add-fields > .lr-input { margin-bottom: 5px; }
+.lr-var-add > p:empty { display: none; }
+
+@container lr-root (min-width: 560px) {
+  .lr-var { grid-template-columns: minmax(120px, 30%) minmax(0, 1fr) 30px; grid-template-areas: "head value delete" "confirm confirm confirm"; padding-block: 7px; }
+  .lr-var-head { align-self: start; min-height: 32px; }
+  .lr-var-delete { align-self: start; margin-top: 2px; }
+  .lr-var-readonly { grid-template-columns: minmax(120px, 30%) minmax(0, 1fr); grid-template-areas: "head value"; }
+  .lr-var-add-fields { grid-template-columns: minmax(120px, 30%) minmax(0, 1fr); grid-auto-flow: column; grid-template-rows: auto auto; column-gap: 10px; }
+  .lr-var-add-fields > .lr-input { margin-bottom: 0; align-self: start; }
+}
+@media (hover: none) {
+  .lr-var-delete { opacity: 1; }
+}
+`;
+
+// src/ui/styles/settings.css
+var settings_default = `/* Settings */
+.lr-group-head:has(> .lr-group-tools) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+.lr-group-head:has(> .lr-group-tools) > p { grid-column: 1; }
+.lr-group-tools { display: flex; grid-column: 2; grid-row: 1 / span 2; align-self: start; margin: -6px -8px 0 0; }
+.lr-setting-title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.lr-setting-title > label { cursor: pointer; }
+.lr-save-state { color: var(--lr-good-text); font-size: 11px; }
+.lr-settings .lr-save-failed { color: var(--lr-bad-text); font-size: 11px; }
+.lr-settings p:empty, .lr-settings > div:empty { display: none; }
+.lr-settings [aria-invalid=true] { border-color: var(--lr-bad); }
+.lr-settings .lr-setting-prompt { min-height: 60px; }
+.lr-setting-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 12px 10px; align-items: end; }
+.lr-setting-grid > .lr-field { flex-direction: column; align-items: stretch; gap: 6px; }
+.lr-setting-grid > .lr-field > * { flex: none; }
+.lr-settings .lr-chips > .lr-toolbar > .lr-select { flex-basis: 100%; }
+.lr-log-message { font-size: 12px; }
+
+.lr-samplers { display: grid; gap: 8px; }
+.lr-sampler { display: grid; grid-template-columns: 98px minmax(40px, 1fr) 76px 28px; align-items: center; column-gap: 10px; font-size: 12px; }
+.lr-sampler > .lr-range { --track: color-mix(in srgb, var(--lr-text) 16%, transparent); appearance: none; width: 100%; height: 20px; margin: 0; background: linear-gradient(to right, var(--lr-primary) var(--fill), var(--track) var(--fill)) center / 100% 4px no-repeat; border-radius: 2px; }
+.lr-sampler > .lr-range::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border: 2px solid var(--lr-primary); border-radius: 50%; background: var(--lr-primary); }
+.lr-sampler > .lr-range::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--lr-primary); border-radius: 50%; background: var(--lr-primary); }
+.lr-sampler[data-unset] > .lr-range { background-image: linear-gradient(var(--track), var(--track)); }
+.lr-sampler[data-unset] > .lr-range::-webkit-slider-thumb { border-color: var(--lr-muted); background: var(--lumiverse-bg-opaque, var(--lr-bg)); }
+.lr-sampler[data-unset] > .lr-range::-moz-range-thumb { border-color: var(--lr-muted); background: var(--lumiverse-bg-opaque, var(--lr-bg)); }
+.lr-sampler[data-unset] > .lr-field-label { color: var(--lr-muted); }
+.lr-sampler > .lr-input { font-variant-numeric: tabular-nums; }
+.lr-sampler > .lr-icon-button { width: 28px; height: 28px; }
+
+.lr-settings .lr-orphans { display: block; max-height: 420px; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.lr-orphan { cursor: pointer; border-bottom: 1px solid color-mix(in srgb, var(--lr-line) 70%, transparent); }
+.lr-orphan:hover { background: var(--lr-hover); }
+.lr-orphan > .lr-orphan-preview { width: 48px; height: 48px; color: var(--lr-muted); font-size: 9px; text-align: center; overflow-wrap: anywhere; }
+.lr-orphan .lr-row-copy > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-repair-choice { cursor: pointer; }
+.lr-repair-choice[data-disabled] { cursor: default; }
+.lr-repair-choice[data-disabled] > * { opacity: .55; }
+
+@container lr-root (max-width: 370px) {
+  .lr-settings > .lr-pills { gap: 4px; }
+  .lr-settings > .lr-pills > .lr-pill { flex: 1 1 auto; justify-content: center; padding-inline: 4px; }
+  .lr-sampler { grid-template-columns: minmax(0, 1fr) 76px 28px; row-gap: 4px; }
+  .lr-sampler > .lr-range { grid-area: 2 / 1 / auto / span 3; }
+}
+`;
+
+// src/ui/styles/progress.css
+var progress_default = `.lr-progress-card { box-sizing: border-box; position: fixed; z-index: 10005; right: 12px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 12px 14px 14px; border: 1px solid var(--lr-line); border-radius: 14px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
+.lr-progress-card[hidden] { display: none; }
+.lr-progress-card[data-tone=bad] { border-color: color-mix(in srgb, var(--lr-bad) 45%, var(--lr-line)); }
+.lr-progress-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.lr-progress-state { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--tone, var(--lr-accent)); }
+.lr-progress-title { display: -webkit-box; flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.lr-progress-toggle { width: 26px; height: 26px; margin-right: -5px; border-radius: 8px; }
+.lr-progress-toggle.lr-progress-toggle { border-color: transparent; background: none; color: var(--lr-muted); }
+.lr-progress-toggle.lr-progress-toggle:hover { background: var(--lr-soft); color: var(--lr-text); }
+.lr-progress-toggle > .lr-icon { transition: transform .16s; }
+.lr-progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; font-weight: 550; }
+.lr-progress-percent { font-variant-numeric: tabular-nums; }
+.lr-progress-card > .lr-progress-message { margin-top: -6px; max-height: 30vh; overflow-y: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.lr-progress-message:empty { display: none; }
+.lr-progress-card[data-tone=bad] .lr-progress-message { color: var(--lr-bad-text); font-size: 12px; }
+.lr-progress-card[data-tone=bad] .lr-progress-percent { display: none; }
+.lr-progress-card[data-tone=bad] .lr-progress > i { background: var(--lr-bad); }
+.lr-progress-card[data-tone=good] .lr-progress > i { background: var(--lr-good); }
+.lr-progress-consent { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.lr-progress-consent-text { min-height: 0; max-height: 40vh; overflow-y: auto; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--lr-warn) 42%, var(--lr-line)); border-radius: 10px; background: color-mix(in srgb, var(--lr-warn) 7%, transparent); font-size: 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.lr-progress-actions:not(:has(> :not([hidden]))) { display: none; }
+.lr-progress-card[data-minimized] { gap: 9px; padding-block: 9px 11px; }
+.lr-progress-card[data-minimized] > :not(.lr-progress-head, .lr-progress) { display: none; }
+.lr-progress-card[data-minimized] .lr-progress-title { display: block; text-overflow: ellipsis; white-space: nowrap; }
+.lr-progress-card[data-minimized] .lr-progress-toggle > .lr-icon { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .lr-progress-state::before { animation: none; }
+}
+`;
+
+// src/ui/styles/capture.css
+var capture_default = `/* Model capture panel. Attached to the body, above the host app. */
+.lr-capture { position: fixed; right: 12px; bottom: 12px; z-index: 9990; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(460px, calc(100vw - 24px)); pointer-events: none; }
+/* The kit only hides what is inside a surface. */
+.lr-capture[hidden] { display: none; }
+.lr-capture > * { pointer-events: auto; }
+.lr-capture-launcher { background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 4px 16px #00000040; }
+.lr-capture-launcher:hover:not(:disabled) { background: var(--lumiverse-bg-opaque, var(--lr-bg)); }
+.lr-capture-panel { display: flex; flex-direction: column; width: 100%; max-height: min(560px, calc(100vh - 90px)); max-height: min(560px, calc(100dvh - 90px)); border: 1px solid var(--lr-line); border-radius: 13px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; overflow: hidden; }
+.lr-surface > .lr-capture-panel:focus-visible { outline: none; }
+.lr-capture-head { display: flex; align-items: center; gap: 4px; flex: none; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--lr-line); }
+.lr-capture-head > h3 { flex: 1; min-width: 0; }
+.lr-capture-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.lr-capture-empty { padding: 26px 16px; text-align: center; }
+.lr-capture-entry { position: relative; }
+.lr-capture-entry + .lr-capture-entry { border-top: 1px solid var(--lr-line); }
+.lr-capture-entry > .lr-button { position: absolute; top: 6px; right: 8px; }
+.lr-capture-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-right: 62px; }
+.lr-capture-copy { position: fixed; top: 0; left: 0; opacity: 0; }
+`;
+
+// src/ui/styles/overlays.css
+var overlays_default = `.lr-toasts { position: fixed; bottom: 18px; left: 50%; z-index: 10020; display: grid; justify-items: center; gap: 8px; max-width: min(440px, 90vw); transform: translateX(-50%); pointer-events: none; }
+.lr-toast { padding: 10px 16px; border: 1px solid var(--lr-line); border-radius: 12px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; }
+
+/* Message, options and actions inside a host modal. */
+.lr-dialog { display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
+.lr-dialog-lead { font-size: 14px; font-weight: 600; }
+.lr-dialog-message { white-space: pre-wrap; }
+.lr-dialog > .lr-actions > .lr-button { min-width: 84px; }
+.lr-dialog-options { max-height: min(360px, 52vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.lr-dialog-option { flex: none; width: 100%; border: 0 solid color-mix(in srgb, var(--lr-line) 70%, transparent); background: transparent; color: inherit; font: inherit; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.lr-dialog-option + .lr-dialog-option { border-top-width: 1px; }
+.lr-dialog-option:hover { background: var(--lr-hover); }
+.lr-surface .lr-dialog-option:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.lr-dialog-permissions { margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.lr-dialog-permissions > li { padding: 9px 12px; }
+
+/* Stays under host modals. The width leaves part of a phone screen uncovered. */
+.lr-bridge-banner { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px)); z-index: 9990; width: min(360px, 78vw); border-radius: 11px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; }
+.lr-bridge-permission { padding: 1px 5px; border-radius: 5px; background: var(--lr-soft); font: 11px/1.5 var(--lr-mono); }
+
+/* The kit hides summary markers for its own rows. Creator notes need them. */
+.lr-inspect-notes details > summary { display: list-item; list-style: disclosure-closed inside; }
+.lr-inspect-notes details[open] > summary { list-style-type: disclosure-open; }
+`;
+
 // src/ui/styles.ts
-var STYLES = styles_default;
+var STYLES = [base_default, library_default, inspect_default, chat_default, settings_default, progress_default, capture_default, overlays_default].join(`
+`);
+
+// src/ui/compat-warnings.ts
+var FONT_SCALE_VAR = "--lumiverse-font-scale";
+function isGeckoBrowser(userAgent) {
+  return /\bGecko\/\d/.test(userAgent);
+}
+function compatWarnings(fontScale, userAgent) {
+  const warnings = [];
+  const scale = Number.parseFloat(fontScale);
+  if (Number.isFinite(scale) && Math.abs(scale - 1) > 0.001) {
+    warnings.push("You have changed your font scale. Changing font scale can cause RisuAI text to render wrongly! Be aware.");
+  }
+  if (isGeckoBrowser(userAgent)) {
+    warnings.push("Firefox runs LumiRealm ~100x slower than Chromium based browsers. Please switch.");
+  }
+  return warnings;
+}
+function mountCompatWarnings(parent) {
+  let shown = [];
+  let key = "";
+  const refresh = () => {
+    const fontScale = getComputedStyle(document.documentElement).getPropertyValue(FONT_SCALE_VAR);
+    const warnings = compatWarnings(fontScale, navigator.userAgent);
+    const next = warnings.join(`
+`);
+    if (next === key)
+      return;
+    key = next;
+    for (const node of shown)
+      node.remove();
+    shown = warnings.map((text) => notice(text, { tone: "warn" }));
+    parent.prepend(...shown);
+  };
+  refresh();
+  const observer = new MutationObserver(refresh);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+  return () => {
+    observer.disconnect();
+    for (const node of shown)
+      node.remove();
+  };
+}
+
+// src/log/frontend-log.ts
+function formatLine(msg, rest) {
+  if (rest.length === 0)
+    return msg;
+  const tail = rest.map((r) => {
+    if (r instanceof Error)
+      return `${r.name}: ${r.message}`;
+    if (typeof r === "string")
+      return r;
+    try {
+      return JSON.stringify(r);
+    } catch {
+      return String(r);
+    }
+  }).join(" ");
+  return `${msg} ${tail}`;
+}
+function consoleFor2(level) {
+  if (level === "error")
+    return console.error.bind(console);
+  if (level === "warn")
+    return console.warn.bind(console);
+  return console.log.bind(console);
+}
+function makeFrontendLogger(category) {
+  function emit(level, msg, rest) {
+    const record = logStore.shouldEmit(level);
+    const consoleEmit = level === "error" || record;
+    if (consoleEmit) {
+      try {
+        consoleFor2(level)("[lumirealm]", `${category}:`, msg, ...rest);
+      } catch {}
+    }
+    if (record)
+      logStore.push(level, category, formatLine(msg, rest));
+  }
+  return {
+    error: (m, ...r) => emit("error", m, r),
+    warn: (m, ...r) => emit("warn", m, r),
+    info: (m, ...r) => emit("info", m, r),
+    debug: (m, ...r) => emit("debug", m, r),
+    trace: (m, ...r) => emit("trace", m, r)
+  };
+}
+
+// src/ui/browser-translator.ts
+var flog = makeFrontendLogger("translator");
+var TARGET = "en";
+var translatorByPair = new Map;
+var missingPairs = new Set;
+var detectorPromise = null;
+var resultCache = new Map;
+var failedKeys = new Set;
+var unavailableLogged = false;
+function forgetFailedTranslations() {
+  failedKeys.clear();
+  for (const pair of missingPairs)
+    translatorByPair.delete(pair);
+  missingPairs.clear();
+}
+var fallbackDisabled = false;
+var fallbackDisabledSubscribers = new Set;
+function subscribeFallbackDisabled(cb) {
+  fallbackDisabledSubscribers.add(cb);
+  return () => fallbackDisabledSubscribers.delete(cb);
+}
+function disableFallback(reason) {
+  if (fallbackDisabled)
+    return;
+  fallbackDisabled = true;
+  flog.warn(`google-translate fallback disabled: ${reason}`);
+  for (const cb of fallbackDisabledSubscribers) {
+    try {
+      cb(reason);
+    } catch (err) {
+      flog.error("fallback-disabled subscriber threw:", err);
+    }
+  }
+}
+function chromeTranslator() {
+  const tr = globalThis.Translator;
+  if (tr && typeof tr.create === "function") {
+    return tr;
+  }
+  return null;
+}
+function chromeLanguageDetector() {
+  const d = globalThis.LanguageDetector;
+  if (d && typeof d.create === "function") {
+    return d;
+  }
+  return null;
+}
+async function getDetector() {
+  if (detectorPromise)
+    return detectorPromise;
+  detectorPromise = (async () => {
+    const ctor = chromeLanguageDetector();
+    if (!ctor)
+      return null;
+    try {
+      const avail = ctor.availability ? await ctor.availability() : "available";
+      if (avail === "unavailable")
+        return null;
+      return await ctor.create();
+    } catch (err) {
+      flog.warn("language detector create failed:", err);
+      return null;
+    }
+  })();
+  return detectorPromise;
+}
+async function getTranslatorForPair(src, tgt) {
+  const key = `${src}|${tgt}`;
+  const existing = translatorByPair.get(key);
+  if (existing)
+    return existing;
+  const promise = (async () => {
+    const ctor = chromeTranslator();
+    if (!ctor)
+      return null;
+    try {
+      if (ctor.availability) {
+        const avail = await ctor.availability({ sourceLanguage: src, targetLanguage: tgt });
+        flog.debug(`translator ${src}->${tgt} availability=${avail}`);
+        if (avail !== "available")
+          return null;
+      }
+      const inst = await ctor.create({ sourceLanguage: src, targetLanguage: tgt });
+      flog.debug(`translator ${src}->${tgt} created`);
+      return inst;
+    } catch (err) {
+      flog.warn(`translator ${src}->${tgt} create failed:`, err);
+      return null;
+    }
+  })();
+  translatorByPair.set(key, promise);
+  const translator = await promise;
+  if (translator === null)
+    missingPairs.add(key);
+  return translator;
+}
+function isTranslationAvailable() {
+  if (chromeTranslator() !== null)
+    return true;
+  return !fallbackDisabled;
+}
+function canUseFallback() {
+  return !fallbackDisabled;
+}
+function isUsingFallback() {
+  return chromeTranslator() === null && !fallbackDisabled;
+}
+async function googleTranslateFallback(text, src) {
+  let res;
+  try {
+    res = await hostCall("translation", { text, source: src });
+  } catch (err) {
+    flog.warn("google-translate fetch failed:", err);
+    return null;
+  }
+  if (res.status === 429) {
+    disableFallback("rate limited (429)");
+    return null;
+  }
+  if (res.status < 200 || res.status >= 300) {
+    flog.warn(`google-translate http ${res.status}`);
+    return null;
+  }
+  let data;
+  try {
+    data = JSON.parse(res.body);
+  } catch (err) {
+    flog.warn("google-translate reply was not JSON:", err);
+    return null;
+  }
+  if (!Array.isArray(data) || !Array.isArray(data[0])) {
+    flog.warn("google-translate reply had an unexpected shape");
+    return null;
+  }
+  let out = "";
+  for (const seg of data[0]) {
+    if (Array.isArray(seg) && typeof seg[0] === "string")
+      out += seg[0];
+  }
+  return out;
+}
+function getTranslator() {
+  const haveLocal = chromeTranslator() !== null;
+  if (!haveLocal && fallbackDisabled) {
+    if (!unavailableLogged) {
+      unavailableLogged = true;
+      flog.debug("browser Translator API unavailable and fallback disabled");
+    }
+    return null;
+  }
+  return {
+    translateOne: async (text, srcHint) => {
+      const trimmed = (text ?? "").trim();
+      if (trimmed.length === 0)
+        return text;
+      const src = srcHint ?? await detectLang(trimmed) ?? "ko";
+      if (src === TARGET)
+        return text;
+      const cacheKey = `${src}|${TARGET}|${text}`;
+      const cached = resultCache.get(cacheKey);
+      if (cached !== undefined)
+        return cached;
+      if (failedKeys.has(cacheKey))
+        return text;
+      if (haveLocal) {
+        const tr = await getTranslatorForPair(src, TARGET);
+        if (tr) {
+          try {
+            const out = await tr.translate(text);
+            resultCache.set(cacheKey, out);
+            return out;
+          } catch (err) {
+            flog.warn(`translator ${src}->${TARGET} failed, trying the fallback:`, err);
+          }
+        }
+      }
+      const out = fallbackDisabled ? null : await googleTranslateFallback(text, src);
+      if (out === null) {
+        failedKeys.add(cacheKey);
+        return text;
+      }
+      resultCache.set(cacheKey, out);
+      return out;
+    }
+  };
+}
+async function detectLang(text) {
+  const script = scriptLangFromText(text);
+  if (script !== null)
+    return script;
+  try {
+    const det = await getDetector();
+    if (!det)
+      return null;
+    const results = await det.detect(text);
+    if (results.length === 0)
+      return null;
+    const best = results[0].detectedLanguage;
+    return best === "und" || best === "unknown" ? null : best;
+  } catch (err) {
+    flog.warn("language detection failed:", err);
+    return null;
+  }
+}
+function scriptLangFromText(text) {
+  const counts = countForeignScript(text);
+  if (counts.hangul > 0)
+    return "ko";
+  if (counts.kana > 0)
+    return "ja";
+  if (counts.han > 0)
+    return "zh";
+  return null;
+}
+function dominantScriptLang(texts) {
+  let hangul = 0, kana = 0, han = 0;
+  for (const t of texts) {
+    const c = countForeignScript(t);
+    hangul += c.hangul;
+    kana += c.kana;
+    han += c.han;
+  }
+  if (hangul > 0)
+    return "ko";
+  if (kana > 0)
+    return "ja";
+  if (han > 0)
+    return "zh";
+  return null;
+}
+function countForeignScript(text) {
+  let hangul = 0, kana = 0, han = 0;
+  for (let i = 0;i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 44032 && code <= 55203 || code >= 4352 && code <= 4607 || code >= 43360 && code <= 43391 || code >= 55216 && code <= 55295)
+      hangul++;
+    else if (code >= 12352 && code <= 12447 || code >= 12448 && code <= 12543 || code >= 12784 && code <= 12799)
+      kana++;
+    else if (code >= 19968 && code <= 40959 || code >= 13312 && code <= 19903)
+      han++;
+  }
+  return { hangul, kana, han };
+}
 
 // src/ui/busy.ts
 var current = null;
@@ -28813,10 +27004,287 @@ function subscribeTask(listener) {
   };
 }
 function setButtonBusy(button, label, busy, disabled = busy) {
-  button.textContent = label;
+  setButtonLabel(button, label);
   button.classList.toggle("lr-busy", busy);
   button.setAttribute("aria-busy", String(busy));
   button.disabled = disabled;
+}
+
+// src/ui/translate-orchestrator.ts
+var FLUSH_INTERVAL_MS = 250;
+var singleton = null;
+function initTranslateOrchestrator(opts) {
+  if (singleton !== null)
+    return singleton;
+  const created = setupTranslateOrchestrator(opts);
+  const shared = {
+    ...created,
+    destroy() {
+      created.destroy();
+      if (singleton === shared)
+        singleton = null;
+    }
+  };
+  singleton = shared;
+  return shared;
+}
+function retryFailedTranslations() {
+  forgetFailedTranslations();
+  singleton?.retryFailed();
+}
+async function translateModuleName(moduleId, name) {
+  return singleton?.request({ kind: "module", moduleId }, "name", name, "name") ?? name;
+}
+async function translateCharacterName(characterId, name) {
+  return singleton?.request({ kind: "character", characterId }, "name", name, "name") ?? name;
+}
+async function translateModuleDescription(moduleId, desc) {
+  return singleton?.request({ kind: "module", moduleId }, "description", desc, "description") ?? desc;
+}
+async function translateLorebookComment(scope, sourceHash, comment) {
+  return singleton?.request(scope, sourceHash, comment, "comment") ?? comment;
+}
+async function translateModuleToggleText(moduleId, original) {
+  return singleton?.request({ kind: "module", moduleId }, original, original, "toggle") ?? original;
+}
+function setModuleScopeLang(moduleId, lang) {
+  singleton?.setScopeLang({ kind: "module", moduleId }, lang);
+}
+function setCharacterScopeLang(characterId, lang) {
+  singleton?.setScopeLang({ kind: "character", characterId }, lang);
+}
+function setupTranslateOrchestrator(opts) {
+  const inFlight = new Map;
+  const untranslated = new Set;
+  const scopeLangs = new Map;
+  const moduleBatches = new Map;
+  const characterBatches = new Map;
+  let timer = null;
+  let destroyed = false;
+  function scopeBatchKey(scope) {
+    return scope.kind === "module" ? `m:${scope.moduleId}` : `c:${scope.characterId}`;
+  }
+  function inFlightKey(scope, key, original) {
+    return `${scopeBatchKey(scope)}|${key}|${original}`;
+  }
+  function setScopeLang(scope, lang) {
+    const key = scopeBatchKey(scope);
+    if (lang === null && scopeLangs.get(key))
+      return;
+    scopeLangs.set(key, lang);
+  }
+  function sourceLang(scope, text) {
+    const scopeLang = scopeLangs.get(scopeBatchKey(scope));
+    const own = scriptLangFromText(text);
+    if (own === "ko" || own === "ja")
+      return own;
+    return scopeLang === null ? own : scopeLang ?? own ?? undefined;
+  }
+  function scheduleFlush() {
+    if (destroyed)
+      return;
+    if (timer !== null)
+      return;
+    timer = setTimeout(flush, FLUSH_INTERVAL_MS);
+  }
+  function flush() {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    for (const [moduleId, batch] of moduleBatches.entries()) {
+      const lorebook = [];
+      for (const [hash, comment] of batch.lorebook.entries()) {
+        lorebook.push({ sourceHash: hash, comment });
+      }
+      const toggles = [];
+      for (const [original, translated] of batch.toggles.entries()) {
+        toggles.push({ original, translated });
+      }
+      const msg = {
+        type: "cache_module_translation",
+        moduleId,
+        lang: "en",
+        ...batch.name !== undefined ? { name: batch.name.translated } : {},
+        ...batch.description !== undefined ? { description: batch.description.translated } : {},
+        ...lorebook.length > 0 ? { lorebook } : {},
+        ...toggles.length > 0 ? { toggles } : {}
+      };
+      opts.sendToBackend(msg);
+    }
+    moduleBatches.clear();
+    for (const [characterId, batch] of characterBatches.entries()) {
+      if (batch.name === undefined && batch.lorebook.size === 0)
+        continue;
+      const lorebook = [];
+      for (const [hash, comment] of batch.lorebook.entries()) {
+        lorebook.push({ sourceHash: hash, comment });
+      }
+      opts.sendToBackend({
+        type: "cache_character_translation",
+        characterId,
+        lang: "en",
+        ...batch.name !== undefined ? { name: batch.name.translated } : {},
+        ...lorebook.length > 0 ? { lorebook } : {}
+      });
+    }
+    characterBatches.clear();
+  }
+  function enqueue(scope, key, kind, translated) {
+    if (scope.kind === "module") {
+      let batch = moduleBatches.get(scope.moduleId);
+      if (!batch) {
+        batch = { lorebook: new Map, toggles: new Map };
+        moduleBatches.set(scope.moduleId, batch);
+      }
+      if (kind === "name")
+        batch.name = { translated };
+      else if (kind === "description")
+        batch.description = { translated };
+      else if (kind === "toggle")
+        batch.toggles.set(key, translated);
+      else
+        batch.lorebook.set(key, translated);
+    } else {
+      let batch = characterBatches.get(scope.characterId);
+      if (!batch) {
+        batch = { lorebook: new Map };
+        characterBatches.set(scope.characterId, batch);
+      }
+      if (kind === "name")
+        batch.name = { translated };
+      else if (kind === "comment")
+        batch.lorebook.set(key, translated);
+    }
+    scheduleFlush();
+  }
+  async function request(scope, key, original, kind) {
+    if (!original || original.trim().length === 0)
+      return original;
+    const flightKey = inFlightKey(scope, key, original);
+    const existing = inFlight.get(flightKey);
+    if (existing)
+      return existing;
+    const translator = getTranslator();
+    if (!translator)
+      return original;
+    const source = sourceLang(scope, original);
+    if (source === null)
+      return original;
+    const promise = (async () => {
+      try {
+        const translated = await translator.translateOne(original, source);
+        if (translated && translated !== original) {
+          enqueue(scope, key, kind, translated);
+        } else {
+          untranslated.add(flightKey);
+        }
+        return translated;
+      } catch (err) {
+        untranslated.add(flightKey);
+        opts.log.warn(`translate-orchestrator: ${kind} ${flightKey} threw: ${err instanceof Error ? err.message : String(err)}`);
+        return original;
+      }
+    })();
+    inFlight.set(flightKey, promise);
+    return promise;
+  }
+  return {
+    request,
+    setScopeLang,
+    flush,
+    retryFailed: () => {
+      for (const key of untranslated)
+        inFlight.delete(key);
+      untranslated.clear();
+    },
+    destroy: () => {
+      destroyed = true;
+      flush();
+      inFlight.clear();
+      untranslated.clear();
+      scopeLangs.clear();
+    }
+  };
+}
+
+// src/ui/translate-toggle.ts
+var lastTranslateEnabled = true;
+var subscribers = new Set;
+function getTranslateEnabled() {
+  return lastTranslateEnabled;
+}
+function subscribeTranslateEnabled(cb) {
+  subscribers.add(cb);
+  return () => subscribers.delete(cb);
+}
+function setupTranslateToggle(opts) {
+  const btn = iconButton("translate", "Translate names", () => {
+    if (!apiAvailable)
+      return;
+    applyEnabled(!enabled, "click");
+    opts.sendToBackend({ type: "update_settings", patch: { translateEnabled: enabled } });
+  });
+  let enabled = lastTranslateEnabled;
+  let apiAvailable = isTranslationAvailable();
+  function paint() {
+    btn.setAttribute("aria-pressed", String(enabled && apiAvailable));
+    btn.disabled = !apiAvailable;
+    btn.title = !apiAvailable ? "Translation is unavailable. Blame Google Translate." : enabled ? `Translating names to English ${translatedBy()}. Click to show original names.` : `Showing original names. Click to translate them to English ${translatedBy()}.`;
+  }
+  function translatedBy() {
+    if (isUsingFallback())
+      return "with Google Translate";
+    return canUseFallback() ? "in your browser, or with Google Translate for languages it does not have" : "in your browser only";
+  }
+  function applyEnabled(requested, source) {
+    const next = requested && apiAvailable;
+    if (next === enabled && next === lastTranslateEnabled)
+      return;
+    enabled = next;
+    lastTranslateEnabled = next;
+    paint();
+    if (next)
+      retryFailedTranslations();
+    opts.log.info(`translate-toggle: -> ${enabled ? "on" : "off"} (via ${source})`);
+    for (const cb of subscribers) {
+      try {
+        cb(next);
+      } catch (err) {
+        opts.log.error("translate-toggle: subscriber threw", err);
+      }
+    }
+  }
+  if (!apiAvailable)
+    applyEnabled(false, "fallback");
+  paint();
+  opts.mountTarget.appendChild(btn);
+  const unsubscribeFallback = subscribeFallbackDisabled((reason) => {
+    apiAvailable = isTranslationAvailable();
+    opts.log.warn(`translate-toggle: fallback disabled (${reason})`);
+    if (apiAvailable) {
+      paint();
+      showToast("Google Translate is rate-limited. Only languages your browser can translate are shown in English.");
+      return;
+    }
+    applyEnabled(false, "fallback");
+    paint();
+    showToast("Translation rate-limited. Translator turned off.");
+  });
+  opts.sendToBackend({ type: "request_settings" });
+  function handleBackendMessage(msg) {
+    if (msg.type !== "settings_pushed")
+      return;
+    const settings = msg.settings;
+    if (!("translateEnabled" in settings))
+      return;
+    applyEnabled(settings.translateEnabled === true, "settings_pushed");
+  }
+  function destroy() {
+    unsubscribeFallback();
+    btn.remove();
+  }
+  return { handleBackendMessage, destroy };
 }
 
 // node_modules/tus-js-client/lib.esm/error.js
@@ -31522,1443 +29990,160 @@ var Upload = /* @__PURE__ */ function(_BaseUpload) {
 }(upload_default);
 var isSupported = typeof XMLHttpRequest === "function" && typeof Blob === "function" && typeof Blob.prototype.slice === "function";
 
-// src/log/transport.ts
-function isLogTransportNoise(type) {
-  return type === "log_request_state" || type === "log_state_pushed" || type === "log_export_pushed";
+// src/ui/library/upload.ts
+var ENDPOINT = "/api/v1/spindle-uploads";
+var CHUNK_BYTES = 16 * 1024 * 1024;
+var BROKEN_RESUME = "The server cannot resume this upload. Select the file again to restart from the beginning.";
+var NO_UPLOAD_ID = "Upload finished but no id was returned";
+var errMsg2 = (err) => err instanceof Error ? err.message : String(err);
+function tusOptions(fileName, metadata = {}) {
+  return {
+    endpoint: ENDPOINT,
+    chunkSize: CHUNK_BYTES,
+    removeFingerprintOnSuccess: true,
+    metadata: { filename: fileName, extension: "lumirealm", ...metadata }
+  };
 }
-
-// src/core/mappers/iframe-policy.ts
-var BOOL_PARAMS = new Set(["autoplay", "controls", "loop", "mute", "playsinline", "rel"]);
-var NUMBER_PARAMS = new Set(["end", "start"]);
-var TOKEN_PARAMS = new Set(["si"]);
-var ALLOWED_QUERY_PARAMS = new Set([...BOOL_PARAMS, ...NUMBER_PARAMS, ...TOKEN_PARAMS]);
-
-// src/core/mappers/html-classes.ts
-var CLASS_PREFIX = "x-risu-";
-function shouldSkipHtmlClassToken(tok) {
-  return tok.startsWith("hljs") || tok.startsWith(CLASS_PREFIX);
+function uploadIdFromUrl(url) {
+  return (url ?? "").split("/").filter(Boolean).pop() ?? "";
 }
-function shouldSkipCssClassName(name) {
-  return name.startsWith(CLASS_PREFIX);
-}
-function rewriteClassValue(value) {
-  if (!value)
-    return value;
-  return value.split(/\s+/).filter((t) => t.length > 0).map((t) => shouldSkipHtmlClassToken(t) ? t : CLASS_PREFIX + t).join(" ");
-}
-var HTML_TAG_RE = /<[a-z](?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
-var CLASS_ATTR_RE = /(?<=[\s"'/])class\s*=\s*(?:("[^"]*"|'[^']*')|([^\s"'>]+))|"[^"]*"|'[^']*'/gi;
-function rewriteHtmlClasses(html) {
-  return html.replace(HTML_TAG_RE, (tag) => tag.replace(CLASS_ATTR_RE, (match, quoted, bare) => {
-    if (bare !== undefined)
-      return `class="${rewriteClassValue(bare)}"`;
-    if (quoted === undefined)
-      return match;
-    return `class=${quoted[0]}${rewriteClassValue(quoted.slice(1, -1))}${quoted[0]}`;
-  }));
-}
-function unprefixHtmlClassValue(value) {
-  if (!value)
-    return value;
-  const PREFIX = "x-risu-";
-  return value.split(/(\s+)/).map((seg) => seg.startsWith(PREFIX) ? seg.slice(PREFIX.length) : seg).join("");
-}
-function unprefixHtmlClasses(html) {
-  if (!html || html.length === 0)
-    return html;
-  return html.replace(/\bclass\s*=\s*(["'])([\s\S]*?)\1/g, (_match, quote, value) => `class=${quote}${unprefixHtmlClassValue(value)}${quote}`);
-}
-function unprefixCssClassSelectors(css) {
-  if (!css || css.length === 0)
-    return css;
-  try {
-    return rewriteCss(css, {
-      rewriteClassNames: false,
-      unprefixClassNames: true,
-      rewriteUniversalToHost: false,
-      scopePrefix: "",
-      killDataImports: true
-    });
-  } catch {
-    return css;
+async function forgetResume(url) {
+  const storage = defaultOptions2.urlStorage;
+  for (const saved of await storage.findAllUploads()) {
+    if (saved.uploadUrl === url)
+      await storage.removeUpload(saved.urlStorageKey);
   }
 }
-var DEFAULT_OPTS = {
-  scopePrefix: ".chattext ",
-  rewriteUniversalToHost: true,
-  hostSelector: ":host",
-  killDataImports: true,
-  rewriteClassNames: true,
-  unprefixClassNames: false
-};
-function rewriteCss(css, opts = {}) {
-  const o = { ...DEFAULT_OPTS, ...opts };
-  const parser = new CssParser(css);
-  const nodes = parser.parseBlock(true);
-  return serializeNodes(nodes, o, false);
+function isBrokenResume(err) {
+  if (!(err instanceof error_default))
+    return false;
+  const response = err.originalResponse;
+  if (err.originalRequest.getMethod() !== "HEAD" || response?.getStatus() !== 200)
+    return false;
+  return ["Upload-Offset", "Upload-Length"].some((name) => Number.isNaN(Number.parseInt(response.getHeader(name) ?? "", 10)));
 }
-var NESTING_AT_RULES = new Set([
-  "media",
-  "supports",
-  "container",
-  "document",
-  "-moz-document",
-  "host",
-  "layer",
-  "scope"
-]);
-var DECLARATION_AT_RULES = new Set([
-  "font-face",
-  "page",
-  "property",
-  "counter-style",
-  "viewport",
-  "-ms-viewport"
-]);
-var KEYFRAMES_AT_RULES = new Set(["keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes"]);
-
-class CssParser {
-  src;
-  pos = 0;
-  constructor(src) {
-    this.src = src;
+function startUpload(file, metadata, events, log) {
+  let stopped = false;
+  const total = Math.max(1, file.size);
+  async function fail(err) {
+    let message = `Upload failed: ${errMsg2(err)}`;
+    if (isBrokenResume(err) && upload.url) {
+      try {
+        await forgetResume(upload.url);
+        message = BROKEN_RESUME;
+      } catch (cleanupErr) {
+        message += ` Could not clear the saved upload: ${errMsg2(cleanupErr)}`;
+      }
+    }
+    if (!stopped)
+      events.onFail(message);
   }
-  parseBlock(topLevel) {
-    const out = [];
-    while (this.pos < this.src.length) {
-      const ch = this.src[this.pos];
-      if (ch === undefined)
-        break;
-      if (isWs(ch)) {
-        const start = this.pos;
-        while (this.pos < this.src.length && isWs(this.src[this.pos]))
-          this.pos++;
-        out.push({ kind: "raw", text: this.src.slice(start, this.pos) });
-        continue;
-      }
-      if (ch === "/" && this.src[this.pos + 1] === "*") {
-        out.push({ kind: "raw", text: this.readComment() });
-        continue;
-      }
-      if (!topLevel && ch === "}") {
-        this.pos++;
-        return out;
-      }
-      if (ch === "@") {
-        out.push(this.parseAtRule());
-        continue;
-      }
-      out.push(this.parseStyleRule());
-    }
-    return out;
-  }
-  readComment() {
-    const start = this.pos;
-    this.pos += 2;
-    while (this.pos < this.src.length) {
-      if (this.src[this.pos] === "*" && this.src[this.pos + 1] === "/") {
-        this.pos += 2;
-        return this.src.slice(start, this.pos);
-      }
-      this.pos++;
-    }
-    return this.src.slice(start, this.pos);
-  }
-  parseAtRule() {
-    this.pos++;
-    const nameStart = this.pos;
-    while (this.pos < this.src.length) {
-      const c = this.src[this.pos];
-      if (isWs(c) || c === "{" || c === ";" || c === "(")
-        break;
-      this.pos++;
-    }
-    const name = this.src.slice(nameStart, this.pos);
-    const preludeStart = this.pos;
-    this.skipUntilBlockOrSemi();
-    const prelude = this.src.slice(preludeStart, this.pos);
-    const next = this.src[this.pos];
-    if (next === ";") {
-      this.pos++;
-      return { kind: "at", name, prelude, block: null };
-    }
-    if (next === "{") {
-      this.pos++;
-      const lname = name.toLowerCase();
-      if (DECLARATION_AT_RULES.has(lname)) {
-        const bodyStart = this.pos;
-        this.skipMatchingBrace();
-        const bodyText = this.src.slice(bodyStart, this.pos);
-        if (this.src[this.pos] === "}")
-          this.pos++;
-        return {
-          kind: "at",
-          name,
-          prelude,
-          block: [{ kind: "raw", text: bodyText }]
-        };
-      }
-      const block = this.parseBlock(false);
-      return { kind: "at", name, prelude, block };
-    }
-    return { kind: "at", name, prelude, block: null };
-  }
-  parseStyleRule() {
-    const selStart = this.pos;
-    this.skipUntilBlockOrSemi();
-    const endCh = this.src[this.pos];
-    if (endCh !== "{") {
-      const text = this.src.slice(selStart, this.pos);
-      if (this.src[this.pos] === ";")
-        this.pos++;
-      return { kind: "style", selectorList: text, declarations: "" };
-    }
-    const selectorList = this.src.slice(selStart, this.pos);
-    this.pos++;
-    const bodyStart = this.pos;
-    this.skipMatchingBrace();
-    const body = this.src.slice(bodyStart, this.pos);
-    if (this.src[this.pos] === "}")
-      this.pos++;
-    return { kind: "style", selectorList, declarations: body };
-  }
-  skipUntilBlockOrSemi() {
-    let parens = 0;
-    while (this.pos < this.src.length) {
-      const c = this.src[this.pos];
-      if (c === '"' || c === "'") {
-        this.skipString(c);
-        continue;
-      }
-      if (c === "/" && this.src[this.pos + 1] === "*") {
-        this.readComment();
-        continue;
-      }
-      if (c === "(") {
-        parens++;
-        this.pos++;
-        continue;
-      }
-      if (c === ")") {
-        if (parens > 0)
-          parens--;
-        this.pos++;
-        continue;
-      }
-      if (parens === 0 && (c === "{" || c === ";"))
+  const upload = new Upload(file, {
+    ...tusOptions(file.name, metadata),
+    retryDelays: [0, 1000, 3000, 5000, 1e4],
+    onShouldRetry: (err, attempt, options) => !isBrokenResume(err) && (defaultOptions2.onShouldRetry?.(err, attempt, options) ?? true),
+    onProgress: (sent) => {
+      if (!stopped)
+        events.onProgress(Math.min(sent, total - 1), total);
+    },
+    onError: (err) => {
+      if (!stopped)
+        fail(err);
+    },
+    onSuccess: () => {
+      if (stopped)
         return;
-      this.pos++;
-    }
-  }
-  skipMatchingBrace() {
-    let depth = 1;
-    while (this.pos < this.src.length) {
-      const c = this.src[this.pos];
-      if (c === '"' || c === "'") {
-        this.skipString(c);
-        continue;
-      }
-      if (c === "/" && this.src[this.pos + 1] === "*") {
-        this.readComment();
-        continue;
-      }
-      if (c === "{") {
-        depth++;
-        this.pos++;
-        continue;
-      }
-      if (c === "}") {
-        depth--;
-        if (depth === 0)
-          return;
-        this.pos++;
-        continue;
-      }
-      this.pos++;
-    }
-  }
-  skipString(quote) {
-    this.pos++;
-    while (this.pos < this.src.length) {
-      const c = this.src[this.pos];
-      if (c === "\\") {
-        this.pos += 2;
-        continue;
-      }
-      if (c === quote) {
-        this.pos++;
+      const uploadId = uploadIdFromUrl(upload.url);
+      if (!uploadId) {
+        events.onFail(NO_UPLOAD_ID);
         return;
       }
-      if (c === `
-`)
-        return;
-      this.pos++;
+      events.onProgress(total, total);
+      events.onDone(uploadId);
     }
-  }
-}
-function isWs(c) {
-  return c === " " || c === "\t" || c === `
-` || c === "\r" || c === "\f";
-}
-function serializeNodes(nodes, opts, inKeyframes) {
-  let out = "";
-  for (const n of nodes) {
-    if (n.kind === "raw") {
-      out += n.text;
-    } else if (n.kind === "at") {
-      out += serializeAtRule(n, opts, inKeyframes);
-    } else {
-      out += serializeStyleRule(n, opts, inKeyframes);
-    }
-  }
-  return out;
-}
-function serializeAtRule(at, opts, parentIsKeyframes) {
-  const name = at.name.toLowerCase();
-  if (name === "import" && opts.killDataImports) {
-    const prelude = at.prelude;
-    if (/\burl\(\s*['"]?data:/i.test(prelude) || /^\s*['"]?data:/i.test(prelude)) {
-      return `@import url('data:,');`;
-    }
-  }
-  const preludeStr = at.prelude;
-  if (at.block === null) {
-    return `@${at.name}${preludeStr};`;
-  }
-  if (NESTING_AT_RULES.has(name)) {
-    const inner = serializeNodes(at.block, opts, parentIsKeyframes);
-    return `@${at.name}${preludeStr}{${inner}}`;
-  }
-  if (KEYFRAMES_AT_RULES.has(name)) {
-    const inner = serializeNodes(at.block, opts, true);
-    return `@${at.name}${preludeStr}{${inner}}`;
-  }
-  if (DECLARATION_AT_RULES.has(name)) {
-    const inner = serializeNodes(at.block, opts, parentIsKeyframes);
-    return `@${at.name}${preludeStr}{${inner}}`;
-  }
-  const inner = serializeNodes(at.block, opts, parentIsKeyframes);
-  return `@${at.name}${preludeStr}{${inner}}`;
-}
-function serializeStyleRule(rule, opts, inKeyframes) {
-  if (inKeyframes) {
-    return `${rule.selectorList}{${rule.declarations}}`;
-  }
-  const rewritten = rewriteSelectorList(rule.selectorList, opts);
-  return `${rewritten}{${rule.declarations}}`;
-}
-function splitSelectorList(list) {
-  const parts = [];
-  let start = 0;
-  let parens = 0;
-  let brackets = 0;
-  let inStr = null;
-  for (let i = 0;i < list.length; i++) {
-    const c = list[i];
-    if (inStr) {
-      if (c === "\\") {
-        i++;
-        continue;
-      }
-      if (c === inStr)
-        inStr = null;
-      continue;
-    }
-    if (c === '"' || c === "'") {
-      inStr = c;
-      continue;
-    }
-    if (c === "(") {
-      parens++;
-      continue;
-    }
-    if (c === ")") {
-      if (parens > 0)
-        parens--;
-      continue;
-    }
-    if (c === "[") {
-      brackets++;
-      continue;
-    }
-    if (c === "]") {
-      if (brackets > 0)
-        brackets--;
-      continue;
-    }
-    if (c === "," && parens === 0 && brackets === 0) {
-      parts.push(list.slice(start, i));
-      start = i + 1;
-    }
-  }
-  parts.push(list.slice(start));
-  return parts;
-}
-function rewriteSelector(selector, opts) {
-  const leadMatch = /^\s*/.exec(selector);
-  const tailMatch = /\s*$/.exec(selector);
-  const lead = leadMatch[0];
-  const tail = tailMatch[0];
-  let core = selector.slice(lead.length, selector.length - tail.length);
-  if (core.length === 0)
-    return selector;
-  if (opts.rewriteClassNames) {
-    core = core.replace(/(?<![\\])\.(-?[_a-zA-Z][\w-]*)/g, (_m, name) => {
-      if (shouldSkipCssClassName(name)) {
-        return `.${name}`;
-      }
-      return `.${CLASS_PREFIX}${name}`;
-    });
-  } else if (opts.unprefixClassNames) {
-    core = core.replace(/(?<![\\])\.x-risu-(-?[_a-zA-Z][\w-]*)/g, (_m, name) => `.${name}`);
-  }
-  const rewrittenUniversal = opts.rewriteUniversalToHost ? rewriteUniversalLead(core, opts.hostSelector) : null;
-  if (rewrittenUniversal !== null)
-    return lead + rewrittenUniversal + tail;
-  const startsAtHost = /^:host(\b|[^a-zA-Z_-])/.test(core);
-  if (opts.scopePrefix && !startsAtHost) {
-    core = opts.scopePrefix + core;
-  }
-  return lead + core + tail;
-}
-function rewriteUniversalLead(selector, hostSelector) {
-  const match = /^(body|html|:root|\*)(?=$|\s|[>+~,{.:\[#])/.exec(selector);
-  return match ? hostSelector + selector.slice(match[1].length) : null;
-}
-function rewriteSelectorList(list, opts) {
-  return splitSelectorList(list).map((s) => rewriteSelector(s, opts)).join(",");
-}
-var STYLE_BLOCK_RE = /<style(?:\s[^>]*)?>([\s\S]*?)<\/style\s*>/gi;
-function splitAndRewriteBgBundle(bgHtml, opts = {}) {
-  const styles = [];
-  const htmlWithoutStyles = bgHtml.replace(STYLE_BLOCK_RE, (_match, body) => {
-    styles.push(body);
-    return "";
   });
-  const combinedCss = styles.join(`
-`);
-  const rewrittenCss = combinedCss.length > 0 ? rewriteCss(combinedCss, opts) : "";
-  const rewrittenHtml = rewriteHtmlClasses(htmlWithoutStyles);
-  return { css: rewrittenCss, html: rewrittenHtml };
+  (async () => {
+    try {
+      const [previous] = await upload.findPreviousUploads();
+      if (previous)
+        upload.resumeFromPreviousUpload(previous);
+    } catch (err) {
+      log.warn("upload: could not look for an earlier upload, starting over", err);
+    }
+    if (stopped)
+      return;
+    upload.start();
+  })();
+  return {
+    stop() {
+      stopped = true;
+      upload.abort(false);
+      return upload.url;
+    }
+  };
 }
 
-// src/state/modules/module-artifact-project.ts
-function readRisuMetadata2(row) {
-  if (!row.metadata || typeof row.metadata !== "object")
+// src/ui/library/actions.ts
+function lockReason() {
+  const task = currentTask();
+  if (!task)
     return null;
-  const risu = row.metadata["_risu"];
-  return risu && typeof risu === "object" ? risu : null;
+  return task.kind === "import" ? `Wait for the import of "${task.label}" to finish.` : `Wait for "${task.label}" to finish.`;
 }
-function readModuleRegexSourceRow(row, moduleId) {
-  const metadata = readRisuMetadata2(row);
-  const sourceRowIndex = metadata?.["source_row_index"];
-  return metadata?.["module_id"] === moduleId && typeof sourceRowIndex === "number" && Number.isInteger(sourceRowIndex) ? sourceRowIndex : null;
-}
-function recoverModuleRegexScriptIds(moduleId, projectedRows, liveRows) {
-  const moduleRows = liveRows.filter((row) => readRisuMetadata2(row)?.["module_id"] === moduleId);
-  const cleanupIds = moduleRows.map((row) => row.id).filter((id) => typeof id === "string" && id.length > 0);
-  const idsBySourceRow = new Map;
-  for (const row of moduleRows) {
-    if (typeof row.id !== "string" || row.id.length === 0)
-      continue;
-    const sourceRow = readModuleRegexSourceRow(row, moduleId);
-    if (sourceRow === null)
-      continue;
-    const ids = idsBySourceRow.get(sourceRow) ?? [];
-    ids.push(row.id);
-    idsBySourceRow.set(sourceRow, ids);
+function createModuleActions(deps) {
+  let pending = null;
+  function report(request, detail) {
+    deps.onError(`${request.label} failed: ${detail}`, detail);
   }
-  const ordered = [];
-  for (const projected of projectedRows) {
-    const sourceRow = readModuleRegexSourceRow(projected, moduleId);
-    if (sourceRow === null)
-      return { ids: cleanupIds, exact: false };
-    const ids = idsBySourceRow.get(sourceRow);
-    if (ids?.length !== 1)
-      return { ids: cleanupIds, exact: false };
-    ordered.push(ids[0]);
-  }
-  if (new Set(ordered).size !== ordered.length) {
-    return { ids: cleanupIds, exact: false };
-  }
-  const boundIds = new Set(ordered);
-  return {
-    ids: [...ordered, ...cleanupIds.filter((id) => !boundIds.has(id))],
-    exact: true
-  };
-}
-
-// src/state/regex/regex-cleanup.ts
-function desiredIds(scripts) {
-  return new Set(scripts.map((script) => script.script_id).filter(Boolean));
-}
-function replacementsExist(rows, desired) {
-  const live = new Set(rows.map((row) => row.script_id).filter((id) => !!id));
-  return [...desired].every((id) => live.has(id));
-}
-function planCardRegexCleanup(rows, characterId, scripts) {
-  const scoped = rows.filter((row) => row.scope === "character" && row.scope_id === characterId);
-  const desired = desiredIds(scripts);
-  if (!replacementsExist(scoped, desired))
-    return { verified: false, staleIds: [] };
-  return {
-    verified: true,
-    staleIds: scoped.filter((row) => (row.metadata?._risu?.origin === "character" || row.metadata?._risu?.origin === "module") && !row.metadata?._risu?.module_id && !row.metadata?._risu?.imported_regex && !desired.has(row.script_id ?? "")).map((row) => row.id)
-  };
-}
-function planModuleRegexCleanup(rows, moduleId, scripts) {
-  const moduleRows = rows.filter((row) => row.metadata?._risu?.module_id === moduleId);
-  const desired = desiredIds(scripts);
-  if (!replacementsExist(moduleRows, desired))
-    return { verified: false, staleIds: [] };
-  return {
-    verified: true,
-    staleIds: moduleRows.filter((row) => !desired.has(row.script_id ?? "")).map((row) => row.id)
-  };
-}
-
-// src/ui/native-file-picker.ts
-function pickNativeFile(accept) {
-  return new Promise((resolve) => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = accept.join(",");
-    input.style.display = "none";
-    document.body.appendChild(input);
-    let settled = false;
-    const done = (file) => {
-      if (settled)
-        return;
-      settled = true;
-      try {
-        input.remove();
-      } catch {}
-      resolve(file);
-    };
-    input.addEventListener("change", () => done(input.files?.item(0) ?? null));
-    input.addEventListener("cancel", () => done(null));
-    input.click();
-  });
-}
-
-// src/ui/drawer.ts
-var ACCEPT_EXTENSIONS = [".charx", ".png", ".json", ".jpg", ".jpeg", ".risup", ".risupreset", ".risum"];
-var UPLOAD_ENDPOINT = "/api/v1/spindle-uploads";
-var UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
-var PROCESSING_TIMEOUT_MS = 60000;
-var EXTENSION_IDENTIFIER = "lumirealm";
-function mountCardsPanel(opts) {
-  const { sendToBackend, log } = opts;
-  log.info("cards-panel: mounting");
-  const root = opts.root;
-  const actionRow = document.createElement("div");
-  actionRow.className = "lrm-toolbar";
-  const importBtn = document.createElement("button");
-  importBtn.type = "button";
-  importBtn.className = "lrm-btn lrm-btn-primary";
-  importBtn.textContent = "Upload file…";
-  importBtn.title = "Pick a character card (.charx, .png, .json) or preset (.risup, .risupreset) file.";
-  actionRow.appendChild(importBtn);
-  root.appendChild(actionRow);
-  const state = {
-    cards: null,
-    progress: null,
-    notices: [],
-    optimistic: false
-  };
-  let activeTus = null;
-  let noProgressTimer;
-  function render() {}
-  async function onImportClicked() {
-    if (importBtn.disabled || currentTask())
+  function finish() {
+    if (!pending)
       return;
-    log.info("drawer: Import button clicked — opening file picker");
-    let file = null;
-    try {
-      file = await pickNativeFile(ACCEPT_EXTENSIONS);
-      if (!file) {
-        log.info("drawer: picker dismissed without selection");
+    const { id, request, origin } = pending;
+    pending = null;
+    finishTask(id);
+    deps.onChange();
+    const active = document.activeElement;
+    if (active && active !== document.body)
+      return;
+    const target = origin?.isConnected ? origin : request.focusAfter();
+    target?.focus({ preventScroll: true });
+  }
+  return {
+    isRunning: (key) => pending?.request.key === key,
+    run(request) {
+      if (currentTask())
+        return;
+      const id = newUuid();
+      pending = { id, request, origin: document.activeElement };
+      if (!startTask({ id, kind: "module", label: request.label })) {
+        pending = null;
         return;
       }
-      log.info(`drawer: picked file=${file.name} size=${file.size} mime=${file.type}`);
-    } catch (err) {
-      log.error("drawer: pickFile threw", err);
-      state.notices = [`File picker failed: ${errMsg(err)}`];
-      render();
-      return;
-    }
-    state.optimistic = true;
-    state.notices = [];
-    importBtn.disabled = true;
-    render();
-    const fileName = file.name;
-    const totalBytes = file.size;
-    log.info(`drawer: upload file=${fileName} bytes=${totalBytes}`);
-    let cancelled = false;
-    const accepted = opts.onImportStart?.(fileName, () => {
-      cancelled = true;
-      state.optimistic = false;
-      importBtn.disabled = false;
-      if (activeTus) {
-        activeTus.abort(true).catch(() => {});
-        activeTus = null;
-      }
-      clearNoProgress();
-      log.info("drawer: upload cancel requested");
-    }, totalBytes);
-    if (accepted === false) {
-      state.optimistic = false;
-      updateBusy();
-      return;
-    }
-    state.progress = { phase: "decoding", message: "Starting upload…", fraction: 0 };
-    render();
-    const upload = new Upload(file, {
-      endpoint: UPLOAD_ENDPOINT,
-      chunkSize: UPLOAD_CHUNK_BYTES,
-      retryDelays: [0, 1000, 3000, 5000, 1e4],
-      removeFingerprintOnSuccess: true,
-      metadata: { filename: fileName, extension: EXTENSION_IDENTIFIER },
-      onError: (err) => {
-        activeTus = null;
-        if (cancelled)
-          return;
-        log.error("drawer: tus upload failed", err);
-        state.optimistic = false;
-        state.progress = { phase: "error", message: `Upload failed: ${errMsg(err)}`, fraction: null };
-        state.notices = [errMsg(err)];
-        opts.onImportError?.(`Upload failed: ${errMsg(err)}`);
-        importBtn.disabled = false;
-        render();
-      },
-      onProgress: (sent, total) => {
-        const frac = total > 0 ? sent / total : null;
-        state.progress = {
-          phase: "decoding",
-          message: `Uploading (${frac != null ? Math.round(frac * 100) : 0}%)…`,
-          fraction: frac
-        };
-        opts.onUploadProgress?.(sent, total);
-        render();
-      },
-      onSuccess: () => {
-        activeTus = null;
-        if (cancelled)
-          return;
-        const uploadId = (upload.url ?? "").split("/").filter(Boolean).pop() ?? "";
-        if (!uploadId) {
-          state.optimistic = false;
-          state.progress = { phase: "error", message: "Upload finished but no id was returned", fraction: null };
-          opts.onImportError?.("Upload finished but no id was returned");
-          importBtn.disabled = false;
-          render();
-          return;
-        }
-        log.info(`drawer: upload complete uploadId=${uploadId} — requesting import`);
-        state.progress = { phase: "translating", message: "Processing on server…", fraction: null };
-        render();
-        sendToBackend({ type: "import_card_from_upload", uploadId, fileName });
-        armProcessingTimeout(PROCESSING_TIMEOUT_MS);
-      }
-    });
-    activeTus = upload;
-    try {
-      const prev = await upload.findPreviousUploads();
-      if (cancelled)
-        return;
-      if (prev[0])
-        upload.resumeFromPreviousUpload(prev[0]);
-    } catch {}
-    if (!cancelled)
-      upload.start();
-  }
-  function clearNoProgress() {
-    if (noProgressTimer) {
-      clearTimeout(noProgressTimer);
-      noProgressTimer = undefined;
-    }
-  }
-  function armProcessingTimeout(timeoutMs) {
-    clearNoProgress();
-    noProgressTimer = setTimeout(() => {
-      noProgressTimer = undefined;
-      log.warn(`drawer: no import_progress within ${timeoutMs}ms; the import may still be processing`);
-    }, timeoutMs);
-  }
-  const updateBusy = () => setButtonBusy(importBtn, state.optimistic ? "Importing…" : "Upload file…", state.optimistic, state.optimistic || currentTask() !== null);
-  const unsubBusy = subscribeTask(updateBusy);
-  updateBusy();
-  importBtn.addEventListener("click", () => {
-    onImportClicked();
-  });
-  async function listAllRegexRows(query) {
-    const params = new URLSearchParams(query);
-    const characterId = params.get("character_id");
-    const rows = [];
-    let total = 0;
-    do {
-      const page = await hostCall("regex.list", {
-        scope: characterId ? "character" : "global",
-        ...characterId ? { scopeId: characterId } : {},
-        limit: 200,
-        offset: rows.length
-      });
-      rows.push(...page.data);
-      total = page.total;
-      if (page.data.length === 0)
-        break;
-    } while (rows.length < total);
-    return rows;
-  }
-  async function deleteRegexRows(ids) {
-    const count = await hostCall("regex.delete", { ids: [...ids] });
-    if (count !== ids.length)
-      throw new Error(`Regex deletion count ${count}/${ids.length}`);
-  }
-  async function onInstallRegexScripts(msg) {
-    log.info(`drawer: install_regex_scripts characterId=${msg.characterId} name=${msg.characterName} count=${msg.scripts.length}`);
-    const sampleDisplay = msg.scripts.find((s) => s.target === "display");
-    if (sampleDisplay) {
-      log.info(`drawer: first display rule name=${sampleDisplay.name} ` + `scope=${sampleDisplay.scope} scope_id=${sampleDisplay.scope_id} ` + `sub_macros=${sampleDisplay.substitute_macros} find=${JSON.stringify(sampleDisplay.find_regex).slice(0, 100)} ` + `replace[0..400]=${JSON.stringify(sampleDisplay.replace_string).slice(0, 400)}`);
-    }
-    let replacementVerified = false;
-    let cleanupCompleted = !msg.cleanupStale;
-    try {
-      const rows = await listAllRegexRows(`scope=character&character_id=${encodeURIComponent(msg.characterId)}`);
-      const plan = planCardRegexCleanup(rows, msg.characterId, msg.scripts);
-      if (!plan.verified)
-        throw new Error("replacement rows could not be verified");
-      replacementVerified = true;
-      if (msg.cleanupStale) {
-        if (plan.staleIds.length > 0) {
-          await deleteRegexRows(plan.staleIds);
-          log.info(`drawer: removed ${plan.staleIds.length} verified stale card regex row(s) char=${msg.characterId}`);
-        }
-        cleanupCompleted = true;
-      }
-    } catch (err) {
-      log.warn(`drawer: post-install verification or stale cleanup failed; existing rows were kept`, err);
-    }
-    if (msg.requestId) {
-      sendToBackend({
-        type: "regex_scripts_installed",
-        requestId: msg.requestId,
-        ok: replacementVerified,
-        cleanupCompleted
-      });
-    }
-  }
-  async function cleanupCharacterArtifacts(characterId, worldBookIds) {
-    try {
-      const rows = await listAllRegexRows(`scope=character&character_id=${encodeURIComponent(characterId)}`);
-      const ids = rows.filter((row) => row.scope === "character" && row.scope_id === characterId).map((row) => row.id);
-      if (ids.length)
-        await deleteRegexRows(ids);
-    } catch (error) {
-      log.warn("Character regex cleanup failed", error);
-    }
-    for (const id of worldBookIds) {
+      deps.onStart();
       try {
-        await hostCall("worldbook.delete", { id });
-      } catch (error) {
-        log.warn(`World book cleanup failed id=${id}`, error);
-      }
-    }
-  }
-  async function installModuleArtifacts(msg) {
-    log.info(`drawer.installModuleArtifacts: char=${msg.characterId} module=${msg.moduleId} ` + `regexScripts=${msg.regexScripts.length}`);
-    const worldBookId = null;
-    const regexScriptIds = [];
-    let regexInstallOk = msg.cleanupStale;
-    let cleanupCompleted = !msg.cleanupStale;
-    let liveRows = [];
-    if (regexInstallOk) {
-      try {
-        const listQuery = msg.characterId === null ? "scope=global" : `scope=character&character_id=${encodeURIComponent(msg.characterId)}`;
-        liveRows = await listAllRegexRows(listQuery);
-        if (msg.cleanupStale) {
-          const plan = planModuleRegexCleanup(liveRows, msg.moduleId, msg.regexScripts);
-          if (!plan.verified)
-            throw new Error("replacement rows could not be verified");
-          if (plan.staleIds.length > 0) {
-            await deleteRegexRows(plan.staleIds);
-            const stale = new Set(plan.staleIds);
-            liveRows = liveRows.filter((row) => !stale.has(row.id));
-          }
-          cleanupCompleted = true;
-        }
-        const recovered = recoverModuleRegexScriptIds(msg.moduleId, msg.regexScripts, liveRows);
-        regexScriptIds.push(...recovered.ids);
-        if (!recovered.exact) {
-          regexInstallOk = false;
-          log.warn(`drawer.installModuleArtifacts: could not verify one live row per source rule ` + `for module=${msg.moduleId}; previous tracking is preserved`);
-        }
+        deps.sendToBackend(request.message(id));
       } catch (err) {
-        regexInstallOk = false;
-        log.warn(`drawer.installModuleArtifacts: verification/cleanup failed; existing rows were kept`, err);
+        finish();
+        report(request, errMsg2(err));
       }
-    }
-    sendToBackend({
-      type: "module_artifacts_installed",
-      ...msg.requestId ? { requestId: msg.requestId } : {},
-      characterId: msg.characterId,
-      moduleId: msg.moduleId,
-      worldBookId,
-      regexScriptIds,
-      ok: regexInstallOk,
-      cleanupCompleted
-    });
-  }
-  async function uninstallModuleArtifacts(msg) {
-    log.info(`drawer.uninstallModuleArtifacts: char=${msg.characterId} module=${msg.moduleId} ` + `worldBookId=${msg.worldBookId ?? "null"} regex=${msg.regexScriptIds.length}`);
-    let ok = true;
-    if (msg.worldBookId && msg.characterId !== null) {
-      try {
-        const character = await hostCall("character.get", { id: msg.characterId });
-        if (character?.world_book_ids?.includes(msg.worldBookId)) {
-          await hostCall("character.linkBooks", {
-            id: msg.characterId,
-            worldBookIds: character.world_book_ids.filter((id) => id !== msg.worldBookId)
-          });
-        }
-        await hostCall("worldbook.delete", { id: msg.worldBookId });
-      } catch (error) {
-        ok = false;
-        log.warn("Module world book removal failed", error);
-      }
-    }
-    try {
-      const query = msg.characterId === null ? "scope=global" : `scope=character&character_id=${encodeURIComponent(msg.characterId)}`;
-      const rows = await listAllRegexRows(query);
-      const ids = new Set(msg.regexScriptIds);
-      for (const row of rows) {
-        const metadata = row.metadata?._risu;
-        if (row.scope === (msg.characterId === null ? "global" : "character") && (msg.characterId === null || row.scope_id === msg.characterId) && metadata?.module_id === msg.moduleId)
-          ids.add(row.id);
-      }
-      if (ids.size)
-        await deleteRegexRows([...ids]);
-    } catch (error) {
-      ok = false;
-      log.warn("Module regex removal failed", error);
-    }
-    sendToBackend({
-      type: "module_artifacts_uninstalled",
-      characterId: msg.characterId,
-      moduleId: msg.moduleId,
-      ok
-    });
-  }
-  function handleBackendMessage(msg) {
-    if (!isLogTransportNoise(msg.type))
-      log.info(`drawer.handle: ${msg.type}`);
-    switch (msg.type) {
-      case "cards_updated":
-        log.info(`drawer.cards_updated: count=${msg.cards.length}`);
-        state.cards = msg.cards;
-        render();
-        break;
-      case "cleanup_character_artifacts":
-        cleanupCharacterArtifacts(msg.characterId, msg.worldBookIds);
-        break;
-      case "install_module_artifacts":
-        installModuleArtifacts(msg);
-        break;
-      case "uninstall_module_artifacts":
-        uninstallModuleArtifacts(msg);
-        break;
-      case "import_progress":
-        log.info(`drawer.import_progress: phase=${msg.phase} frac=${msg.fraction ?? "?"}`);
-        clearNoProgress();
-        state.progress = {
-          phase: msg.phase,
-          message: msg.message,
-          fraction: msg.fraction ?? null
-        };
-        if (msg.phase === "done") {
-          state.optimistic = false;
-          importBtn.disabled = false;
-        } else if (msg.phase === "error") {
-          state.optimistic = false;
-          importBtn.disabled = false;
-          if (msg.error)
-            state.notices = [msg.error];
-          log.warn(`drawer: import error surfaced: ${msg.error ?? "(no detail)"}`);
-        }
-        render();
-        break;
-      case "install_regex_scripts":
-        onInstallRegexScripts(msg);
-        break;
-      case "notify_legacy_card_needs_reimport":
-        break;
-      case "error":
-        log.error(`drawer.error: ${msg.message}`);
-        break;
-    }
-    updateBusy();
-  }
-  render();
-  log.info("cards-panel: ready");
-  return {
-    handleBackendMessage,
-    destroy() {
-      log.info("cards-panel: destroy");
-      unsubBusy();
-      clearNoProgress();
-      try {
-        root.replaceChildren();
-      } catch {}
-    }
-  };
-}
-
-// src/ui/variables-tab.ts
-var SUB_TABS = [
-  { id: "local", label: "Local", title: "Chat-scoped variables. setvar / setChatVar / Lua setState write here." },
-  { id: "lumi", label: "Lumi", title: "Lumi-native global + chat scopes. Read-only, Risu cards do not use these." }
-];
-function mountVariablesPanel(opts) {
-  const { sendToBackend, log } = opts;
-  log.info("variables-panel: mounting");
-  const root = opts.root;
-  root.classList.add("risu-vars-drawer");
-  const intro = document.createElement("p");
-  intro.className = "rv-intro";
-  intro.textContent = "Live macro variables for the active chat.";
-  root.appendChild(intro);
-  const toolbar = document.createElement("div");
-  toolbar.className = "rv-toolbar";
-  const filterInput = document.createElement("input");
-  filterInput.type = "text";
-  filterInput.className = "rv-filter";
-  filterInput.placeholder = "Filter by key or value…";
-  filterInput.spellcheck = false;
-  toolbar.appendChild(filterInput);
-  const refreshBtn = document.createElement("button");
-  refreshBtn.type = "button";
-  refreshBtn.className = "lrm-btn";
-  refreshBtn.textContent = "Refresh";
-  refreshBtn.title = "Re-fetch the snapshot.";
-  toolbar.appendChild(refreshBtn);
-  const copyBtn = document.createElement("button");
-  copyBtn.type = "button";
-  copyBtn.className = "lrm-btn";
-  copyBtn.textContent = "Copy JSON";
-  copyBtn.title = "Copy snapshot to clipboard.";
-  toolbar.appendChild(copyBtn);
-  root.appendChild(toolbar);
-  const status = document.createElement("div");
-  status.className = "rv-status";
-  root.appendChild(status);
-  const subnav = document.createElement("div");
-  subnav.className = "lr-subtabs";
-  subnav.setAttribute("role", "tablist");
-  root.appendChild(subnav);
-  const subnavBtns = new Map;
-  for (const def of SUB_TABS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "lr-subtab";
-    btn.textContent = def.label;
-    btn.title = def.title;
-    btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", "false");
-    btn.addEventListener("click", () => activateSubTab(def.id));
-    subnav.appendChild(btn);
-    subnavBtns.set(def.id, btn);
-  }
-  const body = document.createElement("div");
-  body.className = "lr-vars-body";
-  root.appendChild(body);
-  let activeChatId = null;
-  let snapshot = null;
-  let filterTerm = "";
-  let activeSubTab = "local";
-  const editBuffers = new Map;
-  const addRow = {
-    local: { open: false, name: "", value: "" },
-    lumi: { open: false, name: "", value: "" }
-  };
-  function activateSubTab(id) {
-    if (activeSubTab === id)
-      return;
-    activeSubTab = id;
-    log.info(`variables-tab: subtab → ${id}`);
-    render();
-  }
-  function renderSubnav() {
-    for (const [id, btn] of subnavBtns) {
-      const sel = id === activeSubTab;
-      btn.classList.toggle("lr-subtab-active", sel);
-      btn.setAttribute("aria-selected", sel ? "true" : "false");
-    }
-  }
-  function renderStatus() {
-    if (!activeChatId) {
-      status.textContent = "Open a Risu chat to see variables.";
-      status.classList.remove("rv-status-error");
-      return;
-    }
-    if (!snapshot || snapshot.chatId !== activeChatId) {
-      status.textContent = `Loading variables for chat ${shortId(activeChatId)}…`;
-      status.classList.remove("rv-status-error");
-      return;
-    }
-    const t = countTotals(snapshot);
-    const ts = formatTime(snapshot.ts);
-    status.textContent = `chat ${shortId(snapshot.chatId)} · seq ${snapshot.seq} · ` + `local=${t.local} lumi=${t.global + t.chat} · ` + `updated ${ts}`;
-    status.classList.remove("rv-status-error");
-  }
-  function renderBody() {
-    body.replaceChildren();
-    if (!activeChatId || !snapshot || snapshot.chatId !== activeChatId) {
-      const empty = document.createElement("div");
-      empty.className = "rv-empty";
-      empty.textContent = activeChatId ? "Waiting for backend…" : "No active Risu chat.";
-      body.appendChild(empty);
-      return;
-    }
-    switch (activeSubTab) {
-      case "local":
-        body.appendChild(renderLocalPanel());
-        break;
-      case "lumi":
-        body.appendChild(renderLumiPanel());
-        break;
-    }
-  }
-  function renderLocalPanel() {
-    const wrap = document.createElement("section");
-    wrap.className = "lr-var-section";
-    const note = document.createElement("p");
-    note.className = "lr-var-note";
-    note.textContent = "Chat-scoped variables. Risu setvar / setChatVar / Lua setState write here. " + "Lua state keys (__name) are JSON-encoded.";
-    wrap.appendChild(note);
-    const term = filterTerm.toLowerCase();
-    const local = snapshot.scopes.local;
-    const rows = sortedKeys(local).filter((name) => {
-      if (!term)
-        return true;
-      const v = local[name] ?? "";
-      return name.toLowerCase().includes(term) || v.toLowerCase().includes(term);
-    });
-    const list = document.createElement("div");
-    list.className = "lr-var-list";
-    if (rows.length === 0 && !addRow.local.open) {
-      const empty = document.createElement("div");
-      empty.className = "rv-empty";
-      empty.textContent = term ? `No matches for "${filterTerm}".` : "(empty)";
-      list.appendChild(empty);
-    } else {
-      for (const name of rows) {
-        const value = local[name] ?? "";
-        list.appendChild(renderEditableRow({
-          subtab: "local",
-          name,
-          value,
-          isLuaState: name.startsWith("__"),
-          onCommit: (next) => sendSetLocal(name, next),
-          onReset: null,
-          allowDelete: true,
-          onDelete: () => sendDeleteLocal(name)
-        }));
-      }
-    }
-    if (addRow.local.open)
-      list.appendChild(renderAddRow("local"));
-    wrap.appendChild(list);
-    if (!addRow.local.open) {
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "lrm-btn lr-var-add-btn";
-      addBtn.textContent = "+ Add variable";
-      addBtn.addEventListener("click", () => {
-        addRow.local = { open: true, name: "", value: "" };
-        render();
-      });
-      wrap.appendChild(addBtn);
-    }
-    return wrap;
-  }
-  function renderLumiPanel() {
-    const wrap = document.createElement("section");
-    wrap.className = "lr-var-section";
-    const note = document.createElement("p");
-    note.className = "lr-var-note";
-    note.textContent = "Lumi-native scopes (read-only). Most Risu cards don't touch these; " + "surfaced for diagnostics and Lumi-native card interop.";
-    wrap.appendChild(note);
-    const term = filterTerm.toLowerCase();
-    let any = false;
-    for (const [label, rec] of [
-      ["Global", snapshot.scopes.global],
-      ["Chat", snapshot.scopes.chat]
-    ]) {
-      const keys = sortedKeys(rec).filter((name) => {
-        if (!term)
-          return true;
-        const v = rec[name] ?? "";
-        return name.toLowerCase().includes(term) || v.toLowerCase().includes(term);
-      });
-      const sec = document.createElement("div");
-      sec.className = "lr-var-subsection";
-      const head = document.createElement("h4");
-      head.className = "lr-var-subsection-title";
-      head.textContent = `${label} · ${keys.length}${term ? ` of ${Object.keys(rec).length}` : ""}`;
-      sec.appendChild(head);
-      const list = document.createElement("div");
-      list.className = "lr-var-list";
-      if (keys.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "rv-empty";
-        empty.textContent = term ? "(no matches)" : "(empty)";
-        list.appendChild(empty);
-      } else {
-        any = true;
-        for (const name of keys) {
-          list.appendChild(renderReadonlyRow(name, rec[name] ?? ""));
-        }
-      }
-      sec.appendChild(list);
-      wrap.appendChild(sec);
-    }
-    if (!any && !term) {
-      const note2 = document.createElement("div");
-      note2.className = "rv-empty";
-      note2.textContent = "Both Lumi-native scopes are empty for this chat.";
-      wrap.appendChild(note2);
-    }
-    return wrap;
-  }
-  function renderEditableRow(o) {
-    const row = document.createElement("div");
-    row.className = "lr-var-row";
-    if (o.isOverride)
-      row.classList.add("lr-var-row-overridden");
-    const head = document.createElement("div");
-    head.className = "lr-var-head";
-    const nameEl = document.createElement("span");
-    nameEl.className = "lr-var-name";
-    nameEl.textContent = o.name;
-    nameEl.title = o.name;
-    head.appendChild(nameEl);
-    if (o.isOverride) {
-      const flag = document.createElement("span");
-      flag.className = "lr-var-flag";
-      flag.textContent = "override";
-      flag.title = o.originalValue !== undefined ? `Card default: ${o.originalValue}` : "No card default — override-only.";
-      head.appendChild(flag);
-    }
-    if (o.isLuaState) {
-      const flag = document.createElement("span");
-      flag.className = "lr-var-flag lr-var-flag-lua";
-      flag.textContent = "lua";
-      flag.title = "Lua state. Value is JSON-encoded.";
-      head.appendChild(flag);
-    }
-    row.appendChild(head);
-    const bufKey = `${o.subtab}:${o.name}`;
-    const buffered = editBuffers.get(bufKey);
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "lr-var-input";
-    input.value = buffered ?? o.value;
-    input.spellcheck = false;
-    input.addEventListener("input", () => {
-      editBuffers.set(bufKey, input.value);
-    });
-    input.addEventListener("change", commit);
-    input.addEventListener("blur", commit);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        commit();
-        input.blur();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        input.value = o.value;
-        editBuffers.delete(bufKey);
-        input.blur();
-      }
-    });
-    row.appendChild(input);
-    const actions = document.createElement("span");
-    actions.className = "lr-var-actions";
-    if (o.onReset) {
-      const reset = document.createElement("button");
-      reset.type = "button";
-      reset.className = "lr-var-action";
-      reset.textContent = "Reset";
-      reset.title = o.originalValue !== undefined ? `Restore card default: "${o.originalValue}"` : "Remove this override.";
-      reset.addEventListener("click", (e) => {
-        e.stopPropagation();
-        editBuffers.delete(bufKey);
-        o.onReset?.();
-      });
-      actions.appendChild(reset);
-    }
-    if (o.allowDelete && o.onDelete) {
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "lr-var-action lr-var-action-danger";
-      del.textContent = "×";
-      del.title = `Delete "${o.name}"`;
-      del.setAttribute("aria-label", `Delete ${o.name}`);
-      del.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (!window.confirm(`Delete variable "${o.name}"?
-
-If the character has a default for this key, getChatVar will fall back to it. Otherwise reads return the literal string "null".`))
-          return;
-        editBuffers.delete(bufKey);
-        o.onDelete?.();
-      });
-      actions.appendChild(del);
-    }
-    row.appendChild(actions);
-    return row;
-    function commit() {
-      const next = input.value;
-      editBuffers.delete(bufKey);
-      if (next !== o.value)
-        o.onCommit(next);
-    }
-  }
-  function renderReadonlyRow(name, value) {
-    const row = document.createElement("div");
-    row.className = "lr-var-row lr-var-row-readonly";
-    const head = document.createElement("div");
-    head.className = "lr-var-head";
-    const nameEl = document.createElement("span");
-    nameEl.className = "lr-var-name";
-    nameEl.textContent = name;
-    nameEl.title = name;
-    head.appendChild(nameEl);
-    row.appendChild(head);
-    const valEl = document.createElement("div");
-    valEl.className = "lr-var-value-readonly";
-    const isLong = value.length > 200 || value.includes(`
-`);
-    if (!isLong) {
-      valEl.textContent = value;
-      valEl.title = value;
-    } else {
-      valEl.textContent = value.slice(0, 200) + "…";
-      valEl.title = "Click to expand";
-      valEl.classList.add("lr-var-value-long");
-      valEl.addEventListener("click", () => {
-        if (valEl.classList.contains("lr-var-value-expanded")) {
-          valEl.textContent = value.slice(0, 200) + "…";
-          valEl.classList.remove("lr-var-value-expanded");
-        } else {
-          valEl.textContent = value;
-          valEl.classList.add("lr-var-value-expanded");
-        }
-      });
-    }
-    row.appendChild(valEl);
-    return row;
-  }
-  function renderAddRow(subtab) {
-    const wrap = document.createElement("div");
-    wrap.className = "lr-var-row lr-var-row-add";
-    const buf = addRow[subtab];
-    const nameInput = document.createElement("input");
-    nameInput.type = "text";
-    nameInput.className = "lr-var-name-input";
-    nameInput.placeholder = "name";
-    nameInput.value = buf.name;
-    nameInput.spellcheck = false;
-    nameInput.addEventListener("input", () => {
-      buf.name = nameInput.value;
-    });
-    nameInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        valueInput.focus();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        cancel();
-      }
-    });
-    const valueInput = document.createElement("input");
-    valueInput.type = "text";
-    valueInput.className = "lr-var-input";
-    valueInput.placeholder = "value";
-    valueInput.value = buf.value;
-    valueInput.spellcheck = false;
-    valueInput.addEventListener("input", () => {
-      buf.value = valueInput.value;
-    });
-    valueInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        commit();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        cancel();
-      }
-    });
-    const actions = document.createElement("span");
-    actions.className = "lr-var-actions";
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "lr-var-action lr-var-action-primary";
-    saveBtn.textContent = "Add";
-    saveBtn.addEventListener("click", commit);
-    actions.appendChild(saveBtn);
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "lr-var-action";
-    cancelBtn.textContent = "Cancel";
-    cancelBtn.addEventListener("click", cancel);
-    actions.appendChild(cancelBtn);
-    wrap.appendChild(nameInput);
-    wrap.appendChild(valueInput);
-    wrap.appendChild(actions);
-    queueMicrotask(() => nameInput.focus());
-    return wrap;
-    function commit() {
-      const name = buf.name.trim();
-      if (name.length === 0) {
-        nameInput.focus();
+    },
+    handleBackendMessage(msg) {
+      if (msg.type !== "operation_progress" || msg.operationId !== pending?.id)
         return;
-      }
-      if (subtab === "local")
-        sendSetLocal(name, buf.value);
-      addRow[subtab] = { open: false, name: "", value: "" };
-      render();
-    }
-    function cancel() {
-      addRow[subtab] = { open: false, name: "", value: "" };
-      render();
-    }
-  }
-  function sendSetLocal(key, value) {
-    if (!activeChatId)
-      return;
-    log.info(`variables-tab: set_variable chat=${activeChatId} key=${key} len=${value.length}`);
-    sendToBackend({
-      type: "set_variable",
-      chatId: activeChatId,
-      scope: "local",
-      key,
-      value
-    });
-  }
-  function sendDeleteLocal(key) {
-    if (!activeChatId)
-      return;
-    log.info(`variables-tab: delete_variable chat=${activeChatId} key=${key}`);
-    sendToBackend({
-      type: "delete_variable",
-      chatId: activeChatId,
-      scope: "local",
-      key
-    });
-  }
-  function render() {
-    renderSubnav();
-    renderStatus();
-    renderBody();
-  }
-  let filterTimer;
-  filterInput.addEventListener("input", () => {
-    if (filterTimer !== undefined)
-      window.clearTimeout(filterTimer);
-    filterTimer = window.setTimeout(() => {
-      filterTerm = filterInput.value.trim();
-      renderBody();
-    }, 60);
-  });
-  refreshBtn.addEventListener("click", () => {
-    if (!activeChatId) {
-      log.info("variables-tab: refresh clicked but no active chat");
-      return;
-    }
-    log.info(`variables-tab: refresh chat=${activeChatId}`);
-    sendToBackend({ type: "request_variables_snapshot", chatId: activeChatId });
-  });
-  copyBtn.addEventListener("click", () => {
-    if (!snapshot)
-      return;
-    const payload = JSON.stringify(snapshot, null, 2);
-    navigator.clipboard?.writeText(payload).then(() => {
-      const original = copyBtn.textContent;
-      copyBtn.textContent = "Copied!";
-      window.setTimeout(() => {
-        copyBtn.textContent = original;
-      }, 1200);
-    }, (err) => log.warn("variables-tab: copy failed", err));
-  });
-  function handleBackendMessage(msg) {
-    if (msg.type !== "set_variables")
-      return;
-    log.info(`variables-tab.set_variables: chatId=${msg.chatId} seq=${msg.seq} ts=${msg.ts}`);
-    if (activeChatId !== null && msg.chatId !== activeChatId)
-      return;
-    if (snapshot && snapshot.chatId === msg.chatId && snapshot.seq > msg.seq) {
-      log.info(`variables-tab: ignoring older snapshot seq=${msg.seq} (have=${snapshot.seq})`);
-      return;
-    }
-    snapshot = {
-      chatId: msg.chatId,
-      seq: msg.seq,
-      scopes: msg.scopes,
-      defaults: msg.defaults,
-      defaultsCardSide: msg.defaultsCardSide ?? msg.defaults,
-      characterId: msg.characterId ?? null,
-      ts: msg.ts
-    };
-    render();
-  }
-  function setActiveChatId(chatId) {
-    if (activeChatId === chatId)
-      return;
-    log.info(`variables-tab.setActiveChatId: ${activeChatId ?? "null"} -> ${chatId ?? "null"}`);
-    activeChatId = chatId;
-    editBuffers.clear();
-    addRow.local = { open: false, name: "", value: "" };
-    if (chatId) {
-      if (snapshot && snapshot.chatId !== chatId)
-        snapshot = null;
-      sendToBackend({ type: "request_variables_snapshot", chatId });
-    } else {
-      snapshot = null;
-    }
-    render();
-  }
-  render();
-  log.info("variables-panel: ready");
-  return {
-    handleBackendMessage,
-    setActiveChatId,
+      if (msg.phase !== "done" && msg.phase !== "error")
+        return;
+      const { request } = pending;
+      finish();
+      if (msg.phase === "error")
+        report(request, msg.error ?? msg.message);
+    },
     destroy() {
-      log.info("variables-panel: destroy");
-      try {
-        root.replaceChildren();
-      } catch {}
+      if (!pending)
+        return;
+      const { id } = pending;
+      pending = null;
+      finishTask(id);
     }
-  };
-}
-function sortedKeys(rec) {
-  return Object.keys(rec).sort((a, b) => a.localeCompare(b));
-}
-function shortId(id) {
-  return id.length > 12 ? id.slice(0, 8) + "…" : id;
-}
-function formatTime(ts) {
-  const d = new Date(ts);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
-}
-function countTotals(snap) {
-  return {
-    local: Object.keys(snap.scopes.local).length,
-    global: Object.keys(snap.scopes.global).length,
-    chat: Object.keys(snap.scopes.chat).length
   };
 }
 
@@ -32978,40 +30163,38 @@ function createSearchableSelect(opts) {
   let destroyed = false;
   const root = document.createElement("button");
   root.type = "button";
-  root.className = "lr-ss-trigger" + (opts.className ? " " + opts.className : "");
+  root.className = "lr-select" + (opts.className ? " " + opts.className : "");
   root.setAttribute("aria-haspopup", "listbox");
   root.setAttribute("aria-expanded", "false");
   root.setAttribute("aria-controls", componentId + "-panel");
   if (opts.id)
     root.id = opts.id;
   const triggerLabel = document.createElement("span");
-  triggerLabel.className = "lr-ss-trigger-label";
+  triggerLabel.className = "lr-select-label";
   root.appendChild(triggerLabel);
-  const chevron = document.createElement("span");
-  chevron.className = "lr-ss-chevron";
-  chevron.setAttribute("aria-hidden", "true");
-  chevron.textContent = "▾";
-  root.appendChild(chevron);
+  root.appendChild(icon("down"));
   const panel = document.createElement("div");
-  panel.className = "lr-ss-panel";
+  panel.className = "lr-surface lr-select-panel";
   panel.id = componentId + "-panel";
   panel.style.display = "none";
   panel.setAttribute("role", "dialog");
   const searchWrap = document.createElement("div");
-  searchWrap.className = "lr-ss-search-wrap";
+  searchWrap.className = "lr-select-search";
   const searchInput = document.createElement("input");
   searchInput.type = "text";
-  searchInput.className = "lr-ss-search";
+  searchInput.className = "lr-input";
   searchInput.placeholder = opts.searchPlaceholder ?? "Search…";
   searchInput.autocomplete = "off";
   searchInput.spellcheck = false;
   searchInput.setAttribute("role", "combobox");
   searchInput.setAttribute("aria-autocomplete", "list");
+  searchInput.setAttribute("aria-expanded", "true");
+  searchInput.setAttribute("aria-label", opts.searchPlaceholder ?? "Search");
   searchInput.setAttribute("aria-controls", componentId + "-list");
   searchWrap.appendChild(searchInput);
   panel.appendChild(searchWrap);
   const listEl = document.createElement("ul");
-  listEl.className = "lr-ss-list";
+  listEl.className = "lr-select-list";
   listEl.id = componentId + "-list";
   listEl.setAttribute("role", "listbox");
   panel.appendChild(listEl);
@@ -33025,14 +30208,14 @@ function createSearchableSelect(opts) {
     const sel = selectedItem();
     if (sel) {
       triggerLabel.textContent = sel.label;
-      triggerLabel.classList.remove("lr-ss-placeholder");
+      triggerLabel.classList.remove("lr-select-placeholder");
       if (sel.title)
         root.title = sel.title;
       else
         root.removeAttribute("title");
     } else {
       triggerLabel.textContent = opts.placeholder ?? "Select…";
-      triggerLabel.classList.add("lr-ss-placeholder");
+      triggerLabel.classList.add("lr-select-placeholder");
       root.removeAttribute("title");
     }
   }
@@ -33059,13 +30242,14 @@ function createSearchableSelect(opts) {
         return false;
       });
     }
-    activeIndex = filtered.length > 0 ? 0 : -1;
+    activeIndex = filtered.findIndex((it) => !it.disabled);
   }
   function renderList() {
     listEl.replaceChildren();
+    syncActiveDescendant();
     if (filtered.length === 0) {
       const empty = document.createElement("li");
-      empty.className = "lr-ss-empty";
+      empty.className = "lr-select-empty";
       empty.textContent = opts.emptyMessage ?? "No matches";
       listEl.appendChild(empty);
       return;
@@ -33075,34 +30259,32 @@ function createSearchableSelect(opts) {
       const it = filtered[i];
       if (it.group !== undefined && it.group !== lastGroup) {
         const header = document.createElement("li");
-        header.className = "lr-ss-group";
+        header.className = "lr-select-group";
         header.setAttribute("role", "presentation");
         header.textContent = it.group;
         listEl.appendChild(header);
         lastGroup = it.group;
       }
       const li = document.createElement("li");
-      li.className = "lr-ss-option";
+      li.className = "lr-select-option";
+      li.id = `${componentId}-option-${i}`;
       li.setAttribute("role", "option");
       li.setAttribute("data-value", it.value);
       li.setAttribute("data-index", String(i));
       if (it.disabled)
         li.setAttribute("aria-disabled", "true");
       if (it.value === value) {
-        li.classList.add("lr-ss-option-selected");
         li.setAttribute("aria-selected", "true");
       }
       if (i === activeIndex)
-        li.classList.add("lr-ss-option-active");
+        li.classList.add("lr-select-option-active");
       if (it.title)
         li.title = it.title;
       const labelEl = document.createElement("span");
-      labelEl.className = "lr-ss-option-label";
       labelEl.textContent = it.label;
       li.appendChild(labelEl);
       if (it.secondary) {
-        const sec = document.createElement("span");
-        sec.className = "lr-ss-option-secondary";
+        const sec = document.createElement("small");
         sec.textContent = it.secondary;
         li.appendChild(sec);
       }
@@ -33123,14 +30305,21 @@ function createSearchableSelect(opts) {
       listEl.appendChild(li);
     }
   }
+  function syncActiveDescendant() {
+    if (activeIndex >= 0)
+      searchInput.setAttribute("aria-activedescendant", `${componentId}-option-${activeIndex}`);
+    else
+      searchInput.removeAttribute("aria-activedescendant");
+  }
   function updateActiveHighlight() {
-    const options = listEl.querySelectorAll(".lr-ss-option");
+    const options = listEl.querySelectorAll(".lr-select-option");
     options.forEach((el) => {
       const idx = Number(el.getAttribute("data-index"));
-      el.classList.toggle("lr-ss-option-active", idx === activeIndex);
+      el.classList.toggle("lr-select-option-active", idx === activeIndex);
     });
+    syncActiveDescendant();
     if (activeIndex >= 0) {
-      const target = listEl.querySelector(`.lr-ss-option[data-index="${activeIndex}"]`);
+      const target = listEl.querySelector(`.lr-select-option[data-index="${activeIndex}"]`);
       if (target) {
         const lt = target.offsetTop;
         const lb = lt + target.offsetHeight;
@@ -33151,19 +30340,11 @@ function createSearchableSelect(opts) {
     opts.onChange(value, it);
   }
   function moveActive(delta) {
-    if (filtered.length === 0)
+    const enabled = filtered.flatMap((item, index) => item.disabled ? [] : [index]);
+    if (enabled.length === 0)
       return;
-    let i = activeIndex < 0 ? 0 : activeIndex + delta;
-    if (i < 0)
-      i = filtered.length - 1;
-    if (i >= filtered.length)
-      i = 0;
-    while (filtered[i] && filtered[i].disabled) {
-      i = (i + (delta >= 0 ? 1 : -1) + filtered.length) % filtered.length;
-      if (i === activeIndex)
-        break;
-    }
-    activeIndex = i;
+    const at = enabled.indexOf(activeIndex);
+    activeIndex = at < 0 ? enabled[0] : enabled[(at + delta + enabled.length) % enabled.length];
     updateActiveHighlight();
   }
   function positionPanel() {
@@ -33235,6 +30416,7 @@ function createSearchableSelect(opts) {
       return;
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopImmediatePropagation();
       close();
     }
   }
@@ -33244,6 +30426,8 @@ function createSearchableSelect(opts) {
     renderList();
   });
   searchInput.addEventListener("keydown", (e) => {
+    if (e.isComposing)
+      return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       moveActive(1);
@@ -33252,24 +30436,18 @@ function createSearchableSelect(opts) {
       moveActive(-1);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (activeIndex < 0 && filtered.length > 0)
-        activeIndex = 0;
       if (activeIndex >= 0)
         commitSelection(activeIndex);
     } else if (e.key === "Tab") {
       close();
     } else if (e.key === "Home") {
       e.preventDefault();
-      if (filtered.length > 0) {
-        activeIndex = 0;
-        updateActiveHighlight();
-      }
+      activeIndex = filtered.findIndex((it) => !it.disabled);
+      updateActiveHighlight();
     } else if (e.key === "End") {
       e.preventDefault();
-      if (filtered.length > 0) {
-        activeIndex = filtered.length - 1;
-        updateActiveHighlight();
-      }
+      activeIndex = filtered.map((it) => !it.disabled).lastIndexOf(true);
+      updateActiveHighlight();
     }
   });
   root.addEventListener("click", (e) => {
@@ -33328,2789 +30506,910 @@ function createSearchableSelect(opts) {
   };
 }
 
-// src/ui/logs-tab.ts
-var STATUS_POLL_MS = 1000;
-var LEVEL_OPTIONS = [
-  { value: "silent", label: "Silent", title: "Drop everything, including errors. Same as logging off but the master switch stays on." },
-  { value: "error", label: "Error", title: "Errors only." },
-  { value: "warn", label: "Warn", title: "Errors + warnings." },
-  { value: "info", label: "Info (default)", title: "Lifecycle events: chat open/close, import phases, generation start/end, button clicks." },
-  { value: "debug", label: "Debug", title: "Per-call internals: resolveReadonly, ensureActiveCardForChat, refreshBgHtml, macroInterceptor enter/exit." },
-  { value: "trace", label: "Trace", title: "Everything: WS frame traffic, [macro-tap], per-Lua-call ctx, periodic summaries. Very noisy." }
+// src/ui/library/names.ts
+function cardOriginalName(card) {
+  return card.character_name ?? "(character missing)";
+}
+function cardName(card) {
+  return getTranslateEnabled() && card.translated_character_name || cardOriginalName(card);
+}
+function moduleName(mod) {
+  return getTranslateEnabled() && mod.translatedName || mod.name;
+}
+var painted = new WeakMap;
+function paintTranslated(node, original, cached, translate, show) {
+  if (!getTranslateEnabled()) {
+    painted.delete(node);
+    show(original);
+    return;
+  }
+  const last = painted.get(node);
+  const known = cached || (last?.original === original ? last.translated : undefined);
+  const state = { original, ...known ? { translated: known } : {} };
+  painted.set(node, state);
+  show(known ?? original);
+  if (known || !original)
+    return;
+  translate(original).then((translated) => {
+    if (!translated || translated === original || painted.get(node)?.original !== original)
+      return;
+    painted.set(node, { original, translated });
+    show(translated);
+  });
+}
+function paintCardName(node, card) {
+  const original = cardOriginalName(card);
+  const show = (text) => {
+    node.textContent = text;
+    node.title = text === original ? "" : original;
+  };
+  if (card.character_name === null) {
+    show(original);
+    return;
+  }
+  paintTranslated(node, original, card.translated_character_name, (text) => {
+    setCharacterScopeLang(card.character_id, dominantScriptLang([text]));
+    return translateCharacterName(card.character_id, text);
+  }, show);
+}
+function pickerItem(value, name, translated, fallback) {
+  const showTranslated = getTranslateEnabled() && !!translated;
+  const label = (showTranslated ? translated : name) || fallback;
+  const searchTerms = [name, translated ?? ""].filter((term) => term && term !== label);
+  return {
+    value,
+    label,
+    ...showTranslated && name && translated !== name ? { secondary: name } : {},
+    ...searchTerms.length ? { searchTerms } : {}
+  };
+}
+function moduleItems(modules) {
+  return [...modules].sort((a, b) => b.uploaded_at - a.uploaded_at).map((mod) => pickerItem(mod.id, mod.name, mod.translatedName, mod.id));
+}
+function cardItem(card) {
+  return pickerItem(card.character_id, card.character_name ?? "", card.translated_character_name, card.character_id);
+}
+function matches(query, ...terms) {
+  const needle = query.trim().toLocaleLowerCase();
+  return !needle || terms.some((term) => term?.toLocaleLowerCase().includes(needle));
+}
+var UNITS = [
+  ["year", 31536000000],
+  ["month", 2592000000],
+  ["week", 604800000],
+  ["day", 86400000],
+  ["hour", 3600000],
+  ["minute", 60000]
 ];
-function mountLogsPanel(opts) {
-  const { root, sendToBackend, log } = opts;
-  log.info("logs-tab: mounting");
-  const state = {
-    enabled: false,
-    includeChatData: false,
-    level: "info",
-    eventCount: 0,
-    bufferBytes: 0,
-    backendStateKnown: false,
-    lastDownloadAt: null,
-    lastError: null
-  };
-  root.classList.add("lr-logs-panel");
-  const wrap = document.createElement("div");
-  wrap.className = "lr-logs";
-  root.appendChild(wrap);
-  const intro = document.createElement("p");
-  intro.className = "lr-logs-intro";
-  intro.textContent = "Capture diagnostics for a bug report. Download turns logging off.";
-  wrap.appendChild(intro);
-  const enableRow = makeCheckboxRow({
-    id: "lr-logs-enable",
-    label: "Enable logging",
-    title: "Capture events into a downloadable bundle.",
-    onChange: (checked) => {
-      sendToBackend({
-        type: "log_set_state",
-        enabled: checked,
-        includeChatData: state.includeChatData,
-        level: state.level
-      });
-    }
-  });
-  wrap.appendChild(enableRow.row);
-  const chatRow = makeCheckboxRow({
-    id: "lr-logs-include-chat",
-    label: "Include chat data",
-    title: "Off: message content and DOM are redacted. On: full chat data captured.",
-    onChange: (checked) => {
-      sendToBackend({
-        type: "log_set_state",
-        enabled: state.enabled,
-        includeChatData: checked,
-        level: state.level
-      });
-    }
-  });
-  wrap.appendChild(chatRow.row);
-  const levelRow = document.createElement("div");
-  levelRow.className = "lr-logs-row";
-  const levelLabel = document.createElement("label");
-  levelLabel.htmlFor = "lr-logs-level";
-  levelLabel.textContent = "Verbosity";
-  levelLabel.title = "Threshold for which logs are recorded. Higher levels include lower ones.";
-  const levelSelect = createSearchableSelect({
-    id: "lr-logs-level",
-    className: "lr-logs-trigger",
-    placeholder: "Verbosity",
-    searchPlaceholder: "Search levels…",
-    items: LEVEL_OPTIONS.map((opt) => ({
-      value: opt.value,
-      label: opt.label,
-      title: opt.title,
-      secondary: opt.title
-    })),
-    onChange(value) {
-      if (value === null)
-        return;
-      const next = value;
-      log.info(`logs-tab: level set to ${next}`);
-      sendToBackend({
-        type: "log_set_state",
-        enabled: state.enabled,
-        includeChatData: state.includeChatData,
-        level: next
-      });
-    }
-  });
-  levelRow.appendChild(levelLabel);
-  levelRow.appendChild(levelSelect.root);
-  wrap.appendChild(levelRow);
-  const status = document.createElement("div");
-  status.className = "lr-logs-status";
-  wrap.appendChild(status);
-  const downloadBtn = document.createElement("button");
-  downloadBtn.type = "button";
-  downloadBtn.className = "lr-logs-download";
-  downloadBtn.textContent = "Download";
-  downloadBtn.title = "Save the bundle and turn logging off.";
-  downloadBtn.addEventListener("click", () => {
-    if (!state.enabled && totals().events === 0) {
-      flash("Nothing to download. Enable logging first.");
-      return;
-    }
-    log.info("logs-tab: requesting export");
-    sendToBackend({ type: "log_request_export" });
-    flash("Preparing bundle…");
-  });
-  wrap.appendChild(downloadBtn);
-  const clearBtn = document.createElement("button");
-  clearBtn.type = "button";
-  clearBtn.className = "lr-logs-clear";
-  clearBtn.textContent = "Clear";
-  clearBtn.title = "Drop buffered events.";
-  clearBtn.addEventListener("click", () => {
-    sendToBackend({ type: "log_clear" });
-  });
-  wrap.appendChild(clearBtn);
-  const flashEl = document.createElement("div");
-  flashEl.className = "lr-logs-flash";
-  wrap.appendChild(flashEl);
-  let flashTimer;
-  function flash(text) {
-    flashEl.textContent = text;
-    if (flashTimer !== undefined)
-      window.clearTimeout(flashTimer);
-    flashTimer = window.setTimeout(() => {
-      flashEl.textContent = "";
-    }, 6000);
-  }
-  function totals() {
-    const local = logStore.getState();
-    return {
-      events: state.eventCount + local.eventCount,
-      bytes: state.bufferBytes + local.bufferBytes
-    };
-  }
-  function render() {
-    enableRow.input.checked = state.enabled;
-    chatRow.input.checked = state.includeChatData;
-    chatRow.input.disabled = !state.enabled;
-    chatRow.row.classList.toggle("lr-logs-row-disabled", !state.enabled);
-    if (levelSelect.getValue() !== state.level)
-      levelSelect.setValue(state.level);
-    const levelTxt = `level=${state.level}`;
-    if (!state.backendStateKnown) {
-      status.textContent = `Loading state… · ${levelTxt}`;
-    } else {
-      const { events, bytes } = totals();
-      const kb = (bytes / 1024).toFixed(1);
-      status.textContent = state.enabled ? `${events} events, ${kb} KB · ${levelTxt}` : `Off. ${events} events, ${kb} KB · ${levelTxt}.`;
-    }
-    if (state.lastError) {
-      status.textContent += `  ·  ${state.lastError}`;
-    }
-  }
-  sendToBackend({ type: "log_request_state" });
-  render();
-  const poll = window.setInterval(() => {
-    if (!state.enabled) {
-      render();
-      return;
-    }
-    sendToBackend({ type: "log_request_state" });
-  }, STATUS_POLL_MS);
-  function handleBackendMessage(msg) {
-    if (msg.type === "log_state_pushed") {
-      state.enabled = msg.enabled;
-      state.includeChatData = msg.includeChatData;
-      if (msg.level !== undefined)
-        state.level = msg.level;
-      state.eventCount = msg.eventCount;
-      state.bufferBytes = msg.bufferBytes;
-      state.backendStateKnown = true;
-      render();
-    } else if (msg.type === "log_export_pushed") {
-      state.lastDownloadAt = Date.now();
-      flash("Bundle downloaded. Logging is off.");
-    }
-  }
-  function destroy() {
-    log.info("logs-tab: destroy");
-    window.clearInterval(poll);
-    if (flashTimer !== undefined)
-      window.clearTimeout(flashTimer);
-    levelSelect.destroy();
-    while (root.firstChild)
-      root.removeChild(root.firstChild);
-  }
-  return { handleBackendMessage, destroy };
-}
-function makeCheckboxRow(opts) {
-  const row = document.createElement("div");
-  row.className = "lr-logs-row";
-  const input = document.createElement("input");
-  input.type = "checkbox";
-  input.id = opts.id;
-  const label = document.createElement("label");
-  label.htmlFor = opts.id;
-  label.textContent = opts.label;
-  label.title = opts.title;
-  input.addEventListener("change", () => opts.onChange(input.checked));
-  row.appendChild(input);
-  row.appendChild(label);
-  return { row, input };
+var relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+function timeAgo(timestamp) {
+  const elapsed = Date.now() - timestamp;
+  const unit = UNITS.find(([, ms]) => elapsed >= ms);
+  return unit ? relative.format(-Math.floor(elapsed / unit[1]), unit[0]) : "just now";
 }
 
-// src/ui/virtual-grid.ts
-function createVirtualGrid(opts) {
-  const host = document.createElement("div");
-  if (opts.hostClassName)
-    host.className = opts.hostClassName;
-  const inner = document.createElement("div");
-  if (opts.innerClassName)
-    inner.className = opts.innerClassName;
-  inner.style.position = "relative";
-  host.appendChild(inner);
-  const tileNodes = new Map;
-  const state = { columns: 1, tileW: 0 };
-  const overscan = opts.overscanRows ?? 2;
-  const rowH = opts.rowHeight;
-  function recomputeLayout() {
-    const items = opts.getItems();
-    const containerW = host.clientWidth || opts.minTileWidth || 1;
-    const minW = opts.minTileWidth ?? Number.POSITIVE_INFINITY;
-    state.columns = Math.max(1, Number.isFinite(minW) ? Math.floor(containerW / minW) : 1);
-    state.tileW = containerW / state.columns;
-    const rows = Math.ceil(items.length / state.columns);
-    inner.style.height = `${rows * rowH}px`;
+// src/ui/library/rows.ts
+class RowList {
+  host;
+  key;
+  create;
+  rows = new Map;
+  constructor(host, key, create) {
+    this.host = host;
+    this.key = key;
+    this.create = create;
   }
-  function placeTile(node, index) {
-    const row = Math.floor(index / state.columns);
-    const col = index % state.columns;
-    node.style.position = "absolute";
-    node.style.top = `${row * rowH}px`;
-    node.style.left = `${col * state.tileW}px`;
-    node.style.width = `${state.tileW}px`;
-    node.style.height = `${rowH}px`;
-    node.style.boxSizing = "border-box";
-  }
-  function renderWindow() {
-    const items = opts.getItems();
-    if (items.length === 0) {
-      for (const [, node] of tileNodes)
-        node.remove();
-      tileNodes.clear();
-      return;
-    }
-    const top = host.scrollTop;
-    const bottom = top + (host.clientHeight || 1);
-    const totalRows = Math.ceil(items.length / state.columns);
-    const startRow = Math.max(0, Math.floor(top / rowH) - overscan);
-    const endRow = Math.min(totalRows, Math.ceil(bottom / rowH) + overscan);
-    const startIdx = startRow * state.columns;
-    const endIdx = Math.min(items.length, endRow * state.columns);
-    const wanted = new Set;
-    for (let i = startIdx;i < endIdx; i++)
-      wanted.add(i);
-    if (opts.pinnedIndices) {
-      for (const i of opts.pinnedIndices()) {
-        if (i >= 0 && i < items.length)
-          wanted.add(i);
-      }
-    }
-    for (const [i, node] of tileNodes) {
-      if (!wanted.has(i)) {
-        node.remove();
-        tileNodes.delete(i);
-      }
-    }
-    for (const i of wanted) {
-      const existing = tileNodes.get(i);
-      if (existing) {
-        placeTile(existing, i);
+  sync(items, visible = items) {
+    const focused = this.host.contains(document.activeElement) ? document.activeElement : null;
+    const keys = new Set(items.map(this.key));
+    for (const [key, row] of this.rows) {
+      if (keys.has(key))
         continue;
-      }
-      const item = items[i];
-      if (item === undefined)
-        continue;
-      const tile = opts.renderItem(item, i);
-      placeTile(tile, i);
-      inner.appendChild(tile);
-      tileNodes.set(i, tile);
+      row.destroy();
+      row.root.remove();
+      this.rows.delete(key);
     }
-  }
-  function rerenderAll() {
-    inner.replaceChildren();
-    tileNodes.clear();
-    recomputeLayout();
-    renderWindow();
-  }
-  let destroyed = false;
-  let scrollPending = false;
-  let scrollRaf = null;
-  const onScroll = () => {
-    if (scrollPending)
-      return;
-    scrollPending = true;
-    scrollRaf = requestAnimationFrame(() => {
-      scrollPending = false;
-      scrollRaf = null;
-      if (destroyed)
-        return;
-      renderWindow();
-    });
-  };
-  host.addEventListener("scroll", onScroll);
-  let ro = null;
-  let initialRaf = null;
-  if (typeof ResizeObserver !== "undefined") {
-    let firstObservation = true;
-    ro = new ResizeObserver(() => {
-      if (destroyed)
-        return;
-      const prevColumns = state.columns;
-      const prevTileW = state.tileW;
-      recomputeLayout();
-      if (firstObservation || state.columns !== prevColumns || Math.abs(state.tileW - prevTileW) > 0.5) {
-        rerenderAll();
-        firstObservation = false;
-      } else {
-        renderWindow();
-      }
-    });
-    ro.observe(host);
-  } else {
-    initialRaf = requestAnimationFrame(() => {
-      initialRaf = null;
-      if (destroyed)
-        return;
-      recomputeLayout();
-      renderWindow();
-    });
-  }
-  function invalidate() {
-    recomputeLayout();
-    renderWindow();
-  }
-  function refresh() {
-    rerenderAll();
-  }
-  function destroy() {
-    destroyed = true;
-    if (initialRaf !== null)
-      cancelAnimationFrame(initialRaf);
-    if (scrollRaf !== null)
-      cancelAnimationFrame(scrollRaf);
-    host.removeEventListener("scroll", onScroll);
-    if (ro)
-      ro.disconnect();
-    inner.replaceChildren();
-    tileNodes.clear();
-  }
-  return { host, inner, invalidate, refresh, destroy };
-}
-
-// src/ui/chip-multi-select.ts
-function createChipMultiSelect(opts) {
-  let items = opts.items.slice();
-  let selected = new Set(opts.selectedValues ?? []);
-  let disabled = false;
-  let expanded = false;
-  let destroyed = false;
-  const collapsedLimit = Math.max(1, opts.collapsedChipLimit ?? 8);
-  const root = document.createElement("div");
-  root.className = "lr-chip-select" + (opts.className ? ` ${opts.className}` : "");
-  const chips = document.createElement("div");
-  chips.className = "lr-chip-select-chips";
-  root.appendChild(chips);
-  const toolbar = document.createElement("div");
-  toolbar.className = "lr-chip-select-toolbar";
-  root.appendChild(toolbar);
-  const count = document.createElement("span");
-  count.className = "lr-chip-select-count";
-  const selectAllBtn = document.createElement("button");
-  selectAllBtn.type = "button";
-  selectAllBtn.className = "lr-chip-select-action";
-  selectAllBtn.textContent = "Select all";
-  const clearBtn = document.createElement("button");
-  clearBtn.type = "button";
-  clearBtn.className = "lr-chip-select-action";
-  clearBtn.textContent = "Clear";
-  let selector;
-  function selectedValues() {
-    return [...selected];
-  }
-  function itemByValue() {
-    return new Map(items.map((item) => [item.value, item]));
-  }
-  function searchableItems() {
-    return items.map((item) => {
-      if (!selected.has(item.value))
-        return item;
-      const selectedHint = "Selected - choose to remove";
-      return {
-        ...item,
-        secondary: item.secondary ? `${item.secondary} · ${selectedHint}` : selectedHint
-      };
-    });
-  }
-  function emitChange() {
-    opts.onChange(selectedValues());
-  }
-  function toggleValue(value) {
-    const item = items.find((candidate) => candidate.value === value);
-    if (!item || item.disabled || disabled)
-      return;
-    if (selected.has(value))
-      selected.delete(value);
-    else
-      selected.add(value);
-    sync();
-    emitChange();
-  }
-  selector = createSearchableSelect({
-    items: searchableItems(),
-    placeholder: opts.placeholder ?? "Search and select…",
-    searchPlaceholder: opts.searchPlaceholder ?? "Search…",
-    emptyMessage: opts.emptySearchMessage ?? "No matches",
-    className: "lr-chip-select-trigger",
-    onChange(value) {
-      if (value !== null)
-        toggleValue(value);
-    }
-  });
-  toolbar.appendChild(selector.root);
-  toolbar.appendChild(count);
-  if (opts.showBulkActions !== false) {
-    toolbar.appendChild(selectAllBtn);
-    toolbar.appendChild(clearBtn);
-  }
-  function makeChip(value, item) {
-    const chip = document.createElement("span");
-    chip.className = "lr-chip-select-chip";
-    chip.setAttribute("data-value", value);
-    if (!item || item.danger)
-      chip.classList.add("lr-chip-select-chip-missing");
-    const label = document.createElement("span");
-    label.className = "lr-chip-select-chip-label";
-    label.textContent = item?.label ?? value;
-    label.title = item?.title ?? item?.label ?? value;
-    chip.appendChild(label);
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "lr-chip-select-chip-x";
-    remove.textContent = "×";
-    remove.title = `Remove ${label.textContent}`;
-    remove.disabled = disabled;
-    remove.addEventListener("click", () => {
-      if (disabled)
-        return;
-      selected.delete(value);
-      sync();
-      emitChange();
-    });
-    chip.appendChild(remove);
-    return chip;
-  }
-  function renderChips() {
-    chips.replaceChildren();
-    const values = selectedValues();
-    if (values.length === 0) {
-      const empty = document.createElement("span");
-      empty.className = "lr-chip-select-empty";
-      empty.textContent = opts.emptySelectionMessage ?? "None selected";
-      chips.appendChild(empty);
-      chips.classList.remove("lr-chip-select-chips-expanded");
-      return;
-    }
-    const byValue = itemByValue();
-    const visible = expanded ? values : values.slice(0, collapsedLimit);
-    for (const value of visible)
-      chips.appendChild(makeChip(value, byValue.get(value)));
-    if (values.length > collapsedLimit) {
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "lr-chip-select-more";
-      toggle.textContent = expanded ? "Show less" : `+${values.length - collapsedLimit} more`;
-      toggle.disabled = disabled;
-      toggle.addEventListener("click", () => {
-        expanded = !expanded;
-        renderChips();
-      });
-      chips.appendChild(toggle);
-    }
-    chips.classList.toggle("lr-chip-select-chips-expanded", expanded);
-  }
-  function sync() {
-    selector.setItems(searchableItems());
-    selector.setValue(null);
-    selector.setDisabled(disabled || items.length === 0);
-    const selectable = items.filter((item) => !item.disabled);
-    const allSelected = selectable.length > 0 && selectable.every((item) => selected.has(item.value));
-    selectAllBtn.disabled = disabled || selectable.length === 0 || allSelected;
-    clearBtn.disabled = disabled || selected.size === 0;
-    count.textContent = `${selected.size} selected`;
-    renderChips();
-  }
-  selectAllBtn.addEventListener("click", () => {
-    if (disabled)
-      return;
     for (const item of items) {
-      if (!item.disabled)
-        selected.add(item.value);
+      const key = this.key(item);
+      let row = this.rows.get(key);
+      if (!row)
+        this.rows.set(key, row = this.create(item));
+      row.update(item);
     }
-    sync();
-    emitChange();
+    const shown = new Set(visible.map((item) => this.rows.get(this.key(item)).root));
+    for (const row of this.rows.values())
+      if (!shown.has(row.root))
+        row.root.remove();
+    let cursor = this.host.firstElementChild;
+    for (const root of shown) {
+      if (root === cursor)
+        cursor = cursor.nextElementSibling;
+      else
+        this.host.insertBefore(root, cursor);
+    }
+    if (focused && focused !== document.activeElement && focused.isConnected)
+      focused.focus({ preventScroll: true });
+  }
+  destroy() {
+    for (const row of this.rows.values())
+      row.destroy();
+    this.rows.clear();
+  }
+}
+
+// src/ui/library/search-list.ts
+var SEARCH_DEBOUNCE_MS = 80;
+function createSearchList(opts) {
+  let items = null;
+  let query = "";
+  let timer;
+  const search = searchField(opts.placeholder, (value) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      query = value;
+      render(items);
+    }, SEARCH_DEBOUNCE_MS);
   });
-  clearBtn.addEventListener("click", () => {
-    if (disabled || selected.size === 0)
-      return;
-    selected.clear();
-    expanded = false;
-    sync();
-    emitChange();
-  });
-  sync();
+  search.input.spellcheck = false;
+  const count = el("span", "lr-muted lr-library-count");
+  count.setAttribute("role", "status");
+  const toolbar = el("div", "lr-toolbar", search.root, count);
+  const noMatch = el("p", "lr-muted");
+  const list = el("div", "lr-list");
+  const loading = skeleton(3, opts.loadingLabel);
+  const root = el("div", "lr-stack lr-stack-tight", toolbar, loading, opts.empty, noMatch, list);
+  const rows = new RowList(list, opts.key, opts.createRow);
+  function render(next) {
+    items = next;
+    const all = items ?? [];
+    const filtering = query.trim() !== "";
+    const visible = filtering ? all.filter((item) => matches(query, ...opts.terms(item))) : all;
+    loading.hidden = items !== null;
+    opts.empty.hidden = items === null || all.length > 0;
+    toolbar.hidden = all.length < opts.searchFrom && !search.input.value;
+    count.textContent = filtering && all.length ? `${visible.length} of ${all.length}` : "";
+    noMatch.hidden = !all.length || visible.length > 0;
+    noMatch.textContent = noMatch.hidden ? "" : `No matches for "${query}".`;
+    list.hidden = visible.length === 0;
+    rows.sync(all, visible);
+  }
+  render(null);
   return {
     root,
-    getSelectedValues: selectedValues,
-    setSelectedValues(values) {
-      selected = new Set(values);
-      if (selected.size <= collapsedLimit)
-        expanded = false;
-      sync();
-    },
-    setItems(next) {
-      items = next.slice();
-      sync();
-    },
-    setDisabled(next) {
-      disabled = next;
-      sync();
-    },
+    render,
     destroy() {
-      if (destroyed)
-        return;
-      destroyed = true;
-      selector.destroy();
-      root.replaceChildren();
+      clearTimeout(timer);
+      rows.destroy();
     }
   };
 }
 
-// src/ui/settings-tab.ts
-var SAMPLER_DEFS = [
-  { key: "temperature", label: "Temperature", type: "float", min: 0, max: 2, step: 0.01, defaultHint: 1 },
-  { key: "maxTokens", label: "Max Response", type: "int", min: 1, max: 128000, step: 1, defaultHint: 16384 },
-  { key: "contextSize", label: "Context Size", type: "int", min: 1, max: 2000000, step: 1, defaultHint: 128000 },
-  { key: "topP", label: "Top P", type: "float", min: 0, max: 1, step: 0.01, defaultHint: 0.95 },
-  { key: "minP", label: "Min P", type: "float", min: 0, max: 1, step: 0.01, defaultHint: 0 },
-  { key: "topK", label: "Top K", type: "int", min: 0, max: 500, step: 1, defaultHint: 0 },
-  { key: "frequencyPenalty", label: "Freq Penalty", type: "float", min: 0, max: 2, step: 0.01, defaultHint: 0 },
-  { key: "presencePenalty", label: "Pres Penalty", type: "float", min: 0, max: 2, step: 0.01, defaultHint: 0 },
-  { key: "repetitionPenalty", label: "Rep Penalty", type: "float", min: 0, max: 2, step: 0.01, defaultHint: 0 }
-];
-function mountSettingsPanel(opts) {
-  const { sendToBackend, log } = opts;
-  log.info("settings-panel: mounting");
-  const root = opts.root;
-  root.classList.add("risu-settings-drawer");
-  let settings = null;
-  let connections = null;
-  let imageConnections = null;
-  const status = document.createElement("div");
-  status.className = "rs-status";
-  root.appendChild(status);
-  const SUB_TABS = [
-    { id: "aux", label: "Auxiliary", title: "Aux model, used by Lua's axLLMMain / axLLM calls." },
-    { id: "sub", label: "Sub", title: "Submodel, used by V2 runLLM(model='submodel'). Falls back to Aux when empty." },
-    { id: "image", label: "Image", title: "Image generation profile and NovelAI settings." },
-    { id: "debug", label: "Debug", title: "Capture toggles, parity toggles, and diagnostic logs." },
-    { id: "cleanup", label: "Cleanup", title: "Find and delete orphaned image assets that no live character or module references." }
-  ];
-  const subnav = document.createElement("div");
-  subnav.className = "lr-subtabs";
-  subnav.setAttribute("role", "tablist");
-  root.appendChild(subnav);
-  const subnavBtns = new Map;
-  for (const def of SUB_TABS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "lr-subtab";
-    btn.textContent = def.label;
-    btn.title = def.title;
-    btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", "false");
-    btn.addEventListener("click", () => activateSubTab(def.id));
-    subnav.appendChild(btn);
-    subnavBtns.set(def.id, btn);
-  }
-  let activeSubTab = "aux";
-  function buildModelChannel(channel, introText) {
-    const isAux = channel === "aux";
-    const prefix = `rs-${channel}`;
-    const body = document.createElement("section");
-    body.className = "lr-settings-tab-body";
-    const intro = document.createElement("p");
-    intro.className = "lr-settings-intro";
-    intro.textContent = introText;
-    body.appendChild(intro);
-    const connRow = document.createElement("div");
-    connRow.className = "rs-row";
-    const connLabel = document.createElement("label");
-    connLabel.className = "rs-label";
-    connLabel.textContent = "Connection";
-    connLabel.htmlFor = `${prefix}-conn`;
-    connRow.appendChild(connLabel);
-    const connSelect = createSearchableSelect({
-      id: `${prefix}-conn`,
-      className: "rs-trigger",
-      placeholder: "Loading connections…",
-      searchPlaceholder: "Search connections…",
-      emptyMessage: "No matching connections",
-      items: [],
-      onChange(value) {
-        log.info(`settings-tab: ${isAux ? "" : "submodel "}connection changed to "${value ?? (isAux ? "<default>" : "<inherit-aux>")}"`);
-        sendToBackend({
-          type: "update_settings",
-          patch: { [isAux ? "auxConnectionId" : "submodelConnectionId"]: value }
-        });
-      }
-    });
-    connRow.appendChild(connSelect.root);
-    body.appendChild(connRow);
-    const modelRow = document.createElement("div");
-    modelRow.className = "rs-row";
-    const modelLabel = document.createElement("label");
-    modelLabel.className = "rs-label";
-    modelLabel.textContent = "Model override";
-    modelLabel.htmlFor = `${prefix}-model`;
-    modelRow.appendChild(modelLabel);
-    const modelInput = document.createElement("input");
-    modelInput.id = `${prefix}-model`;
-    modelInput.type = "text";
-    modelInput.className = "rs-input";
-    modelInput.placeholder = "(use connection default)";
-    modelInput.spellcheck = false;
-    modelRow.appendChild(modelInput);
-    body.appendChild(modelRow);
-    const buttonRow = document.createElement("div");
-    buttonRow.className = "rs-row rs-row-buttons";
-    const saveModelBtn = document.createElement("button");
-    saveModelBtn.type = "button";
-    saveModelBtn.className = "lrm-btn lrm-btn-primary";
-    saveModelBtn.textContent = "Save";
-    saveModelBtn.title = "Save the model override.";
-    buttonRow.appendChild(saveModelBtn);
-    const resetBtn = document.createElement("button");
-    resetBtn.type = "button";
-    resetBtn.className = "lrm-btn";
-    resetBtn.textContent = "Reset";
-    resetBtn.title = isAux ? "Clear connection and model." : "Clear submodel fields.";
-    buttonRow.appendChild(resetBtn);
-    const refreshBtn = isAux ? document.createElement("button") : null;
-    if (refreshBtn) {
-      refreshBtn.type = "button";
-      refreshBtn.className = "lrm-btn";
-      refreshBtn.textContent = "Refresh";
-      refreshBtn.title = "Re-fetch connection list.";
-      buttonRow.appendChild(refreshBtn);
-    }
-    body.appendChild(buttonRow);
-    const samplersSection = document.createElement("div");
-    samplersSection.className = "rs-subsection";
-    const samplersHeader = document.createElement("div");
-    samplersHeader.className = "rs-subsection-header";
-    const samplersTitle = document.createElement("h4");
-    samplersTitle.className = "rs-subsection-title";
-    samplersTitle.textContent = "Samplers";
-    samplersTitle.title = isAux ? "Drag to set, double-click to reset, empty falls back to connection preset." : "Drag to set, double-click to reset.";
-    samplersHeader.appendChild(samplersTitle);
-    samplersSection.appendChild(samplersHeader);
-    const samplersListEl = document.createElement("div");
-    samplersListEl.className = "rs-samplers-list";
-    samplersSection.appendChild(samplersListEl);
-    body.appendChild(samplersSection);
-    const prefillSection = document.createElement("div");
-    prefillSection.className = "rs-subsection";
-    const prefillRow = document.createElement("label");
-    prefillRow.className = "rs-checkbox-row";
-    const prefillCheck = document.createElement("input");
-    prefillCheck.type = "checkbox";
-    prefillCheck.className = "rs-checkbox";
-    prefillCheck.id = isAux ? "rs-aux-prefill" : "rs-sub-prefill";
-    prefillRow.htmlFor = isAux ? "rs-aux-prefill" : "rs-sub-prefill";
-    const prefillText = document.createElement("span");
-    prefillText.className = "rs-checkbox-label";
-    prefillText.textContent = "Prefill compatibility";
-    prefillText.title = `Converts the assistant message prefill to a user message prepended with "Begin your response with: <prefill>" to be compatible with models that don't support it.`;
-    prefillRow.appendChild(prefillCheck);
-    prefillRow.appendChild(prefillText);
-    prefillSection.appendChild(prefillRow);
-    body.appendChild(prefillSection);
-    return { body, connSelect, modelInput, saveModelBtn, resetBtn, refreshBtn, samplersListEl, prefillCheck };
-  }
-  const { body: auxBody, connSelect, modelInput, saveModelBtn, resetBtn, refreshBtn, samplersListEl, prefillCheck: auxPrefillCheck } = buildModelChannel("aux", "Routes Lua's axLLMMain / axLLM calls through this connection. Useful for status-window updaters / classifiers separate from the main chat model.");
-  const {
-    body: subBody,
-    connSelect: submodelConnSelect,
-    modelInput: submodelModelInput,
-    saveModelBtn: submodelSaveModelBtn,
-    resetBtn: submodelResetBtn,
-    samplersListEl: submodelSamplersListEl,
-    prefillCheck: submodelPrefillCheck
-  } = buildModelChannel("submodel", "Routes V2-effect runLLM(model='submodel') calls through this connection. Cards use this for lightweight classifiers / status updaters separate from the main and aux models. Empty fields inherit from Aux.");
-  const debugBody = document.createElement("section");
-  debugBody.className = "lr-settings-tab-body";
-  const debugIntro = document.createElement("p");
-  debugIntro.className = "lr-settings-intro";
-  debugIntro.textContent = "Surface aux/submodel call payloads, capture diagnostic logs for bug reports, and tune Risu-parity toggles.";
-  debugBody.appendChild(debugIntro);
-  const debugCaptureSection = document.createElement("div");
-  debugCaptureSection.className = "rs-subsection";
-  const debugCaptureHeader = document.createElement("div");
-  debugCaptureHeader.className = "rs-subsection-header";
-  const debugCaptureTitle = document.createElement("h4");
-  debugCaptureTitle.className = "rs-subsection-title";
-  debugCaptureTitle.textContent = "Aux/Sub Debug Capture";
-  debugCaptureTitle.title = "Surface aux/submodel requests and responses in a corner panel.";
-  debugCaptureHeader.appendChild(debugCaptureTitle);
-  debugCaptureSection.appendChild(debugCaptureHeader);
-  const reqCheckRow = document.createElement("label");
-  reqCheckRow.className = "rs-checkbox-row";
-  const reqCheck = document.createElement("input");
-  reqCheck.type = "checkbox";
-  reqCheck.className = "rs-checkbox";
-  reqCheck.id = "rs-aux-debug-req";
-  reqCheckRow.htmlFor = "rs-aux-debug-req";
-  const reqText = document.createElement("span");
-  reqText.className = "rs-checkbox-label";
-  reqText.textContent = "Capture requests";
-  reqText.title = "Show outgoing aux/submodel call payloads in the panel.";
-  reqCheckRow.appendChild(reqCheck);
-  reqCheckRow.appendChild(reqText);
-  debugCaptureSection.appendChild(reqCheckRow);
-  const resCheckRow = document.createElement("label");
-  resCheckRow.className = "rs-checkbox-row";
-  const resCheck = document.createElement("input");
-  resCheck.type = "checkbox";
-  resCheck.className = "rs-checkbox";
-  resCheck.id = "rs-aux-debug-res";
-  resCheckRow.htmlFor = "rs-aux-debug-res";
-  const resText = document.createElement("span");
-  resText.className = "rs-checkbox-label";
-  resText.textContent = "Capture responses";
-  resText.title = "Show aux/submodel call responses (and errors) in the panel.";
-  resCheckRow.appendChild(resCheck);
-  resCheckRow.appendChild(resText);
-  debugCaptureSection.appendChild(resCheckRow);
-  debugBody.appendChild(debugCaptureSection);
-  const paritySectionHost = document.createElement("div");
-  paritySectionHost.className = "rs-subsection";
-  const parityHeader = document.createElement("div");
-  parityHeader.className = "rs-subsection-header";
-  const parityTitle = document.createElement("h4");
-  parityTitle.className = "rs-subsection-title";
-  parityTitle.textContent = "Parity toggles";
-  parityTitle.title = "Behaviour toggles ported from Risu's Advanced Settings. Flip only if a card needs legacy behaviour.";
-  parityHeader.appendChild(parityTitle);
-  paritySectionHost.appendChild(parityHeader);
-  const legacyMediaRow = document.createElement("label");
-  legacyMediaRow.className = "rs-checkbox-row";
-  const legacyMediaCheck = document.createElement("input");
-  legacyMediaCheck.type = "checkbox";
-  legacyMediaCheck.className = "rs-checkbox";
-  legacyMediaCheck.id = "rs-legacy-media";
-  legacyMediaRow.htmlFor = "rs-legacy-media";
-  const legacyMediaText = document.createElement("span");
-  legacyMediaText.className = "rs-checkbox-label";
-  legacyMediaText.textContent = "Legacy media findings";
-  legacyMediaText.title = "Disable the fuzzy-match fallback for asset macros. On = strict exact-match (Risu legacy).";
-  legacyMediaRow.appendChild(legacyMediaCheck);
-  legacyMediaRow.appendChild(legacyMediaText);
-  paritySectionHost.appendChild(legacyMediaRow);
-  debugBody.appendChild(paritySectionHost);
-  const importSectionHost = document.createElement("div");
-  importSectionHost.className = "rs-subsection";
-  const importHeader = document.createElement("div");
-  importHeader.className = "rs-subsection-header";
-  const importTitle = document.createElement("h4");
-  importTitle.className = "rs-subsection-title";
-  importTitle.textContent = "Import";
-  importHeader.appendChild(importTitle);
-  importSectionHost.appendChild(importHeader);
-  const skipThumbsRow = document.createElement("label");
-  skipThumbsRow.className = "rs-checkbox-row";
-  const skipThumbsCheck = document.createElement("input");
-  skipThumbsCheck.type = "checkbox";
-  skipThumbsCheck.className = "rs-checkbox";
-  skipThumbsCheck.id = "rs-skip-asset-thumbs";
-  skipThumbsRow.htmlFor = "rs-skip-asset-thumbs";
-  const skipThumbsText = document.createElement("span");
-  skipThumbsText.className = "rs-checkbox-label";
-  skipThumbsText.textContent = "Skip asset thumbnails";
-  skipThumbsText.title = "On by default. Upload card and module assets without generating thumbnails. Saves processing time and disk space. Applies to future imports only. Lumi surfaces that use thumbnails fall back to the full-size image.";
-  skipThumbsRow.appendChild(skipThumbsCheck);
-  skipThumbsRow.appendChild(skipThumbsText);
-  importSectionHost.appendChild(skipThumbsRow);
-  debugBody.appendChild(importSectionHost);
-  const logsHost = document.createElement("div");
-  logsHost.className = "rs-subsection lr-settings-logs-host";
-  const logsHeader = document.createElement("div");
-  logsHeader.className = "rs-subsection-header";
-  const logsTitle = document.createElement("h4");
-  logsTitle.className = "rs-subsection-title";
-  logsTitle.textContent = "Logs";
-  logsTitle.title = "Capture diagnostics for a bug report.";
-  logsHeader.appendChild(logsTitle);
-  logsHost.appendChild(logsHeader);
-  const logsMount = document.createElement("div");
-  logsHost.appendChild(logsMount);
-  debugBody.appendChild(logsHost);
-  const logsHandle = mountLogsPanel({ root: logsMount, sendToBackend, log });
-  const imageBody = document.createElement("section");
-  imageBody.className = "lr-settings-tab-body";
-  const imageIntro = document.createElement("p");
-  imageIntro.className = "lr-settings-intro";
-  imageIntro.textContent = "Configure image generation connection profile and NovelAI generation parameters for Lua generateImage calls.";
-  imageBody.appendChild(imageIntro);
-  const imgConnRow = document.createElement("div");
-  imgConnRow.className = "rs-row";
-  const imgConnLabel = document.createElement("label");
-  imgConnLabel.className = "rs-label";
-  imgConnLabel.textContent = "Image Connection";
-  imgConnLabel.htmlFor = "rs-img-conn";
-  imgConnRow.appendChild(imgConnLabel);
-  const imgConnSelect = createSearchableSelect({
-    id: "rs-img-conn",
-    className: "rs-trigger",
-    placeholder: "Loading image connections…",
-    searchPlaceholder: "Search image connections…",
-    emptyMessage: "No matching image connections",
-    items: [],
-    onChange(value) {
-      log.info(`settings-tab: image connection changed to "${value ?? "<default>"}"`);
-      sendToBackend({
-        type: "update_settings",
-        patch: { imageConnectionId: value }
-      });
-    }
+// src/ui/library/select-field.ts
+function selectField(label, hint, select, className = "") {
+  const node = field(label, hint, select.root, className);
+  const title = node.querySelector(".lr-field-label");
+  const base = select.root.getAttribute("aria-controls");
+  title.id = `${base}-label`;
+  select.root.id ||= `${base}-trigger`;
+  select.root.removeAttribute("aria-label");
+  select.root.setAttribute("aria-labelledby", `${title.id} ${select.root.id}`);
+  return node;
+}
+
+// src/ui/library/characters.ts
+function mountCharacters(ctx, openImport) {
+  const list = createSearchList({
+    placeholder: "Search characters…",
+    loadingLabel: "Loading characters",
+    searchFrom: 1,
+    empty: emptyState("person", "No characters yet", "Import a Risu card from a file, or browse RisuRealm.", button("Import a card", openImport, { icon: "upload" })),
+    key: (card) => card.character_id,
+    terms: (card) => [card.character_name, card.translated_character_name, card.character_id],
+    createRow: (card) => createCharacterRow(ctx, card)
   });
-  imgConnRow.appendChild(imgConnSelect.root);
-  imageBody.appendChild(imgConnRow);
-  const imgModelRow = document.createElement("div");
-  imgModelRow.className = "rs-row";
-  const imgModelLabel = document.createElement("label");
-  imgModelLabel.className = "rs-label";
-  imgModelLabel.textContent = "Model override";
-  imgModelLabel.htmlFor = "rs-img-model";
-  imgModelRow.appendChild(imgModelLabel);
-  const imgModelInput = document.createElement("input");
-  imgModelInput.id = "rs-img-model";
-  imgModelInput.type = "text";
-  imgModelInput.className = "rs-input";
-  imgModelInput.placeholder = "(use connection default)";
-  imgModelInput.spellcheck = false;
-  imgModelRow.appendChild(imgModelInput);
-  imageBody.appendChild(imgModelRow);
-  const imgBtnRow = document.createElement("div");
-  imgBtnRow.className = "rs-row rs-row-buttons";
-  const imgSaveModelBtn = document.createElement("button");
-  imgSaveModelBtn.type = "button";
-  imgSaveModelBtn.className = "lrm-btn lrm-btn-primary";
-  imgSaveModelBtn.textContent = "Save";
-  imgSaveModelBtn.title = "Save the image model override.";
-  imgBtnRow.appendChild(imgSaveModelBtn);
-  const imgResetBtn = document.createElement("button");
-  imgResetBtn.type = "button";
-  imgResetBtn.className = "lrm-btn";
-  imgResetBtn.textContent = "Reset";
-  imgResetBtn.title = "Clear image connection and model.";
-  imgBtnRow.appendChild(imgResetBtn);
-  const imgRefreshBtn = document.createElement("button");
-  imgRefreshBtn.type = "button";
-  imgRefreshBtn.className = "lrm-btn";
-  imgRefreshBtn.textContent = "Refresh";
-  imgRefreshBtn.title = "Re-fetch image connection list.";
-  imgBtnRow.appendChild(imgRefreshBtn);
-  imageBody.appendChild(imgBtnRow);
-  const naiSection = document.createElement("div");
-  naiSection.className = "rs-subsection";
-  const naiHeader = document.createElement("div");
-  naiHeader.className = "rs-subsection-header";
-  const naiTitle = document.createElement("h3");
-  naiTitle.className = "rs-subsection-title";
-  naiTitle.textContent = "NovelAI Settings";
-  naiHeader.appendChild(naiTitle);
-  const naiDesc = document.createElement("p");
-  naiDesc.className = "rs-subsection-desc";
-  naiDesc.textContent = "Parameters passed when generating images via NovelAI image profile.";
-  naiHeader.appendChild(naiDesc);
-  naiSection.appendChild(naiHeader);
-  const resRow = document.createElement("div");
-  resRow.className = "rs-row";
-  const resLabel = document.createElement("label");
-  resLabel.className = "rs-label";
-  resLabel.textContent = "Resolution";
-  resLabel.htmlFor = "rs-nai-res";
-  resRow.appendChild(resLabel);
-  const resInput = document.createElement("input");
-  resInput.id = "rs-nai-res";
-  resInput.type = "text";
-  resInput.className = "rs-input";
-  resInput.placeholder = "832x1216 (Portrait)";
-  resRow.appendChild(resInput);
-  naiSection.appendChild(resRow);
-  const samplerRow = document.createElement("div");
-  samplerRow.className = "rs-row";
-  const samplerLabel = document.createElement("label");
-  samplerLabel.className = "rs-label";
-  samplerLabel.textContent = "Sampler";
-  samplerLabel.htmlFor = "rs-nai-sampler";
-  samplerRow.appendChild(samplerLabel);
-  const samplerInput = document.createElement("input");
-  samplerInput.id = "rs-nai-sampler";
-  samplerInput.type = "text";
-  samplerInput.className = "rs-input";
-  samplerInput.placeholder = "k_euler_ancestral";
-  samplerRow.appendChild(samplerInput);
-  naiSection.appendChild(samplerRow);
-  const sgRow = document.createElement("div");
-  sgRow.className = "rs-row";
-  const stepsLabel = document.createElement("label");
-  stepsLabel.className = "rs-label";
-  stepsLabel.textContent = "Steps (1-50)";
-  stepsLabel.htmlFor = "rs-nai-steps";
-  sgRow.appendChild(stepsLabel);
-  const stepsInput = document.createElement("input");
-  stepsInput.id = "rs-nai-steps";
-  stepsInput.type = "number";
-  stepsInput.min = "1";
-  stepsInput.max = "50";
-  stepsInput.className = "rs-input";
-  sgRow.appendChild(stepsInput);
-  const guidanceLabel = document.createElement("label");
-  guidanceLabel.className = "rs-label";
-  guidanceLabel.textContent = "Guidance (Scale)";
-  guidanceLabel.htmlFor = "rs-nai-guidance";
-  sgRow.appendChild(guidanceLabel);
-  const guidanceInput = document.createElement("input");
-  guidanceInput.id = "rs-nai-guidance";
-  guidanceInput.type = "number";
-  guidanceInput.step = "0.5";
-  guidanceInput.min = "1";
-  guidanceInput.max = "20";
-  guidanceInput.className = "rs-input";
-  sgRow.appendChild(guidanceInput);
-  naiSection.appendChild(sgRow);
-  const negRow = document.createElement("div");
-  negRow.className = "rs-row";
-  const negLabel = document.createElement("label");
-  negLabel.className = "rs-label";
-  negLabel.textContent = "Negative Prompt";
-  negLabel.htmlFor = "rs-nai-neg";
-  negRow.appendChild(negLabel);
-  const negInput = document.createElement("input");
-  negInput.id = "rs-nai-neg";
-  negInput.type = "text";
-  negInput.className = "rs-input";
-  negInput.placeholder = "Default negative prompt / undesired content";
-  negRow.appendChild(negInput);
-  naiSection.appendChild(negRow);
-  const smeaRow = document.createElement("div");
-  smeaRow.className = "rs-row";
-  const smeaLabel = document.createElement("label");
-  smeaLabel.className = "rs-check";
-  const smeaCheck = document.createElement("input");
-  smeaCheck.type = "checkbox";
-  smeaLabel.appendChild(smeaCheck);
-  const smeaSpan = document.createElement("span");
-  smeaSpan.textContent = "SMEA (Specialized Multiscale Attention)";
-  smeaLabel.appendChild(smeaSpan);
-  smeaRow.appendChild(smeaLabel);
-  const smeaDynLabel = document.createElement("label");
-  smeaDynLabel.className = "rs-check";
-  const smeaDynCheck = document.createElement("input");
-  smeaDynCheck.type = "checkbox";
-  smeaDynLabel.appendChild(smeaDynCheck);
-  const smeaDynSpan = document.createElement("span");
-  smeaDynSpan.textContent = "SMEA DYN (Dynamic)";
-  smeaDynLabel.appendChild(smeaDynSpan);
-  smeaRow.appendChild(smeaDynLabel);
-  naiSection.appendChild(smeaRow);
-  const qcRow = document.createElement("div");
-  qcRow.className = "rs-row";
-  const qcLabel = document.createElement("label");
-  qcLabel.className = "rs-check";
-  const qcCheck = document.createElement("input");
-  qcCheck.type = "checkbox";
-  qcLabel.appendChild(qcCheck);
-  const qcSpan = document.createElement("span");
-  qcSpan.textContent = "Enable Quality Tags";
-  qcLabel.appendChild(qcSpan);
-  qcRow.appendChild(qcLabel);
-  const ucLabel = document.createElement("label");
-  ucLabel.className = "rs-label";
-  ucLabel.textContent = "UC Preset";
-  ucLabel.htmlFor = "rs-nai-uc";
-  qcRow.appendChild(ucLabel);
-  const ucInput = document.createElement("input");
-  ucInput.id = "rs-nai-uc";
-  ucInput.type = "number";
-  ucInput.min = "0";
-  ucInput.max = "3";
-  ucInput.className = "rs-input";
-  qcRow.appendChild(ucInput);
-  naiSection.appendChild(qcRow);
-  const naiBtnRow = document.createElement("div");
-  naiBtnRow.className = "rs-row rs-row-buttons";
-  const saveNaiBtn = document.createElement("button");
-  saveNaiBtn.type = "button";
-  saveNaiBtn.className = "lrm-btn lrm-btn-primary";
-  saveNaiBtn.textContent = "Save NovelAI Settings";
-  saveNaiBtn.title = "Save the NovelAI parameters.";
-  naiBtnRow.appendChild(saveNaiBtn);
-  naiSection.appendChild(naiBtnRow);
-  imageBody.appendChild(naiSection);
-  const cleanupBody = document.createElement("section");
-  cleanupBody.className = "lr-settings-tab-body";
-  const cleanupIntro = document.createElement("p");
-  cleanupIntro.className = "lr-settings-intro";
-  cleanupIntro.textContent = "Find image assets owned by LumiRealm that no live character or module references. Orphans typically come from deleting a card while the extension was off, or from interrupted imports.";
-  cleanupBody.appendChild(cleanupIntro);
-  const cleanupActions = document.createElement("div");
-  cleanupActions.className = "rs-row rs-row-buttons";
-  const scanBtn = document.createElement("button");
-  scanBtn.type = "button";
-  scanBtn.className = "lrm-btn lrm-btn-primary";
-  scanBtn.textContent = "Scan for orphans";
-  scanBtn.title = "Cross-checks every image we own against live characters, modules, and active journals.";
-  cleanupActions.appendChild(scanBtn);
-  const deleteBtn = document.createElement("button");
-  deleteBtn.type = "button";
-  deleteBtn.className = "lrm-btn lrm-btn-danger";
-  deleteBtn.textContent = "Delete selected (0)";
-  deleteBtn.disabled = true;
-  cleanupActions.appendChild(deleteBtn);
-  const selectAllBtn = document.createElement("button");
-  selectAllBtn.type = "button";
-  selectAllBtn.className = "lrm-btn";
-  selectAllBtn.textContent = "Select all";
-  selectAllBtn.disabled = true;
-  cleanupActions.appendChild(selectAllBtn);
-  const selectNoneBtn = document.createElement("button");
-  selectNoneBtn.type = "button";
-  selectNoneBtn.className = "lrm-btn";
-  selectNoneBtn.textContent = "Select none";
-  selectNoneBtn.disabled = true;
-  cleanupActions.appendChild(selectNoneBtn);
-  cleanupBody.appendChild(cleanupActions);
-  const cleanupSummary = document.createElement("div");
-  cleanupSummary.className = "rs-cleanup-summary";
-  cleanupSummary.textContent = "No scan run yet.";
-  cleanupBody.appendChild(cleanupSummary);
-  let cleanupOrphans = [];
-  const cleanupSelected = new Set;
-  let cleanupScanning = false;
-  let cleanupDeleting = false;
-  const CLEANUP_ROW_H = 80;
-  let cleanupGrid = null;
-  function refreshCleanupActionState() {
-    const sel = cleanupSelected.size;
-    const repairBlocking = repairScanning || repairApplying || currentTask() !== null;
-    deleteBtn.textContent = `Delete selected (${sel})`;
-    deleteBtn.disabled = sel === 0 || cleanupDeleting || cleanupScanning || repairBlocking;
-    selectAllBtn.disabled = cleanupOrphans.length === 0 || cleanupScanning || cleanupDeleting || repairBlocking;
-    selectNoneBtn.disabled = sel === 0 || cleanupScanning || cleanupDeleting || repairBlocking;
-    scanBtn.disabled = cleanupScanning || cleanupDeleting || repairBlocking;
-    scanBtn.textContent = cleanupScanning ? "Scanning…" : "Scan for orphans";
-  }
-  function renderCleanupRow(o) {
-    const row = document.createElement("label");
-    row.className = "rs-cleanup-row";
-    const cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.className = "rs-cleanup-check";
-    cb.checked = cleanupSelected.has(o.id);
-    cb.addEventListener("change", () => {
-      if (cb.checked)
-        cleanupSelected.add(o.id);
-      else
-        cleanupSelected.delete(o.id);
-      refreshCleanupActionState();
-    });
-    row.appendChild(cb);
-    const thumb = document.createElement("div");
-    thumb.className = "rs-cleanup-thumb";
-    if (o.url && (o.mime.startsWith("image/") || o.mime === "")) {
-      const img = document.createElement("img");
-      img.src = o.url;
-      img.alt = o.filename || o.id;
-      img.loading = "lazy";
-      thumb.appendChild(img);
-    } else {
-      const ph = document.createElement("span");
-      ph.className = "rs-cleanup-thumb-placeholder";
-      ph.textContent = o.mime || "?";
-      thumb.appendChild(ph);
-    }
-    row.appendChild(thumb);
-    const meta = document.createElement("div");
-    meta.className = "rs-cleanup-meta";
-    const name = document.createElement("div");
-    name.className = "rs-cleanup-name";
-    name.textContent = o.filename || "(no filename)";
-    name.title = o.filename;
-    meta.appendChild(name);
-    const sub = document.createElement("div");
-    sub.className = "rs-cleanup-sub";
-    const subParts = [];
-    if (o.mime)
-      subParts.push(o.mime);
-    if (typeof o.width === "number" && typeof o.height === "number") {
-      subParts.push(`${o.width}x${o.height}`);
-    }
-    if (o.createdAt > 0) {
-      const ts = new Date(o.createdAt);
-      subParts.push(ts.toLocaleString());
-    }
-    sub.textContent = subParts.join(" · ");
-    meta.appendChild(sub);
-    const idLine = document.createElement("div");
-    idLine.className = "rs-cleanup-id";
-    const ownerHint = o.ownerCharacterId ? `was tagged for character ${o.ownerCharacterId.slice(0, 8)}…` : "no owner tag";
-    idLine.textContent = `${o.id.slice(0, 8)}… · ${ownerHint}`;
-    idLine.title = `${o.id}${o.ownerCharacterId ? `
-owner: ${o.ownerCharacterId}` : ""}`;
-    meta.appendChild(idLine);
-    row.appendChild(meta);
-    return row;
-  }
-  function ensureCleanupGrid() {
-    if (cleanupGrid)
-      return cleanupGrid;
-    cleanupGrid = createVirtualGrid({
-      hostClassName: "rs-cleanup-list",
-      innerClassName: "rs-cleanup-list-inner",
-      rowHeight: CLEANUP_ROW_H,
-      overscanRows: 3,
-      getItems: () => cleanupOrphans,
-      renderItem: renderCleanupRow
-    });
-    cleanupBody.appendChild(cleanupGrid.host);
-    return cleanupGrid;
-  }
-  function renderCleanupList() {
-    const grid = ensureCleanupGrid();
-    grid.refresh();
-  }
-  function renderCleanupSummary(extra) {
-    if (cleanupOrphans.length === 0) {
-      cleanupSummary.textContent = extra ?? "No orphans found.";
-      return;
-    }
-    const head = `${cleanupOrphans.length} orphan${cleanupOrphans.length === 1 ? "" : "s"} found.`;
-    cleanupSummary.textContent = extra ? `${head} ${extra}` : head;
-  }
-  scanBtn.addEventListener("click", () => {
-    if (cleanupScanning || currentTask())
-      return;
-    log.info("settings-tab: orphan scan requested");
-    cleanupScanning = true;
-    cleanupOrphans = [];
-    cleanupSelected.clear();
-    cleanupSummary.textContent = "Scanning…";
-    if (cleanupGrid)
-      cleanupGrid.invalidate();
-    refreshCleanupActionState();
-    sendToBackend({ type: "request_orphan_scan" });
-  });
-  selectAllBtn.addEventListener("click", () => {
-    for (const o of cleanupOrphans)
-      cleanupSelected.add(o.id);
-    renderCleanupList();
-    refreshCleanupActionState();
-  });
-  selectNoneBtn.addEventListener("click", () => {
-    cleanupSelected.clear();
-    renderCleanupList();
-    refreshCleanupActionState();
-  });
-  deleteBtn.addEventListener("click", () => {
-    if (cleanupSelected.size === 0 || cleanupDeleting || currentTask())
-      return;
-    const count = cleanupSelected.size;
-    if (!confirm(`Delete ${count} orphan asset${count === 1 ? "" : "s"}? This cannot be undone.`))
-      return;
-    log.info(`settings-tab: orphan delete count=${count}`);
-    cleanupDeleting = true;
-    cleanupSummary.textContent = `Deleting ${count} asset${count === 1 ? "" : "s"}…`;
-    refreshCleanupActionState();
-    sendToBackend({
-      type: "delete_orphan_assets",
-      imageIds: Array.from(cleanupSelected)
-    });
-  });
-  const repairSection = document.createElement("div");
-  repairSection.className = "rs-repair-section";
-  const repairHeader = document.createElement("h3");
-  repairHeader.className = "rs-repair-header";
-  repairHeader.textContent = "Repair extension card states";
-  repairSection.appendChild(repairHeader);
-  const repairIntro = document.createElement("p");
-  repairIntro.className = "lr-settings-intro";
-  repairIntro.textContent = "Fixes cards that may be broken from fucking around and finding out, older cards, or from a failed migration.";
-  repairSection.appendChild(repairIntro);
-  const repairScanBtn = document.createElement("button");
-  repairScanBtn.type = "button";
-  repairScanBtn.className = "lrm-btn lrm-btn-primary";
-  repairScanBtn.textContent = "Scan for problems";
-  repairSection.appendChild(repairScanBtn);
-  const repairResultBox = document.createElement("div");
-  repairResultBox.className = "rs-repair-result";
-  repairResultBox.style.display = "none";
-  repairSection.appendChild(repairResultBox);
-  cleanupBody.appendChild(repairSection);
-  const repairChecked = {
-    staleCharRegex: true,
-    staleModuleRegex: true,
-    deadJournals: true,
-    forceRetranslate: false
+  const footnote = el("p", "lr-muted", "To delete a character, use the Lumiverse character list.");
+  return {
+    root: el("div", "lr-stack", list.root, footnote),
+    render() {
+      list.render(ctx.state.cards);
+      footnote.hidden = !ctx.state.cards?.length;
+    },
+    destroy: list.destroy
   };
-  let repairScanning = false;
-  let repairApplying = false;
-  let refreshRepairApply = () => {};
-  let repairLastSummary = null;
-  const repairSelectedCharacterIds = new Set;
-  const repairSelectedModuleIds = new Set;
-  let repairCardPicker = null;
-  let repairModulePicker = null;
-  function destroyRepairPickers() {
-    try {
-      repairCardPicker?.destroy();
-    } catch {}
-    try {
-      repairModulePicker?.destroy();
-    } catch {}
-    repairCardPicker = null;
-    repairModulePicker = null;
-  }
-  function refreshRepairUi() {
-    repairScanBtn.disabled = repairScanning || repairApplying || cleanupScanning || cleanupDeleting || currentTask() !== null;
-    repairScanBtn.textContent = repairScanning ? "Scanning…" : "Scan for problems";
-    refreshCleanupActionState();
-  }
-  function renderRepairResult() {
-    destroyRepairPickers();
-    repairResultBox.replaceChildren();
-    const s = repairLastSummary;
-    if (!s) {
-      repairResultBox.style.display = "none";
+}
+function avatar(card) {
+  const node = el("span", "lr-avatar", icon("person"));
+  if (card.character_name === null)
+    return node;
+  const image = el("img");
+  image.alt = "";
+  image.loading = "lazy";
+  image.addEventListener("error", () => node.replaceChildren(icon("person")));
+  image.src = `/api/v1/characters/${encodeURIComponent(card.character_id)}/avatar?size=sm`;
+  node.replaceChildren(image);
+  return node;
+}
+function createCharacterRow(ctx, initial) {
+  let card = initial;
+  let body = null;
+  const name = el("strong");
+  const meta = el("small", "lr-muted");
+  const lua = badge("Lua", "neutral", "This card runs Lua scripts.");
+  const row = disclosure([avatar(card), el("span", "lr-row-copy", name, meta), lua]);
+  row.summary.title = "Open to attach or detach modules for this character.";
+  row.root.dataset["characterId"] = card.character_id;
+  function fill() {
+    if (body)
       return;
-    }
-    repairResultBox.style.display = "";
-    const total = s.staleCharRegex + s.staleModuleRegex + s.deadJournals;
-    const summaryLine = document.createElement("div");
-    summaryLine.className = "rs-repair-summary";
-    summaryLine.textContent = total === 0 && s.cardTargets.length === 0 && s.moduleTargets.length === 0 ? "No issues detected." : `Scan complete (${s.elapsedMs}ms). Pick what to apply and scope the slow repair:`;
-    repairResultBox.appendChild(summaryLine);
-    const rows = [
-      { key: "staleCharRegex", label: "Stale character regex rows (envelope gone)", count: s.staleCharRegex },
-      { key: "staleModuleRegex", label: "Stale module regex rows (module envelope gone)", count: s.staleModuleRegex },
-      { key: "deadJournals", label: "Dead image journals (owner gone)", count: s.deadJournals }
-    ];
-    const applyBtn = document.createElement("button");
-    applyBtn.type = "button";
-    applyBtn.className = "lrm-btn lrm-btn-danger";
-    applyBtn.textContent = repairApplying ? "Applying…" : "Apply repair";
-    const hasApplicableSelection = () => repairChecked.staleCharRegex && s.staleCharRegex > 0 || repairChecked.staleModuleRegex && s.staleModuleRegex > 0 || repairChecked.deadJournals && s.deadJournals > 0 || repairChecked.forceRetranslate && (repairSelectedCharacterIds.size > 0 || repairSelectedModuleIds.size > 0);
-    let targetCountSpan = null;
-    const refreshApplyBtn = () => {
-      setButtonBusy(applyBtn, repairApplying ? "Applying…" : "Apply repair", repairApplying, currentTask() !== null || repairApplying || !hasApplicableSelection());
-      if (targetCountSpan) {
-        targetCountSpan.textContent = `${repairSelectedCharacterIds.size} cards · ${repairSelectedModuleIds.size} modules`;
-      }
-    };
-    for (const r of rows) {
-      const row = document.createElement("label");
-      row.className = "rs-repair-row";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = repairChecked[r.key];
-      cb.disabled = r.count === 0;
-      cb.addEventListener("change", () => {
-        repairChecked[r.key] = cb.checked;
-        refreshApplyBtn();
-      });
-      row.appendChild(cb);
-      const labelText = document.createElement("span");
-      labelText.textContent = r.label;
-      if (r.count === 0)
-        labelText.classList.add("rs-repair-row-empty");
-      row.appendChild(labelText);
-      const countSpan = document.createElement("span");
-      countSpan.className = "rs-repair-count";
-      countSpan.textContent = r.count === 0 ? "0" : String(r.count);
-      row.appendChild(countSpan);
-      repairResultBox.appendChild(row);
-    }
-    const targetRow = document.createElement("label");
-    targetRow.className = "rs-repair-row";
-    const targetCheck = document.createElement("input");
-    targetCheck.type = "checkbox";
-    targetCheck.checked = repairChecked.forceRetranslate;
-    targetCheck.disabled = s.charactersToRetranslate === 0 && s.moduleTargets.length === 0;
-    targetCheck.addEventListener("change", () => {
-      repairChecked.forceRetranslate = targetCheck.checked;
-      refreshApplyBtn();
-    });
-    targetRow.appendChild(targetCheck);
-    const targetLabel = document.createElement("span");
-    targetLabel.className = "rs-repair-row-danger";
-    targetLabel.textContent = "Force re-translate";
-    targetRow.appendChild(targetLabel);
-    targetCountSpan = document.createElement("span");
-    targetCountSpan.className = "rs-repair-count";
-    targetRow.appendChild(targetCountSpan);
-    repairResultBox.appendChild(targetRow);
-    if (s.cardTargets.length > 0 || s.moduleTargets.length > 0) {
-      const scope = document.createElement("div");
-      scope.className = "rs-repair-scope";
-      const scopeIntro = document.createElement("div");
-      scopeIntro.className = "rs-repair-scope-intro";
-      scopeIntro.textContent = "Cards are re-translated individually. Modules are refreshed across their selected character attachments; missing modules scrub dangling references.";
-      scope.appendChild(scopeIntro);
-      const columns = document.createElement("div");
-      columns.className = "rs-repair-scope-columns";
-      scope.appendChild(columns);
-      const cardGroup = document.createElement("section");
-      cardGroup.className = "rs-repair-target-group";
-      const cardHeading = document.createElement("div");
-      cardHeading.className = "rs-repair-target-heading";
-      cardHeading.textContent = `Cards (${s.charactersToRetranslate} repairable)`;
-      cardGroup.appendChild(cardHeading);
-      const legacyCount = s.cardTargets.filter((target) => !target.canRetranslate).length;
-      if (legacyCount > 0) {
-        const legacyHint = document.createElement("div");
-        legacyHint.className = "rs-repair-target-hint";
-        legacyHint.textContent = `${legacyCount} legacy card${legacyCount === 1 ? "" : "s"} disabled - re-import required.`;
-        cardGroup.appendChild(legacyHint);
-      }
-      repairCardPicker = createChipMultiSelect({
-        items: s.cardTargets.map((target) => ({
-          value: target.characterId,
-          label: target.characterName,
-          secondary: target.canRetranslate ? `${target.attachedModuleCount} attached module${target.attachedModuleCount === 1 ? "" : "s"}` : "Legacy card - re-import required",
-          disabled: !target.canRetranslate,
-          searchTerms: [target.characterId],
-          title: `${target.characterName}
-${target.characterId}`
-        })),
-        selectedValues: [...repairSelectedCharacterIds],
-        placeholder: `Search cards… (${s.cardTargets.length})`,
-        searchPlaceholder: "Search cards by name or ID…",
-        emptySearchMessage: "No matching cards",
-        emptySelectionMessage: "No cards selected",
-        className: "rs-repair-card-picker",
-        collapsedChipLimit: 6,
-        onChange(values) {
-          repairSelectedCharacterIds.clear();
-          for (const value of values)
-            repairSelectedCharacterIds.add(value);
-          refreshApplyBtn();
-        }
-      });
-      repairCardPicker.setDisabled(repairApplying);
-      cardGroup.appendChild(repairCardPicker.root);
-      columns.appendChild(cardGroup);
-      const moduleGroup = document.createElement("section");
-      moduleGroup.className = "rs-repair-target-group";
-      const moduleHeading = document.createElement("div");
-      moduleHeading.className = "rs-repair-target-heading";
-      moduleHeading.textContent = `Modules (${s.moduleTargets.length} in use)`;
-      moduleGroup.appendChild(moduleHeading);
-      repairModulePicker = createChipMultiSelect({
-        items: s.moduleTargets.map((target) => ({
-          value: target.moduleId,
-          label: target.moduleName ?? `Missing module ${target.moduleId.slice(0, 8)}…`,
-          secondary: target.missing ? `${target.attachmentCount} dangling reference${target.attachmentCount === 1 ? "" : "s"}` : `${target.attachmentCount} character attachment${target.attachmentCount === 1 ? "" : "s"}`,
-          group: target.missing ? "Missing references" : "Available modules",
-          danger: target.missing,
-          searchTerms: [target.moduleId],
-          title: `${target.moduleName ?? "Missing module"}
-${target.moduleId}`
-        })),
-        selectedValues: [...repairSelectedModuleIds],
-        placeholder: `Search modules… (${s.moduleTargets.length})`,
-        searchPlaceholder: "Search modules by name or ID…",
-        emptySearchMessage: "No matching modules",
-        emptySelectionMessage: "No modules selected",
-        className: "rs-repair-module-picker",
-        collapsedChipLimit: 6,
-        onChange(values) {
-          repairSelectedModuleIds.clear();
-          for (const value of values)
-            repairSelectedModuleIds.add(value);
-          refreshApplyBtn();
-        }
-      });
-      repairModulePicker.setDisabled(repairApplying);
-      moduleGroup.appendChild(repairModulePicker.root);
-      columns.appendChild(moduleGroup);
-      repairResultBox.appendChild(scope);
-    }
-    refreshApplyBtn();
-    applyBtn.addEventListener("click", () => {
-      if (!hasApplicableSelection() || currentTask())
-        return;
-      const willRetranslate = repairChecked.forceRetranslate && (repairSelectedCharacterIds.size > 0 || repairSelectedModuleIds.size > 0);
-      const willDeleteRows = repairChecked.staleCharRegex && s.staleCharRegex > 0 || repairChecked.staleModuleRegex && s.staleModuleRegex > 0;
-      const parts = [];
-      if (repairChecked.staleCharRegex && s.staleCharRegex > 0) {
-        parts.push(`delete ${s.staleCharRegex} stale character regex row(s)`);
-      }
-      if (repairChecked.staleModuleRegex && s.staleModuleRegex > 0) {
-        parts.push(`delete ${s.staleModuleRegex} stale module regex row(s)`);
-      }
-      if (repairChecked.deadJournals && s.deadJournals > 0) {
-        parts.push(`clear ${s.deadJournals} dead journal(s)`);
-      }
-      if (willRetranslate) {
-        const targetParts = [];
-        if (repairSelectedCharacterIds.size > 0) {
-          targetParts.push(`re-translate ${repairSelectedCharacterIds.size} selected character(s)`);
-        }
-        const selectedModules = s.moduleTargets.filter((target) => repairSelectedModuleIds.has(target.moduleId));
-        const liveAttachments = selectedModules.filter((target) => !target.missing).reduce((sum, target) => sum + target.attachmentCount, 0);
-        const danglingAttachments = selectedModules.filter((target) => target.missing).reduce((sum, target) => sum + target.attachmentCount, 0);
-        if (liveAttachments > 0)
-          targetParts.push(`refresh ${liveAttachments} selected module attachment(s)`);
-        if (danglingAttachments > 0)
-          targetParts.push(`scrub ${danglingAttachments} dangling ref(s)`);
-        parts.push(targetParts.join(" + ") + " (slow)");
-      }
-      if (!confirm(`Apply repair? This will:
-
-• ${parts.join(`
-• `)}
-
-${willDeleteRows ? "Deleted rows cannot be recovered. " : ""}${willRetranslate ? "Re-translation may take a while for large libraries." : ""}`)) {
-        return;
-      }
-      log.info(`settings-tab: repair apply ${JSON.stringify(repairChecked)} ` + `cards=${repairSelectedCharacterIds.size} modules=${repairSelectedModuleIds.size}`);
-      repairApplying = true;
-      if (!startTask({ id: "repair", kind: "repair", label: "Repair" })) {
-        repairApplying = false;
-        return;
-      }
-      applyBtn.disabled = true;
-      applyBtn.textContent = "Applying…";
-      repairCardPicker?.setDisabled(true);
-      repairModulePicker?.setDisabled(true);
-      sendToBackend({
-        type: "apply_repair",
-        options: {
-          applyStaleCharRegex: repairChecked.staleCharRegex,
-          applyStaleModuleRegex: repairChecked.staleModuleRegex,
-          applyDeadJournals: repairChecked.deadJournals,
-          applyForceRetranslate: repairChecked.forceRetranslate,
-          characterIds: [...repairSelectedCharacterIds],
-          moduleIds: [...repairSelectedModuleIds]
-        }
-      });
-    });
-    repairResultBox.appendChild(applyBtn);
-    refreshRepairApply = refreshApplyBtn;
+    body = createCharacterBody(ctx, card);
+    row.body.append(body.root);
+    body.update(card);
   }
-  repairScanBtn.addEventListener("click", () => {
-    if (repairScanning || repairApplying || currentTask())
-      return;
-    log.info("settings-tab: repair scan requested");
-    repairScanning = true;
-    repairLastSummary = null;
-    repairSelectedCharacterIds.clear();
-    repairSelectedModuleIds.clear();
-    destroyRepairPickers();
-    repairResultBox.style.display = "none";
-    refreshRepairUi();
-    sendToBackend({ type: "request_repair_scan" });
+  row.summary.addEventListener("click", fill);
+  row.root.addEventListener("toggle", () => {
+    if (row.root.open)
+      fill();
   });
-  const panelsHost = document.createElement("div");
-  panelsHost.className = "lr-subtab-panels";
-  panelsHost.appendChild(auxBody);
-  panelsHost.appendChild(subBody);
-  panelsHost.appendChild(imageBody);
-  panelsHost.appendChild(debugBody);
-  panelsHost.appendChild(cleanupBody);
-  root.appendChild(panelsHost);
-  function activateSubTab(id) {
-    activeSubTab = id;
-    for (const [k, btn] of subnavBtns) {
-      const sel = k === id;
-      btn.classList.toggle("lr-subtab-active", sel);
-      btn.setAttribute("aria-selected", sel ? "true" : "false");
+  return {
+    root: row.root,
+    update(next) {
+      card = next;
+      paintCardName(name, card);
+      const count = ctx.state.attached.get(card.character_id)?.length ?? 0;
+      const modules = ctx.state.modules === null ? null : count === 0 ? "No modules" : `${count} ${count === 1 ? "module" : "modules"} attached`;
+      const opened = card.last_opened_at ? `opened ${timeAgo(card.last_opened_at)}` : "never opened";
+      meta.textContent = [modules, opened].filter(Boolean).join(" · ");
+      lua.hidden = !card.uses_lua;
+      body?.update(card);
+    },
+    destroy() {
+      body?.destroy();
     }
-    auxBody.hidden = id !== "aux";
-    subBody.hidden = id !== "sub";
-    imageBody.hidden = id !== "image";
-    debugBody.hidden = id !== "debug";
-    cleanupBody.hidden = id !== "cleanup";
-  }
-  activateSubTab(activeSubTab);
-  function buildConnectionItems(inheritLabel) {
-    const items = [];
-    items.push({
-      value: "",
-      label: connections === null ? "Loading connections…" : connections.length === 0 ? "No connections. Set one up in Lumi." : inheritLabel,
-      disabled: connections === null || connections.length === 0
+  };
+}
+function createCharacterBody(ctx, initial) {
+  let card = initial;
+  const id = card.character_id;
+  const attachKey = `attach:${id}`;
+  const chips = el("div", "lr-chips-list");
+  const none = el("p", "lr-muted", "No modules attached to this character.");
+  const allAttached = el("p", "lr-muted", "Every available module is already attached.");
+  const attached = new RowList(chips, (mod) => mod.id, (mod) => createAttachedChip(ctx, card, mod, () => picker.root));
+  const picker = createSearchableSelect({
+    items: [],
+    placeholder: "Select a module…",
+    searchPlaceholder: "Search modules…",
+    emptyMessage: "No matching modules",
+    onChange: () => updateAttach()
+  });
+  let itemsKey = "";
+  const attachButton = button("Attach", () => {
+    const moduleId = picker.getValue();
+    if (!moduleId)
+      return;
+    ctx.log.info(`library: attach module=${moduleId} char=${id}`);
+    ctx.actions.run({
+      key: attachKey,
+      label: "Attaching module",
+      focusAfter: () => picker.root,
+      message: (requestId) => ({ type: "attach_module", characterId: id, moduleId, requestId })
     });
-    if (connections) {
-      for (const c of connections) {
-        const modelSuffix = c.model ? ` / ${c.model}` : "";
-        const defaultTag = c.is_default ? " [default]" : "";
-        items.push({
-          value: c.id,
-          label: `${c.name}${defaultTag}`,
-          secondary: `${c.provider}${modelSuffix}`,
-          searchTerms: [c.provider, c.model].filter((s) => !!s)
+  });
+  const attachField = selectField("Attach module", null, picker, "lr-field-wide");
+  const attachLabel = attachField.querySelector(".lr-field-label");
+  const attach = el("div", "lr-library-attach", attachField, attachButton);
+  const exportButton = button("Export", () => {
+    if (currentTask())
+      return;
+    ctx.log.info(`library: export char=${id}`);
+    ctx.sendToBackend({ type: "export_character", characterId: id });
+  }, { icon: "download", small: true });
+  const inspectButton = button("Inspect", () => ctx.onInspect({ kind: "character", characterId: id }), { icon: "inspect", small: true, title: "Look at the lorebook, triggers and assets of this character." });
+  const root = el("div", "lr-stack", el("div", "lr-stack lr-stack-tight", chips, none), attach, allAttached, el("div", "lr-actions", inspectButton, exportButton));
+  function updateAttach() {
+    const reason = lockReason();
+    const running = ctx.actions.isRunning(attachKey);
+    setButtonBusy(attachButton, running ? "Attaching…" : "Attach", running, reason !== null || !picker.getValue());
+    attachButton.title = reason ?? (picker.getValue() ? "Attach the selected module." : "Select a module first.");
+  }
+  return {
+    root,
+    update(next) {
+      card = next;
+      const mine = ctx.state.attached.get(id) ?? [];
+      const ids = new Set(mine.map((mod) => mod.id));
+      const library = ctx.state.modules ?? [];
+      const items = moduleItems(library.filter((mod) => !ids.has(mod.id)));
+      const reason = lockReason();
+      attached.sync(mine);
+      none.hidden = mine.length > 0 || ctx.state.modules === null;
+      chips.hidden = mine.length === 0;
+      attach.hidden = items.length === 0;
+      attachLabel.textContent = `Attach module (${items.length} available)`;
+      allAttached.hidden = library.length === 0 || items.length > 0;
+      const key = JSON.stringify(items);
+      if (key !== itemsKey) {
+        itemsKey = key;
+        picker.setItems(items);
+      }
+      picker.setDisabled(reason !== null);
+      picker.root.title = reason ?? "";
+      updateAttach();
+      exportButton.disabled = reason !== null;
+      exportButton.title = reason ?? `Download "${cardOriginalName(card)}" as a .lumirealm.charx archive. Attached modules are not included.`;
+    },
+    destroy() {
+      attached.destroy();
+      picker.destroy();
+    }
+  };
+}
+function createAttachedChip(ctx, card, initial, focusAfter) {
+  const moduleId = initial.id;
+  const key = `detach:${card.character_id}:${moduleId}`;
+  const label = el("span", "lr-chip-label");
+  const remove = iconButton("close", "", () => {
+    ctx.log.info(`library: detach module=${moduleId} char=${card.character_id}`);
+    ctx.actions.run({
+      key,
+      label: "Removing module",
+      focusAfter,
+      message: (requestId) => ({ type: "detach_module", characterId: card.character_id, moduleId, requestId })
+    });
+  });
+  const root = el("span", "lr-chip", label, remove);
+  root.dataset["value"] = moduleId;
+  return {
+    root,
+    update(mod) {
+      const shown = moduleName(mod) || mod.id;
+      const reason = lockReason();
+      const running = ctx.actions.isRunning(key);
+      paintTranslated(label, mod.name || mod.id, mod.translatedName, (text) => translateModuleName(mod.id, text), (text) => {
+        label.textContent = text;
+      });
+      label.title = mod.name || mod.id;
+      root.classList.toggle("lr-chip-missing", ctx.state.modules?.every((other) => other.id !== mod.id) ?? false);
+      remove.disabled = reason !== null;
+      remove.classList.toggle("lr-busy", running);
+      remove.setAttribute("aria-busy", String(running));
+      remove.setAttribute("aria-label", running ? "Removing…" : `Detach "${shown}"`);
+      remove.title = reason ?? `Detach "${shown}" from this character.`;
+    },
+    destroy() {}
+  };
+}
+
+// src/ui/library/import-block.ts
+function createImportBlock(opts) {
+  const pick = button(opts.buttonLabel, opts.onPick);
+  const status = el("p", "lr-muted lr-library-status");
+  status.setAttribute("role", "status");
+  const root = el("section", "lr-group lr-library-import", el("header", "lr-library-import-head", icon(opts.icon), el("div", "lr-group-head", el("h3", "", opts.title), el("p", "lr-muted", opts.hint)), pick), ...opts.options ?? [], status);
+  root.setAttribute("aria-label", opts.title);
+  return {
+    root,
+    setStatus(text, tone = "neutral") {
+      if (tone === "progress")
+        status.setAttribute("aria-live", "off");
+      else
+        status.removeAttribute("aria-live");
+      status.dataset["tone"] = tone;
+      if (status.textContent !== text)
+        status.textContent = text;
+    },
+    render(running) {
+      setButtonBusy(pick, running ? opts.busyLabel : opts.buttonLabel, running, running || currentTask() !== null);
+      pick.title = (running ? null : lockReason()) ?? opts.buttonTitle;
+    }
+  };
+}
+
+// src/ui/import-text-upload.ts
+var SINGLE_MAX_BYTES = 1e6;
+var tusUploadBytes = (bytes, fileName, { onUploadProgress, signal }) => {
+  return new Promise((resolve, reject) => {
+    const upload = new Upload(new Blob([bytes]), {
+      ...tusOptions(fileName),
+      retryDelays: [0, 1000, 3000, 5000],
+      storeFingerprintForResuming: false,
+      onProgress: () => onUploadProgress?.(),
+      onError: reject,
+      onSuccess: () => {
+        const id = uploadIdFromUrl(upload.url);
+        if (id)
+          resolve(id);
+        else
+          reject(new Error("upload finished but no id was returned"));
+      }
+    });
+    signal?.addEventListener("abort", () => {
+      upload.abort(false);
+      reject(new Error("upload stopped"));
+    }, { once: true });
+    upload.start();
+  });
+};
+async function sendImportText(send, args, uploadBytes = tusUploadBytes) {
+  const { kind, text, characterId } = args;
+  const filename = args.filename ? { filename: args.filename } : {};
+  const encoded = new TextEncoder().encode(text);
+  if (encoded.byteLength <= SINGLE_MAX_BYTES) {
+    send({ type: kind === "lorebook" ? "import_lorebook" : "import_regex", characterId, json: text, ...filename });
+    return { chunked: false };
+  }
+  const uploadId = await uploadBytes(encoded, args.filename ?? `${kind}.json`, args);
+  send({ type: "import_text_from_upload", uploadId, kind, characterId, ...filename });
+  return { chunked: true };
+}
+
+// src/ui/native-file-picker.ts
+function pickNativeFile(accept, signal) {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept.join(",");
+    input.style.display = "none";
+    document.body.append(input);
+    const done = (file) => {
+      input.remove();
+      resolve(file);
+    };
+    input.addEventListener("change", () => done(input.files?.item(0) ?? null));
+    input.addEventListener("cancel", () => done(null));
+    signal?.addEventListener("abort", () => done(null), { once: true });
+    try {
+      input.click();
+    } catch (err) {
+      input.remove();
+      reject(err);
+    }
+  });
+}
+
+// src/ui/library/visible-timeout.ts
+function visibleTimeout(callback, ms) {
+  let remaining = ms;
+  let startedAt = 0;
+  let timer;
+  function cancel() {
+    clearTimeout(timer);
+    timer = undefined;
+    document.removeEventListener("visibilitychange", sync);
+  }
+  function sync() {
+    if (document.visibilityState === "hidden") {
+      if (timer === undefined)
+        return;
+      clearTimeout(timer);
+      timer = undefined;
+      remaining -= Date.now() - startedAt;
+    } else if (timer === undefined) {
+      startedAt = Date.now();
+      timer = setTimeout(() => {
+        cancel();
+        callback();
+      }, Math.max(0, remaining));
+    }
+  }
+  document.addEventListener("visibilitychange", sync);
+  sync();
+  return cancel;
+}
+
+// src/ui/library/text-import.ts
+var ACCEPT = [".json", ".lorebook", "application/json"];
+var SILENCE_MS = 120000;
+function createTextImport(kind, deps) {
+  const { log, setStatus } = deps;
+  let taskId = null;
+  let sent = false;
+  let upload = new AbortController;
+  let stopWaiting = () => {};
+  function release() {
+    stopWaiting();
+    upload.abort();
+    if (!taskId)
+      return;
+    const id = taskId;
+    taskId = null;
+    finishTask(id);
+  }
+  function fail(text) {
+    log.error(`library: ${kind} import failed: ${text}`);
+    setStatus(text, "bad");
+    release();
+  }
+  function wait() {
+    stopWaiting();
+    stopWaiting = visibleTimeout(() => fail(sent ? "The server did not answer. Check whether the import arrived before you try again." : "The upload stalled, so nothing was imported. Try again."), SILENCE_MS);
+  }
+  return {
+    isRunning: () => taskId !== null,
+    async pick() {
+      if (currentTask())
+        return;
+      let file;
+      try {
+        file = await pickNativeFile(ACCEPT, deps.signal);
+      } catch (err) {
+        fail(`File pick failed: ${errMsg2(err)}`);
+        return;
+      }
+      if (!file)
+        return;
+      let text;
+      try {
+        text = await file.text();
+      } catch (err) {
+        fail(`Read failed: ${errMsg2(err)}`);
+        return;
+      }
+      if (deps.signal.aborted)
+        return;
+      const id = newUuid();
+      const previous = taskId;
+      taskId = id;
+      if (!startTask({ id, kind: "import", label: file.name })) {
+        taskId = previous;
+        setStatus(`Nothing was imported. ${lockReason()}`, "bad");
+        return;
+      }
+      log.info(`library: ${kind} import file=${file.name} chars=${text.length}`);
+      setStatus(`Importing "${file.name}" (${(text.length / 1024).toFixed(1)} KB)…`);
+      sent = false;
+      upload = new AbortController;
+      wait();
+      try {
+        await sendImportText(deps.sendToBackend, {
+          kind,
+          text,
+          filename: file.name,
+          characterId: deps.characterId(),
+          onUploadProgress: wait,
+          signal: upload.signal
         });
+      } catch (err) {
+        if (taskId === id)
+          fail(`Upload failed: ${errMsg2(err)}`);
+        return;
       }
-    }
-    return items;
+      if (taskId !== id)
+        return;
+      sent = true;
+      wait();
+    },
+    finish(text, ok) {
+      if (taskId && !sent)
+        return;
+      setStatus(text, ok ? "good" : "bad");
+      release();
+    },
+    destroy: release
+  };
+}
+
+// src/ui/library/upload-flow.ts
+var IDLE = { name: "idle" };
+function createUploadFlow(kind, deps) {
+  const { log, setStatus } = deps;
+  let phase = IDLE;
+  let starting = false;
+  let stopWaiting = () => {};
+  function enter(next) {
+    phase = next;
+    deps.onChange();
   }
-  function renderConnectionSelect() {
-    const items = buildConnectionItems("Use default connection");
-    const current = settings?.auxConnectionId ?? "";
-    if (current && connections && !connections.find((c) => c.id === current)) {
-      items.push({
-        value: current,
-        label: `${current.slice(0, 8)}… (deleted? unknown)`
-      });
-    }
-    connSelect.setItems(items);
-    connSelect.setValue(current);
+  function waitForServer() {
+    const { silence } = kind;
+    stopWaiting();
+    stopWaiting = visibleTimeout(() => {
+      log.warn(`library: no answer from the server for the ${kind.name} import after ${silence.ms} ms`);
+      setStatus(silence.message, "bad");
+    }, silence.ms);
   }
-  function renderModelInput() {
-    if (!isModelInputFocused()) {
-      modelInput.value = settings?.auxModelOverride ?? "";
-    }
+  function fail(message) {
+    log.error(`library: ${kind.name} upload failed: ${message}`);
+    setStatus(message, "bad");
+    enter(IDLE);
+    deps.hooks.onImportError?.(message);
   }
-  function renderSubmodelConnectionSelect() {
-    const items = buildConnectionItems("Inherit from Aux Model");
-    const current = settings?.submodelConnectionId ?? "";
-    if (current && connections && !connections.find((c) => c.id === current)) {
-      items.push({
-        value: current,
-        label: `${current.slice(0, 8)}… (deleted? unknown)`
-      });
-    }
-    submodelConnSelect.setItems(items);
-    submodelConnSelect.setValue(current);
-  }
-  function renderSubmodelModelInput() {
-    if (document.activeElement !== submodelModelInput) {
-      submodelModelInput.value = settings?.submodelModelOverride ?? "";
+  const resting = () => phase.name === "idle" || phase.name === "abandoned";
+  async function forget(url) {
+    try {
+      await forgetResume(url);
+    } catch (err) {
+      log.warn("library: could not clear the saved upload", err);
     }
   }
-  function renderSamplers() {
-    samplersListEl.innerHTML = "";
-    if (!settings) {
-      const placeholder = document.createElement("div");
-      placeholder.className = "rs-samplers-placeholder";
-      placeholder.textContent = "Loading…";
-      samplersListEl.appendChild(placeholder);
+  async function discard(url) {
+    await forget(url);
+    deps.sendToBackend({ type: "cancel_module_import", uploadId: uploadIdFromUrl(url), stagedUpload: true });
+  }
+  function cancel() {
+    log.info(`library: cancel ${kind.name} import phase=${phase.name}`);
+    if (phase.name === "uploading") {
+      const url = phase.job.stop();
+      if (!kind.serverCancel || !uploadIdFromUrl(url)) {
+        if (url)
+          forget(url);
+        setStatus("Import cancelled.");
+        enter(IDLE);
+        return;
+      }
+      setStatus("Cancelling…");
+      enter({ name: "cancelling" });
+      discard(url);
+      return true;
+    }
+    if (phase.name === "server" && kind.serverCancel) {
+      deps.sendToBackend({ type: "cancel_module_import", uploadId: phase.uploadId });
+      setStatus("Cancelling…");
+      enter({ name: "cancelling" });
+      return true;
+    }
+  }
+  function begin(file) {
+    log.info(`library: ${kind.name} upload start file=${file.name} bytes=${file.size}`);
+    starting = true;
+    const accepted = deps.onImportStart?.(file.name, cancel, file.size);
+    starting = false;
+    if (accepted === false) {
+      setStatus(`Nothing was imported. ${lockReason() ?? "Another task is running."}`, "bad");
+      deps.onChange();
       return;
     }
-    for (const def of SAMPLER_DEFS) {
-      samplersListEl.appendChild(buildSamplerSlider(def, "aux"));
-    }
+    setStatus(`Uploading ${file.name}…`);
+    const job = startUpload(file, kind.metadata?.(file) ?? {}, {
+      onProgress(sent, total) {
+        setStatus(`Uploading ${file.name}… (${Math.floor(sent / total * 100)}%)`, "progress");
+        deps.hooks.onUploadProgress?.(sent, total);
+      },
+      onDone(uploadId) {
+        log.info(`library: ${kind.name} upload done uploadId=${uploadId}`);
+        setStatus("Processing on server…");
+        enter({ name: "server", uploadId });
+        deps.sendToBackend(kind.request(uploadId, file.name));
+        waitForServer();
+      },
+      onFail: fail
+    }, log);
+    enter({ name: "uploading", job });
   }
-  function renderSubmodelSamplers() {
-    submodelSamplersListEl.innerHTML = "";
-    if (!settings) {
-      const placeholder = document.createElement("div");
-      placeholder.className = "rs-samplers-placeholder";
-      placeholder.textContent = "Loading…";
-      submodelSamplersListEl.appendChild(placeholder);
-      return;
-    }
-    for (const def of SAMPLER_DEFS) {
-      submodelSamplersListEl.appendChild(buildSamplerSlider(def, "submodel"));
-    }
-  }
-  function buildSamplerSlider(def, channel) {
-    const row = document.createElement("div");
-    row.className = "rs-slider-row";
-    const header = document.createElement("div");
-    header.className = "rs-slider-header";
-    const label = document.createElement("span");
-    label.className = "rs-slider-label";
-    label.textContent = def.label;
-    const numInput = document.createElement("input");
-    numInput.type = "number";
-    numInput.className = "rs-slider-input";
-    numInput.min = String(def.min);
-    numInput.max = String(def.max);
-    numInput.step = String(def.step);
-    numInput.placeholder = String(def.defaultHint);
-    header.appendChild(label);
-    header.appendChild(numInput);
-    const track = document.createElement("div");
-    track.className = "rs-slider-track";
-    track.title = "Drag to set, double-click to reset";
-    const fill = document.createElement("div");
-    fill.className = "rs-slider-fill";
-    const thumb = document.createElement("div");
-    thumb.className = "rs-slider-thumb";
-    track.appendChild(fill);
-    track.appendChild(thumb);
-    row.appendChild(header);
-    row.appendChild(track);
-    const decimals = (String(def.step).split(".")[1] || "").length;
-    const snap = (raw) => {
-      const clamped = Math.min(def.max, Math.max(def.min, raw));
-      const stepped = Math.round((clamped - def.min) / def.step) * def.step + def.min;
-      return def.type === "int" ? Math.round(stepped) : parseFloat(stepped.toFixed(decimals));
-    };
-    const posToValue = (clientX) => {
-      const rect = track.getBoundingClientRect();
-      if (!rect || rect.width === 0)
-        return def.defaultHint;
-      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-      return snap(def.min + ratio * (def.max - def.min));
-    };
-    const applyVisual = (displayValue, isSet) => {
-      const range = def.max - def.min;
-      const pct = range > 0 ? Math.max(0, Math.min(100, (displayValue - def.min) / range * 100)) : 0;
-      fill.style.width = `${pct}%`;
-      thumb.style.left = `${pct}%`;
-      track.classList.toggle("rs-slider-track-set", isSet);
-      label.classList.toggle("rs-slider-label-set", isSet);
-      numInput.classList.toggle("rs-slider-input-set", isSet);
-    };
-    const syncFromModel = () => {
-      const bag = channel === "aux" ? settings?.auxSamplers : settings?.submodelSamplers;
-      const v = bag?.[def.key] ?? null;
-      const isSet = v !== null;
-      const display = isSet ? v : def.defaultHint;
-      if (document.activeElement !== numInput)
-        numInput.value = isSet ? String(v) : "";
-      applyVisual(display, isSet);
-    };
-    let dragging = false;
-    let dragValue = null;
-    track.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      dragging = true;
+  return {
+    isRunning: () => starting || !resting(),
+    async pick() {
+      if (!resting() || currentTask())
+        return;
+      let file;
       try {
-        track.setPointerCapture(e.pointerId);
-      } catch {}
-      dragValue = posToValue(e.clientX);
-      applyVisual(dragValue, true);
-    });
-    track.addEventListener("pointermove", (e) => {
-      if (!dragging)
-        return;
-      dragValue = posToValue(e.clientX);
-      applyVisual(dragValue, true);
-    });
-    track.addEventListener("pointerup", (e) => {
-      if (!dragging)
-        return;
-      dragging = false;
-      try {
-        track.releasePointerCapture(e.pointerId);
-      } catch {}
-      if (dragValue !== null) {
-        commitSampler(def.key, dragValue, channel);
-      }
-      dragValue = null;
-    });
-    track.addEventListener("dblclick", () => {
-      commitSampler(def.key, null, channel);
-    });
-    const commitInput = (raw) => {
-      if (raw === "") {
-        commitSampler(def.key, null, channel);
+        file = await pickNativeFile(kind.accept, deps.signal);
+      } catch (err) {
+        log.error(`library: ${kind.name} file picker failed`, err);
+        setStatus(`File pick failed: ${errMsg2(err)}`, "bad");
         return;
       }
-      const num = def.type === "int" ? parseInt(raw, 10) : parseFloat(raw);
-      if (Number.isFinite(num)) {
-        commitSampler(def.key, snap(num), channel);
+      if (file && resting())
+        begin(file);
+    },
+    handleBackendMessage(msg) {
+      if (msg.type !== "import_progress" || phase.name === "idle" || phase.name === "uploading")
+        return;
+      stopWaiting();
+      if (msg.phase === "done")
+        setStatus(msg.cancelled ? "Import cancelled." : msg.message, msg.cancelled ? "neutral" : "good");
+      else if (msg.phase === "error")
+        setStatus(msg.error || msg.message || "Import failed", "bad");
+      else {
+        if (phase.name !== "server")
+          return;
+        setStatus(msg.message);
+        waitForServer();
+        return;
       }
-    };
-    numInput.addEventListener("change", () => commitInput(numInput.value));
-    numInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter")
-        numInput.blur();
-      else if (e.key === "Escape") {
-        numInput.blur();
-        syncFromModel();
-      }
-    });
-    syncFromModel();
-    return row;
-  }
-  function commitSampler(key, value, channel) {
-    if (!settings)
-      return;
-    const baseBag = channel === "aux" ? settings.auxSamplers : settings.submodelSamplers;
-    const next = { ...baseBag, [key]: value };
-    log.info(`settings-tab: ${channel} sampler ${key}=${value === null ? "<inherit>" : String(value)}`);
-    if (channel === "aux") {
-      sendToBackend({ type: "update_settings", patch: { auxSamplers: next } });
-    } else {
-      sendToBackend({ type: "update_settings", patch: { submodelSamplers: next } });
-    }
-  }
-  function isModelInputFocused() {
-    return document.activeElement === modelInput;
-  }
-  function renderStatus() {
-    if (!settings) {
-      status.textContent = "Loading…";
-      status.classList.remove("rs-status-ok", "rs-status-warn");
-      return;
-    }
-    const parts = [];
-    if (settings.auxConnectionId) {
-      const conn = connections?.find((c) => c.id === settings.auxConnectionId);
-      parts.push(conn ? `Connection: ${conn.name}` : `Connection: ${settings.auxConnectionId.slice(0, 8)}… (unknown)`);
-    } else {
-      parts.push("Connection: (default)");
-    }
-    if (settings.auxModelOverride) {
-      parts.push(`Model: ${settings.auxModelOverride}`);
-    } else {
-      parts.push("Model: (use connection default)");
-    }
-    status.textContent = parts.join(`
-`);
-    status.classList.add("rs-status-ok");
-    status.classList.remove("rs-status-warn");
-  }
-  function renderDebugChecks() {
-    auxPrefillCheck.checked = settings?.auxPrefillCompat === true;
-    submodelPrefillCheck.checked = settings?.submodelPrefillCompat === true;
-    reqCheck.checked = settings?.auxDebugCaptureRequest === true;
-    resCheck.checked = settings?.auxDebugCaptureResponse === true;
-  }
-  function renderParityChecks() {
-    legacyMediaCheck.checked = settings?.legacyMediaFindings === true;
-    skipThumbsCheck.checked = settings?.skipAssetThumbnails === true;
-  }
-  function renderImageConnectionSelect() {
-    const items = (imageConnections ?? []).map((c) => ({
-      value: c.id,
-      label: `${c.name} (${c.provider}${c.model ? ` / ${c.model}` : ""})${c.is_default ? " [default]" : ""}`
-    }));
-    items.unshift({ value: "", label: "Use default image connection" });
-    const current = settings?.imageConnectionId ?? "";
-    if (current && imageConnections && !imageConnections.find((c) => c.id === current)) {
-      items.push({
-        value: current,
-        label: `${current.slice(0, 8)}… (deleted? unknown)`
+      enter(IDLE);
+    },
+    onLockChange() {
+      const waiting = phase;
+      if (waiting.name !== "server" && waiting.name !== "cancelling" || currentTask()?.id === "import")
+        return;
+      queueMicrotask(() => {
+        if (phase !== waiting)
+          return;
+        stopWaiting();
+        setStatus("Stopped waiting for the server. The import may still finish.");
+        enter({ name: "abandoned" });
       });
+    },
+    destroy() {
+      stopWaiting();
+      if (phase.name === "uploading")
+        phase.job.stop();
+      phase = IDLE;
     }
-    imgConnSelect.setItems(items);
-    imgConnSelect.setValue(current);
+  };
+}
+
+// src/ui/library/imports.ts
+var NO_ANSWER = { ms: 60000, message: "The server has not answered. The import may still finish." };
+var CARD = {
+  name: "card",
+  accept: [".charx", ".png", ".json", ".jpg", ".jpeg", ".risup", ".risupreset"],
+  serverCancel: false,
+  request: (uploadId, fileName) => ({ type: "import_card_from_upload", uploadId, fileName }),
+  silence: NO_ANSWER
+};
+var MODULE = {
+  name: "module",
+  accept: [".risum", ".charx"],
+  serverCancel: true,
+  metadata: (file) => /\.risum$/i.test(file.name) ? { spindle_read_mode: "chunked" } : {},
+  request: (uploadId, fileName) => ({ type: "process_module_from_upload", uploadId, fileName }),
+  silence: { ms: 120000, message: "Server did not respond after upload. The module may still be processing." }
+};
+function mountImports(ctx, hooks) {
+  const abort = new AbortController;
+  const deps = { log: ctx.log, signal: abort.signal, sendToBackend: ctx.sendToBackend };
+  const flowDeps = (block) => ({
+    ...deps,
+    hooks,
+    onChange: render,
+    setStatus: (text, tone) => block().setStatus(text, tone)
+  });
+  const cardFlow = createUploadFlow(CARD, { ...flowDeps(() => cardBlock), onImportStart: hooks.onImportStart });
+  const cardBlock = createImportBlock({
+    icon: "person",
+    title: "Character card",
+    hint: ".charx, .png, .json or .jpg",
+    buttonLabel: "Import card",
+    busyLabel: "Importing…",
+    buttonTitle: "Pick a character card (.charx, .png, .json, .jpg) or preset (.risup, .risupreset) file.",
+    onPick: () => void cardFlow.pick()
+  });
+  const moduleFlow = createUploadFlow(MODULE, { ...flowDeps(() => moduleBlock), onImportStart: hooks.onModuleImportStart });
+  const moduleBlock = createImportBlock({
+    icon: "module",
+    title: "Module",
+    hint: ".risum or .charx",
+    buttonLabel: "Import module",
+    busyLabel: "Importing module…",
+    buttonTitle: "Pick a legacy .risum or CharX module file.",
+    onPick: () => void moduleFlow.pick()
+  });
+  let connections = null;
+  const connection = createSearchableSelect({
+    items: [],
+    placeholder: "Select a connection",
+    searchPlaceholder: "Search connections…",
+    emptyMessage: "No matching connections",
+    onChange: () => {}
+  });
+  const connectionField = selectField("Connection", null, connection);
+  const connectionNote = el("p", "lr-muted", "Loading connections…");
+  connectionNote.setAttribute("role", "status");
+  const translate = switchField("Translate toggle labels to English", "Variables, option values and prompts stay as they are.", false, renderTranslation);
+  const presetFlow = createUploadFlow({
+    name: "preset",
+    accept: [".risup", ".risupreset", ".json"],
+    serverCancel: false,
+    silence: NO_ANSWER,
+    request(uploadId, fileName) {
+      const connectionId = translate.input.checked ? connection.getValue() : null;
+      return { type: "import_card_from_upload", uploadId, fileName, ...connectionId ? { presetLabelTranslation: { connectionId } } : {} };
+    }
+  }, { ...flowDeps(() => presetBlock), onImportStart: hooks.onModuleImportStart });
+  const presetBlock = createImportBlock({
+    icon: "preset",
+    title: "Preset",
+    hint: ".risup, .risupreset or .json. Becomes a Loom preset.",
+    buttonLabel: "Import preset",
+    busyLabel: "Importing preset…",
+    buttonTitle: "Pick a RisuAI preset. Its prompts, variables, samplers and regex rules are converted.",
+    options: [translate.root, connectionField, connectionNote],
+    onPick: () => void presetFlow.pick()
+  });
+  const lorebook = createTextImport("lorebook", { ...deps, setStatus: (text, tone) => lorebookBlock.setStatus(text, tone), characterId: () => null });
+  const lorebookBlock = createImportBlock({
+    icon: "book",
+    title: "Lorebook",
+    hint: ".json or .lorebook. You attach the new world book in Lumiverse.",
+    buttonLabel: "Import lorebook",
+    busyLabel: "Importing lorebook…",
+    buttonTitle: "Pick a Risu native or CCSv3 lorebook JSON file.",
+    onPick: () => void lorebook.pick()
+  });
+  const target = createSearchableSelect({
+    items: [],
+    value: "",
+    searchPlaceholder: "Search characters…",
+    emptyMessage: "No characters",
+    onChange: () => {}
+  });
+  let targetKey = "";
+  const regex = createTextImport("regex", { ...deps, setStatus: (text, tone) => regexBlock.setStatus(text, tone), characterId: () => target.getValue() || null });
+  const regexBlock = createImportBlock({
+    icon: "regex",
+    title: "Regex scripts",
+    hint: ".json. The rules go into their own folder.",
+    buttonLabel: "Import regex",
+    busyLabel: "Importing regex…",
+    buttonTitle: "Pick a Risu regex export JSON file.",
+    options: [selectField("Apply to", null, target)],
+    onPick: () => void regex.pick()
+  });
+  const root = el("div", "lr-stack lr-columns", cardBlock.root, moduleBlock.root, presetBlock.root, lorebookBlock.root, regexBlock.root);
+  function renderTranslation() {
+    const usable = !!connections?.length;
+    if (!usable)
+      translate.input.checked = false;
+    translate.input.disabled = !usable;
+    connectionField.hidden = !translate.input.checked;
+    connection.setDisabled(!translate.input.checked);
+    connectionNote.hidden = usable;
+    connectionNote.textContent = connections === null ? "Loading connections…" : "No connections. Set one up in Lumi to translate labels.";
   }
-  function renderImageModelInput() {
-    if (document.activeElement !== imgModelInput) {
-      imgModelInput.value = settings?.imageModelOverride ?? "";
-    }
-  }
-  function renderNaiSettings() {
-    const nai = settings?.naiSettings ?? DEFAULT_NAI_SETTINGS;
-    if (document.activeElement !== resInput) {
-      resInput.value = nai.resolution;
-    }
-    if (document.activeElement !== samplerInput) {
-      samplerInput.value = nai.sampler;
-    }
-    if (document.activeElement !== stepsInput) {
-      stepsInput.value = String(nai.steps);
-    }
-    if (document.activeElement !== guidanceInput) {
-      guidanceInput.value = String(nai.guidance);
-    }
-    if (document.activeElement !== negInput) {
-      negInput.value = nai.negativePrompt ?? "";
-    }
-    smeaCheck.checked = nai.smea;
-    smeaDynCheck.checked = nai.smeaDyn;
-    qcCheck.checked = nai.qualityToggle;
-    if (document.activeElement !== ucInput) {
-      ucInput.value = String(nai.ucPreset);
-    }
+  function renderTargets() {
+    const items = [{ value: "", label: "Global (all chats)" }, ...(ctx.state.cards ?? []).map(cardItem)];
+    const key = JSON.stringify(items);
+    if (key === targetKey)
+      return;
+    targetKey = key;
+    target.setItems(items);
+    if (target.getValue() === null)
+      target.setValue("");
   }
   function render() {
-    renderConnectionSelect();
-    renderModelInput();
-    renderSamplers();
-    renderSubmodelConnectionSelect();
-    renderSubmodelModelInput();
-    renderSubmodelSamplers();
-    renderImageConnectionSelect();
-    renderImageModelInput();
-    renderNaiSettings();
-    renderDebugChecks();
-    renderParityChecks();
-    renderStatus();
+    cardBlock.render(cardFlow.isRunning());
+    moduleBlock.render(moduleFlow.isRunning());
+    presetBlock.render(presetFlow.isRunning());
+    lorebookBlock.render(lorebook.isRunning());
+    regexBlock.render(regex.isRunning());
+    renderTargets();
   }
-  saveModelBtn.addEventListener("click", () => {
-    const raw = modelInput.value.trim();
-    log.info(`settings-tab: model override saved as "${raw}"`);
-    sendToBackend({
-      type: "update_settings",
-      patch: { auxModelOverride: raw === "" ? null : raw }
-    });
-  });
-  modelInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      saveModelBtn.click();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      modelInput.value = settings?.auxModelOverride ?? "";
-      modelInput.blur();
-    }
-  });
-  resetBtn.addEventListener("click", () => {
-    if (!confirm("Reset auxiliary model settings to defaults? Connection, model override, and all samplers will be cleared."))
-      return;
-    log.info("settings-tab: reset to defaults");
-    const clearedSamplers = {
-      temperature: null,
-      maxTokens: null,
-      contextSize: null,
-      topP: null,
-      minP: null,
-      topK: null,
-      frequencyPenalty: null,
-      presencePenalty: null,
-      repetitionPenalty: null
-    };
-    sendToBackend({
-      type: "update_settings",
-      patch: {
-        auxConnectionId: null,
-        auxModelOverride: null,
-        auxSamplers: clearedSamplers
-      }
-    });
-  });
-  refreshBtn.addEventListener("click", () => {
-    log.info("settings-tab: refresh connections clicked");
-    connections = null;
-    renderConnectionSelect();
-    sendToBackend({ type: "request_connections_list" });
-  });
-  submodelSaveModelBtn.addEventListener("click", () => {
-    const raw = submodelModelInput.value.trim();
-    log.info(`settings-tab: submodel model override saved as "${raw}"`);
-    sendToBackend({
-      type: "update_settings",
-      patch: { submodelModelOverride: raw === "" ? null : raw }
-    });
-  });
-  submodelModelInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      submodelSaveModelBtn.click();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      submodelModelInput.value = settings?.submodelModelOverride ?? "";
-      submodelModelInput.blur();
-    }
-  });
-  submodelResetBtn.addEventListener("click", () => {
-    if (!confirm("Reset submodel settings to defaults? Connection, model override, and all submodel samplers will be cleared (falls back to Aux Model)."))
-      return;
-    log.info("settings-tab: submodel reset to defaults");
-    const clearedSamplers = {
-      temperature: null,
-      maxTokens: null,
-      contextSize: null,
-      topP: null,
-      minP: null,
-      topK: null,
-      frequencyPenalty: null,
-      presencePenalty: null,
-      repetitionPenalty: null
-    };
-    sendToBackend({
-      type: "update_settings",
-      patch: {
-        submodelConnectionId: null,
-        submodelModelOverride: null,
-        submodelSamplers: clearedSamplers
-      }
-    });
-    imgSaveModelBtn.addEventListener("click", () => {
-      const raw = imgModelInput.value.trim();
-      log.info(`settings-tab: image model override saved as "${raw}"`);
-      sendToBackend({
-        type: "update_settings",
-        patch: { imageModelOverride: raw === "" ? null : raw }
-      });
-    });
-    imgResetBtn.addEventListener("click", () => {
-      log.info("settings-tab: reset image connection + model");
-      sendToBackend({
-        type: "update_settings",
-        patch: { imageConnectionId: null, imageModelOverride: null }
-      });
-    });
-    imgRefreshBtn.addEventListener("click", () => {
-      log.info("settings-tab: re-fetching image connections list");
-      imageConnections = null;
-      renderImageConnectionSelect();
-      sendToBackend({ type: "request_image_connections_list" });
-    });
-    saveNaiBtn.addEventListener("click", () => {
-      const stepsVal = parseInt(stepsInput.value, 10);
-      const guidanceVal = parseFloat(guidanceInput.value);
-      const ucVal = parseInt(ucInput.value, 10);
-      const negVal = negInput.value.trim();
-      const patchNai = {
-        resolution: resInput.value.trim() || DEFAULT_NAI_SETTINGS.resolution,
-        sampler: samplerInput.value.trim() || DEFAULT_NAI_SETTINGS.sampler,
-        steps: Number.isFinite(stepsVal) ? stepsVal : DEFAULT_NAI_SETTINGS.steps,
-        guidance: Number.isFinite(guidanceVal) ? guidanceVal : DEFAULT_NAI_SETTINGS.guidance,
-        negativePrompt: negVal.length > 0 ? negVal : null,
-        smea: smeaCheck.checked,
-        smeaDyn: smeaDynCheck.checked,
-        qualityToggle: qcCheck.checked,
-        ucPreset: Number.isFinite(ucVal) ? ucVal : DEFAULT_NAI_SETTINGS.ucPreset
-      };
-      log.info(`settings-tab: saving NovelAI settings`);
-      sendToBackend({
-        type: "update_settings",
-        patch: { naiSettings: patchNai }
-      });
-    });
-  });
-  auxPrefillCheck.addEventListener("change", () => {
-    log.info(`settings-tab: auxPrefillCompat=${auxPrefillCheck.checked}`);
-    sendToBackend({ type: "update_settings", patch: { auxPrefillCompat: auxPrefillCheck.checked } });
-  });
-  submodelPrefillCheck.addEventListener("change", () => {
-    log.info(`settings-tab: submodelPrefillCompat=${submodelPrefillCheck.checked}`);
-    sendToBackend({ type: "update_settings", patch: { submodelPrefillCompat: submodelPrefillCheck.checked } });
-  });
-  reqCheck.addEventListener("change", () => {
-    log.info(`settings-tab: auxDebugCaptureRequest=${reqCheck.checked}`);
-    sendToBackend({
-      type: "update_settings",
-      patch: { auxDebugCaptureRequest: reqCheck.checked }
-    });
-  });
-  resCheck.addEventListener("change", () => {
-    log.info(`settings-tab: auxDebugCaptureResponse=${resCheck.checked}`);
-    sendToBackend({
-      type: "update_settings",
-      patch: { auxDebugCaptureResponse: resCheck.checked }
-    });
-  });
-  legacyMediaCheck.addEventListener("change", () => {
-    log.info(`settings-tab: legacyMediaFindings=${legacyMediaCheck.checked}`);
-    sendToBackend({
-      type: "update_settings",
-      patch: { legacyMediaFindings: legacyMediaCheck.checked }
-    });
-  });
-  skipThumbsCheck.addEventListener("change", () => {
-    log.info(`settings-tab: skipAssetThumbnails=${skipThumbsCheck.checked}`);
-    sendToBackend({
-      type: "update_settings",
-      patch: { skipAssetThumbnails: skipThumbsCheck.checked }
-    });
-  });
-  sendToBackend({ type: "request_settings" });
-  sendToBackend({ type: "request_connections_list" });
-  sendToBackend({ type: "request_image_connections_list" });
-  async function deleteRepairRegexRows(msg) {
-    let deleted = 0;
-    let ok = false;
-    try {
-      const count = await hostCall("regex.delete", { ids: [...msg.ids] });
-      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
-        throw new Error("bulk-delete returned an invalid count");
-      }
-      deleted = count;
-      ok = true;
-      log.info(`settings-tab: repair regex cleanup deleted=${deleted}/${msg.ids.length}`);
-    } catch (error) {
-      log.warn(`settings-tab: repair regex cleanup failed: ${String(error)}`);
-    }
-    sendToBackend({
-      type: "repair_regex_rows_deleted",
-      requestId: msg.requestId,
-      deleted,
-      ok
-    });
+  function regexResult(msg) {
+    if (!msg.ok || msg.scripts.length === 0)
+      return msg.reason ?? "Import failed.";
+    const card = ctx.state.cards?.find((item) => item.character_id === msg.characterId);
+    const count = msg.scripts.length;
+    const scope = msg.characterId === null ? "for all chats" : `for "${card ? cardName(card) : msg.characterId}"`;
+    return `Installed ${count} ${count === 1 ? "rule" : "rules"} ${scope} in folder "${msg.folder}".` + (msg.dropped > 0 ? ` ${msg.dropped} ${msg.dropped === 1 ? "rule needs" : "rules need"} Risu at runtime and ${msg.dropped === 1 ? "was" : "were"} left out.` : "");
   }
-  function handleBackendMessage(msg) {
-    if (msg.type === "delete_repair_regex_rows") {
-      deleteRepairRegexRows(msg);
-      return;
-    }
-    if (msg.type === "settings_pushed") {
-      const setSamplers = Object.entries(msg.settings.auxSamplers).filter(([, v]) => v !== null).map(([k]) => k);
-      log.info(`settings-tab: settings_pushed auxConn=${msg.settings.auxConnectionId ?? "<default>"} ` + `auxModel=${msg.settings.auxModelOverride ?? "<connection>"} ` + `samplersSet=[${setSamplers.join(",")}]`);
-      settings = {
-        auxConnectionId: msg.settings.auxConnectionId,
-        auxModelOverride: msg.settings.auxModelOverride,
-        auxSamplers: msg.settings.auxSamplers,
-        submodelConnectionId: msg.settings.submodelConnectionId,
-        submodelModelOverride: msg.settings.submodelModelOverride,
-        submodelSamplers: msg.settings.submodelSamplers,
-        auxPrefillCompat: msg.settings.auxPrefillCompat,
-        submodelPrefillCompat: msg.settings.submodelPrefillCompat,
-        auxDebugCaptureRequest: msg.settings.auxDebugCaptureRequest,
-        auxDebugCaptureResponse: msg.settings.auxDebugCaptureResponse,
-        legacyMediaFindings: msg.settings.legacyMediaFindings,
-        skipAssetThumbnails: msg.settings.skipAssetThumbnails,
-        imageConnectionId: msg.settings.imageConnectionId,
-        imageModelOverride: msg.settings.imageModelOverride,
-        naiSettings: msg.settings.naiSettings
-      };
-      render();
-      return;
-    }
-    if (msg.type === "connections_list_pushed") {
-      log.info(`settings-tab: connections_list_pushed count=${msg.connections.length}`);
-      connections = msg.connections;
-      render();
-      return;
-    }
-    if (msg.type === "image_connections_list_pushed") {
-      log.info(`settings-tab: image_connections_list_pushed count=${msg.connections.length}`);
-      imageConnections = msg.connections;
-      render();
-      return;
-    }
-    if (msg.type === "open_settings_cleanup") {
-      activateSubTab("cleanup");
-      if (!cleanupScanning && !cleanupDeleting && !currentTask()) {
-        log.info("settings-tab: open_settings_cleanup, auto-firing scan");
-        cleanupScanning = true;
-        cleanupOrphans = [];
-        cleanupSelected.clear();
-        cleanupSummary.textContent = "Scanning…";
-        if (cleanupGrid)
-          cleanupGrid.invalidate();
-        refreshCleanupActionState();
-        sendToBackend({ type: "request_orphan_scan" });
-      }
-      return;
-    }
-    if (msg.type === "orphan_scan_started") {
-      cleanupScanning = true;
-      refreshCleanupActionState();
-      return;
-    }
-    if (msg.type === "orphan_scan_result") {
-      cleanupScanning = false;
-      cleanupOrphans = msg.orphans;
-      cleanupSelected.clear();
-      if (msg.error) {
-        cleanupSummary.textContent = `Scan failed: ${msg.error}`;
-      } else {
-        const s = msg.summary;
-        const liveTotal = s.liveCharacterRefs + s.liveModuleRefs + s.liveJournalRefs;
-        const tail = `Scanned ${s.scannedTotal} owned image${s.scannedTotal === 1 ? "" : "s"} ` + `against ${liveTotal} live ref${liveTotal === 1 ? "" : "s"} ` + `(${s.charactersScanned} char${s.charactersScanned === 1 ? "" : "s"}, ` + `${s.modulesScanned} module${s.modulesScanned === 1 ? "" : "s"}) ` + `in ${s.elapsedMs}ms.`;
-        const trunc = s.truncated ? ` Showing the newest ${msg.orphans.length} of ${s.totalOrphans}, delete this batch and re-scan to see the rest.` : "";
-        renderCleanupSummary(tail + trunc);
-      }
-      renderCleanupList();
-      refreshCleanupActionState();
-      log.info(`settings-tab: orphan_scan_result orphans=${msg.orphans.length} ` + `total=${msg.summary.totalOrphans} truncated=${msg.summary.truncated} ` + `error=${msg.error ?? "<none>"}`);
-      return;
-    }
-    if (msg.type === "orphan_delete_result") {
-      cleanupDeleting = false;
-      let removedCount = 0;
-      if (!msg.error) {
-        const skippedSet = new Set(msg.skippedIds);
-        const remaining = [];
-        for (const o of cleanupOrphans) {
-          if (cleanupSelected.has(o.id) && !skippedSet.has(o.id)) {
-            removedCount++;
-            continue;
-          }
-          remaining.push(o);
-        }
-        cleanupOrphans = remaining;
-      }
-      cleanupSelected.clear();
-      const parts = [];
-      parts.push(`Requested ${msg.requested}`);
-      parts.push(`deleted ${msg.deleted}`);
-      if (msg.absent > 0)
-        parts.push(`absent ${msg.absent}`);
-      if (msg.failed > 0)
-        parts.push(`failed ${msg.failed}`);
-      if (msg.skipped > 0)
-        parts.push(`skipped ${msg.skipped} (became live)`);
-      if (msg.error) {
-        cleanupSummary.textContent = `Delete failed: ${msg.error} (${parts.join(", ")}).`;
-      } else {
-        renderCleanupSummary(`${parts.join(", ")}.`);
-      }
-      renderCleanupList();
-      refreshCleanupActionState();
-      log.info(`settings-tab: orphan_delete_result removed=${removedCount} ` + `failed=${msg.failed} skipped=${msg.skipped} error=${msg.error ?? "<none>"}`);
-      return;
-    }
-    if (msg.type === "repair_scan_result") {
-      repairScanning = false;
-      if (msg.error) {
-        repairLastSummary = null;
-        repairSelectedCharacterIds.clear();
-        repairSelectedModuleIds.clear();
-        destroyRepairPickers();
-        repairResultBox.style.display = "";
-        repairResultBox.replaceChildren();
-        const errLine = document.createElement("div");
-        errLine.className = "rs-repair-summary rs-repair-error";
-        errLine.textContent = `Scan failed: ${msg.error}`;
-        repairResultBox.appendChild(errLine);
-      } else {
-        repairLastSummary = msg.summary;
-        repairSelectedCharacterIds.clear();
-        for (const target of msg.summary.cardTargets) {
-          if (target.canRetranslate)
-            repairSelectedCharacterIds.add(target.characterId);
-        }
-        repairSelectedModuleIds.clear();
-        for (const target of msg.summary.moduleTargets) {
-          repairSelectedModuleIds.add(target.moduleId);
-        }
-        renderRepairResult();
-      }
-      refreshRepairUi();
-      log.info(`settings-tab: repair_scan_result ${JSON.stringify(msg.summary)} error=${msg.error ?? "<none>"}`);
-      return;
-    }
-    if (msg.type === "repair_apply_result") {
-      repairApplying = false;
-      finishTask("repair");
-      refreshRepairApply = () => {};
-      destroyRepairPickers();
-      const r = msg.result;
-      const parts = [];
-      if (r.staleCharRegexDeleted > 0)
-        parts.push(`${r.staleCharRegexDeleted} char regex deleted`);
-      if (r.staleModuleRegexDeleted > 0)
-        parts.push(`${r.staleModuleRegexDeleted} module regex deleted`);
-      if (r.deadJournalsCleared > 0)
-        parts.push(`${r.deadJournalsCleared} journals cleared`);
-      if (r.charactersRetranslated > 0)
-        parts.push(`${r.charactersRetranslated} characters re-translated`);
-      if (r.charactersSkippedLegacy > 0)
-        parts.push(`${r.charactersSkippedLegacy} pre-0.3 cards skipped (need re-import)`);
-      if (r.modulesReattached > 0)
-        parts.push(`${r.modulesReattached} modules reattached`);
-      if (r.modulesScrubbed > 0)
-        parts.push(`${r.modulesScrubbed} dangling refs scrubbed`);
-      const summary = parts.length === 0 ? "Nothing to repair." : parts.join(", ") + ".";
-      repairResultBox.replaceChildren();
-      repairResultBox.style.display = "";
-      const line = document.createElement("div");
-      line.className = msg.error ? "rs-repair-summary rs-repair-error" : "rs-repair-summary";
-      line.textContent = msg.error ? `Repair failed: ${msg.error}. ${summary}` : `Repair complete (${r.elapsedMs}ms): ${summary}`;
-      repairResultBox.appendChild(line);
-      const rescanBtn = document.createElement("button");
-      rescanBtn.type = "button";
-      rescanBtn.className = "lrm-btn";
-      rescanBtn.textContent = "Re-scan";
-      rescanBtn.addEventListener("click", () => {
-        if (currentTask())
-          return;
-        log.info("settings-tab: repair re-scan after apply");
-        repairScanning = true;
-        repairLastSummary = null;
-        repairSelectedCharacterIds.clear();
-        repairSelectedModuleIds.clear();
-        destroyRepairPickers();
-        repairResultBox.style.display = "none";
-        refreshRepairUi();
-        sendToBackend({ type: "request_repair_scan" });
-      });
-      repairResultBox.appendChild(rescanBtn);
-      refreshRepairUi();
-      log.info(`settings-tab: repair_apply_result ${JSON.stringify(r)} error=${msg.error ?? "<none>"}`);
-      return;
-    }
-    try {
-      logsHandle.handleBackendMessage(msg);
-    } catch (err) {
-      log.warn("settings-tab: logs panel handler threw:", err);
-    }
+  function lorebookResult(msg) {
+    if (!msg.ok)
+      return msg.reason ?? "Import failed.";
+    return `Imported ${msg.written} ${msg.written === 1 ? "entry" : "entries"}${msg.worldBookName ? ` as "${msg.worldBookName}"` : ""}` + `${msg.dropped > 0 ? ` (${msg.dropped} dropped)` : ""}. Attach via Lumiverse to use.`;
   }
-  render();
-  const unsubBusy = subscribeTask(() => {
-    refreshRepairUi();
-    refreshRepairApply();
-  });
-  refreshRepairUi();
-  log.info("settings-panel: ready");
+  renderTranslation();
   return {
-    handleBackendMessage,
+    root,
+    render,
+    opened() {
+      if (connections === null)
+        ctx.sendToBackend({ type: "request_connections_list" });
+    },
+    onLockChange() {
+      for (const flow of [cardFlow, moduleFlow, presetFlow])
+        flow.onLockChange();
+    },
+    handleBackendMessage(msg) {
+      for (const flow of [cardFlow, moduleFlow, presetFlow])
+        flow.handleBackendMessage(msg);
+      if (msg.type === "connections_list_pushed") {
+        connections = msg.connections;
+        connection.setItems(connections.map((item) => ({ value: item.id, label: item.name, ...item.model ? { secondary: item.model } : {} })));
+        if (connection.getValue() === null)
+          connection.setValue((connections.find((item) => item.is_default) ?? connections[0])?.id ?? null);
+        renderTranslation();
+      } else if (msg.type === "lorebook_import_result" && msg.characterId === null) {
+        lorebook.finish(lorebookResult(msg), msg.ok);
+      } else if (msg.type === "standalone_regex_install") {
+        regex.finish(regexResult(msg), msg.ok && msg.scripts.length > 0);
+      }
+    },
     destroy() {
-      unsubBusy();
-      log.info("settings-panel: destroy");
-      try {
-        connSelect.destroy();
-      } catch {}
-      try {
-        submodelConnSelect.destroy();
-      } catch {}
-      try {
-        logsHandle.destroy();
-      } catch {}
-      try {
-        cleanupGrid?.destroy();
-      } catch {}
-      destroyRepairPickers();
-      try {
-        root.replaceChildren();
-      } catch {}
-    }
-  };
-}
-
-// src/log/frontend-log.ts
-function formatLine(msg, rest) {
-  if (rest.length === 0)
-    return msg;
-  const tail = rest.map((r) => {
-    if (r instanceof Error)
-      return `${r.name}: ${r.message}`;
-    if (typeof r === "string")
-      return r;
-    try {
-      return JSON.stringify(r);
-    } catch {
-      return String(r);
-    }
-  }).join(" ");
-  return `${msg} ${tail}`;
-}
-function consoleFor2(level) {
-  if (level === "error")
-    return console.error.bind(console);
-  if (level === "warn")
-    return console.warn.bind(console);
-  return console.log.bind(console);
-}
-function makeFrontendLogger(category) {
-  function emit(level, msg, rest) {
-    const record = logStore.shouldEmit(level);
-    const consoleEmit = level === "error" || record;
-    if (consoleEmit) {
-      try {
-        consoleFor2(level)("[lumirealm]", `${category}:`, msg, ...rest);
-      } catch {}
-    }
-    if (record)
-      logStore.push(level, category, formatLine(msg, rest));
-  }
-  return {
-    error: (m, ...r) => emit("error", m, r),
-    warn: (m, ...r) => emit("warn", m, r),
-    info: (m, ...r) => emit("info", m, r),
-    debug: (m, ...r) => emit("debug", m, r),
-    trace: (m, ...r) => emit("trace", m, r)
-  };
-}
-
-// src/ui/browser-translator.ts
-var flog = makeFrontendLogger("translator");
-var TARGET = "en";
-var translatorByPair = null;
-var detectorPromise = null;
-var resultCache = new Map;
-var unavailableLogged = false;
-var fallbackDisabled = false;
-var fallbackDisabledSubscribers = new Set;
-function subscribeFallbackDisabled(cb) {
-  fallbackDisabledSubscribers.add(cb);
-  return () => fallbackDisabledSubscribers.delete(cb);
-}
-function disableFallback(reason) {
-  if (fallbackDisabled)
-    return;
-  fallbackDisabled = true;
-  flog.warn(`google-translate fallback disabled: ${reason}`);
-  for (const cb of fallbackDisabledSubscribers) {
-    try {
-      cb(reason);
-    } catch {}
-  }
-}
-function chromeTranslator() {
-  const tr = globalThis.Translator;
-  if (tr && typeof tr.create === "function") {
-    return tr;
-  }
-  return null;
-}
-function chromeLanguageDetector() {
-  const d = globalThis.LanguageDetector;
-  if (d && typeof d.create === "function") {
-    return d;
-  }
-  return null;
-}
-async function getDetector() {
-  if (detectorPromise)
-    return detectorPromise;
-  detectorPromise = (async () => {
-    const ctor = chromeLanguageDetector();
-    if (!ctor)
-      return null;
-    try {
-      const avail = ctor.availability ? await ctor.availability() : "available";
-      if (avail === "unavailable")
-        return null;
-      return await ctor.create();
-    } catch {
-      return null;
-    }
-  })();
-  return detectorPromise;
-}
-async function getTranslatorForPair(src, tgt) {
-  if (!translatorByPair)
-    translatorByPair = new Map;
-  const key = `${src}|${tgt}`;
-  const existing = translatorByPair.get(key);
-  if (existing)
-    return existing;
-  const promise = (async () => {
-    const ctor = chromeTranslator();
-    if (!ctor)
-      return null;
-    try {
-      if (ctor.availability) {
-        const avail = await ctor.availability({ sourceLanguage: src, targetLanguage: tgt });
-        flog.debug(`translator ${src}->${tgt} availability=${avail}`);
-        if (avail !== "available")
-          return null;
-      }
-      const inst = await ctor.create({ sourceLanguage: src, targetLanguage: tgt });
-      flog.debug(`translator ${src}->${tgt} created`);
-      return inst;
-    } catch (err) {
-      flog.warn(`translator ${src}->${tgt} create failed:`, err);
-      return null;
-    }
-  })();
-  translatorByPair.set(key, promise);
-  return promise;
-}
-function isTranslationAvailable() {
-  if (chromeTranslator() !== null)
-    return true;
-  return !fallbackDisabled;
-}
-function isUsingFallback() {
-  return chromeTranslator() === null && !fallbackDisabled;
-}
-async function googleTranslateFallback(text, src) {
-  let res;
-  try {
-    res = await hostCall("translation", { text, source: src });
-  } catch (err) {
-    flog.warn("google-translate fetch failed:", err);
-    return null;
-  }
-  if (res.status === 429) {
-    disableFallback("rate limited (429)");
-    return null;
-  }
-  if (res.status < 200 || res.status >= 300) {
-    flog.warn(`google-translate http ${res.status}`);
-    return null;
-  }
-  let data;
-  try {
-    data = JSON.parse(res.body);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(data) || !Array.isArray(data[0]))
-    return null;
-  let out = "";
-  for (const seg of data[0]) {
-    if (Array.isArray(seg) && typeof seg[0] === "string")
-      out += seg[0];
-  }
-  return out;
-}
-function getTranslator() {
-  const haveLocal = chromeTranslator() !== null;
-  if (!haveLocal && fallbackDisabled) {
-    if (!unavailableLogged) {
-      unavailableLogged = true;
-      flog.debug("browser Translator API unavailable and fallback disabled");
-    }
-    return null;
-  }
-  return {
-    translateOne: async (text, srcHint) => {
-      const trimmed = (text ?? "").trim();
-      if (trimmed.length === 0)
-        return text;
-      const src = srcHint ?? await detectLang(trimmed) ?? "ko";
-      if (src === TARGET)
-        return text;
-      const cacheKey = `${src}|${TARGET}|${text}`;
-      const cached = resultCache.get(cacheKey);
-      if (cached !== undefined)
-        return cached;
-      if (haveLocal) {
-        const tr = await getTranslatorForPair(src, TARGET);
-        if (tr) {
-          try {
-            const out = await tr.translate(text);
-            resultCache.set(cacheKey, out);
-            return out;
-          } catch {}
-        }
-      }
-      if (fallbackDisabled) {
-        resultCache.set(cacheKey, text);
-        return text;
-      }
-      const out = await googleTranslateFallback(text, src);
-      if (out === null) {
-        resultCache.set(cacheKey, text);
-        return text;
-      }
-      resultCache.set(cacheKey, out);
-      return out;
-    }
-  };
-}
-async function detectLang(text) {
-  const script = scriptLangFromText(text);
-  if (script !== null)
-    return script;
-  try {
-    const det = await getDetector();
-    if (!det)
-      return null;
-    const results = await det.detect(text);
-    if (results.length === 0)
-      return null;
-    const best = results[0].detectedLanguage;
-    if (best === "und" || best === "unknown" || best === TARGET)
-      return null;
-    return best;
-  } catch {
-    return null;
-  }
-}
-function scriptLangFromText(text) {
-  const counts = countForeignScript(text);
-  if (counts.hangul > 0)
-    return "ko";
-  if (counts.kana > 0)
-    return "ja";
-  if (counts.han > 0)
-    return "zh";
-  return null;
-}
-function dominantScriptLang(texts) {
-  let hangul = 0, kana = 0, han = 0;
-  for (const t of texts) {
-    const c = countForeignScript(t);
-    hangul += c.hangul;
-    kana += c.kana;
-    han += c.han;
-  }
-  if (hangul > 0)
-    return "ko";
-  if (kana > 0)
-    return "ja";
-  if (han > 0)
-    return "zh";
-  return null;
-}
-function countForeignScript(text) {
-  let hangul = 0, kana = 0, han = 0;
-  for (let i = 0;i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code >= 44032 && code <= 55203 || code >= 4352 && code <= 4607 || code >= 43360 && code <= 43391 || code >= 55216 && code <= 55295)
-      hangul++;
-    else if (code >= 12352 && code <= 12447 || code >= 12448 && code <= 12543 || code >= 12784 && code <= 12799)
-      kana++;
-    else if (code >= 19968 && code <= 40959 || code >= 13312 && code <= 19903)
-      han++;
-  }
-  return { hangul, kana, han };
-}
-
-// src/ui/translate-toggle.ts
-var lastTranslateEnabled = true;
-var subscribers = new Set;
-function getTranslateEnabled() {
-  return lastTranslateEnabled;
-}
-function subscribeTranslateEnabled(cb) {
-  subscribers.add(cb);
-  return () => subscribers.delete(cb);
-}
-function setupTranslateToggle(opts) {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "lr-realm-launcher lr-translate-toggle";
-  const label = document.createElement("span");
-  btn.appendChild(label);
-  let enabled = lastTranslateEnabled;
-  let apiAvailable = isTranslationAvailable();
-  function paint() {
-    label.textContent = `Translate: ${enabled && apiAvailable ? "On" : "Off"}`;
-    btn.classList.toggle("lr-translate-toggle-on", enabled && apiAvailable);
-    btn.classList.toggle("lr-translate-toggle-disabled", !apiAvailable);
-    if (!apiAvailable) {
-      btn.title = "Unavaliable. Blame Google Translate.";
-    } else if (isUsingFallback()) {
-      btn.title = enabled ? "Display module + lorebook names translated via Google Translate." : "Display original names.";
-    } else {
-      btn.title = enabled ? "Display module + lorebook names in browser-translated form (English)." : "Display original names.";
-    }
-  }
-  function showToast(message) {
-    const t = document.createElement("div");
-    t.className = "lr-translate-toast";
-    t.textContent = message;
-    Object.assign(t.style, {
-      position: "fixed",
-      bottom: "16px",
-      left: "50%",
-      transform: "translateX(-50%)",
-      background: "rgba(20,20,20,0.92)",
-      color: "#fff",
-      padding: "10px 16px",
-      borderRadius: "8px",
-      fontSize: "13px",
-      zIndex: "99999",
-      maxWidth: "90vw",
-      boxShadow: "0 4px 16px rgba(0,0,0,0.3)"
-    });
-    document.body.appendChild(t);
-    setTimeout(() => {
-      try {
-        t.remove();
-      } catch {}
-    }, 5000);
-  }
-  function applyEnabled(next, source) {
-    if (next === enabled && next === lastTranslateEnabled)
-      return;
-    enabled = next;
-    lastTranslateEnabled = next;
-    paint();
-    opts.log.info(`translate-toggle: -> ${enabled ? "on" : "off"} (via ${source})`);
-    for (const cb of subscribers) {
-      try {
-        cb(next);
-      } catch (err) {
-        opts.log.error("translate-toggle: subscriber threw", err);
-      }
-    }
-  }
-  paint();
-  btn.addEventListener("click", () => {
-    if (!apiAvailable)
-      return;
-    applyEnabled(!enabled, "click");
-    opts.sendToBackend({
-      type: "update_settings",
-      patch: { translateEnabled: enabled }
-    });
-  });
-  if (!apiAvailable) {
-    btn.setAttribute("aria-disabled", "true");
-    btn.disabled = true;
-  }
-  opts.mountTarget.appendChild(btn);
-  const unsubscribeFallback = subscribeFallbackDisabled((reason) => {
-    apiAvailable = false;
-    btn.setAttribute("aria-disabled", "true");
-    btn.disabled = true;
-    if (enabled)
-      applyEnabled(false, "click");
-    else
-      paint();
-    opts.log.warn(`translate-toggle: fallback disabled (${reason})`);
-    showToast("Translation rate-limited. Translator turned off.");
-  });
-  opts.sendToBackend({ type: "request_settings" });
-  function handleBackendMessage(msg) {
-    if (msg.type !== "settings_pushed")
-      return;
-    const settings = msg.settings;
-    if (!("translateEnabled" in settings))
-      return;
-    applyEnabled(settings.translateEnabled === true, "settings_pushed");
-  }
-  function destroy() {
-    try {
-      unsubscribeFallback();
-    } catch {}
-    try {
-      btn.remove();
-    } catch {}
-  }
-  return { handleBackendMessage, destroy };
-}
-
-// src/ui/translate-orchestrator.ts
-var FLUSH_INTERVAL_MS = 250;
-var singleton = null;
-function initTranslateOrchestrator(opts) {
-  if (singleton !== null)
-    return singleton;
-  singleton = setupTranslateOrchestrator(opts);
-  return singleton;
-}
-async function translateModuleName(moduleId, name) {
-  return singleton?.request({ kind: "module", moduleId }, "name", name, "name") ?? name;
-}
-async function translateCharacterName(characterId, name) {
-  return singleton?.request({ kind: "character", characterId }, "name", name, "name") ?? name;
-}
-async function translateModuleDescription(moduleId, desc) {
-  return singleton?.request({ kind: "module", moduleId }, "description", desc, "description") ?? desc;
-}
-async function translateLorebookComment(scope, sourceHash, comment) {
-  return singleton?.request(scope, sourceHash, comment, "comment") ?? comment;
-}
-async function translateModuleToggleText(moduleId, original) {
-  return singleton?.request({ kind: "module", moduleId }, original, original, "toggle") ?? original;
-}
-function setModuleScopeLang(moduleId, lang) {
-  singleton?.setScopeLang({ kind: "module", moduleId }, lang);
-}
-function setCharacterScopeLang(characterId, lang) {
-  singleton?.setScopeLang({ kind: "character", characterId }, lang);
-}
-function setupTranslateOrchestrator(opts) {
-  const inFlight = new Map;
-  const scopeLangs = new Map;
-  const moduleBatches = new Map;
-  const characterBatches = new Map;
-  let timer = null;
-  let destroyed = false;
-  function scopeBatchKey(scope) {
-    return scope.kind === "module" ? `m:${scope.moduleId}` : `c:${scope.characterId}`;
-  }
-  function inFlightKey(scope, key, original) {
-    return `${scopeBatchKey(scope)}|${key}|${original}`;
-  }
-  function setScopeLang(scope, lang) {
-    scopeLangs.set(scopeBatchKey(scope), lang);
-  }
-  function scheduleFlush() {
-    if (destroyed)
-      return;
-    if (timer !== null)
-      return;
-    timer = setTimeout(flush, FLUSH_INTERVAL_MS);
-  }
-  function flush() {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    for (const [moduleId, batch] of moduleBatches.entries()) {
-      const lorebook = [];
-      for (const [hash, comment] of batch.lorebook.entries()) {
-        lorebook.push({ sourceHash: hash, comment });
-      }
-      const toggles = [];
-      for (const [original, translated] of batch.toggles.entries()) {
-        toggles.push({ original, translated });
-      }
-      const msg = {
-        type: "cache_module_translation",
-        moduleId,
-        lang: "en",
-        ...batch.name !== undefined ? { name: batch.name.translated } : {},
-        ...batch.description !== undefined ? { description: batch.description.translated } : {},
-        ...lorebook.length > 0 ? { lorebook } : {},
-        ...toggles.length > 0 ? { toggles } : {}
-      };
-      opts.sendToBackend(msg);
-    }
-    moduleBatches.clear();
-    for (const [characterId, batch] of characterBatches.entries()) {
-      if (batch.name === undefined && batch.lorebook.size === 0)
-        continue;
-      const lorebook = [];
-      for (const [hash, comment] of batch.lorebook.entries()) {
-        lorebook.push({ sourceHash: hash, comment });
-      }
-      opts.sendToBackend({
-        type: "cache_character_translation",
-        characterId,
-        lang: "en",
-        ...batch.name !== undefined ? { name: batch.name.translated } : {},
-        ...lorebook.length > 0 ? { lorebook } : {}
-      });
-    }
-    characterBatches.clear();
-  }
-  function enqueue(scope, key, kind, translated) {
-    if (scope.kind === "module") {
-      let batch = moduleBatches.get(scope.moduleId);
-      if (!batch) {
-        batch = { lorebook: new Map, toggles: new Map };
-        moduleBatches.set(scope.moduleId, batch);
-      }
-      if (kind === "name")
-        batch.name = { translated };
-      else if (kind === "description")
-        batch.description = { translated };
-      else if (kind === "toggle")
-        batch.toggles.set(key, translated);
-      else
-        batch.lorebook.set(key, translated);
-    } else {
-      let batch = characterBatches.get(scope.characterId);
-      if (!batch) {
-        batch = { lorebook: new Map };
-        characterBatches.set(scope.characterId, batch);
-      }
-      if (kind === "name")
-        batch.name = { translated };
-      else if (kind === "comment")
-        batch.lorebook.set(key, translated);
-    }
-    scheduleFlush();
-  }
-  async function request(scope, key, original, kind) {
-    if (!original || original.trim().length === 0)
-      return original;
-    const flightKey = inFlightKey(scope, key, original);
-    const existing = inFlight.get(flightKey);
-    if (existing)
-      return existing;
-    const translator = getTranslator();
-    if (!translator)
-      return original;
-    const scopeLang = scopeLangs.get(scopeBatchKey(scope));
-    if (scopeLang === null)
-      return original;
-    const promise = (async () => {
-      try {
-        const translated = await translator.translateOne(original, scopeLang ?? undefined);
-        if (translated && translated !== original) {
-          enqueue(scope, key, kind, translated);
-        }
-        return translated;
-      } catch (err) {
-        opts.log.warn(`translate-orchestrator: ${kind} ${flightKey} threw: ${err instanceof Error ? err.message : String(err)}`);
-        return original;
-      }
-    })();
-    inFlight.set(flightKey, promise);
-    return promise;
-  }
-  return {
-    request,
-    setScopeLang,
-    flush,
-    destroy: () => {
-      destroyed = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      flush();
-      inFlight.clear();
-      scopeLangs.clear();
+      abort.abort();
+      for (const part of [cardFlow, moduleFlow, presetFlow, lorebook, regex, connection, target])
+        part.destroy();
     }
   };
 }
@@ -36174,30 +31473,51 @@ var ALLOWED_URL_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+var TOKEN = /\uE000(\d+)\uE001/g;
 function inlineMarkdown(input) {
-  let out = input;
-  out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt, src) => {
-    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
-  });
-  out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, text, href) => {
-    return `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
-  });
-  out = out.replace(/`([^`\n]+)`/g, (_m, code) => `<code>${escapeHtml(code)}</code>`);
-  out = out.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-  out = out.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
-  out = out.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
-  out = out.replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, "$1<em>$2</em>");
-  out = out.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  const done = [];
+  const keep = (html) => `${done.push(html) - 1}`;
+  const format = (text) => escapeHtml(text).replace(/\n/g, "<br>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_]+)__/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>").replace(/(^|\W)_([^_]+)_(?=\W|$)/g, "$1<em>$2</em>").replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  let out = input.replace(/[\uE000\uE001]/g, "").replace(/`([^`]+)`/g, (_m, code) => keep(`<code>${escapeHtml(code)}</code>`)).replace(/!\[([^[\]]*)\]\(((?:[^()]|\([^()]*\))+)\)/g, (_m, alt, src) => keep(`<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`)).replace(/\[([^[\]]+)\]\(((?:[^()]|\([^()]*\))+)\)/g, (_m, text, href) => keep(`<a href="${escapeHtml(href)}">${format(text)}</a>`));
+  out = format(out);
+  while (TOKEN.test(out))
+    out = out.replace(TOKEN, (_m, index) => done[Number(index)]);
   return out;
+}
+var FENCE = /^(`{3,}(?=[^`]*$)|~{3,}(?=[^~]*$))/;
+function readFence(lines, start) {
+  const marker = FENCE.exec((lines[start] ?? "").trim())?.[1];
+  if (!marker)
+    return null;
+  let end = start + 1;
+  while (end < lines.length) {
+    const line = (lines[end] ?? "").trim();
+    if (line.startsWith(marker) && !line.replaceAll(marker[0], ""))
+      break;
+    end += 1;
+  }
+  return { code: lines.slice(start + 1, end).join(`
+`), end: end + 1 };
+}
+function outsideFences(lines) {
+  const out = [];
+  for (let i = 0;i < lines.length; ) {
+    const fence = readFence(lines, i);
+    if (!fence)
+      out.push(lines[i] ?? "");
+    i = fence?.end ?? i + 1;
+  }
+  return out.join(`
+`);
 }
 function blockMarkdownToHtml(input) {
   if (!input)
     return "";
-  if (containsHtmlTags(input))
-    return input;
   const lines = input.replace(/\r\n?/g, `
 `).split(`
 `);
+  if (containsHtmlTags(outsideFences(lines)))
+    return input;
   const out = [];
   let i = 0;
   let para = [];
@@ -36206,10 +31526,8 @@ function blockMarkdownToHtml(input) {
       return;
     const joined = para.join(`
 `).trim();
-    if (joined) {
-      const withBreaks = joined.replace(/\n/g, "<br>");
-      out.push(`<p>${inlineMarkdown(escapeHtml(withBreaks).replace(/&lt;br&gt;/g, "<br>"))}</p>`);
-    }
+    if (joined)
+      out.push(`<p>${inlineMarkdown(joined)}</p>`);
     para = [];
   };
   while (i < lines.length) {
@@ -36220,11 +31538,18 @@ function blockMarkdownToHtml(input) {
       i += 1;
       continue;
     }
+    const fence = readFence(lines, i);
+    if (fence) {
+      flushPara();
+      out.push(`<pre><code>${escapeHtml(fence.code)}</code></pre>`);
+      i = fence.end;
+      continue;
+    }
     const heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
     if (heading && heading[1] && heading[2] !== undefined) {
       flushPara();
       const level = heading[1].length;
-      out.push(`<h${level}>${inlineMarkdown(escapeHtml(heading[2]))}</h${level}>`);
+      out.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
       i += 1;
       continue;
     }
@@ -36241,8 +31566,8 @@ function blockMarkdownToHtml(input) {
         buf.push((lines[i] ?? "").trim().replace(/^>\s?/, ""));
         i += 1;
       }
-      out.push(`<blockquote>${inlineMarkdown(escapeHtml(buf.join(`
-`).replace(/\n/g, "<br>")).replace(/&lt;br&gt;/g, "<br>"))}</blockquote>`);
+      out.push(`<blockquote>${inlineMarkdown(buf.join(`
+`))}</blockquote>`);
       continue;
     }
     const ulMatch = /^(?:[-*+])\s+(.*)$/.exec(trimmed);
@@ -36256,7 +31581,7 @@ function blockMarkdownToHtml(input) {
         const m = isOrdered ? /^\d+\.\s+(.*)$/.exec(cur) : /^(?:[-*+])\s+(.*)$/.exec(cur);
         if (!m)
           break;
-        items.push(`<li>${inlineMarkdown(escapeHtml(m[1] ?? ""))}</li>`);
+        items.push(`<li>${inlineMarkdown(m[1] ?? "")}</li>`);
         i += 1;
       }
       out.push(`<${isOrdered ? "ol" : "ul"}>${items.join("")}</${isOrdered ? "ol" : "ul"}>`);
@@ -36281,6 +31606,16 @@ function isAllowedUrl(url) {
     return ALLOWED_URL_SCHEMES.has(parsed.protocol);
   } catch {
     return false;
+  }
+}
+function remoteImageUrl(value) {
+  const page = document.location.href;
+  try {
+    const url = new URL(value, page);
+    const remote = (url.protocol === "http:" || url.protocol === "https:") && url.origin !== new URL(page).origin;
+    return remote ? url.href : null;
+  } catch {
+    return null;
   }
 }
 var TEXT_NODE = 3;
@@ -36310,11 +31645,11 @@ function sanitizeNode(input, target, doc) {
       const name = attr.name.toLowerCase();
       if (!allowedAttrs.has(name))
         continue;
-      if (name === "href" || name === "src") {
-        if (!isAllowedUrl(attr.value))
-          continue;
-      }
-      cleanEl.setAttribute(name, attr.value);
+      if (name === "href" && !isAllowedUrl(attr.value))
+        continue;
+      const value = name === "src" ? remoteImageUrl(attr.value) : attr.value;
+      if (value !== null)
+        cleanEl.setAttribute(name, value);
     }
   }
   if (tagName === "a") {
@@ -36330,6 +31665,15 @@ function sanitizeNode(input, target, doc) {
   }
   target.appendChild(cleanEl);
 }
+function unwrapForms(body, range) {
+  for (const form of Array.from(body.querySelectorAll("form"))) {
+    range.selectNodeContents(form);
+    const children = range.extractContents();
+    range.selectNode(form);
+    range.deleteContents();
+    range.insertNode(children);
+  }
+}
 function renderDescription(raw) {
   const doc = document;
   const frag = doc.createDocumentFragment();
@@ -36337,14 +31681,12 @@ function renderDescription(raw) {
     return frag;
   const html = blockMarkdownToHtml(raw);
   const parsed = doc.implementation.createHTMLDocument("");
-  parsed.body.innerHTML = `<div id="root">${html}</div>`;
-  const sourceRoot = parsed.getElementById("root");
-  if (!sourceRoot) {
-    frag.appendChild(doc.createTextNode(raw));
-    return frag;
-  }
+  const { body } = parsed;
+  const range = parsed.createRange();
+  body.innerHTML = html;
+  unwrapForms(body, range);
   const wrapper = doc.createElement("div");
-  for (const child of Array.from(sourceRoot.childNodes)) {
+  for (const child of Array.from(body.childNodes)) {
     sanitizeNode(child, wrapper, doc);
   }
   for (const child of Array.from(wrapper.childNodes)) {
@@ -36353,3982 +31695,5597 @@ function renderDescription(raw) {
   return frag;
 }
 
-// src/ui/import-text-upload.ts
-var SINGLE_MAX_BYTES = 1e6;
-var UPLOAD_ENDPOINT2 = "/api/v1/spindle-uploads";
-var UPLOAD_CHUNK_BYTES2 = 16 * 1024 * 1024;
-var EXTENSION_IDENTIFIER2 = "lumirealm";
-function tusUploadBytes(bytes, fileName) {
-  return new Promise((resolve, reject) => {
-    const upload = new Upload(new Blob([bytes]), {
-      endpoint: UPLOAD_ENDPOINT2,
-      chunkSize: UPLOAD_CHUNK_BYTES2,
-      retryDelays: [0, 1000, 3000, 5000],
-      removeFingerprintOnSuccess: true,
-      metadata: { filename: fileName, extension: EXTENSION_IDENTIFIER2 },
-      onError: reject,
-      onSuccess: () => {
-        const id = (upload.url ?? "").split("/").filter(Boolean).pop() ?? "";
-        if (id)
-          resolve(id);
-        else
-          reject(new Error("upload finished but no id was returned"));
-      }
-    });
-    upload.start();
-  });
-}
-async function sendImportText(send, args, uploadBytes = tusUploadBytes) {
-  const encoded = new TextEncoder().encode(args.text);
-  if (encoded.byteLength <= SINGLE_MAX_BYTES) {
-    if (args.kind === "lorebook") {
-      send({ type: "import_lorebook", characterId: args.characterId, json: args.text, ...args.filename ? { filename: args.filename } : {} });
-    } else {
-      send({ type: "import_regex", json: args.text, characterId: args.characterId, ...args.filename ? { filename: args.filename } : {} });
-    }
-    return { chunked: false };
+// src/ui/chip-multi-select.ts
+function createChipMultiSelect(opts) {
+  let items = opts.items.slice();
+  let selected = new Set(opts.selectedValues ?? []);
+  let disabled = false;
+  let expanded = false;
+  let destroyed = false;
+  const collapsedLimit = Math.max(1, opts.collapsedChipLimit ?? 8);
+  const chips = el("div", "lr-chips-list");
+  const toolbar = el("div", "lr-toolbar");
+  const root = el("div", "lr-chips" + (opts.className ? ` ${opts.className}` : ""), chips, toolbar);
+  const count = badge("");
+  const selectAllBtn = button("Select all", selectAll, { variant: "quiet", small: true });
+  const clearBtn = button("Clear", clearAll, { variant: "quiet", small: true });
+  let selector;
+  function selectedValues() {
+    return [...selected];
   }
-  const uploadId = await uploadBytes(encoded, args.filename ?? `${args.kind}.json`);
-  send({
-    type: "import_text_from_upload",
-    uploadId,
-    kind: args.kind,
-    characterId: args.characterId,
-    ...args.filename ? { filename: args.filename } : {}
+  function itemByValue() {
+    return new Map(items.map((item) => [item.value, item]));
+  }
+  function searchableItems() {
+    return items.map((item) => {
+      if (!selected.has(item.value))
+        return item;
+      const selectedHint = "Selected - choose to remove";
+      return {
+        ...item,
+        secondary: item.secondary ? `${item.secondary} · ${selectedHint}` : selectedHint
+      };
+    });
+  }
+  function emitChange() {
+    opts.onChange(selectedValues());
+  }
+  function toggleValue(value) {
+    const item = items.find((candidate) => candidate.value === value);
+    if (!item || item.disabled || disabled)
+      return;
+    if (selected.has(value))
+      selected.delete(value);
+    else
+      selected.add(value);
+    sync();
+    emitChange();
+  }
+  selector = createSearchableSelect({
+    items: searchableItems(),
+    placeholder: opts.placeholder ?? "Search and select…",
+    searchPlaceholder: opts.searchPlaceholder ?? "Search…",
+    emptyMessage: opts.emptySearchMessage ?? "No matches",
+    onChange(value) {
+      if (value !== null)
+        toggleValue(value);
+    }
   });
-  return { chunked: true };
+  toolbar.appendChild(selector.root);
+  toolbar.appendChild(count);
+  if (opts.showBulkActions !== false) {
+    toolbar.appendChild(selectAllBtn);
+    toolbar.appendChild(clearBtn);
+  }
+  function makeChip(value, item) {
+    const text = item?.label ?? value;
+    const label = el("span", "lr-chip-label", text);
+    label.title = item?.title ?? text;
+    const remove = iconButton("close", `Remove ${text}`, () => {
+      if (disabled)
+        return;
+      selected.delete(value);
+      sync();
+      emitChange();
+    });
+    remove.disabled = disabled;
+    const chip = el("span", "lr-chip", label, remove);
+    chip.dataset["value"] = value;
+    if (!item || item.danger)
+      chip.classList.add("lr-chip-missing");
+    return chip;
+  }
+  function renderChips() {
+    chips.replaceChildren();
+    const values = selectedValues();
+    if (values.length === 0) {
+      chips.appendChild(el("span", "lr-muted", opts.emptySelectionMessage ?? "None selected"));
+      return;
+    }
+    const byValue = itemByValue();
+    const visible = expanded ? values : values.slice(0, collapsedLimit);
+    for (const value of visible)
+      chips.appendChild(makeChip(value, byValue.get(value)));
+    if (values.length > collapsedLimit) {
+      const toggle = button(expanded ? "Show less" : `+${values.length - collapsedLimit} more`, () => {
+        expanded = !expanded;
+        renderChips();
+      }, { variant: "quiet", small: true });
+      toggle.disabled = disabled;
+      chips.appendChild(toggle);
+    }
+  }
+  function sync() {
+    selector.setItems(searchableItems());
+    selector.setValue(null);
+    selector.setDisabled(disabled || items.length === 0);
+    const selectable = items.filter((item) => !item.disabled);
+    const allSelected = selectable.length > 0 && selectable.every((item) => selected.has(item.value));
+    selectAllBtn.disabled = disabled || selectable.length === 0 || allSelected;
+    clearBtn.disabled = disabled || selected.size === 0;
+    count.textContent = `${selected.size} selected`;
+    renderChips();
+  }
+  function selectAll() {
+    if (disabled)
+      return;
+    for (const item of items) {
+      if (!item.disabled)
+        selected.add(item.value);
+    }
+    sync();
+    emitChange();
+  }
+  function clearAll() {
+    if (disabled || selected.size === 0)
+      return;
+    selected.clear();
+    expanded = false;
+    sync();
+    emitChange();
+  }
+  sync();
+  return {
+    root,
+    getSelectedValues: selectedValues,
+    setSelectedValues(values) {
+      selected = new Set(values);
+      if (selected.size <= collapsedLimit)
+        expanded = false;
+      sync();
+    },
+    setItems(next) {
+      items = next.slice();
+      sync();
+    },
+    setDisabled(next) {
+      disabled = next;
+      sync();
+    },
+    destroy() {
+      if (destroyed)
+        return;
+      destroyed = true;
+      selector.destroy();
+      root.replaceChildren();
+    }
+  };
 }
 
-// src/ui/modules-tab.ts
-var UPLOAD_ENDPOINT3 = "/api/v1/spindle-uploads";
-var UPLOAD_CHUNK_BYTES3 = 16 * 1024 * 1024;
-var EXTENSION_IDENTIFIER3 = "lumirealm";
-var PROCESSING_TIMEOUT_MS2 = 120000;
-var ACCEPT_EXTENSIONS2 = [".risum", ".charx"];
-function invalidResumeResponse(error) {
-  if (!(error instanceof error_default) || error.originalRequest.getMethod() !== "HEAD")
-    return false;
-  const response = error.originalResponse;
-  return response?.getStatus() === 200 && ["Upload-Offset", "Upload-Length"].some((header) => !/^\d+$/.test(response.getHeader(header) ?? ""));
+// src/ui/library/modules.ts
+function mountModules(ctx, openImport) {
+  const global2 = mountGlobalModules(ctx);
+  const list = createSearchList({
+    placeholder: "Search modules…",
+    loadingLabel: "Loading modules",
+    searchFrom: 8,
+    empty: emptyState("module", "No modules yet", "Import a .risum or .charx module, then attach it to a character.", button("Import a module", openImport, { icon: "upload" })),
+    key: (mod) => mod.id,
+    terms: (mod) => [mod.name, mod.translatedName, mod.id, mod.filename],
+    createRow: (mod) => createModuleRow(ctx, mod, () => refresh)
+  });
+  const refresh = iconButton("refresh", "Re-fetch the module list.", () => {
+    ctx.log.info("library: refresh modules");
+    ctx.sendToBackend({ type: "request_modules" });
+  });
+  return {
+    root: el("div", "lr-stack", global2.root, el("div", "lr-stack lr-stack-tight", el("div", "lr-library-head", el("h3", "", "Your modules"), refresh), list.root)),
+    render() {
+      global2.render();
+      list.render(ctx.state.modules);
+    },
+    destroy() {
+      global2.destroy();
+      list.destroy();
+    }
+  };
 }
-async function forgetUploadResume(upload) {
-  for (const previous of await upload.findPreviousUploads()) {
-    if (previous.uploadUrl === upload.url)
-      await upload.options.urlStorage?.removeUpload(previous.urlStorageKey);
-  }
-}
-var liveVizTimers = new Set;
-function vizStartTimer(t) {
-  t.startedAt = Date.now();
-  t.timer = setTimeout(() => {
-    t.timer = null;
-    if (t.cancelled)
-      return;
-    liveVizTimers.delete(t);
-    t.onFire();
-  }, t.remainingMs);
-}
-function vizSetTimeout(ms, onFire) {
-  const t = { remainingMs: ms, startedAt: 0, timer: null, onFire, cancelled: false };
-  liveVizTimers.add(t);
-  if (typeof document === "undefined" || document.visibilityState === "visible") {
-    vizStartTimer(t);
-  }
-  return t;
-}
-function vizClearTimeout(t) {
-  t.cancelled = true;
-  if (t.timer !== null) {
-    clearTimeout(t.timer);
-    t.timer = null;
-  }
-  liveVizTimers.delete(t);
-}
-if (typeof document !== "undefined") {
-  document.addEventListener("visibilitychange", () => {
-    const visible = document.visibilityState === "visible";
-    for (const t of liveVizTimers) {
-      if (t.cancelled)
-        continue;
-      if (visible && t.timer === null) {
-        vizStartTimer(t);
-      } else if (!visible && t.timer !== null) {
-        const elapsed = Date.now() - t.startedAt;
-        t.remainingMs = Math.max(0, t.remainingMs - elapsed);
-        clearTimeout(t.timer);
-        t.timer = null;
-      }
+function mountGlobalModules(ctx) {
+  const key = "global";
+  const picker = createChipMultiSelect({
+    items: [],
+    placeholder: "Search global modules…",
+    searchPlaceholder: "Search modules…",
+    emptySearchMessage: "No matching modules",
+    emptySelectionMessage: "None",
+    showBulkActions: false,
+    onChange(moduleIds) {
+      ctx.log.info(`library: set global modules count=${moduleIds.length}`);
+      ctx.actions.run({
+        key,
+        label: "Updating global modules",
+        focusAfter: () => picker.root.querySelector(".lr-select"),
+        message: (requestId) => ({ type: "set_global_modules", moduleIds, requestId })
+      });
     }
   });
+  const working = el("p", "lr-muted lr-library-status");
+  working.setAttribute("role", "status");
+  const root = group("Global modules", "Applied to all LumiRealm characters.", picker.root, working);
+  let itemsKey = "";
+  let disabled = false;
+  return {
+    root,
+    render() {
+      const { modules, globalIds } = ctx.state;
+      const reason = lockReason();
+      const running = ctx.actions.isRunning(key);
+      root.hidden = modules === null;
+      const items = moduleItems(modules ?? []);
+      const nextKey = JSON.stringify(items);
+      if (nextKey !== itemsKey) {
+        itemsKey = nextKey;
+        picker.setItems(items);
+      }
+      if (picker.getSelectedValues().join(`
+`) !== globalIds.join(`
+`))
+        picker.setSelectedValues(globalIds);
+      if (disabled !== (reason !== null)) {
+        disabled = reason !== null;
+        picker.setDisabled(disabled);
+      }
+      if (reason)
+        for (const control of picker.root.querySelectorAll("button"))
+          control.title = reason;
+      root.setAttribute("aria-busy", String(running));
+      working.textContent = running ? "Updating global modules…" : "";
+    },
+    destroy: picker.destroy
+  };
 }
-function mountModulesPanel(opts) {
-  const { sendToBackend, log } = opts;
-  log.info("modules-panel: mounting");
-  const root = opts.root;
-  root.classList.add("lr-modules-drawer");
-  let modules = null;
-  let globalModuleIds = [];
-  let globalPickerHandle = null;
-  let cards = [];
-  const attachedByCharacter = new Map;
-  let activeTus = null;
-  let processingTimer = null;
-  const expandedCharacters = new Set;
-  const expandedModules = new Set;
-  let lastError = null;
-  let moduleImportInFlight = false;
-  let pendingAction = null;
-  function sendModuleAction(message, label, key) {
+function counts(mod) {
+  const parts = [[mod.lorebook_count, "lore", "lore"], [mod.regex_count, "regex", "regex"], [mod.trigger_count, "trigger", "triggers"], [mod.asset_count, "asset", "assets"]].filter(([count]) => count > 0).map(([count, one, many]) => `${count} ${count === 1 ? one : many}`);
+  return parts.join(" · ") || "(empty)";
+}
+function createModuleRow(ctx, initial, focusAfterDelete) {
+  let mod = initial;
+  let body = null;
+  const name = el("strong");
+  const meta = el("small", "lr-muted");
+  const attached = badge("", "accent");
+  const lowLevel = badge("Low-level access", "warn", "This module asks for low-level access: its scripts may make extra AI calls that use your tokens.");
+  const cjs = badge("CJS not run", "neutral", "This module includes a CommonJS script. LumiRealm does not run it, so some features may be missing.");
+  const badges = el("span", "lr-library-badges", attached, lowLevel, cjs);
+  const row = disclosure([el("span", "lr-avatar", icon("module")), el("span", "lr-row-copy", name, meta, badges)]);
+  row.root.dataset["moduleId"] = mod.id;
+  function fill() {
+    if (body)
+      return;
+    body = createModuleBody(ctx, mod, focusAfterDelete);
+    row.body.append(body.root);
+    body.update(mod);
+  }
+  row.summary.addEventListener("click", fill);
+  row.root.addEventListener("toggle", () => {
+    if (row.root.open)
+      fill();
+  });
+  return {
+    root: row.root,
+    update(next) {
+      mod = next;
+      if (mod.name)
+        paintTranslated(name, mod.name, mod.translatedName, (text) => translateModuleName(mod.id, text), (text) => {
+          name.textContent = text;
+        });
+      else
+        name.textContent = moduleName(mod) || "(unnamed)";
+      name.title = `${mod.name}
+id: ${mod.id}
+filename: ${mod.filename}`;
+      meta.textContent = counts(mod);
+      const users = [...ctx.state.attached.values()].filter((list) => list.some((other) => other.id === mod.id)).length;
+      attached.textContent = `${users} attached`;
+      attached.title = `Attached to ${users} ${users === 1 ? "character" : "characters"}.`;
+      attached.hidden = users === 0;
+      lowLevel.hidden = !mod.low_level_access;
+      cjs.hidden = !mod.has_cjs;
+      badges.hidden = attached.hidden && lowLevel.hidden && cjs.hidden;
+      body?.update(mod);
+    },
+    destroy() {
+      body?.destroy();
+    }
+  };
+}
+function createModuleBody(ctx, initial, focusAfterDelete) {
+  let mod = initial;
+  const key = `delete:${mod.id}`;
+  const shownName = () => moduleName(mod) || "(unnamed)";
+  const description = el("div", "lr-library-description");
+  let rendered = null;
+  const file = el("p", "lr-muted lr-library-file");
+  const inspectButton = button("Inspect", () => ctx.onInspect({ kind: "module", moduleId: mod.id }), { icon: "inspect", small: true, title: "Look at the lorebook, regex, triggers and assets of this module." });
+  const exportButton = button("Export", () => {
     if (currentTask())
       return;
-    const id = newUuid();
-    pendingAction = { id, key };
-    if (!startTask({ id, kind: "module", label })) {
-      pendingAction = null;
+    ctx.log.info(`library: export module=${mod.id}`);
+    ctx.sendToBackend({ type: "export_module", moduleId: mod.id });
+  }, { icon: "download", small: true });
+  const deleteButton = button("Delete", () => {
+    if (currentTask() || !window.confirm(`Delete module "${shownName()}"?`))
       return;
-    }
-    try {
-      sendToBackend({ ...message, requestId: id });
-    } catch (error) {
-      pendingAction = null;
-      finishTask(id);
-      setStatus(errMsg(error), true);
-    }
-  }
-  const SUB_TABS = [
-    { id: "characters", label: "Characters", title: "Imported Risu cards. Click any row to manage attached modules." },
-    { id: "modules", label: "Modules", title: "Module library. Click any row for details / delete." },
-    { id: "presets", label: "Presets", title: "Import RisuAI presets (.risup) into Lumiverse Loom presets." },
-    { id: "lorebooks", label: "Lorebooks", title: "Standalone lorebook import. Creates an unattached world_book; attach via Lumiverse." },
-    { id: "regex", label: "Regex", title: "Standalone Risu regex import. Installs global regex rules grouped under a folder." }
-  ];
-  const subnav = document.createElement("div");
-  subnav.className = "lr-subtabs";
-  subnav.setAttribute("role", "tablist");
-  root.appendChild(subnav);
-  const subnavBtns = new Map;
-  for (const def of SUB_TABS) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "lr-subtab";
-    btn.textContent = def.label;
-    btn.title = def.title;
-    btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", "false");
-    btn.addEventListener("click", () => activateSubTab(def.id));
-    subnav.appendChild(btn);
-    subnavBtns.set(def.id, btn);
-  }
-  let activeSubTab = "characters";
-  const charBody = document.createElement("section");
-  charBody.className = "lrm-section-body lrm-tab-body";
-  const charDesc = document.createElement("div");
-  charDesc.className = "lrm-section-desc";
-  charDesc.textContent = "Upload Risu character cards (.charx, .png, .json, .jpg/.jpeg). Delete characters through Lumiverse.";
-  charBody.appendChild(charDesc);
-  const charHeaderSlot = document.createElement("div");
-  charHeaderSlot.className = "lrm-character-header-slot";
-  charBody.appendChild(charHeaderSlot);
-  const charHeaderHandle = opts.mountCharactersHeader ? opts.mountCharactersHeader(charHeaderSlot) : null;
-  let charSearchTerm = "";
-  const charFilterRow = document.createElement("div");
-  charFilterRow.className = "lrm-list-filter";
-  const charSearch = document.createElement("input");
-  charSearch.type = "search";
-  charSearch.className = "lrm-list-search";
-  charSearch.placeholder = "Search characters…";
-  charSearch.spellcheck = false;
-  charFilterRow.appendChild(charSearch);
-  const charFilterCount = document.createElement("span");
-  charFilterCount.className = "lrm-list-filter-count";
-  charFilterRow.appendChild(charFilterCount);
-  charBody.appendChild(charFilterRow);
-  const charList = document.createElement("div");
-  charList.className = "lrm-characters-list";
-  charBody.appendChild(charList);
-  const libBody = document.createElement("section");
-  libBody.className = "lrm-section-body lrm-tab-body";
-  const libToolbar = document.createElement("div");
-  libToolbar.className = "lrm-toolbar";
-  const uploadBtn = document.createElement("button");
-  uploadBtn.type = "button";
-  uploadBtn.className = "lrm-btn lrm-btn-primary";
-  uploadBtn.textContent = "Upload .risum / .charx";
-  uploadBtn.title = "Pick a legacy .risum or CharX module file.";
-  libToolbar.appendChild(uploadBtn);
-  const refreshBtn = document.createElement("button");
-  refreshBtn.type = "button";
-  refreshBtn.className = "lrm-btn";
-  refreshBtn.textContent = "Refresh";
-  refreshBtn.title = "Re-fetch the module list.";
-  libToolbar.appendChild(refreshBtn);
-  libBody.appendChild(libToolbar);
-  const moduleStatus = document.createElement("div");
-  moduleStatus.className = "lrm-status";
-  moduleStatus.setAttribute("role", "status");
-  libBody.appendChild(moduleStatus);
-  let moduleSearchTerm = "";
-  const libFilterRow = document.createElement("div");
-  libFilterRow.className = "lrm-list-filter";
-  const moduleSearch = document.createElement("input");
-  moduleSearch.type = "search";
-  moduleSearch.className = "lrm-list-search";
-  moduleSearch.placeholder = "Search modules…";
-  moduleSearch.spellcheck = false;
-  libFilterRow.appendChild(moduleSearch);
-  const libFilterCount = document.createElement("span");
-  libFilterCount.className = "lrm-list-filter-count";
-  libFilterRow.appendChild(libFilterCount);
-  libBody.appendChild(libFilterRow);
-  const globalBox = document.createElement("div");
-  globalBox.className = "lrm-globalbox";
-  libBody.insertBefore(globalBox, libFilterRow);
-  const libList = document.createElement("div");
-  libList.className = "lrm-modules-list";
-  libBody.appendChild(libList);
-  const lorebooksBody = document.createElement("section");
-  lorebooksBody.className = "lrm-section-body lrm-tab-body";
-  const lbToolbar = document.createElement("div");
-  lbToolbar.className = "lrm-toolbar";
-  const lbUploadBtn = document.createElement("button");
-  lbUploadBtn.type = "button";
-  lbUploadBtn.className = "lrm-btn lrm-btn-primary";
-  lbUploadBtn.textContent = "Upload lorebook…";
-  lbUploadBtn.title = "Pick a Risu native or CCSv3 lorebook JSON file.";
-  lbToolbar.appendChild(lbUploadBtn);
-  lorebooksBody.appendChild(lbToolbar);
-  const lbStatus = document.createElement("div");
-  lbStatus.className = "lrm-lorebook-status";
-  lorebooksBody.appendChild(lbStatus);
-  const regexBody = document.createElement("section");
-  regexBody.className = "lrm-section-body lrm-tab-body";
-  const rxDesc = document.createElement("div");
-  rxDesc.className = "lrm-section-desc";
-  rxDesc.textContent = "Upload a Risu regex export (.json). Choose Global (applies to every chat) or a character.";
-  regexBody.appendChild(rxDesc);
-  const rxToolbar = document.createElement("div");
-  rxToolbar.className = "lrm-toolbar";
-  const regexTargetSelect = createSearchableSelect({
-    className: "lrm-regex-target",
-    placeholder: "Global (all chats)",
-    searchPlaceholder: "Search characters…",
-    emptyMessage: "No characters",
-    items: [{ value: "", label: "Global (all chats)" }],
-    value: "",
-    onChange: () => {}
-  });
-  rxToolbar.appendChild(regexTargetSelect.root);
-  const rxUploadBtn = document.createElement("button");
-  rxUploadBtn.type = "button";
-  rxUploadBtn.className = "lrm-btn lrm-btn-primary";
-  rxUploadBtn.textContent = "Upload regex…";
-  rxUploadBtn.title = "Pick a Risu regex export JSON file.";
-  rxToolbar.appendChild(rxUploadBtn);
-  regexBody.appendChild(rxToolbar);
-  const rxStatus = document.createElement("div");
-  rxStatus.className = "lrm-lorebook-status";
-  regexBody.appendChild(rxStatus);
-  const presetsBody = document.createElement("section");
-  presetsBody.className = "lrm-section-body lrm-tab-body";
-  const presetDesc = document.createElement("div");
-  presetDesc.className = "lrm-section-desc";
-  presetDesc.textContent = "Import RisuAI prompt presets (.risup, .risupreset, or .json). Presets are converted into native Lumiverse Loom presets with prompt blocks, categories, custom variables, sampler overrides, and embedded regex rules.";
-  presetsBody.appendChild(presetDesc);
-  const presetToolbar = document.createElement("div");
-  presetToolbar.className = "lrm-toolbar";
-  const presetUploadBtn = document.createElement("button");
-  presetUploadBtn.type = "button";
-  presetUploadBtn.className = "lrm-btn lrm-btn-primary";
-  presetUploadBtn.textContent = "Upload preset (.risup)…";
-  presetUploadBtn.title = "Pick a RisuAI preset (.risup, .risupreset, or .json) file to import into Lumiverse Loom presets.";
-  presetToolbar.appendChild(presetUploadBtn);
-  presetsBody.appendChild(presetToolbar);
-  let presetConnections = null;
-  let presetConnectionId = null;
-  const presetLabelRow = document.createElement("div");
-  presetLabelRow.className = "lrm-preset-labels";
-  const presetTranslateCheck = document.createElement("input");
-  presetTranslateCheck.type = "checkbox";
-  presetTranslateCheck.className = "lrm-preset-translate-check";
-  presetTranslateCheck.id = "lr-preset-translate-labels";
-  const presetTranslateText = document.createElement("label");
-  presetTranslateText.className = "lrm-preset-translate-text";
-  presetTranslateText.htmlFor = presetTranslateCheck.id;
-  presetTranslateText.textContent = "Translate?";
-  presetTranslateText.title = "Translate this preset toggle group, variable and option labels into English. Variables, option values and prompt content are kept as imported.";
-  presetLabelRow.appendChild(presetTranslateCheck);
-  presetLabelRow.appendChild(presetTranslateText);
-  presetsBody.appendChild(presetLabelRow);
-  const presetConnectionSelect = createSearchableSelect({
-    className: "lrm-preset-connection",
-    placeholder: "Loading connections…",
-    searchPlaceholder: "Search connections…",
-    emptyMessage: "No connections. Set one up in Lumi.",
-    items: [],
-    value: null,
-    onChange: (value) => {
-      presetConnectionId = value;
-    }
-  });
-  presetsBody.appendChild(presetConnectionSelect.root);
-  const presetStatus = document.createElement("div");
-  presetStatus.className = "lrm-lorebook-status";
-  presetsBody.appendChild(presetStatus);
-  const panelsHost = document.createElement("div");
-  panelsHost.className = "lr-subtab-panels";
-  panelsHost.appendChild(charBody);
-  panelsHost.appendChild(libBody);
-  panelsHost.appendChild(presetsBody);
-  panelsHost.appendChild(lorebooksBody);
-  panelsHost.appendChild(regexBody);
-  root.appendChild(panelsHost);
-  function activateSubTab(id) {
-    activeSubTab = id;
-    for (const [k, btn] of subnavBtns) {
-      const sel = k === id;
-      btn.classList.toggle("lr-subtab-active", sel);
-      btn.setAttribute("aria-selected", sel ? "true" : "false");
-    }
-    charBody.hidden = id !== "characters";
-    libBody.hidden = id !== "modules";
-    presetsBody.hidden = id !== "presets";
-    lorebooksBody.hidden = id !== "lorebooks";
-    regexBody.hidden = id !== "regex";
-    if (id === "presets" && presetConnections === null) {
-      sendToBackend({ type: "request_connections_list" });
-    }
-  }
-  activateSubTab(activeSubTab);
-  function setStatus(message, isError = false) {
-    moduleStatus.textContent = message ?? "";
-    moduleStatus.classList.toggle("lrm-status-error", isError);
-  }
-  function renderGlobalBox() {
-    if (globalPickerHandle) {
-      globalPickerHandle.destroy();
-      globalPickerHandle = null;
-    }
-    globalBox.replaceChildren();
-    if (modules === null)
-      return;
-    const head = document.createElement("div");
-    head.className = "lrm-globalbox-head";
-    const title = document.createElement("span");
-    title.className = "lrm-globalbox-title";
-    title.textContent = "Global modules";
-    head.appendChild(title);
-    const hint = document.createElement("span");
-    hint.className = "lrm-globalbox-hint";
-    hint.textContent = "Applied to all LumiRealm characters.";
-    head.appendChild(hint);
-    globalBox.appendChild(head);
-    const picker = createChipMultiSelect({
-      items: modules.slice().sort((a, b) => b.uploaded_at - a.uploaded_at).map((m) => {
-        const display = pickModuleDisplayName(m) || m.id;
-        const aliases = [];
-        if (m.name && m.name !== display)
-          aliases.push(m.name);
-        if (m.translatedName && m.translatedName !== display)
-          aliases.push(m.translatedName);
-        return {
-          value: m.id,
-          label: display,
-          ...m.translatedName && m.name && m.translatedName !== m.name ? { secondary: m.name } : {},
-          ...aliases.length > 0 ? { searchTerms: aliases } : {}
-        };
-      }),
-      selectedValues: globalModuleIds,
-      placeholder: `Search global modules… (${modules.length})`,
-      searchPlaceholder: "Search modules…",
-      emptySearchMessage: "No matching modules",
-      emptySelectionMessage: "None",
-      showBulkActions: false,
-      collapsedChipLimit: 8,
-      onChange: sendGlobalModules
+    ctx.log.info(`library: delete module=${mod.id}`);
+    ctx.actions.run({
+      key,
+      label: "Deleting module",
+      focusAfter: focusAfterDelete,
+      message: (requestId) => ({ type: "delete_module", moduleId: mod.id, requestId })
     });
-    globalPickerHandle = picker;
-    picker.setDisabled(currentTask() !== null);
-    head.classList.toggle("lr-busy", pendingAction?.key === "global");
-    globalBox.appendChild(picker.root);
-  }
-  function sendGlobalModules(next) {
-    log.info(`modules-panel: set_global_modules count=${next.length}`);
-    sendModuleAction({ type: "set_global_modules", moduleIds: next }, "Updating global modules", "global");
-  }
-  function renderModuleList() {
-    renderGlobalBox();
-    libList.replaceChildren();
-    if (modules === null) {
-      libFilterCount.textContent = "";
-      const loading = document.createElement("div");
-      loading.className = "lrm-empty";
-      loading.textContent = "Loading…";
-      libList.appendChild(loading);
-      return;
-    }
-    if (modules.length === 0) {
-      libFilterCount.textContent = "";
-      const empty = document.createElement("div");
-      empty.className = "lrm-empty";
-      empty.textContent = "No modules uploaded yet.";
-      libList.appendChild(empty);
-      return;
-    }
-    const filtered = moduleSearchTerm.trim().length === 0 ? modules.slice() : modules.filter((m) => matchesSearch(moduleSearchTerm, m.name, m.translatedName, m.id, m.filename));
-    libFilterCount.textContent = moduleSearchTerm.trim().length > 0 ? `${filtered.length} of ${modules.length}` : "";
-    if (filtered.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrm-empty";
-      empty.textContent = `No matches for "${moduleSearchTerm}".`;
-      libList.appendChild(empty);
-      return;
-    }
-    for (const m of filtered) {
-      libList.appendChild(renderModuleRow(m));
-    }
-  }
-  function pickModuleDisplayName(m) {
-    if (getTranslateEnabled() && m.translatedName)
-      return m.translatedName;
-    return m.name;
-  }
-  function pickModuleDisplayDescription(m) {
-    if (getTranslateEnabled() && m.translatedDescription)
-      return m.translatedDescription;
-    return m.description;
-  }
-  function pickAttachedDisplayName(a) {
-    if (getTranslateEnabled() && a.translatedName)
-      return a.translatedName;
-    return a.name;
-  }
-  function renderModuleRow(m) {
-    const det = document.createElement("details");
-    det.className = "lrm-module";
-    det.open = expandedModules.has(m.id);
-    det.addEventListener("toggle", () => {
-      if (det.open)
-        expandedModules.add(m.id);
-      else
-        expandedModules.delete(m.id);
-    });
-    const sum = document.createElement("summary");
-    sum.className = "lrm-module-summary";
-    const nameEl = document.createElement("span");
-    nameEl.className = "lrm-module-name";
-    const displayName = pickModuleDisplayName(m);
-    nameEl.textContent = displayName || "(unnamed)";
-    nameEl.title = `${m.name}
-id: ${m.id}
-filename: ${m.filename}`;
-    sum.appendChild(nameEl);
-    if (getTranslateEnabled() && !m.translatedName && m.name) {
-      translateModuleName(m.id, m.name).then((tx) => {
-        if (tx && tx !== m.name && nameEl.isConnected) {
-          nameEl.textContent = tx;
-        }
-      });
-    }
-    const attachedTo = countAttachments(m.id);
-    if (attachedTo > 0) {
-      const badge = document.createElement("span");
-      badge.className = "lrm-module-attached-badge";
-      badge.textContent = `${attachedTo} attached`;
-      sum.appendChild(badge);
-    }
-    det.appendChild(sum);
-    const body = document.createElement("div");
-    body.className = "lrm-module-body";
-    const sub = document.createElement("div");
-    sub.className = "lrm-module-sub";
-    const parts = [];
-    if (m.lorebook_count > 0)
-      parts.push(`${m.lorebook_count} lore`);
-    if (m.regex_count > 0)
-      parts.push(`${m.regex_count} regex`);
-    if (m.trigger_count > 0)
-      parts.push(`${m.trigger_count} trigger`);
-    if (m.asset_count > 0)
-      parts.push(`${m.asset_count} asset`);
-    sub.textContent = parts.join(" · ") || "(empty)";
-    body.appendChild(sub);
-    if (m.description) {
-      const desc = document.createElement("div");
-      desc.className = "lrm-module-desc";
-      const setDesc = (text) => {
-        desc.replaceChildren(renderDescription(text));
-      };
-      setDesc(pickModuleDisplayDescription(m) || m.description);
-      body.appendChild(desc);
-      if (getTranslateEnabled() && !m.translatedDescription) {
-        translateModuleDescription(m.id, m.description).then((tx) => {
-          if (tx && tx !== m.description && desc.isConnected) {
-            setDesc(tx);
-          }
-        });
-      }
-    }
-    const actions = document.createElement("div");
-    actions.className = "lrm-module-actions";
-    const exportBtn = document.createElement("button");
-    exportBtn.type = "button";
-    exportBtn.className = "lrm-btn";
-    exportBtn.textContent = "Export";
-    exportBtn.disabled = currentTask() !== null;
-    exportBtn.title = `Download "${displayName}" as a .lumirealm.module.charx archive.`;
-    exportBtn.addEventListener("click", () => {
-      log.info(`modules-panel: export_module id=${m.id}`);
-      sendToBackend({ type: "export_module", moduleId: m.id });
-    });
-    actions.appendChild(exportBtn);
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "lrm-btn lrm-btn-danger";
-    del.textContent = "Delete";
-    setButtonBusy(del, pendingAction?.key === `delete:${m.id}` ? "Deleting…" : "Delete", pendingAction?.key === `delete:${m.id}`, currentTask() !== null);
-    del.title = `Remove "${displayName}" and detach from all characters.`;
-    del.addEventListener("click", () => {
-      if (!window.confirm(`Delete module "${displayName}"?`))
-        return;
-      log.info(`modules-panel: delete_module id=${m.id}`);
-      sendModuleAction({ type: "delete_module", moduleId: m.id }, "Deleting module", `delete:${m.id}`);
-    });
-    actions.appendChild(del);
-    body.appendChild(actions);
-    det.appendChild(body);
-    return det;
-  }
-  function countAttachments(moduleId) {
-    let n = 0;
-    for (const list of attachedByCharacter.values()) {
-      if (list.some((a) => a.id === moduleId))
-        n += 1;
-    }
-    return n;
-  }
-  const attachSelectHandles = [];
-  function destroyAttachSelects() {
-    for (const h of attachSelectHandles)
-      h.destroy();
-    attachSelectHandles.length = 0;
-  }
-  function matchesSearch(term, ...parts) {
-    const q = term.trim().toLocaleLowerCase();
-    if (q.length === 0)
-      return true;
-    for (const p of parts) {
-      if (p && p.toLocaleLowerCase().includes(q))
-        return true;
-    }
-    return false;
-  }
-  function renderCharacterList() {
-    destroyAttachSelects();
-    charList.replaceChildren();
-    if (cards.length === 0) {
-      charFilterCount.textContent = "";
-      const empty = document.createElement("div");
-      empty.className = "lrm-empty";
-      empty.textContent = "No Risu cards imported yet.";
-      charList.appendChild(empty);
-      return;
-    }
-    const filtered = charSearchTerm.trim().length === 0 ? cards.slice() : cards.filter((c) => matchesSearch(charSearchTerm, c.character_name, c.translated_character_name, c.character_id));
-    charFilterCount.textContent = charSearchTerm.trim().length > 0 ? `${filtered.length} of ${cards.length}` : "";
-    if (filtered.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrm-empty";
-      empty.textContent = `No matches for "${charSearchTerm}".`;
-      charList.appendChild(empty);
-      return;
-    }
-    for (const c of filtered) {
-      charList.appendChild(renderCharacterRow(c));
-    }
-  }
-  function renderCharacterRow(card) {
-    const det = document.createElement("details");
-    det.className = "lrm-character";
-    det.open = expandedCharacters.has(card.character_id);
-    det.addEventListener("toggle", () => {
-      if (det.open)
-        expandedCharacters.add(card.character_id);
-      else
-        expandedCharacters.delete(card.character_id);
-    });
-    const summary = document.createElement("summary");
-    summary.className = "lrm-character-summary";
-    const summaryName = document.createElement("span");
-    summaryName.className = "lrm-character-name";
-    const original = card.character_name ?? "(character missing)";
-    const useTranslated = getTranslateEnabled() && card.translated_character_name;
-    summaryName.textContent = useTranslated ? card.translated_character_name : original;
-    if (useTranslated)
-      summaryName.title = original;
-    summary.appendChild(summaryName);
-    if (getTranslateEnabled() && !card.translated_character_name && card.character_name) {
-      setCharacterScopeLang(card.character_id, dominantScriptLang([card.character_name]));
-      translateCharacterName(card.character_id, card.character_name).then((tx) => {
-        if (tx && tx !== card.character_name && summaryName.isConnected) {
-          summaryName.textContent = tx;
-          summaryName.title = card.character_name ?? "";
-        }
-      });
-    }
-    const attachedList = attachedByCharacter.get(card.character_id) ?? [];
-    const summaryCount = document.createElement("span");
-    summaryCount.className = "lrm-character-count";
-    summaryCount.textContent = attachedList.length === 0 ? "manage modules" : `manage modules · ${attachedList.length} attached`;
-    summaryCount.title = "Open to attach or detach modules for this character.";
-    summary.appendChild(summaryCount);
-    det.appendChild(summary);
-    const body = document.createElement("div");
-    body.className = "lrm-character-body";
-    const charActions = document.createElement("div");
-    charActions.className = "lrm-module-actions";
-    const exportCharBtn = document.createElement("button");
-    exportCharBtn.type = "button";
-    exportCharBtn.className = "lrm-btn";
-    exportCharBtn.textContent = "Export card";
-    exportCharBtn.disabled = currentTask() !== null;
-    exportCharBtn.title = `Download "${original}" as a .lumirealm.charx archive. Attached modules are not included.`;
-    exportCharBtn.addEventListener("click", () => {
-      log.info(`modules-panel: export_character id=${card.character_id}`);
-      sendToBackend({ type: "export_character", characterId: card.character_id });
-    });
-    charActions.appendChild(exportCharBtn);
-    body.appendChild(charActions);
-    if (attachedList.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrm-character-empty";
-      empty.textContent = "No modules attached to this character.";
-      body.appendChild(empty);
-    } else {
-      const ul = document.createElement("ul");
-      ul.className = "lrm-attached-list";
-      for (const a of attachedList) {
-        const li = document.createElement("li");
-        li.className = "lrm-attached-row";
-        const label = document.createElement("span");
-        label.className = "lrm-attached-name";
-        const displayAttached = pickAttachedDisplayName(a);
-        label.textContent = displayAttached || a.id;
-        li.appendChild(label);
-        if (getTranslateEnabled() && !a.translatedName && a.name) {
-          translateModuleName(a.id, a.name).then((tx) => {
-            if (tx && tx !== a.name && label.isConnected) {
-              label.textContent = tx;
-            }
-          });
-        }
-        const detach = document.createElement("button");
-        detach.type = "button";
-        detach.className = "lrm-btn-mini lrm-btn-danger";
-        detach.textContent = "Detach";
-        const detachKey = `detach:${card.character_id}:${a.id}`;
-        setButtonBusy(detach, pendingAction?.key === detachKey ? "Removing…" : "Detach", pendingAction?.key === detachKey, currentTask() !== null);
-        detach.title = `Detach "${displayAttached || a.name}" from this character.`;
-        detach.addEventListener("click", () => {
-          log.info(`modules-panel: detach_module char=${card.character_id} module=${a.id}`);
-          sendModuleAction({
-            type: "detach_module",
-            characterId: card.character_id,
-            moduleId: a.id
-          }, "Removing module", detachKey);
-        });
-        li.appendChild(detach);
-        ul.appendChild(li);
-      }
-      body.appendChild(ul);
-    }
-    const attachable = (modules ?? []).filter((m) => !attachedList.some((a) => a.id === m.id)).slice().sort((a, b) => b.uploaded_at - a.uploaded_at);
-    if (attachable.length > 0) {
-      const attachWrap = document.createElement("div");
-      attachWrap.className = "lrm-attach-wrap";
-      const label = document.createElement("label");
-      label.className = "lrm-attach-label";
-      label.textContent = "Attach module:";
-      const selectId = `lrm-attach-select-${card.character_id}`;
-      label.htmlFor = selectId;
-      attachWrap.appendChild(label);
-      for (const m of attachable) {
-        if (getTranslateEnabled() && !m.translatedName && m.name) {
-          translateModuleName(m.id, m.name);
-        }
-      }
-      const attachBtn = document.createElement("button");
-      attachBtn.type = "button";
-      attachBtn.className = "lrm-btn-mini lrm-btn-primary";
-      attachBtn.textContent = "Attach";
-      attachBtn.title = "Attach the selected module.";
-      attachBtn.disabled = true;
-      setButtonBusy(attachBtn, pendingAction?.key === `attach:${card.character_id}` ? "Attaching…" : "Attach", pendingAction?.key === `attach:${card.character_id}`, true);
-      const ss = createSearchableSelect({
-        id: selectId,
-        className: "lrm-attach-trigger",
-        placeholder: `Select a module… (${attachable.length})`,
-        searchPlaceholder: "Search modules…",
-        emptyMessage: "No matching modules",
-        items: attachable.map((m) => {
-          const display = pickModuleDisplayName(m) || m.id;
-          const aliases = [];
-          if (m.name && m.name !== display)
-            aliases.push(m.name);
-          if (m.translatedName && m.translatedName !== display)
-            aliases.push(m.translatedName);
-          return {
-            value: m.id,
-            label: display,
-            ...m.translatedName && m.name && m.translatedName !== m.name ? { secondary: m.name } : {},
-            ...aliases.length > 0 ? { searchTerms: aliases } : {}
-          };
-        }),
-        onChange(selected) {
-          attachBtn.disabled = selected === null || currentTask() !== null;
-        }
-      });
-      attachSelectHandles.push(ss);
-      ss.setDisabled(currentTask() !== null);
-      attachWrap.appendChild(ss.root);
-      attachBtn.addEventListener("click", () => {
-        const moduleId = ss.getValue();
-        if (!moduleId)
+  }, { icon: "trash", small: true, variant: "danger" });
+  return {
+    root: el("div", "lr-stack", description, file, el("div", "lr-actions", inspectButton, exportButton, deleteButton)),
+    update(next) {
+      mod = next;
+      const reason = lockReason();
+      const running = ctx.actions.isRunning(key);
+      description.hidden = !mod.description;
+      paintTranslated(description, mod.description, mod.translatedDescription, (text) => translateModuleDescription(mod.id, text), (text) => {
+        if (rendered === text)
           return;
-        log.info(`modules-panel: attach_module char=${card.character_id} module=${moduleId}`);
-        sendModuleAction({
-          type: "attach_module",
-          characterId: card.character_id,
-          moduleId
-        }, "Attaching module", `attach:${card.character_id}`);
+        rendered = text;
+        description.replaceChildren(renderDescription(text));
       });
-      attachWrap.appendChild(attachBtn);
-      body.appendChild(attachWrap);
-    } else if ((modules ?? []).length > 0) {
-      const all = document.createElement("div");
-      all.className = "lrm-character-empty";
-      all.textContent = "Every available module is already attached.";
-      body.appendChild(all);
+      file.textContent = `${mod.filename} · imported ${new Date(mod.uploaded_at).toLocaleDateString()}`;
+      exportButton.disabled = reason !== null;
+      exportButton.title = reason ?? `Download "${shownName()}" as a .lumirealm.module.charx archive.`;
+      setButtonBusy(deleteButton, running ? "Deleting…" : "Delete", running, reason !== null);
+      deleteButton.title = reason ?? `Remove "${shownName()}" and detach from all characters.`;
+    },
+    destroy() {}
+  };
+}
+
+// src/ui/library/index.ts
+var ECHO_MS = 2000;
+function mountLibrary(opts) {
+  const { root: host, sendToBackend, log } = opts;
+  const state = { cards: null, modules: null, globalIds: [], attached: new Map };
+  const actions = createModuleActions({
+    sendToBackend,
+    onStart: clearError,
+    onChange: render,
+    onError(message, detail) {
+      showError(message);
+      expectEcho(detail);
     }
-    det.appendChild(body);
-    return det;
+  });
+  const ctx = { root: host, sendToBackend, log, state, actions, onInspect: opts.onInspect };
+  const errors = el("div", "lr-library-errors");
+  let echo = { detail: "", until: 0 };
+  const openImport = () => show("import");
+  const imports = mountImports(ctx, opts);
+  const sections = {
+    characters: mountCharacters(ctx, openImport),
+    modules: mountModules(ctx, openImport),
+    import: imports
+  };
+  const pills = segments("pills", "Library sections", [
+    { id: "characters", label: "Characters", title: "Your imported Risu characters and the modules attached to them." },
+    { id: "modules", label: "Modules", title: "Your module library." },
+    { id: "import", label: "Import", title: "Import a file from this device." }
+  ], show);
+  const stack = el("div", "lr-stack", el("div", "lr-actions", button("Browse RisuRealm", opts.onBrowseRealm, { variant: "primary", icon: "globe", title: "Find characters, modules and presets online." }), button("Import file", openImport, { icon: "upload", title: "Import a card, module, preset, lorebook or regex file." })), errors, pills.root);
+  const entries = Object.entries(sections);
+  for (const [id, section] of entries) {
+    const tab = pills.button(id);
+    tab.id = `lr-library-tab-${id}`;
+    section.root.id = `lr-library-${id}`;
+    section.root.hidden = true;
+    section.root.setAttribute("role", "tabpanel");
+    section.root.setAttribute("aria-labelledby", tab.id);
+    tab.setAttribute("aria-controls", section.root.id);
+    stack.append(section.root);
+  }
+  host.append(stack);
+  let current = "characters";
+  const scroll = new Map;
+  function show(id) {
+    scroll.set(current, host.scrollTop);
+    current = id;
+    pills.select(id);
+    for (const [key, section] of entries)
+      section.root.hidden = key !== id;
+    host.scrollTop = scroll.get(id) ?? 0;
+    if (id === "import")
+      imports.opened();
+  }
+  function showError(text) {
+    errors.replaceChildren(notice(text, { tone: "bad", onDismiss: clearError }));
+  }
+  function clearError() {
+    errors.replaceChildren();
+  }
+  function expectEcho(detail) {
+    echo = { detail, until: Date.now() + ECHO_MS };
   }
   function render() {
-    populateRegexTarget();
-    renderModuleList();
-    renderCharacterList();
-    if (lastError)
-      setStatus(lastError, true);
+    for (const [, section] of entries)
+      section.render();
+    pills.setCount("characters", state.cards?.length ?? null);
+    pills.setCount("modules", state.modules?.length ?? null);
   }
-  const unsubTranslate = subscribeTranslateEnabled(() => render());
-  let charSearchTimer;
-  charSearch.addEventListener("input", () => {
-    if (charSearchTimer !== undefined)
-      window.clearTimeout(charSearchTimer);
-    charSearchTimer = window.setTimeout(() => {
-      charSearchTerm = charSearch.value;
-      renderCharacterList();
-    }, 80);
-  });
-  let moduleSearchTimer;
-  moduleSearch.addEventListener("input", () => {
-    if (moduleSearchTimer !== undefined)
-      window.clearTimeout(moduleSearchTimer);
-    moduleSearchTimer = window.setTimeout(() => {
-      moduleSearchTerm = moduleSearch.value;
-      renderModuleList();
-    }, 80);
-  });
-  uploadBtn.addEventListener("click", () => {
-    onUploadClicked();
-  });
-  refreshBtn.addEventListener("click", () => {
-    log.info("modules-panel: refresh clicked");
+  function requestLists() {
+    sendToBackend({ type: "get_cards" });
     sendToBackend({ type: "request_modules" });
-  });
-  let presetImportInFlight = false;
-  presetUploadBtn.addEventListener("click", () => {
-    onPresetUploadClicked();
-  });
-  presetTranslateCheck.addEventListener("change", () => {
-    renderPresetLabelControls();
-  });
-  function renderPresetLabelControls() {
-    const list = presetConnections ?? [];
-    presetConnectionSelect.setItems(list.map((c) => ({
-      value: c.id,
-      label: c.name,
-      ...c.model ? { secondary: c.model } : {}
-    })));
-    if (presetConnectionId === null || !list.some((c) => c.id === presetConnectionId)) {
-      presetConnectionId = (list.find((c) => c.is_default) ?? list[0])?.id ?? null;
-    }
-    presetConnectionSelect.setValue(presetConnectionId);
-    const ready = list.length > 0;
-    if (!ready)
-      presetTranslateCheck.checked = false;
-    presetTranslateCheck.disabled = !ready;
-    presetConnectionSelect.setDisabled(!ready || !presetTranslateCheck.checked);
   }
-  renderPresetLabelControls();
-  async function onPresetUploadClicked() {
-    if (presetImportInFlight || currentTask())
-      return;
-    let file = null;
-    try {
-      file = await pickNativeFile([".risup", ".risupreset", ".json"]);
-    } catch (err) {
-      setPresetStatus(`File pick failed: ${errMsg(err)}`, true);
-      return;
-    }
-    if (!file)
-      return;
-    presetImportInFlight = true;
-    presetUploadBtn.disabled = true;
-    const fileName = file.name;
-    const totalBytes = file.size;
-    setPresetStatus(`Uploading "${fileName}" (${(totalBytes / 1024).toFixed(1)} KB)…`, false);
-    let cancelled = false;
-    const accepted = opts.onImportStart?.(fileName, () => {
-      cancelled = true;
-      if (activeTus) {
-        activeTus.abort(true).catch(() => {});
-        activeTus = null;
-      }
-      presetImportInFlight = false;
-      presetUploadBtn.disabled = false;
-      setPresetStatus("Import cancelled", false);
-    }, totalBytes);
-    if (accepted === false) {
-      presetImportInFlight = false;
-      updateBusyControls();
-      return;
-    }
-    const upload = new Upload(file, {
-      endpoint: UPLOAD_ENDPOINT3,
-      chunkSize: UPLOAD_CHUNK_BYTES3,
-      retryDelays: [0, 1000, 3000, 5000, 1e4],
-      removeFingerprintOnSuccess: true,
-      metadata: {
-        filename: fileName,
-        extension: EXTENSION_IDENTIFIER3
-      },
-      onError: (err) => {
-        activeTus = null;
-        if (cancelled)
-          return;
-        presetImportInFlight = false;
-        presetUploadBtn.disabled = false;
-        setPresetStatus(`Upload failed: ${errMsg(err)}`, true);
-        opts.onImportError?.(`Upload failed: ${errMsg(err)}`);
-      },
-      onProgress: (bytesSent, bytesTotal) => {
-        opts.onUploadProgress?.(bytesSent, bytesTotal);
-      },
-      onSuccess: () => {
-        activeTus = null;
-        if (cancelled)
-          return;
-        const uploadId = upload.url?.split("/").pop();
-        if (!uploadId) {
-          presetImportInFlight = false;
-          presetUploadBtn.disabled = false;
-          setPresetStatus("Could not read upload ID from endpoint", true);
-          opts.onImportError?.("Could not read upload ID from endpoint");
-          return;
-        }
-        const labelTranslation = presetTranslateCheck.checked && presetConnectionId !== null ? { connectionId: presetConnectionId } : null;
-        setPresetStatus(labelTranslation === null ? `Processing "${fileName}" on server…` : `Processing "${fileName}" on server (translating labels)…`, false);
-        sendToBackend({
-          type: "import_card_from_upload",
-          uploadId,
-          fileName,
-          ...labelTranslation !== null ? { presetLabelTranslation: labelTranslation } : {}
-        });
-      }
-    });
-    activeTus = upload;
-    upload.start();
-  }
-  function setPresetStatus(msg, isError) {
-    presetStatus.textContent = msg;
-    presetStatus.classList.toggle("lrm-status-error", isError);
-  }
-  let lorebookImportInFlight = false;
-  lbUploadBtn.addEventListener("click", () => {
-    onLorebookUploadClicked();
-  });
-  async function onLorebookUploadClicked() {
-    if (lorebookImportInFlight || currentTask())
-      return;
-    let file;
-    try {
-      file = await pickLorebookFile();
-    } catch (err) {
-      setLorebookStatus(`File pick failed: ${errMsg(err)}`, true);
-      return;
-    }
-    if (!file)
-      return;
-    let text;
-    try {
-      text = await file.text();
-    } catch (err) {
-      setLorebookStatus(`Read failed: ${errMsg(err)}`, true);
-      return;
-    }
-    if (currentTask())
-      return;
-    lorebookImportInFlight = true;
-    lbUploadBtn.disabled = true;
-    setLorebookStatus(`Importing "${file.name}" (${(text.length / 1024).toFixed(1)} KB)…`, false);
-    try {
-      const sent = await sendImportText(sendToBackend, { kind: "lorebook", text, filename: file.name, characterId: null });
-      log.info(`modules-panel: import_lorebook standalone file=${file.name} bytes=${text.length} viaUpload=${sent.chunked}`);
-    } catch (err) {
-      lorebookImportInFlight = false;
-      lbUploadBtn.disabled = false;
-      setLorebookStatus(`Upload failed: ${errMsg(err)}`, true);
-    }
-  }
-  function setLorebookStatus(msg, isError) {
-    lbStatus.textContent = msg;
-    lbStatus.classList.toggle("lrm-lorebook-status-error", isError);
-    updateBusyControls();
-  }
-  let regexImportInFlight = false;
-  rxUploadBtn.addEventListener("click", () => {
-    onRegexUploadClicked();
-  });
-  function populateRegexTarget() {
-    regexTargetSelect.setItems([
-      { value: "", label: "Global (all chats)" },
-      ...cards.map((c) => ({ value: c.character_id, label: c.character_name ?? c.character_id }))
-    ]);
-    if (regexTargetSelect.getValue() === null)
-      regexTargetSelect.setValue("");
-  }
-  async function onRegexUploadClicked() {
-    if (regexImportInFlight || currentTask())
-      return;
-    let file;
-    try {
-      file = await pickLorebookFile();
-    } catch (err) {
-      setRegexStatus(`File pick failed: ${errMsg(err)}`, true);
-      return;
-    }
-    if (!file)
-      return;
-    let text;
-    try {
-      text = await file.text();
-    } catch (err) {
-      setRegexStatus(`Read failed: ${errMsg(err)}`, true);
-      return;
-    }
-    if (currentTask())
-      return;
-    const targetId = regexTargetSelect.getValue() || null;
-    regexImportInFlight = true;
-    rxUploadBtn.disabled = true;
-    setRegexStatus(`Importing "${file.name}" (${(text.length / 1024).toFixed(1)} KB)…`, false);
-    try {
-      const sent = await sendImportText(sendToBackend, { kind: "regex", text, filename: file.name, characterId: targetId });
-      log.info(`modules-panel: import_regex file=${file.name} target=${targetId ?? "global"} bytes=${text.length} viaUpload=${sent.chunked}`);
-    } catch (err) {
-      regexImportInFlight = false;
-      rxUploadBtn.disabled = false;
-      setRegexStatus(`Upload failed: ${errMsg(err)}`, true);
-    }
-  }
-  function setRegexStatus(msg, isError) {
-    rxStatus.textContent = msg;
-    rxStatus.classList.toggle("lrm-lorebook-status-error", isError);
-    updateBusyControls();
-  }
-  async function onStandaloneRegexInstall(msg) {
-    if (!msg.ok || msg.scripts.length === 0) {
-      regexImportInFlight = false;
-      rxUploadBtn.disabled = false;
-      setRegexStatus(msg.reason ?? "Import failed.", true);
-      return;
-    }
-    setRegexStatus(`Installing ${msg.scripts.length} rule(s)…`, false);
-    try {
-      const dropSuffix = msg.dropped > 0 ? `, ${msg.dropped} runtime-only rule(s) dropped` : "";
-      const where = msg.characterId ? `for "${cards.find((c) => c.character_id === msg.characterId)?.character_name ?? msg.characterId}"` : "global";
-      log.info(`modules-panel: regex install verified=${msg.scripts.length} target=${msg.characterId ?? "global"}`);
-      setRegexStatus(`Installed ${msg.scripts.length} ${where} rule(s) under folder "${msg.folder}"${dropSuffix}.`, false);
-    } catch (err) {
-      log.error("modules-panel: regex install status failed", err);
-      setRegexStatus(`Install failed: ${errMsg(err)}`, true);
-    } finally {
-      regexImportInFlight = false;
-      updateBusyControls();
-    }
-  }
-  async function onUploadClicked() {
-    if (uploadBtn.disabled || currentTask())
-      return;
-    log.info("modules-panel: upload clicked");
-    let file = null;
-    try {
-      file = await pickNativeFile(ACCEPT_EXTENSIONS2);
-    } catch (err) {
-      log.error("modules-panel: file pick failed", err);
-      lastError = `File pick failed: ${errMsg(err)}`;
-      render();
-      return;
-    }
-    if (!file) {
-      log.info("modules-panel: pick dismissed");
-      return;
-    }
-    lastError = null;
-    moduleImportInFlight = true;
-    const fileName = file.name;
-    const totalBytes = file.size;
-    setStatus(`Uploading ${fileName}…`);
-    uploadBtn.disabled = true;
-    log.info(`modules-panel: upload file=${fileName} bytes=${totalBytes}`);
-    let cancelled = false;
-    let processingUploadId = null;
-    const accepted = opts.onImportStart?.(fileName, () => {
-      if (processingUploadId) {
-        sendToBackend({ type: "cancel_module_import", uploadId: processingUploadId });
-        setStatus("Cancelling module import…");
-        return true;
-      }
-      cancelled = true;
-      setStatus(null);
-      clearProcessingTimer();
-      if (activeTus) {
-        const stopped = activeTus;
-        const uploadId = (stopped.url ?? "").split("/").filter(Boolean).pop();
-        activeTus = null;
-        stopped.abort(false).then(() => forgetUploadResume(stopped)).catch((err) => {
-          log.warn("Module upload abort failed", err);
-        }).finally(() => {
-          if (uploadId)
-            sendToBackend({ type: "cancel_module_import", uploadId, stagedUpload: true });
-        });
-        if (uploadId)
-          return true;
-      }
-      moduleImportInFlight = false;
-      uploadBtn.disabled = false;
-      log.info("modules-panel: upload cancel requested");
-    }, totalBytes);
-    if (accepted === false) {
-      moduleImportInFlight = false;
-      updateBusyControls();
-      return;
-    }
-    const upload = new Upload(file, {
-      endpoint: UPLOAD_ENDPOINT3,
-      chunkSize: UPLOAD_CHUNK_BYTES3,
-      retryDelays: [0, 1000, 3000, 5000, 1e4],
-      onShouldRetry: (error, attempt, options) => !invalidResumeResponse(error) && defaultOptions2.onShouldRetry(error, attempt, options),
-      removeFingerprintOnSuccess: true,
-      metadata: {
-        filename: fileName,
-        extension: EXTENSION_IDENTIFIER3,
-        ...fileName.toLowerCase().endsWith(".risum") ? { spindle_read_mode: "chunked" } : {}
-      },
-      onError: async (err) => {
-        if (cancelled)
-          return;
-        let message = `Upload failed: ${errMsg(err)}`;
-        if (invalidResumeResponse(err)) {
-          try {
-            await forgetUploadResume(upload);
-            message = "The server cannot resume this upload. Select the file again to restart from the beginning.";
-          } catch (cleanupError) {
-            message += ` Could not clear the saved upload: ${errMsg(cleanupError)}`;
-          }
-        }
-        if (cancelled)
-          return;
-        activeTus = null;
-        log.error("modules-panel: tus upload failed", err);
-        lastError = message;
-        moduleImportInFlight = false;
-        setStatus(lastError, true);
-        opts.onImportError?.(lastError);
-        uploadBtn.disabled = false;
-      },
-      onProgress: (sent, total) => {
-        if (cancelled)
-          return;
-        const pct = total > 0 ? Math.round(sent / total * 100) : 0;
-        setStatus(`Uploading ${fileName}… (${pct}%)`);
-        opts.onUploadProgress?.(sent, total);
-      },
-      onSuccess: () => {
-        if (cancelled)
-          return;
-        activeTus = null;
-        const uploadId = (upload.url ?? "").split("/").filter(Boolean).pop() ?? "";
-        if (!uploadId) {
-          lastError = "Upload finished but no id was returned";
-          moduleImportInFlight = false;
-          setStatus(lastError, true);
-          opts.onImportError?.(lastError);
-          uploadBtn.disabled = false;
-          return;
-        }
-        log.info(`modules-panel: upload complete uploadId=${uploadId} — requesting processing`);
-        setStatus("Processing on server…");
-        processingUploadId = uploadId;
-        sendToBackend({ type: "process_module_from_upload", uploadId, fileName });
-        armProcessingTimer();
-      }
-    });
-    activeTus = upload;
-    try {
-      const prev = await upload.findPreviousUploads();
-      if (cancelled)
-        return;
-      if (prev[0])
-        upload.resumeFromPreviousUpload(prev[0]);
-    } catch {}
-    if (!cancelled)
-      upload.start();
-  }
-  function clearProcessingTimer() {
-    if (processingTimer) {
-      vizClearTimeout(processingTimer);
-      processingTimer = null;
-    }
-  }
-  function armProcessingTimer() {
-    clearProcessingTimer();
-    processingTimer = vizSetTimeout(PROCESSING_TIMEOUT_MS2, () => {
-      processingTimer = null;
-      lastError = "Server did not respond after upload. The module may still be processing.";
-      setStatus(lastError, true);
-    });
-  }
-  function finishModuleUpload() {
-    if (!moduleImportInFlight)
-      return;
-    moduleImportInFlight = false;
-    clearProcessingTimer();
-    uploadBtn.disabled = false;
-    setStatus(null);
-  }
-  function handleBackendMessage(msg) {
-    if (charHeaderHandle) {
-      try {
-        charHeaderHandle.handleBackendMessage(msg);
-      } catch (err) {
-        log.warn("characters header handler threw:", err);
-      }
-    }
-    switch (msg.type) {
-      case "cards_updated": {
-        cards = msg.cards;
-        const liveIds = new Set(msg.cards.map((c) => c.character_id));
-        for (const charId of [...attachedByCharacter.keys()]) {
-          if (!liveIds.has(charId))
-            attachedByCharacter.delete(charId);
-        }
-        render();
-        break;
-      }
-      case "connections_list_pushed":
-        presetConnections = msg.connections;
-        renderPresetLabelControls();
-        break;
-      case "modules_pushed":
-        modules = msg.modules;
-        globalModuleIds = msg.global_module_ids ?? [];
-        for (const m of modules) {
-          setModuleScopeLang(m.id, dominantScriptLang([m.name, m.description]));
-        }
-        if (msg.attached_by_character) {
-          attachedByCharacter.clear();
-          for (const [charId, list] of Object.entries(msg.attached_by_character)) {
-            attachedByCharacter.set(charId, list);
-          }
-        }
-        render();
-        break;
-      case "attached_modules_pushed":
-        attachedByCharacter.set(msg.characterId, msg.attached);
-        render();
-        break;
-      case "lorebook_import_result":
-        if (msg.characterId === null) {
-          lorebookImportInFlight = false;
-          lbUploadBtn.disabled = false;
-          if (msg.ok) {
-            const nameSuffix = msg.worldBookName ? ` as "${msg.worldBookName}"` : "";
-            const dropSuffix = msg.dropped > 0 ? ` (${msg.dropped} dropped)` : "";
-            setLorebookStatus(`Imported ${msg.written} entr${msg.written === 1 ? "y" : "ies"}${nameSuffix}${dropSuffix}. Attach via Lumiverse to use.`, false);
-          } else {
-            setLorebookStatus(msg.reason ?? "Import failed.", true);
-          }
-        }
-        break;
-      case "standalone_regex_install":
-        onStandaloneRegexInstall(msg);
-        break;
-      case "import_progress":
-        if (presetImportInFlight) {
-          if (msg.phase === "done") {
-            presetImportInFlight = false;
-            presetUploadBtn.disabled = false;
-            setPresetStatus(msg.message, false);
-          } else if (msg.phase === "error") {
-            presetImportInFlight = false;
-            presetUploadBtn.disabled = false;
-            setPresetStatus(msg.message || msg.error || "Import failed", true);
-          } else {
-            setPresetStatus(msg.message, false);
-          }
-        }
-        if (moduleImportInFlight) {
-          if (msg.phase === "done") {
-            finishModuleUpload();
-          } else if (msg.phase === "error") {
-            moduleImportInFlight = false;
-            clearProcessingTimer();
-            uploadBtn.disabled = false;
-            lastError = msg.error ?? msg.message;
-            setStatus(lastError, true);
-          } else {
-            armProcessingTimer();
-          }
-        }
-        break;
-      case "error":
-        if (lastError === null) {
-          lastError = msg.message;
-          setStatus(lastError, true);
-        }
-        break;
-      case "operation_progress":
-        if (pendingAction?.id === msg.operationId && (msg.phase === "done" || msg.phase === "error")) {
-          const id = pendingAction.id;
-          pendingAction = null;
-          finishTask(id);
-          if (msg.phase === "error")
-            setStatus(msg.error ?? msg.message, true);
-          render();
-        }
-        break;
-    }
-    updateBusyControls();
-  }
-  function destroy() {
-    log.info("modules-panel: destroy");
-    unsubBusy();
-    if (pendingAction) {
-      const id = pendingAction.id;
-      pendingAction = null;
-      finishTask(id);
-    }
-    clearProcessingTimer();
-    if (charSearchTimer !== undefined)
-      window.clearTimeout(charSearchTimer);
-    if (moduleSearchTimer !== undefined)
-      window.clearTimeout(moduleSearchTimer);
-    destroyAttachSelects();
-    try {
-      globalPickerHandle?.destroy();
-    } catch {}
-    globalPickerHandle = null;
-    try {
-      regexTargetSelect.destroy();
-    } catch {}
-    if (charHeaderHandle) {
-      try {
-        charHeaderHandle.destroy();
-      } catch {}
-    }
-    try {
-      unsubTranslate();
-    } catch {}
-    try {
-      root.replaceChildren();
-    } catch {}
-  }
-  sendToBackend({ type: "get_cards" });
-  sendToBackend({ type: "request_modules" });
-  function updateBusyControls() {
-    const busy = currentTask() !== null;
-    setButtonBusy(uploadBtn, moduleImportInFlight ? "Importing module…" : "Upload .risum / .charx", moduleImportInFlight, busy || moduleImportInFlight);
-    setButtonBusy(presetUploadBtn, presetImportInFlight ? "Importing preset…" : "Upload preset (.risup)…", presetImportInFlight, busy || presetImportInFlight);
-    setButtonBusy(lbUploadBtn, lorebookImportInFlight ? "Importing lorebook…" : "Upload lorebook…", lorebookImportInFlight, busy || lorebookImportInFlight);
-    setButtonBusy(rxUploadBtn, regexImportInFlight ? "Importing regex…" : "Upload regex…", regexImportInFlight, busy || regexImportInFlight);
-  }
-  const unsubBusy = subscribeTask(() => {
-    updateBusyControls();
+  const unsubscribeTask = subscribeTask(() => {
+    imports.onLockChange();
     render();
   });
-  updateBusyControls();
+  const unsubscribeTranslate = subscribeTranslateEnabled(render);
+  show("characters");
   render();
-  log.info("modules-panel: ready");
-  return { handleBackendMessage, destroy };
+  requestLists();
+  return {
+    handleBackendMessage(msg) {
+      actions.handleBackendMessage(msg);
+      imports.handleBackendMessage(msg);
+      switch (msg.type) {
+        case "cards_updated": {
+          state.cards = msg.cards;
+          const known = new Set(msg.cards.map((card) => card.character_id));
+          for (const id of state.attached.keys())
+            if (!known.has(id))
+              state.attached.delete(id);
+          break;
+        }
+        case "modules_pushed":
+          state.modules = msg.modules;
+          state.globalIds = msg.global_module_ids ?? [];
+          if (msg.attached_by_character) {
+            state.attached.clear();
+            for (const [id, attached] of Object.entries(msg.attached_by_character))
+              state.attached.set(id, attached);
+          }
+          for (const mod of msg.modules)
+            setModuleScopeLang(mod.id, dominantScriptLang([mod.name, mod.description]));
+          break;
+        case "attached_modules_pushed":
+          state.attached.set(msg.characterId, msg.attached);
+          break;
+        case "error":
+          log.error(`library: backend error: ${msg.message}`);
+          if (Date.now() > echo.until || !msg.message.endsWith(echo.detail))
+            showError(msg.message);
+          return;
+        case "import_progress":
+          if (msg.phase === "error")
+            expectEcho(msg.error ?? msg.message);
+          return;
+        default:
+          return;
+      }
+      render();
+    },
+    onReconnect() {
+      requestLists();
+      if (current === "import")
+        imports.opened();
+    },
+    destroy() {
+      unsubscribeTask();
+      unsubscribeTranslate();
+      actions.destroy();
+      for (const [, section] of entries)
+        section.destroy();
+      host.replaceChildren();
+    }
+  };
 }
-function pickLorebookFile() {
-  return new Promise((resolve, reject) => {
+
+// src/ui/virtual-grid.ts
+function createVirtualGrid(opts) {
+  const host = document.createElement("div");
+  if (opts.hostClassName)
+    host.className = opts.hostClassName;
+  const inner = document.createElement("div");
+  if (opts.innerClassName)
+    inner.className = opts.innerClassName;
+  inner.style.position = "relative";
+  host.appendChild(inner);
+  const tileNodes = new Map;
+  const nodeKeys = new WeakMap;
+  const state = { columns: 1, tileW: 0 };
+  const overscan = opts.overscanRows ?? 2;
+  const rowH = opts.rowHeight;
+  function recomputeLayout() {
+    const items = opts.getItems();
+    const containerW = host.clientWidth || opts.minTileWidth || 1;
+    const minW = opts.minTileWidth ?? Number.POSITIVE_INFINITY;
+    state.columns = Math.max(1, Number.isFinite(minW) ? Math.floor(containerW / minW) : 1);
+    state.tileW = containerW / state.columns;
+    const rows = Math.ceil(items.length / state.columns);
+    inner.style.height = `${rows * rowH}px`;
+  }
+  function placeTile(node, index) {
+    const row = Math.floor(index / state.columns);
+    const col = index % state.columns;
+    node.style.position = "absolute";
+    node.style.top = `${row * rowH}px`;
+    node.style.left = `${col * state.tileW}px`;
+    node.style.width = `${state.tileW}px`;
+    node.style.height = `${rowH}px`;
+    node.style.boxSizing = "border-box";
+  }
+  function followItems() {
+    const itemKey = opts.itemKey;
+    if (!itemKey)
+      return;
+    const byKey = new Map([...tileNodes.values()].map((node) => [nodeKeys.get(node), node]));
+    tileNodes.clear();
+    opts.getItems().forEach((item, i) => {
+      const key = itemKey(item);
+      const node = byKey.get(key);
+      if (!node)
+        return;
+      tileNodes.set(i, node);
+      byKey.delete(key);
+    });
+    for (const node of byKey.values())
+      node.remove();
+  }
+  function renderWindow() {
+    const items = opts.getItems();
+    if (items.length === 0) {
+      for (const [, node] of tileNodes)
+        node.remove();
+      tileNodes.clear();
+      return;
+    }
+    const top = host.scrollTop;
+    const bottom = top + (host.clientHeight || 1);
+    const totalRows = Math.ceil(items.length / state.columns);
+    const startRow = Math.max(0, Math.floor(top / rowH) - overscan);
+    const endRow = Math.min(totalRows, Math.ceil(bottom / rowH) + overscan);
+    const startIdx = startRow * state.columns;
+    const endIdx = Math.min(items.length, endRow * state.columns);
+    const wanted = new Set;
+    for (let i = startIdx;i < endIdx; i++)
+      wanted.add(i);
+    if (opts.pinnedIndices) {
+      for (const i of opts.pinnedIndices()) {
+        if (i >= 0 && i < items.length)
+          wanted.add(i);
+      }
+    }
+    for (const [i, node] of tileNodes) {
+      if (!wanted.has(i)) {
+        node.remove();
+        tileNodes.delete(i);
+      }
+    }
+    let successor = null;
+    for (const i of [...wanted].sort((a, b) => b - a)) {
+      let tile = tileNodes.get(i);
+      if (!tile) {
+        const item = items[i];
+        if (item === undefined)
+          continue;
+        tile = opts.renderItem(item, i);
+        if (opts.itemKey)
+          nodeKeys.set(tile, opts.itemKey(item));
+        inner.insertBefore(tile, successor);
+        tileNodes.set(i, tile);
+      }
+      placeTile(tile, i);
+      successor = tile;
+    }
+  }
+  function rerenderAll() {
+    inner.replaceChildren();
+    tileNodes.clear();
+    recomputeLayout();
+    renderWindow();
+  }
+  let destroyed = false;
+  let scrollPending = false;
+  let scrollRaf = null;
+  const onScroll = () => {
+    if (scrollPending)
+      return;
+    scrollPending = true;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollPending = false;
+      scrollRaf = null;
+      if (destroyed)
+        return;
+      renderWindow();
+    });
+  };
+  host.addEventListener("scroll", onScroll);
+  let ro = null;
+  let initialRaf = null;
+  if (typeof ResizeObserver !== "undefined") {
+    let firstObservation = true;
+    ro = new ResizeObserver(() => {
+      if (destroyed || !firstObservation && host.clientWidth === 0)
+        return;
+      const prevColumns = state.columns;
+      const prevTileW = state.tileW;
+      recomputeLayout();
+      if (!opts.itemKey && (firstObservation || state.columns !== prevColumns || Math.abs(state.tileW - prevTileW) > 0.5)) {
+        rerenderAll();
+      } else {
+        renderWindow();
+      }
+      firstObservation = false;
+    });
+    ro.observe(host);
+  } else {
+    initialRaf = requestAnimationFrame(() => {
+      initialRaf = null;
+      if (destroyed)
+        return;
+      recomputeLayout();
+      renderWindow();
+    });
+  }
+  function invalidate() {
+    followItems();
+    recomputeLayout();
+    renderWindow();
+  }
+  function refresh() {
+    rerenderAll();
+  }
+  function destroy() {
+    destroyed = true;
+    if (initialRaf !== null)
+      cancelAnimationFrame(initialRaf);
+    if (scrollRaf !== null)
+      cancelAnimationFrame(scrollRaf);
+    host.removeEventListener("scroll", onScroll);
+    if (ro)
+      ro.disconnect();
+    inner.replaceChildren();
+    tileNodes.clear();
+  }
+  return { host, inner, invalidate, refresh, destroy };
+}
+
+// src/ui/inspect/source.ts
+function sourceKey2(source) {
+  return source.kind === "character" ? `character::${source.characterId}` : `module::${source.moduleId}`;
+}
+function parseSourceKey(key) {
+  const at = key.indexOf("::");
+  const kind = key.slice(0, at);
+  const id = key.slice(at + 2);
+  if (at < 0 || !id)
+    return null;
+  if (kind === "character")
+    return { kind, characterId: id };
+  if (kind === "module")
+    return { kind, moduleId: id };
+  return null;
+}
+function sourceRef(source) {
+  return source.kind === "character" ? { kind: "character", characterId: source.characterId } : { kind: "module", moduleId: source.moduleId };
+}
+function normalizeText(text) {
+  return (text ?? "").replace(/\r\n?/g, `
+`);
+}
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+function reasonOf(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function sentence(text) {
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
+
+// src/ui/inspect/asset-model.ts
+var VIDEO = new Set("mp4 webm mov m4v m4p ogv mkv avi 3gp mpeg mpg ts flv".split(" "));
+var AUDIO = new Set("mp3 wav ogg oga m4a aac flac opus weba".split(" "));
+function mediaKind(ext) {
+  const key = ext?.toLowerCase() ?? "";
+  return VIDEO.has(key) ? "video" : AUDIO.has(key) ? "audio" : "image";
+}
+function assetKey(asset) {
+  return JSON.stringify([asset.name, asset.url, asset.ext, asset.multi]);
+}
+function matching(assets, query) {
+  const needle = query.trim().toLowerCase();
+  return needle ? assets.filter((asset) => asset.name.toLowerCase().includes(needle)) : assets;
+}
+function rangeBetween(names, anchor, target) {
+  const from = anchor === null ? -1 : names.indexOf(anchor);
+  const to = names.indexOf(target);
+  return from < 0 || to < 0 ? null : names.slice(Math.min(from, to), Math.max(from, to) + 1);
+}
+function splitFileName(fileName) {
+  const dot = fileName.lastIndexOf(".");
+  if (dot <= 0)
+    return { name: fileName };
+  const ext = fileName.slice(dot + 1).toLowerCase();
+  return { name: fileName.slice(0, dot), ...ext ? { ext } : {} };
+}
+function uniqueName(name, taken) {
+  if (!taken.has(name))
+    return name;
+  for (let n = 2;n <= 9999; n++)
+    if (!taken.has(`${name} (${n})`))
+      return `${name} (${n})`;
+  return `${name} (${Date.now()})`;
+}
+function describeFailures(failures) {
+  const listed = failures.slice(0, 3).map((item) => `"${item.file}" (${item.reason})`).join(", ");
+  return failures.length > 3 ? `${listed}, and ${failures.length - 3} more. The browser console lists them all.` : `${listed}.`;
+}
+function deletePrompt(names, scope) {
+  const head = scope.kind === "one" ? "Delete this asset?" : scope.kind === "selected" ? `Delete ${plural(names.length, "selected asset")}?` : `Delete ${plural(names.length, "asset")} matching "${scope.query}"?`;
+  const listed = names.slice(0, 5).map((name) => `  ${name}`);
+  if (names.length > 5)
+    listed.push(`  …and ${names.length - 5} more`);
+  return `${head}
+
+${listed.join(`
+`)}
+
+${names.length === 1 ? "Its image file is" : "Their image files are"} deleted too, unless something else still uses ${names.length === 1 ? "it" : "them"}. This cannot be undone.`;
+}
+
+// src/ui/inspect/asset-select.ts
+var HOLD_MS = 450;
+var HOLD_SLOP_PX = 10;
+var INTERACTIVE = "video,audio,a,input,button";
+function listenForTileGestures(host, handlers) {
+  let hold = null;
+  let swallowClick = false;
+  const nameAt = (event) => {
+    const target = event.target;
+    if (target.closest(INTERACTIVE))
+      return null;
+    return target.closest("[data-asset]")?.dataset["asset"] ?? null;
+  };
+  const cancel = () => {
+    if (hold)
+      clearTimeout(hold.timer);
+    hold = null;
+  };
+  const onDown = (event) => {
+    swallowClick = false;
+    cancel();
+    const name = event.pointerType === "touch" ? nameAt(event) : null;
+    if (name === null)
+      return;
+    hold = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: setTimeout(() => {
+        hold = null;
+        swallowClick = true;
+        navigator.vibrate?.(15);
+        handlers.onHold(name);
+      }, HOLD_MS)
+    };
+  };
+  const onMove = (event) => {
+    if (hold && (Math.abs(event.clientX - hold.x) > HOLD_SLOP_PX || Math.abs(event.clientY - hold.y) > HOLD_SLOP_PX))
+      cancel();
+  };
+  const onClick = (event) => {
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
+    const name = nameAt(event);
+    if (name !== null && handlers.selecting())
+      handlers.onPick(name, event.shiftKey);
+  };
+  const onMenu = (event) => {
+    if (event.target.closest("[data-asset]"))
+      event.preventDefault();
+  };
+  const listeners = [
+    ["pointerdown", onDown],
+    ["pointermove", onMove],
+    ["pointerup", cancel],
+    ["pointercancel", cancel],
+    ["pointerleave", cancel],
+    ["click", onClick],
+    ["contextmenu", onMenu]
+  ];
+  for (const [type, listener] of listeners)
+    host.addEventListener(type, listener);
+  return () => {
+    cancel();
+    for (const [type, listener] of listeners)
+      host.removeEventListener(type, listener);
+  };
+}
+
+// src/ui/inspect/trigger-match.ts
+var nameOf = (trigger) => /^trigger #\d+$/.test(trigger.name) ? "" : trigger.name;
+function matchTrigger(before, after, at, ownTexts) {
+  const own = before[at];
+  const ownEffects = JSON.stringify(own.effects);
+  const lua = (trigger) => normalizeText(trigger?.lua);
+  const alike = (trigger) => nameOf(trigger) === nameOf(own) && trigger.bindingType === own.bindingType;
+  const same = (trigger) => alike(trigger) && JSON.stringify(trigger.effects) === ownEffects;
+  const isOurs = (trigger) => same(trigger) && ownTexts.includes(lua(trigger));
+  const here = after[at];
+  if (here && after.length === before.length && same(here)) {
+    if (isOurs(here))
+      return at;
+    const tookOver = before.some((trigger, i) => i !== at && same(trigger) && lua(trigger) === lua(here) && lua(after[i]) !== lua(trigger));
+    return tookOver ? "unclear" : at;
+  }
+  const candidates = after.flatMap((trigger, i) => alike(trigger) ? [i] : []);
+  if (candidates.length === 0)
+    return "gone";
+  const ours = candidates.filter((i) => isOurs(after[i]));
+  const hadTwin = before.some((trigger, i) => i !== at && isOurs(trigger));
+  if (ours.length === 1 && !hadTwin)
+    return ours[0];
+  const only = after[candidates[0]];
+  const wasOnly = candidates.length === 1 && before.filter(alike).length === 1;
+  return wasOnly && (nameOf(own) !== "" || same(only) || ownTexts.includes(lua(only))) ? candidates[0] : "unclear";
+}
+
+// src/ui/inspect/drafts.ts
+var REPLY_TIMEOUT_MS = 30000;
+var NO_REPLY = "No reply from the server.";
+var DROPPED = "The connection dropped before this was confirmed.";
+var FIELD_BY_MESSAGE = {
+  set_default_variables_text: "defaults",
+  set_background_html: "html",
+  set_module_background_embedding: "html",
+  set_trigger_lua: "trigger"
+};
+function isWaiting(draft) {
+  return draft.save?.waiting ?? false;
+}
+function isDirty2(draft) {
+  const { save } = draft;
+  return draft.text !== draft.base || draft.trigger?.index === null || save !== null && (draft.text !== save.text || save.after !== null);
+}
+function canSave(draft) {
+  return isDirty2(draft) && draft.trigger?.index !== null && !(isWaiting(draft) && draft.save.text === draft.text);
+}
+function createDraftStore(onChange) {
+  let drafts = [];
+  function endSave(draft) {
+    clearTimeout(draft.save?.timer);
+    draft.save = null;
+  }
+  function discard(draft) {
+    endSave(draft);
+    drafts = drafts.filter((item) => item !== draft);
+  }
+  function add(source, field, base, trigger) {
+    const draft = {
+      source: sourceRef(source),
+      name: source.name,
+      key: sourceKey2(source),
+      field,
+      trigger,
+      text: base,
+      base,
+      save: null,
+      sent: [],
+      error: null,
+      note: null
+    };
+    drafts.push(draft);
+    return draft;
+  }
+  function get(source, field) {
+    const key = sourceKey2(source);
+    return drafts.find((draft) => draft.key === key && draft.field === field) ?? null;
+  }
+  function triggersOf(source) {
+    const key = sourceKey2(source);
+    return drafts.filter((draft) => draft.key === key && draft.field === "trigger");
+  }
+  function saving(draft, mode) {
+    const earlier = draft.save;
+    endSave(draft);
+    draft.error = draft.note = null;
+    const seenBefore = draft.text === draft.base || draft.sent.includes(draft.text);
+    draft.sent.push(draft.text);
+    const save = {
+      text: draft.text,
+      mode,
+      from: draft.base,
+      waiting: true,
+      answered: false,
+      after: mode === "exact" && earlier && seenBefore && earlier.text !== draft.text ? earlier.text : null
+    };
+    save.timer = setTimeout(() => {
+      expire(draft, save);
+      onChange();
+    }, REPLY_TIMEOUT_MS);
+    draft.save = save;
+  }
+  function expire(draft, save) {
+    save.waiting = false;
+    if (!save.answered || save.mode === "exact" && draft.base !== save.text) {
+      draft.error = NO_REPLY;
+      return;
+    }
+    endSave(draft);
+    if (save.mode !== "exact" && draft.text === save.text) {
+      draft.text = draft.base;
+      draft.note = "The card already uses this text";
+    } else if (!isDirty2(draft) && !draft.trigger?.open)
+      discard(draft);
+  }
+  function apply(draft, value, cardText) {
+    const { save } = draft;
+    const wasClean = !isDirty2(draft);
+    if (!save) {
+      draft.base = value;
+      if (!wasClean && draft.text !== value)
+        return false;
+      if (draft.trigger?.open)
+        draft.text = value;
+      else
+        discard(draft);
+      return false;
+    }
+    const confirmed = save.mode === "exact" ? value === save.text && save.after === null : save.mode === "empty" && value === "" || (cardText ?? (value !== save.from && !draft.sent.includes(value)));
+    const untouched = draft.text === save.text;
+    draft.base = value;
+    if (!confirmed) {
+      if (value === save.from || value === save.text)
+        save.answered = true;
+      if (value === save.after)
+        save.after = null;
+      if (save.mode === "reset" && untouched)
+        draft.text = save.text = value;
+      return false;
+    }
+    endSave(draft);
+    draft.error = null;
+    if (untouched || draft.text === value)
+      discard(draft);
+    return untouched;
+  }
+  function applyTrigger(draft, triggers) {
+    const mark = draft.trigger;
+    if (mark.index === null)
+      return false;
+    const match = matchTrigger(mark.list, triggers, mark.index, [draft.base, ...draft.sent]);
+    if (typeof match === "number") {
+      mark.index = match;
+      mark.list = triggers;
+      return apply(draft, normalizeText(triggers[match].lua));
+    }
+    if (!isDirty2(draft)) {
+      discard(draft);
+      return false;
+    }
+    endSave(draft);
+    draft.error = null;
+    mark.index = null;
+    mark.lost = match;
+    return false;
+  }
+  function closeEditors(source, except) {
+    for (const draft of triggersOf(source)) {
+      if (draft === except)
+        continue;
+      draft.trigger.open = false;
+      if (!isDirty2(draft) && !isWaiting(draft))
+        discard(draft);
+    }
+  }
+  return {
+    get,
+    triggers: triggersOf,
+    edit(source, field, base, text) {
+      const draft = get(source, field) ?? add(source, field, base, null);
+      draft.text = text;
+      draft.error = draft.note = null;
+      if (!isDirty2(draft) && !isWaiting(draft))
+        discard(draft);
+    },
+    openTrigger(source, triggers, index) {
+      const existing = triggersOf(source).find((draft) => draft.trigger.index === index) ?? null;
+      closeEditors(source, existing);
+      if (existing) {
+        existing.trigger.open = true;
+        return existing;
+      }
+      const trigger = triggers[index];
+      return add(source, "trigger", normalizeText(trigger.lua), { label: trigger.name, index, list: triggers, lost: null, open: true });
+    },
+    assignTrigger(draft, triggers, index) {
+      closeEditors(draft.source, draft);
+      const trigger = triggers[index];
+      Object.assign(draft.trigger, { label: trigger.name, index, list: triggers, lost: null, open: true });
+      draft.base = normalizeText(trigger.lua);
+      draft.sent = [];
+    },
+    closeTriggers(source) {
+      for (const draft of triggersOf(source))
+        if (!isDirty2(draft) && !isWaiting(draft))
+          discard(draft);
+    },
+    saving,
+    resetting(source, field, base) {
+      const existing = get(source, field);
+      if (existing)
+        discard(existing);
+      const draft = add(source, field, base, null);
+      draft.sent = existing?.sent ?? [];
+      saving(draft, "reset");
+    },
+    discard,
+    discardSource(key) {
+      for (const draft of drafts.filter((item) => item.key === key))
+        discard(draft);
+    },
+    reconcile(data) {
+      const key = sourceKey2(data.source);
+      return drafts.filter((draft) => draft.key === key).filter((draft) => draft.field === "defaults" ? apply(draft, normalizeText(data.defaultVariablesText), !data.defaultVariablesUserEdited) : draft.field === "html" ? apply(draft, normalizeText(data.backgroundHtml)) : applyTrigger(draft, data.triggers));
+    },
+    fail(message) {
+      const match = /^(\w+): (.*)$/s.exec(message);
+      const field = FIELD_BY_MESSAGE[match?.[1] ?? ""];
+      const hit = drafts.filter((draft) => field ? draft.save && draft.field === field : isWaiting(draft));
+      for (const draft of hit) {
+        draft.error = field ? match[2] : message;
+        if (field) {
+          endSave(draft);
+          continue;
+        }
+        clearTimeout(draft.save.timer);
+        draft.save.waiting = false;
+      }
+      return hit.length > 0;
+    },
+    reconnected() {
+      for (const draft of drafts) {
+        if (!draft.save)
+          continue;
+        if (draft.save.waiting)
+          draft.error = DROPPED;
+        clearTimeout(draft.save.timer);
+        draft.save.waiting = false;
+        draft.save.after = null;
+      }
+    },
+    unsaved: () => drafts.filter((draft) => isDirty2(draft) || draft.error !== null),
+    destroy() {
+      for (const draft of [...drafts])
+        discard(draft);
+    }
+  };
+}
+
+// src/ui/inspect/asset-status.ts
+var REPLY_TIMEOUT_MS2 = 30000;
+function createAssetStatusStore(onChange) {
+  const statuses = new Map;
+  const waiting = new Map;
+  let destroyed = false;
+  function set(key, status) {
+    clearTimeout(waiting.get(key)?.timer);
+    waiting.delete(key);
+    if (status)
+      statuses.set(key, status);
+    else
+      statuses.delete(key);
+    onChange();
+  }
+  return {
+    get: (key) => statuses.get(key) ?? null,
+    set,
+    wait(key, status, failed) {
+      if (destroyed)
+        return;
+      set(key, status);
+      waiting.set(key, {
+        failed,
+        timer: setTimeout(() => set(key, { text: `${NO_REPLY} Refresh to see whether the change was made.`, tone: "bad" }), REPLY_TIMEOUT_MS2)
+      });
+    },
+    settle(key) {
+      if (waiting.has(key))
+        set(key, statuses.get(key)?.then ?? null);
+    },
+    fail(message) {
+      const hit = [...waiting];
+      for (const [key, { failed }] of hit)
+        set(key, { text: `${failed}: ${sentence(message)}`, tone: "bad" });
+      return hit.length > 0;
+    },
+    destroy() {
+      destroyed = true;
+      for (const { timer } of waiting.values())
+        clearTimeout(timer);
+    }
+  };
+}
+
+// src/ui/inspect/dom.ts
+function syncChildren(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.childNodes])
+    if (!wanted.has(child))
+      child.remove();
+  nodes.forEach((node, i) => {
+    const at = parent.childNodes[i] ?? null;
+    if (at !== node)
+      parent.insertBefore(node, at);
+  });
+}
+function setText(node, text) {
+  if (node.textContent !== text)
+    node.textContent = text;
+}
+function codeBlock(label, text) {
+  const code = el("pre", "lr-code", text);
+  code.tabIndex = 0;
+  code.setAttribute("role", "region");
+  code.setAttribute("aria-label", label);
+  return el("div", "lr-inspect-block", el("span", "lr-muted", label), code);
+}
+
+// src/ui/inspect/asset-tile.ts
+function preview(asset) {
+  const kind = mediaKind(asset.ext);
+  const frame = el("div", "lr-tile-media");
+  frame.dataset["kind"] = kind;
+  if (kind === "image") {
+    const image = el("img");
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.draggable = false;
+    image.alt = asset.name;
+    image.addEventListener("error", () => {
+      const missing = icon("image");
+      frame.title = "This file could not be loaded.";
+      image.replaceWith(missing);
+    });
+    image.src = asset.url;
+    frame.append(image);
+    return frame;
+  }
+  const player = el(kind);
+  player.controls = true;
+  player.preload = "metadata";
+  player.setAttribute("aria-label", asset.name);
+  if (kind === "video")
+    player.setAttribute("playsinline", "");
+  player.src = asset.url;
+  if (kind === "audio")
+    frame.append(icon("activity"));
+  frame.append(player);
+  return frame;
+}
+function createAssetTile(asset, actions) {
+  const check = el("input", "lr-check lr-tile-check");
+  check.type = "checkbox";
+  check.setAttribute("aria-label", `Select ${asset.name}`);
+  check.addEventListener("click", (event) => actions.onPick(event.shiftKey));
+  const open = el("a", "lr-icon-button", icon("external"));
+  open.href = asset.url;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  open.title = `Open "${asset.name}" in a new tab${mediaKind(asset.ext) === "image" ? "" : " for full size playback"}`;
+  open.setAttribute("aria-label", open.title);
+  const rename = iconButton("edit", `Rename "${asset.name}"`, actions.onRename);
+  const tools = el("div", "lr-tile-tools", open, rename, iconButton("trash", `Remove "${asset.name}" from the asset list`, actions.onDelete, "lr-icon-button-danger"));
+  const name = el("span", "lr-tile-name", asset.name);
+  name.title = asset.name;
+  const caption = el("div", "lr-tile-caption", name, el("small", "lr-muted", [asset.ext, asset.multi && "multi"].filter(Boolean).join(" · ")));
+  const card = el("div", "lr-tile-card", preview(asset), caption, tools, check);
+  const root = el("div", "lr-tile", card);
+  root.setAttribute("role", "listitem");
+  root.dataset["asset"] = asset.name;
+  let editor = null;
+  function createEditor(state) {
+    const input = el("input", "lr-input");
+    input.type = "text";
+    input.value = state.text;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", `New name for ${asset.name}`);
+    input.addEventListener("input", () => actions.onRenameInput(input.value));
+    const note = el("small", "lr-tile-note");
+    note.setAttribute("role", "alert");
+    const save = button("Save", actions.onRenameSave, { small: true });
+    const box = el("div", "lr-tile-rename", note, input, el("div", "lr-actions", save, button("Cancel", actions.onRenameCancel, { small: true, variant: "quiet" })));
+    box.addEventListener("keydown", (event) => {
+      if (event.isComposing)
+        return;
+      if (event.key === "Enter" && event.target === input) {
+        event.preventDefault();
+        if (!save.disabled)
+          actions.onRenameSave();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        actions.onRenameCancel();
+      }
+    });
+    return { root: box, input, save, note };
+  }
+  return {
+    root,
+    update({ selecting, selected, rename: state }) {
+      root.toggleAttribute("data-selecting", selecting);
+      root.toggleAttribute("data-selected", selected);
+      check.hidden = !selecting;
+      check.checked = selected;
+      caption.hidden = tools.hidden = state !== null;
+      if (!state) {
+        const focused = editor?.root.contains(document.activeElement) ?? false;
+        editor?.root.remove();
+        editor = null;
+        if (focused)
+          rename.focus({ preventScroll: true });
+        return;
+      }
+      if (!editor)
+        card.append((editor = createEditor(state)).root);
+      editor.input.readOnly = editor.save.disabled = state.sent !== null;
+      setText(editor.save.querySelector(".lr-button-label"), state.sent === null ? "Save" : "Saving");
+      setText(editor.note, state.error ?? "");
+      editor.note.hidden = !state.error;
+      editor.input.setAttribute("aria-invalid", String(Boolean(state.error)));
+    },
+    focusRename() {
+      editor?.input.focus();
+      editor?.input.select();
+    }
+  };
+}
+
+// src/ui/inspect/asset-upload.ts
+var MAX_MB = 50;
+var MAX_BYTES = MAX_MB * 1024 * 1024;
+var PARALLEL = 6;
+function pickMediaFiles(signal) {
+  return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".json,.lorebook,application/json";
-    input.style.display = "none";
-    document.body.appendChild(input);
-    let settled = false;
-    const done = (f, err) => {
-      if (settled)
-        return;
-      settled = true;
-      try {
-        document.body.removeChild(input);
-      } catch {}
-      if (err)
-        reject(err);
-      else
-        resolve(f);
+    input.multiple = true;
+    input.accept = "image/*,video/*,audio/*";
+    input.hidden = true;
+    const done = (files) => {
+      input.remove();
+      resolve(files);
     };
-    input.addEventListener("change", () => {
-      const list = input.files;
-      done(list && list.length > 0 ? list.item(0) : null);
-    });
-    input.addEventListener("cancel", () => done(null));
+    input.addEventListener("change", () => done([...input.files ?? []]));
+    input.addEventListener("cancel", () => done([]));
+    signal.addEventListener("abort", () => done([]));
+    document.body.append(input);
     input.click();
   });
 }
-
-// src/ui/viewer-tab.ts
-var MAX_ASSET_MB = 50;
-var MAX_ASSET_BYTES = MAX_ASSET_MB * 1024 * 1024;
-function mountViewerPanel(opts) {
-  const { sendToBackend, log, openWorldBookEditor } = opts;
-  log.info("viewer-panel: mounting");
-  const root = opts.root;
-  root.classList.add("lr-viewer-drawer");
-  let cards = [];
-  let modules = [];
-  let selectedSourceKey = null;
-  let viewerData = null;
-  let loading = false;
-  let lastError = null;
-  let destroyed = false;
-  let activeSubTab = "notes";
-  let activeCharacterId = null;
-  let pendingAutoSwitch = false;
-  const ASSET_TILE_MIN_W = 140;
-  const ASSET_TILE_H = 220;
-  const ASSET_OVERSCAN_ROWS = 2;
-  let assetSearchTerm = "";
-  let assetPagesShown = 1;
-  const attachedByCharacter = new Map;
-  let assetUploadStatus = null;
-  let renamingAssetName = null;
-  let assetSelectMode = false;
-  const assetSelected = new Set;
-  let assetLastClickedIndex = null;
-  let editingTriggerIndex = null;
-  let editingTriggerLua = "";
-  let defaultsTextBuffer = null;
-  let bgHtmlTextBuffer = null;
-  const closedLorebookGroups = new Set;
-  const openLorebookFolders = new Set;
-  const openLorebookEntries = new Set;
-  const lorebookMutationPending = new Map;
-  const lorebookNavigationPending = new Set;
-  let lorebookActionError = null;
-  const intro = document.createElement("p");
-  intro.className = "lrv-intro";
-  intro.textContent = "Inspect, HTML, triggers, and assets for a character or module.";
-  root.appendChild(intro);
-  const toolbar = document.createElement("div");
-  toolbar.className = "lrv-toolbar";
-  const sourceLabel = document.createElement("label");
-  sourceLabel.className = "lrv-source-label";
-  sourceLabel.textContent = "Source:";
-  toolbar.appendChild(sourceLabel);
-  sourceLabel.htmlFor = "lrv-source-select";
-  const sourceSelect = createSearchableSelect({
-    id: "lrv-source-select",
-    className: "lrv-source-trigger",
-    placeholder: "(no characters or modules)",
-    searchPlaceholder: "Search characters and modules…",
-    emptyMessage: "No matches",
-    items: [],
-    onChange(next) {
-      if (next === null)
-        return;
-      selectedSourceKey = next;
-      const o = parseSourceKey(next);
-      if (o)
-        requestForSelection(o);
-    }
-  });
-  toolbar.appendChild(sourceSelect.root);
-  const refreshBtn = document.createElement("button");
-  refreshBtn.type = "button";
-  refreshBtn.className = "lrm-btn";
-  refreshBtn.textContent = "Refresh";
-  refreshBtn.title = "Re-fetch the selected source.";
-  toolbar.appendChild(refreshBtn);
-  const currentBtn = document.createElement("button");
-  currentBtn.type = "button";
-  currentBtn.className = "lrv-current-btn";
-  currentBtn.textContent = "Current";
-  currentBtn.title = "Switch to the character of the open chat.";
-  currentBtn.addEventListener("click", () => {
-    if (!activeCharacterId)
-      return;
-    selectToCharacter(activeCharacterId, "click");
-  });
-  toolbar.appendChild(currentBtn);
-  function updateCurrentBtn() {
-    const inLibrary = !!activeCharacterId && cards.some((c) => c.character_id === activeCharacterId);
-    currentBtn.disabled = !inLibrary;
-    currentBtn.style.display = activeCharacterId ? "" : "none";
-  }
-  function selectToCharacter(characterId, reason) {
-    if (!cards.some((c) => c.character_id === characterId))
-      return false;
-    const key = `character::${characterId}`;
-    if (selectedSourceKey === key)
+async function uploadMediaFiles(files, existingNames, log, onProgress) {
+  const failures = [];
+  const fail = (file, reason) => {
+    failures.push({ file: file.name, reason });
+    log.warn(`inspect: asset upload failed for ${file.name}: ${reason}`);
+  };
+  const queue = files.filter((file) => {
+    if (file.size <= MAX_BYTES)
       return true;
-    log.info(`viewer-panel: select character=${characterId} reason=${reason}`);
-    selectedSourceKey = key;
-    sourceSelect.setValue(key);
-    const o = parseSourceKey(key);
-    if (o)
-      requestForSelection(o);
-    return true;
-  }
-  root.appendChild(toolbar);
-  const status = document.createElement("div");
-  status.className = "lrv-status";
-  root.appendChild(status);
-  const surfaceHost = document.createElement("div");
-  surfaceHost.className = "lrv-surfaces";
-  root.appendChild(surfaceHost);
-  function rebuildSourceSelect() {
-    const prev = selectedSourceKey;
-    const options = [];
-    const items = [];
-    const translate = getTranslateEnabled();
-    for (const c of cards) {
-      const attached = attachedByCharacter.get(c.character_id) ?? [];
-      const suffix = attached.length > 0 ? ` (+${attached.length} module${attached.length === 1 ? "" : "s"})` : "";
-      const display = translate && c.translated_character_name ? c.translated_character_name : c.character_name ?? "(missing)";
-      const o = {
-        kind: "character",
-        id: c.character_id,
-        label: `${display}${suffix}`
-      };
-      options.push(o);
-      const charAliases = [];
-      if (c.character_name && c.character_name !== display)
-        charAliases.push(c.character_name);
-      if (c.translated_character_name && c.translated_character_name !== display)
-        charAliases.push(c.translated_character_name);
-      items.push({
-        value: sourceKey(o),
-        label: `${display}${suffix}`,
-        group: "Characters",
-        ...translate && c.translated_character_name && c.character_name && c.translated_character_name !== c.character_name ? { secondary: c.character_name } : {},
-        ...charAliases.length > 0 ? { searchTerms: charAliases } : {}
-      });
-      if (translate && !c.translated_character_name && c.character_name) {
-        setCharacterScopeLang(c.character_id, dominantScriptLang([c.character_name]));
-        translateCharacterName(c.character_id, c.character_name);
+    fail(file, `${(file.size / 1024 / 1024).toFixed(1)} MB > ${MAX_MB} MB`);
+    return false;
+  });
+  const total = queue.length;
+  if (total === 0)
+    return { entries: [], failures, attempted: false };
+  const taken = new Set(existingNames);
+  const jobs = queue.map((file) => {
+    const { name, ext } = splitFileName(file.name);
+    const assetName = uniqueName(name, taken);
+    taken.add(assetName);
+    return { file, assetName, ext };
+  });
+  const entries = [];
+  const step = Math.max(1, Math.floor(total / 20));
+  let done = 0;
+  onProgress(0, total, failures.length);
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, total) }, async () => {
+    for (let job = jobs.shift();job; job = jobs.shift()) {
+      try {
+        const imageId = await uploadImageFile(job.file, job.file.name);
+        entries.push({ assetName: job.assetName, imageId, ...job.ext ? { ext: job.ext } : {} });
+      } catch (err) {
+        fail(job.file, reasonOf(err));
       }
+      done++;
+      if (done === total || done % step === 0)
+        onProgress(done, total, failures.length);
     }
-    for (const m of modules) {
-      const display = translate && m.translatedName ? m.translatedName : m.name;
-      const o = {
-        kind: "module",
-        id: m.id,
-        label: display || "(unnamed)"
-      };
-      options.push(o);
-      const modAliases = [];
-      if (m.name && m.name !== display)
-        modAliases.push(m.name);
-      if (m.translatedName && m.translatedName !== display)
-        modAliases.push(m.translatedName);
-      items.push({
-        value: sourceKey(o),
-        label: display || "(unnamed)",
-        group: "Modules",
-        ...translate && m.translatedName && m.name && m.translatedName !== m.name ? { secondary: m.name } : {},
-        ...modAliases.length > 0 ? { searchTerms: modAliases } : {}
-      });
-      if (translate && !m.translatedName && m.name) {
-        translateModuleName(m.id, m.name);
-      }
-    }
-    sourceSelect.setItems(items);
-    if (options.length === 0) {
-      sourceSelect.setDisabled(true);
-      sourceSelect.setValue(null);
-      return;
-    }
-    sourceSelect.setDisabled(false);
-    if (prev && options.some((o) => sourceKey(o) === prev)) {
-      sourceSelect.setValue(prev);
-    } else {
-      const first = options[0];
-      selectedSourceKey = sourceKey(first);
-      sourceSelect.setValue(selectedSourceKey);
-      requestForSelection(first);
-    }
+  }));
+  return { entries, failures, attempted: true };
+}
+
+// src/ui/inspect/assets.ts
+var FILTER_DELAY_MS = 80;
+var RENAME_TIMEOUT_MS = 30000;
+function isTouch() {
+  try {
+    return matchMedia("(hover: none) and (pointer: coarse)").matches;
+  } catch {
+    return false;
   }
-  function sourceKey(o) {
-    return `${o.kind}::${o.id}`;
-  }
-  function viewerSourceKey(source) {
-    return source.kind === "character" ? `character::${source.characterId}` : `module::${source.moduleId}`;
-  }
-  function currentViewerSourceRef() {
-    const source = viewerData?.source;
-    if (!source)
-      return null;
-    return source.kind === "character" ? { kind: "character", characterId: source.characterId } : { kind: "module", moduleId: source.moduleId };
-  }
-  function resetLorebookUiState() {
-    closedLorebookGroups.clear();
-    openLorebookFolders.clear();
-    openLorebookEntries.clear();
-    lorebookMutationPending.clear();
-    lorebookNavigationPending.clear();
-    lorebookActionError = null;
-  }
-  function lorebookNavigationKey(worldBookId, entryId) {
-    return `${selectedSourceKey ?? ""}::${worldBookId}::${entryId ?? ""}`;
-  }
-  function beginOpenWorldBookEditor(worldBookId, entryId) {
-    const navigationKey = lorebookNavigationKey(worldBookId, entryId);
-    if (lorebookNavigationPending.has(navigationKey))
-      return;
-    if (!openWorldBookEditor) {
-      lorebookActionError = "This Lumiverse build does not expose the World Book Editor action.";
-      renderSurfaces();
-      return;
-    }
-    lorebookNavigationPending.add(navigationKey);
-    if (entryId)
-      openLorebookEntries.add(`${worldBookId}::${entryId}`);
-    lorebookActionError = null;
-    renderSurfaces();
-    openWorldBookEditor(worldBookId, entryId).then(() => {
-      lorebookNavigationPending.delete(navigationKey);
-      if (!destroyed)
-        renderSurfaces();
-    }).catch((err) => {
-      lorebookNavigationPending.delete(navigationKey);
-      if (destroyed)
-        return;
-      lorebookActionError = `Could not open ${entryId ? "this entry" : "this lorebook"} in Lumiverse: ${err instanceof Error ? err.message : String(err)}`;
-      renderSurfaces();
-    });
-  }
-  function parseSourceKey(key) {
-    const idx = key.indexOf("::");
-    if (idx < 0)
-      return null;
-    const kind = key.slice(0, idx);
-    const id = key.slice(idx + 2);
-    if (kind !== "character" && kind !== "module")
-      return null;
-    if (id.length === 0)
-      return null;
-    if (kind === "character") {
-      const c = cards.find((x) => x.character_id === id);
-      if (!c)
-        return { kind, id, label: id };
-      const display = getTranslateEnabled() && c.translated_character_name ? c.translated_character_name : c.character_name ?? id;
-      return { kind, id, label: display };
-    }
-    const m = modules.find((x) => x.id === id);
-    return m ? { kind, id, label: m.name } : { kind, id, label: id };
-  }
-  function requestForSelection(o) {
-    loading = true;
-    viewerData = null;
-    lastError = null;
-    editingTriggerIndex = null;
-    editingTriggerLua = "";
-    defaultsTextBuffer = null;
-    bgHtmlTextBuffer = null;
-    renamingAssetName = null;
-    assetSearchTerm = "";
-    assetSelectMode = false;
-    assetSelected.clear();
-    assetLastClickedIndex = null;
-    resetLorebookUiState();
-    activeSubTab = o.kind === "character" ? "notes" : "assets";
-    assetPagesShown = 1;
-    renderStatus();
-    renderSurfaces();
-    log.info(`viewer-panel: request data kind=${o.kind} id=${o.id}`);
-    sendToBackend({
-      type: "request_viewer_data",
-      source: o.kind === "character" ? { kind: "character", characterId: o.id } : { kind: "module", moduleId: o.id }
-    });
-  }
-  function softRefetchCurrentSelection() {
-    if (selectedSourceKey === null)
-      return;
-    const o = parseSourceKey(selectedSourceKey);
-    if (!o)
-      return;
-    log.info(`viewer-panel: soft refetch kind=${o.kind} id=${o.id}`);
-    sendToBackend({
-      type: "request_viewer_data",
-      source: o.kind === "character" ? { kind: "character", characterId: o.id } : { kind: "module", moduleId: o.id }
-    });
-  }
-  function renderStatus() {
-    if (lastError) {
-      status.style.display = "";
-      status.textContent = lastError;
-      status.classList.add("lrv-status-error");
-      return;
-    }
-    status.classList.remove("lrv-status-error");
-    if (loading) {
-      status.style.display = "";
-      status.textContent = "Loading…";
-      return;
-    }
-    if (!viewerData) {
-      status.style.display = "";
-      status.textContent = cards.length + modules.length === 0 ? "Import a character or upload a .risum module first." : "Pick a source above.";
-      return;
-    }
-    status.style.display = "none";
-    status.textContent = "";
-  }
-  function buildSubTabs(d) {
-    const isCharacter = d.source.kind === "character";
-    const tabs = [];
-    const notes = d.creatorNotes ?? "";
-    if (isCharacter && notes.trim().length > 0) {
-      tabs.push({
-        id: "notes",
-        label: "Notes",
-        render: () => renderNotesSection(notes)
-      });
-    }
-    tabs.push({
-      id: "assets",
-      label: "Assets",
-      render: () => renderAssetsSection(d.assets)
-    });
-    if (isCharacter) {
-      tabs.push({
-        id: "lorebook",
-        label: "Lore",
-        render: () => d.lorebookNeedsReimport ? renderLorebookLegacyNotice() : renderLorebookSection(d.lorebook)
-      });
-    } else {
-      tabs.push({
-        id: "regex",
-        label: "Regex",
-        render: () => renderRegexSection(d.regex)
-      });
-      tabs.push({
-        id: "lorebook",
-        label: "Lore",
-        render: () => renderLorebookSection(d.lorebook)
-      });
-    }
-    if (isCharacter) {
-      tabs.push({
-        id: "defaults",
-        label: "Defaults",
-        render: () => renderDefaultsSection(d)
-      });
-    }
-    tabs.push({
-      id: "triggers",
-      label: "Triggers",
-      render: () => renderTriggersSection(d.triggers)
-    });
-    tabs.push({
-      id: "background",
-      label: " HTML",
-      render: () => renderBackgroundHtmlSection(d.backgroundHtml ?? "")
-    });
-    return tabs;
-  }
-  function renderSubTabBar(tabs) {
-    const bar = document.createElement("div");
-    bar.className = "lrv-subtab-bar";
-    for (const t of tabs) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "lrv-subtab";
-      if (t.id === activeSubTab)
-        btn.classList.add("lrv-subtab-active");
-      btn.textContent = t.label;
-      btn.addEventListener("click", () => {
-        if (activeSubTab === t.id)
-          return;
-        activeSubTab = t.id;
-        if (t.id !== "assets") {
-          assetPagesShown = 1;
-          assetSelectMode = false;
-          assetSelected.clear();
-          assetLastClickedIndex = null;
-        }
-        render();
-      });
-      bar.appendChild(btn);
-    }
-    return bar;
-  }
-  function renderSurfaces() {
-    surfaceHost.replaceChildren();
-    if (loading)
-      return;
-    if (!viewerData)
-      return;
-    const d = viewerData;
-    if (d.fetchWarnings.length > 0) {
-      const wb = document.createElement("div");
-      wb.className = "lrv-warning";
-      wb.textContent = d.fetchWarnings.join(" ");
-      surfaceHost.appendChild(wb);
-    }
-    const tabs = buildSubTabs(d);
-    if (tabs.length === 0)
-      return;
-    if (!tabs.some((t) => t.id === activeSubTab)) {
-      activeSubTab = tabs[0].id;
-    }
-    surfaceHost.appendChild(renderSubTabBar(tabs));
-    const active = tabs.find((t) => t.id === activeSubTab) ?? tabs[0];
-    surfaceHost.appendChild(active.render());
-  }
-  function renderNotesSection(notes) {
-    const det = document.createElement("section");
-    det.className = "lrv-notes";
-    const body = document.createElement("div");
-    body.className = "lrv-notes-body";
-    body.appendChild(renderDescription(notes));
-    det.appendChild(body);
-    return det;
-  }
-  function renderBackgroundHtmlSection(html) {
-    const det = document.createElement("section");
-    det.className = "lrv-section lrv-defaults-section";
-    if (!viewerData)
-      return det;
-    const src = viewerData.source;
-    if (src.kind !== "character" && src.kind !== "module") {
-      const empty = document.createElement("div");
-      empty.className = "lrv-empty";
-      empty.textContent = "No background HTML.";
-      det.appendChild(empty);
-      return det;
-    }
-    const isModule = src.kind === "module";
-    const snapshotText = html;
-    const value = bgHtmlTextBuffer ?? snapshotText;
-    const dirty = bgHtmlTextBuffer !== null && bgHtmlTextBuffer !== snapshotText;
-    const ta = document.createElement("textarea");
-    ta.className = "lrv-defaults-textarea";
-    ta.spellcheck = false;
-    ta.value = value;
-    ta.rows = Math.max(12, Math.min(30, value.split(`
-`).length + 2));
-    ta.placeholder = `<style>
-  /* background CSS */
-</style>
-<div class="bg">…</div>`;
-    ta.addEventListener("input", () => {
-      bgHtmlTextBuffer = ta.value;
-      const lines = ta.value.split(`
-`).length;
-      ta.rows = Math.max(12, Math.min(30, lines + 2));
-      paintStatus();
-      saveBtn.disabled = !dirtyNow();
-      revertBtn.disabled = !dirtyNow();
-    });
-    ta.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-        e.preventDefault();
-        commitSave();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        revert();
-      }
-    });
-    det.appendChild(ta);
-    const actions = document.createElement("div");
-    actions.className = "lrv-defaults-actions";
-    const statusEl = document.createElement("span");
-    statusEl.className = "lrv-defaults-status";
-    actions.appendChild(statusEl);
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "lrv-asset-action lrv-asset-action-primary";
-    saveBtn.textContent = "Save";
-    saveBtn.title = "Persist background HTML (Ctrl+Enter).";
-    saveBtn.disabled = !dirty;
-    saveBtn.addEventListener("click", commitSave);
-    actions.appendChild(saveBtn);
-    const revertBtn = document.createElement("button");
-    revertBtn.type = "button";
-    revertBtn.className = "lrv-asset-action";
-    revertBtn.textContent = "Revert";
-    revertBtn.title = "Discard unsaved edits (Esc).";
-    revertBtn.disabled = !dirty;
-    revertBtn.addEventListener("click", revert);
-    actions.appendChild(revertBtn);
-    if (!isModule) {
-      const characterId = src.characterId;
-      const resetBtn = document.createElement("button");
-      resetBtn.type = "button";
-      resetBtn.className = "lrv-asset-action lrv-asset-action-danger";
-      resetBtn.textContent = "Reset to card defaults";
-      resetBtn.title = "Discard user edits, fall back to the card-side baseline.";
-      resetBtn.addEventListener("click", () => {
-        if (!window.confirm("Reset background HTML to the card-side baseline? Your edits are discarded."))
-          return;
-        log.info(`viewer-panel: set_background_html charId=${characterId} reset`);
-        sendToBackend({ type: "set_background_html", characterId, html: null });
-        bgHtmlTextBuffer = null;
-      });
-      actions.appendChild(resetBtn);
-    }
-    det.appendChild(actions);
-    paintStatus();
-    return det;
-    function dirtyNow() {
-      return bgHtmlTextBuffer !== null && bgHtmlTextBuffer !== snapshotText;
-    }
-    function paintStatus() {
-      if (dirtyNow()) {
-        statusEl.textContent = "Unsaved changes";
-        statusEl.classList.add("lrv-defaults-status-dirty");
-      } else {
-        statusEl.textContent = snapshotText.length > 0 ? "Saved" : "Empty";
-        statusEl.classList.remove("lrv-defaults-status-dirty");
-      }
-    }
-    function commitSave() {
-      const text = bgHtmlTextBuffer ?? "";
-      const out = text.length > 0 ? text : null;
-      if (isModule) {
-        const moduleId = src.moduleId;
-        log.info(`viewer-panel: set_module_background_embedding moduleId=${moduleId} len=${text.length}`);
-        sendToBackend({ type: "set_module_background_embedding", moduleId, html: out });
-      } else {
-        const characterId = src.characterId;
-        log.info(`viewer-panel: set_background_html charId=${characterId} len=${text.length}`);
-        sendToBackend({ type: "set_background_html", characterId, html: out });
-      }
-      bgHtmlTextBuffer = null;
-    }
-    function revert() {
-      bgHtmlTextBuffer = null;
-      render();
-    }
-  }
-  function renderDefaultsSection(d) {
-    const det = document.createElement("section");
-    det.className = "lrv-section lrv-defaults-section";
-    if (d.source.kind !== "character") {
-      const empty = document.createElement("div");
-      empty.className = "lrv-empty";
-      empty.textContent = "Modules do not carry default variables.";
-      det.appendChild(empty);
-      return det;
-    }
-    const characterId = d.source.characterId;
-    const snapshotText = d.defaultVariablesText;
-    const value = defaultsTextBuffer ?? snapshotText;
-    const dirty = defaultsTextBuffer !== null && defaultsTextBuffer !== snapshotText;
-    const ta = document.createElement("textarea");
-    ta.className = "lrv-defaults-textarea";
-    ta.spellcheck = false;
-    ta.value = value;
-    ta.rows = Math.max(8, Math.min(30, value.split(`
-`).length + 2));
-    ta.placeholder = `mood=happy
-affection=0`;
-    ta.addEventListener("input", () => {
-      defaultsTextBuffer = ta.value;
-      const lines = ta.value.split(`
-`).length;
-      ta.rows = Math.max(8, Math.min(30, lines + 2));
-      paintStatus();
-      saveBtn.disabled = !dirtyNow();
-      revertBtn.disabled = !dirtyNow();
-    });
-    ta.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-        e.preventDefault();
-        commitSave();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        revert();
-      }
-    });
-    det.appendChild(ta);
-    const actions = document.createElement("div");
-    actions.className = "lrv-defaults-actions";
-    const statusEl = document.createElement("span");
-    statusEl.className = "lrv-defaults-status";
-    actions.appendChild(statusEl);
-    const saveBtn = document.createElement("button");
-    saveBtn.type = "button";
-    saveBtn.className = "lrv-asset-action lrv-asset-action-primary";
-    saveBtn.textContent = "Save";
-    saveBtn.title = "Persist as the master defaults string (Ctrl+Enter).";
-    saveBtn.disabled = !dirty;
-    saveBtn.addEventListener("click", commitSave);
-    actions.appendChild(saveBtn);
-    const revertBtn = document.createElement("button");
-    revertBtn.type = "button";
-    revertBtn.className = "lrv-asset-action";
-    revertBtn.textContent = "Revert";
-    revertBtn.title = "Discard unsaved edits (Esc).";
-    revertBtn.disabled = !dirty;
-    revertBtn.addEventListener("click", revert);
-    actions.appendChild(revertBtn);
-    if (d.defaultVariablesUserEdited) {
-      const resetBtn = document.createElement("button");
-      resetBtn.type = "button";
-      resetBtn.className = "lrv-asset-action lrv-asset-action-danger";
-      resetBtn.textContent = "Reset to card defaults";
-      resetBtn.title = "Discard all your edits, restore the card-side defaults.";
-      resetBtn.addEventListener("click", () => {
-        if (!window.confirm("Reset default variables to the card-side baseline? This discards every edit you have saved."))
-          return;
-        log.info(`viewer-panel: set_default_variables_text char=${characterId} reset`);
-        sendToBackend({ type: "set_default_variables_text", characterId, text: null });
-        defaultsTextBuffer = null;
-      });
-      actions.appendChild(resetBtn);
-    }
-    det.appendChild(actions);
-    paintStatus();
-    queueMicrotask(() => {
-      const focused = document.activeElement === ta;
-      if (!focused && defaultsTextBuffer !== null) {
-        ta.focus();
-        ta.setSelectionRange(ta.value.length, ta.value.length);
-      }
-    });
-    return det;
-    function dirtyNow() {
-      return defaultsTextBuffer !== null && defaultsTextBuffer !== snapshotText;
-    }
-    function paintStatus() {
-      if (dirtyNow()) {
-        statusEl.textContent = "Unsaved changes";
-        statusEl.classList.add("lrv-defaults-status-dirty");
-      } else if (d.defaultVariablesUserEdited) {
-        statusEl.textContent = "Saved (user edit)";
-        statusEl.classList.remove("lrv-defaults-status-dirty");
-      } else {
-        statusEl.textContent = "Card defaults";
-        statusEl.classList.remove("lrv-defaults-status-dirty");
-      }
-    }
-    function commitSave() {
-      const text = defaultsTextBuffer ?? "";
-      log.info(`viewer-panel: set_default_variables_text char=${characterId} len=${text.length}`);
-      sendToBackend({ type: "set_default_variables_text", characterId, text });
-      defaultsTextBuffer = null;
-    }
-    function revert() {
-      defaultsTextBuffer = null;
-      render();
-    }
-  }
-  function renderAssetsSection(assets) {
-    const det = document.createElement("section");
-    const term = assetSearchTerm.trim().toLowerCase();
-    const filtered = term ? assets.filter((a) => a.name.toLowerCase().includes(term)) : assets;
-    const filteredIndexByName = new Map(filtered.map((a, i) => [a.name, i]));
-    if (assetSelected.size > 0) {
-      const live = new Set(assets.map((a) => a.name));
-      for (const name of [...assetSelected])
-        if (!live.has(name))
-          assetSelected.delete(name);
-    }
-    const toolbar = document.createElement("div");
-    toolbar.className = "lrv-asset-toolbar";
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.className = "lrv-btn lrv-btn-primary";
-    addBtn.textContent = "+ Add asset";
-    addBtn.addEventListener("click", () => {
-      onAddAssetClicked();
-    });
-    toolbar.appendChild(addBtn);
-    const selectBtn = document.createElement("button");
-    selectBtn.type = "button";
-    selectBtn.className = "lrv-btn";
-    if (assetSelectMode)
-      selectBtn.classList.add("lrv-btn-active");
-    selectBtn.textContent = assetSelectMode ? "Done" : "Select";
-    selectBtn.title = assetSelectMode ? "Leave selection mode." : "Select multiple assets to delete them in one pass.";
-    selectBtn.addEventListener("click", () => {
-      setAssetSelectMode(!assetSelectMode);
-    });
-    toolbar.appendChild(selectBtn);
-    const search = document.createElement("input");
-    search.type = "search";
-    search.className = "lrv-asset-search";
-    search.placeholder = `Search ${assets.length} asset${assets.length === 1 ? "" : "s"}…`;
-    search.value = assetSearchTerm;
-    search.spellcheck = false;
-    toolbar.appendChild(search);
-    const filterCount = document.createElement("span");
-    filterCount.className = "lrv-asset-filter-count";
-    filterCount.textContent = term ? `${filtered.length} of ${assets.length}` : "";
-    toolbar.appendChild(filterCount);
-    if (!assetSelectMode && term && filtered.length > 0) {
-      const deleteMatchingBtn = document.createElement("button");
-      deleteMatchingBtn.type = "button";
-      deleteMatchingBtn.className = "lrv-btn lrv-btn-danger";
-      deleteMatchingBtn.textContent = `Delete all ${filtered.length} matching`;
-      deleteMatchingBtn.title = `Delete every asset matching "${assetSearchTerm}".`;
-      deleteMatchingBtn.addEventListener("click", () => {
-        confirmAndDeleteAssets(filtered.map((a) => a.name), `matching "${assetSearchTerm}"`);
-      });
-      toolbar.appendChild(deleteMatchingBtn);
-    }
-    if (assetUploadStatus !== null) {
-      const status = document.createElement("span");
-      status.className = "lrv-asset-upload-status";
-      if (assetUploadStatus.kind === "error") {
-        status.classList.add("lrv-asset-upload-status-error");
-      }
-      status.textContent = assetUploadStatus.message;
-      toolbar.appendChild(status);
-    }
-    det.appendChild(toolbar);
-    if (assetSelectMode) {
-      det.appendChild(renderSelectionBar(assets, filtered, term));
-    }
-    if (assets.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrv-empty";
-      empty.textContent = "No assets.";
-      det.appendChild(empty);
-      return det;
-    }
-    if (filtered.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrv-empty";
-      empty.textContent = `No matches for "${assetSearchTerm}".`;
-      det.appendChild(empty);
-    }
-    const grid = createVirtualGrid({
-      hostClassName: "lrv-asset-virt-host",
-      innerClassName: "lrv-asset-virt-inner",
-      rowHeight: ASSET_TILE_H,
-      minTileWidth: ASSET_TILE_MIN_W,
-      overscanRows: ASSET_OVERSCAN_ROWS,
-      getItems: () => filtered,
-      renderItem: (a) => renderAssetTile(a, filteredIndexByName.get(a.name) ?? -1),
-      pinnedIndices: () => {
-        if (renamingAssetName === null)
-          return [];
-        const idx = filtered.findIndex((a) => a.name === renamingAssetName);
-        return idx >= 0 ? [idx] : [];
-      }
-    });
-    if (filtered.length > 0)
-      det.appendChild(grid.host);
-    let searchTimer;
-    search.addEventListener("input", () => {
-      if (searchTimer !== undefined)
-        window.clearTimeout(searchTimer);
-      searchTimer = window.setTimeout(() => {
-        const caret = search.selectionStart;
-        assetSearchTerm = search.value;
-        render();
-        const fresh = root.querySelector(".lrv-asset-search");
-        if (fresh) {
-          fresh.focus();
-          if (caret !== null) {
-            try {
-              fresh.setSelectionRange(caret, caret);
-            } catch {}
+}
+function createAssetsSection(deps) {
+  const touch = isTouch();
+  const abort = new AbortController;
+  let data = null;
+  let visible = [];
+  let query = "";
+  let filterTimer;
+  let selecting = false;
+  const selected = new Set;
+  let anchor = null;
+  let rename = null;
+  let renameTimer;
+  const statuses = createAssetStatusStore(paintStatus);
+  const tiles = new WeakMap;
+  const search = searchField("Search assets…", (value) => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => {
+      query = value;
+      paint();
+    }, FILTER_DELAY_MS);
+  });
+  search.input.spellcheck = false;
+  const selectToggle = iconButton("select", "", () => setSelecting(!selecting));
+  const add = button("Add", () => void addFiles(), { icon: "plus", title: "Add images, video or audio files" });
+  const matches = el("span", "lr-muted");
+  matches.setAttribute("role", "status");
+  const deleteMatches = button("", () => remove(visible.map((asset) => asset.name), { kind: "matching", query }), { small: true, variant: "danger" });
+  const filterBar = el("div", "lr-toolbar lr-assets-bar", matches, deleteMatches);
+  const picked = el("strong");
+  picked.setAttribute("role", "status");
+  const selectAll = button("", () => {
+    for (const asset of visible)
+      selected.add(asset.name);
+    paint();
+  }, { small: true });
+  const clear = button("Clear", () => {
+    selected.clear();
+    anchor = null;
+    paint();
+  }, { small: true, variant: "quiet" });
+  const deletePicked = button("", () => remove([...selected], { kind: "selected" }), { small: true, variant: "danger" });
+  const selectBar = el("div", "lr-assets-select", el("div", "lr-toolbar", picked, selectAll, clear, deletePicked), el("small", "lr-muted", touch ? "Tap to select · hold to extend from the last one" : "Shift-click for a range · Esc to exit"));
+  const statusHost = el("div");
+  const emptyHost = el("div");
+  const grid = createVirtualGrid({
+    hostClassName: "lr-assets-grid",
+    innerClassName: "lr-assets-tiles",
+    rowHeight: touch ? 208 : 178,
+    minTileWidth: touch ? 146 : 120,
+    getItems: () => visible,
+    itemKey: assetKey,
+    pinnedIndices: () => rename ? [visible.findIndex((asset) => asset.name === rename.oldName)] : [],
+    renderItem(asset) {
+      const tile = createAssetTile(asset, {
+        onPick: (extend) => pick(asset.name, extend),
+        onRename: () => startRename(asset.name),
+        onRenameInput(text) {
+          rename.text = text;
+          if (rename.error) {
+            rename.error = null;
+            paintTiles();
           }
-        }
-      }, 80);
-    });
-    return det;
-  }
-  function isCoarsePointer() {
-    try {
-      return window.matchMedia("(hover: none) and (pointer: coarse)").matches;
-    } catch {
-      return false;
+        },
+        onRenameSave: commitRename,
+        onRenameCancel: () => {
+          endRename();
+          paint();
+        },
+        onDelete: () => remove([asset.name], { kind: "one" })
+      });
+      tiles.set(tile.root, tile);
+      tile.update(stateOf(asset.name));
+      return tile.root;
     }
-  }
-  function setAssetSelectMode(on) {
-    assetSelectMode = on;
-    if (!on) {
-      assetSelected.clear();
-      assetLastClickedIndex = null;
-    } else {
-      renamingAssetName = null;
-    }
-    render();
-  }
-  function renderSelectionBar(assets, filtered, term) {
-    const bar = document.createElement("div");
-    bar.className = "lrv-asset-selbar";
-    const count = document.createElement("span");
-    count.className = "lrv-asset-selbar-count";
-    count.textContent = `${assetSelected.size} selected`;
-    bar.appendChild(count);
-    const selectAllBtn = document.createElement("button");
-    selectAllBtn.type = "button";
-    selectAllBtn.className = "lrv-asset-action";
-    selectAllBtn.textContent = term ? `Select all ${filtered.length} matching` : `Select all ${assets.length}`;
-    selectAllBtn.addEventListener("click", () => {
-      for (const a of filtered)
-        assetSelected.add(a.name);
-      render();
-    });
-    bar.appendChild(selectAllBtn);
-    const clearBtn = document.createElement("button");
-    clearBtn.type = "button";
-    clearBtn.className = "lrv-asset-action";
-    clearBtn.textContent = "Clear";
-    clearBtn.disabled = assetSelected.size === 0;
-    clearBtn.addEventListener("click", () => {
-      assetSelected.clear();
-      assetLastClickedIndex = null;
-      render();
-    });
-    bar.appendChild(clearBtn);
-    const deleteBtn = document.createElement("button");
-    deleteBtn.type = "button";
-    deleteBtn.className = "lrv-asset-action lrv-asset-action-danger";
-    deleteBtn.textContent = `Delete ${assetSelected.size}`;
-    deleteBtn.disabled = assetSelected.size === 0;
-    deleteBtn.addEventListener("click", () => {
-      confirmAndDeleteAssets([...assetSelected], "selected");
-    });
-    bar.appendChild(deleteBtn);
-    const hint = document.createElement("span");
-    hint.className = "lrv-asset-selbar-hint";
-    hint.textContent = isCoarsePointer() ? "Tap to select · hold to extend from the last one" : "Shift-click for a range · Esc to exit";
-    bar.appendChild(hint);
-    return bar;
-  }
-  function confirmAndDeleteAssets(names, scopeLabel) {
-    if (names.length === 0)
-      return;
-    const n = names.length;
-    const preview = names.slice(0, 5).map((s) => `  ${s}`).join(`
-`);
-    const more = n > 5 ? `
-  …and ${n - 5} more` : "";
-    if (!confirm(`Delete ${n} ${scopeLabel} asset${n === 1 ? "" : "s"}?
-
-${preview}${more}
-
-` + `Their image files are deleted too, unless something else still uses them. ` + `This cannot be undone.`))
-      return;
-    log.info(`viewer-panel: delete_assets count=${n} scope=${scopeLabel}`);
-    sendCurrentSourceMutation({ type: "delete_assets", assetNames: names });
-    assetSelected.clear();
-    assetLastClickedIndex = null;
-    assetSelectMode = false;
-  }
-  function toggleAssetSelection(name, index, extend) {
-    if (extend && assetLastClickedIndex !== null) {
-      selectAssetRange(assetLastClickedIndex, index);
-    } else if (assetSelected.has(name)) {
-      assetSelected.delete(name);
-    } else {
-      assetSelected.add(name);
-    }
-    assetLastClickedIndex = index;
-    render();
-  }
-  function selectAssetRange(from, to) {
-    const list = currentFilteredAssets();
-    const lo = Math.min(from, to);
-    const hi = Math.max(from, to);
-    for (let i = lo;i <= hi; i++) {
-      const entry = list[i];
-      if (entry)
-        assetSelected.add(entry.name);
-    }
-  }
-  const LONG_PRESS_MS = 450;
-  const LONG_PRESS_SLOP_PX = 10;
-  let suppressNextTileClick = false;
-  function attachLongPress(tile, name, filteredIndex) {
-    let timer;
-    let startX = 0;
-    let startY = 0;
-    const cancel = () => {
-      if (timer !== undefined) {
-        window.clearTimeout(timer);
-        timer = undefined;
+  });
+  grid.inner.setAttribute("role", "list");
+  grid.inner.setAttribute("aria-label", "Assets");
+  const stopGestures = listenForTileGestures(grid.inner, {
+    selecting: () => selecting,
+    onPick: pick,
+    onHold(name) {
+      if (selecting) {
+        pick(name, true, true);
+        return;
       }
-    };
-    tile.addEventListener("pointerdown", (e) => {
-      suppressNextTileClick = false;
-      if (e.pointerType !== "touch")
-        return;
-      const t = e.target;
-      if (t && t.closest("video, audio, a, input, button"))
-        return;
-      startX = e.clientX;
-      startY = e.clientY;
-      cancel();
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        suppressNextTileClick = true;
-        try {
-          navigator.vibrate?.(15);
-        } catch {}
-        if (!assetSelectMode) {
-          assetSelectMode = true;
-          renamingAssetName = null;
-          assetSelected.add(name);
-          assetLastClickedIndex = filteredIndex;
-          render();
-          return;
-        }
-        if (assetLastClickedIndex !== null)
-          selectAssetRange(assetLastClickedIndex, filteredIndex);
-        else
-          assetSelected.add(name);
-        assetLastClickedIndex = filteredIndex;
-        render();
-      }, LONG_PRESS_MS);
-    });
-    tile.addEventListener("pointermove", (e) => {
-      if (timer === undefined)
-        return;
-      if (Math.abs(e.clientX - startX) > LONG_PRESS_SLOP_PX || Math.abs(e.clientY - startY) > LONG_PRESS_SLOP_PX)
-        cancel();
-    });
-    tile.addEventListener("pointerup", cancel);
-    tile.addEventListener("pointercancel", cancel);
-    tile.addEventListener("pointerleave", cancel);
-  }
-  function currentFilteredAssets() {
-    const all = viewerData?.assets ?? [];
-    const term = assetSearchTerm.trim().toLowerCase();
-    return term ? all.filter((a) => a.name.toLowerCase().includes(term)) : all;
-  }
-  const VIEWER_VIDEO_EXTS = new Set([
-    "mp4",
-    "webm",
-    "mov",
-    "m4v",
-    "m4p",
-    "ogv",
-    "mkv",
-    "avi",
-    "3gp",
-    "mpeg",
-    "mpg",
-    "ts",
-    "flv"
-  ]);
-  const VIEWER_AUDIO_EXTS = new Set([
-    "mp3",
-    "wav",
-    "ogg",
-    "oga",
-    "m4a",
-    "aac",
-    "flac",
-    "opus",
-    "weba"
-  ]);
-  function assetMediaKind(ext) {
-    if (!ext)
-      return "image";
-    const e = ext.toLowerCase();
-    if (VIEWER_VIDEO_EXTS.has(e))
-      return "video";
-    if (VIEWER_AUDIO_EXTS.has(e))
-      return "audio";
-    return "image";
-  }
-  function renderAssetTile(a, filteredIndex) {
-    const tile = document.createElement("div");
-    tile.className = "lrv-asset-tile";
-    attachLongPress(tile, a.name, filteredIndex);
-    tile.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-    });
-    if (assetSelectMode) {
-      tile.classList.add("lrv-asset-tile-selectable");
-      const selected = assetSelected.has(a.name);
-      if (selected)
-        tile.classList.add("lrv-asset-tile-selected");
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      box.className = "lrv-asset-tile-check";
-      box.checked = selected;
-      box.setAttribute("aria-label", `Select ${a.name}`);
-      box.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (suppressNextTileClick) {
-          suppressNextTileClick = false;
-          return;
-        }
-        toggleAssetSelection(a.name, filteredIndex, e.shiftKey);
-      });
-      tile.appendChild(box);
-      tile.addEventListener("click", (e) => {
-        const t = e.target;
-        if (t && t.closest("video, audio, a, input, button"))
-          return;
-        e.preventDefault();
-        if (suppressNextTileClick) {
-          suppressNextTileClick = false;
-          return;
-        }
-        toggleAssetSelection(a.name, filteredIndex, e.shiftKey);
-      });
+      setSelecting(true);
+      pick(name, false);
     }
-    const kind = assetMediaKind(a.ext);
-    if (kind === "video") {
-      const vid = document.createElement("video");
-      vid.src = a.url;
-      vid.controls = true;
-      vid.preload = "metadata";
-      vid.playsInline = true;
-      vid.className = "lrv-asset-media lrv-asset-media-video";
-      tile.appendChild(vid);
-    } else if (kind === "audio") {
-      const aud = document.createElement("audio");
-      aud.src = a.url;
-      aud.controls = true;
-      aud.preload = "metadata";
-      aud.className = "lrv-asset-media lrv-asset-media-audio";
-      tile.appendChild(aud);
-    } else {
-      const img = document.createElement("img");
-      img.src = a.url;
-      img.alt = a.name;
-      img.loading = "lazy";
-      img.className = "lrv-asset-media";
-      tile.appendChild(img);
-    }
-    const cap = document.createElement("div");
-    cap.className = "lrv-asset-caption";
-    if (renamingAssetName === a.name) {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "lrv-asset-rename-input";
-      input.value = a.name;
-      input.spellcheck = false;
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commitRename(a.name, input.value);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          renamingAssetName = null;
-          render();
-        }
-      });
-      cap.appendChild(input);
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "lrv-asset-action lrv-asset-action-primary";
-      saveBtn.textContent = "Save";
-      saveBtn.addEventListener("click", () => commitRename(a.name, input.value));
-      cap.appendChild(saveBtn);
-      const cancelBtn = document.createElement("button");
-      cancelBtn.type = "button";
-      cancelBtn.className = "lrv-asset-action";
-      cancelBtn.textContent = "Cancel";
-      cancelBtn.addEventListener("click", () => {
-        renamingAssetName = null;
-        render();
-      });
-      cap.appendChild(cancelBtn);
-      queueMicrotask(() => {
-        input.focus();
-        input.select();
-      });
-    } else {
-      const nameEl = document.createElement("span");
-      nameEl.className = "lrv-asset-name";
-      nameEl.textContent = a.name;
-      nameEl.title = a.name;
-      cap.appendChild(nameEl);
-      const meta = document.createElement("span");
-      meta.className = "lrv-asset-meta";
-      const parts = [];
-      if (a.ext)
-        parts.push(a.ext);
-      if (a.multi)
-        parts.push("multi");
-      meta.textContent = parts.join(" · ");
-      cap.appendChild(meta);
-      const actions = document.createElement("div");
-      actions.className = "lrv-asset-actions";
-      const openBtn = document.createElement("a");
-      openBtn.className = "lrv-asset-action lrv-asset-action-open";
-      openBtn.textContent = "Open";
-      openBtn.title = `Open "${a.name}" in a new tab (full size playback for video / audio).`;
-      openBtn.href = a.url;
-      openBtn.target = "_blank";
-      openBtn.rel = "noopener noreferrer";
-      actions.appendChild(openBtn);
-      const renameBtn = document.createElement("button");
-      renameBtn.type = "button";
-      renameBtn.className = "lrv-asset-action";
-      renameBtn.textContent = "Rename";
-      renameBtn.title = `Rename "${a.name}"`;
-      renameBtn.addEventListener("click", () => {
-        renamingAssetName = a.name;
-        render();
-      });
-      actions.appendChild(renameBtn);
-      const deleteBtn = document.createElement("button");
-      deleteBtn.type = "button";
-      deleteBtn.className = "lrv-asset-action lrv-asset-action-danger";
-      deleteBtn.textContent = "Delete";
-      deleteBtn.title = `Remove "${a.name}" from the asset list.`;
-      deleteBtn.addEventListener("click", () => {
-        confirmAndDeleteAssets([a.name], "this");
-      });
-      actions.appendChild(deleteBtn);
-      cap.appendChild(actions);
-    }
-    tile.appendChild(cap);
-    return tile;
+  });
+  const root = el("div", "lr-assets", el("div", "lr-toolbar lr-assets-tools", search.root, selectToggle, add), filterBar, selectBar, statusHost, emptyHost, grid.host);
+  function stateOf(name) {
+    return { selecting, selected: selected.has(name), rename: rename?.oldName === name ? rename : null };
   }
-  function commitRename(oldName, newNameRaw) {
-    const newName = newNameRaw.trim();
-    if (newName.length === 0 || newName === oldName) {
-      renamingAssetName = null;
-      render();
+  function paintTiles() {
+    for (const node of grid.inner.children)
+      tiles.get(node)?.update(stateOf(node.dataset["asset"]));
+  }
+  function paintStatus() {
+    const status = data && statuses.get(sourceKey2(data.source));
+    const text = status?.text ?? "";
+    if (statusHost.dataset["text"] === text)
+      return;
+    statusHost.dataset["text"] = text;
+    statusHost.hidden = !status;
+    statusHost.replaceChildren(...status ? [notice(status.text, {
+      tone: status.tone,
+      ...status.tone === "neutral" ? {} : { onDismiss: () => statuses.set(sourceKey2(data.source), null) }
+    })] : []);
+  }
+  function paint() {
+    if (!data)
+      return;
+    const total = data.assets.length;
+    visible = matching(data.assets, query);
+    const filtered = query.trim() !== "";
+    const names = new Set(data.assets.map((asset) => asset.name));
+    for (const name of selected)
+      if (!names.has(name))
+        selected.delete(name);
+    if (rename && (!names.has(rename.oldName) || rename.sent !== null && names.has(rename.sent)))
+      endRename();
+    const placeholder = `Search ${plural(total, "asset")}…`;
+    if (search.input.placeholder !== placeholder) {
+      search.input.placeholder = placeholder;
+      search.input.setAttribute("aria-label", placeholder);
+    }
+    selectToggle.title = selecting ? "Leave selection mode" : "Select multiple assets to delete them in one pass";
+    selectToggle.setAttribute("aria-label", selecting ? "Leave selection mode" : "Select assets");
+    selectToggle.setAttribute("aria-pressed", String(selecting));
+    setText(matches, filtered ? `${visible.length} of ${total}` : "");
+    setButtonLabel(deleteMatches, `Delete all ${visible.length} matching`);
+    deleteMatches.title = `Delete every asset matching "${query}"`;
+    deleteMatches.hidden = selecting || !filtered || visible.length === 0;
+    filterBar.hidden = !filtered;
+    if (!selecting && selectBar.contains(document.activeElement))
+      selectToggle.focus();
+    selectBar.hidden = !selecting;
+    setText(picked, `${selected.size} selected`);
+    setButtonLabel(selectAll, filtered ? `Select all ${visible.length} matching` : `Select all ${total}`);
+    setButtonLabel(deletePicked, `Delete ${selected.size}`);
+    clear.disabled = deletePicked.disabled = selected.size === 0;
+    const message = total === 0 ? "No assets" : visible.length === 0 ? `No matches for "${query}"` : "";
+    if (emptyHost.dataset["text"] !== message) {
+      emptyHost.dataset["text"] = message;
+      emptyHost.replaceChildren(...message ? [emptyState(total ? "search" : "image", message, total ? "Try a shorter part of the name." : "Use Add to upload images, video or audio.")] : []);
+    }
+    emptyHost.hidden = !message;
+    grid.host.hidden = message !== "";
+    paintStatus();
+    grid.invalidate();
+    paintTiles();
+  }
+  function setSelecting(next) {
+    selecting = next;
+    selected.clear();
+    anchor = null;
+    if (next)
+      endRename();
+    paint();
+  }
+  function pick(name, extend, keep = false) {
+    const range = extend ? rangeBetween(visible.map((asset) => asset.name), anchor, name) : null;
+    if (range)
+      for (const item of range)
+        selected.add(item);
+    else if (selected.has(name) && !keep)
+      selected.delete(name);
+    else
+      selected.add(name);
+    anchor = name;
+    paint();
+  }
+  function endRename() {
+    clearTimeout(renameTimer);
+    rename = null;
+  }
+  function startRename(name) {
+    endRename();
+    rename = { oldName: name, text: name, sent: null, error: null };
+    paint();
+    for (const node of grid.inner.children)
+      if (node.dataset["asset"] === name)
+        tiles.get(node)?.focusRename();
+  }
+  function renameFailed(reason) {
+    clearTimeout(renameTimer);
+    rename.sent = null;
+    rename.error = reason;
+    paint();
+  }
+  function commitRename() {
+    const { oldName, text } = rename;
+    const newName = text.trim();
+    if (!newName || newName === oldName) {
+      endRename();
+      paint();
       return;
     }
-    sendCurrentSourceMutation({
-      type: "rename_asset",
-      oldName,
-      newName
-    });
-    renamingAssetName = null;
-  }
-  function sendCurrentSourceMutation(partial) {
-    if (!viewerData)
+    if (data.assets.some((asset) => asset.name === newName)) {
+      renameFailed("That name is taken.");
       return;
-    const source = viewerData.source.kind === "character" ? { kind: "character", characterId: viewerData.source.characterId } : { kind: "module", moduleId: viewerData.source.moduleId };
-    log.info(`viewer-panel: ${partial.type} via current source kind=${source.kind}`);
-    sendToBackend({ ...partial, source });
+    }
+    rename.sent = newName;
+    rename.error = null;
+    renameTimer = setTimeout(() => renameFailed(NO_REPLY), RENAME_TIMEOUT_MS);
+    deps.send({ type: "rename_asset", oldName, newName, source: sourceRef(data.source) });
+    deps.log.info(`inspect: rename asset in ${sourceKey2(data.source)}`);
+    paintTiles();
   }
-  async function onAddAssetClicked() {
-    if (!viewerData)
+  function remove(names, scope) {
+    if (names.length === 0 || !confirm(deletePrompt(names, scope)))
       return;
+    const source = sourceRef(data.source);
+    deps.send({ type: "delete_assets", assetNames: [...names], source });
+    deps.log.info(`inspect: delete ${names.length} asset(s) in ${sourceKey2(source)}`);
+    if (scope.kind !== "one")
+      setSelecting(false);
+    statuses.wait(sourceKey2(source), { text: `Deleting ${plural(names.length, "asset")}…`, tone: "neutral" }, `Could not delete ${plural(names.length, "asset")}`);
+  }
+  async function addFiles() {
+    const source = sourceRef(data.source);
+    const key = sourceKey2(source);
+    const shown = data.assets;
     let files;
     try {
-      files = await pickFiles();
+      files = await pickMediaFiles(abort.signal);
     } catch (err) {
-      log.error("viewer-panel: file pick threw", err);
-      assetUploadStatus = { kind: "error", message: `File pick failed: ${errMsg(err)}` };
-      render();
+      deps.log.error("inspect: file pick failed", err);
+      statuses.set(key, { text: `File pick failed: ${sentence(reasonOf(err))}`, tone: "bad" });
       return;
     }
     if (files.length === 0)
       return;
-    await uploadAssetsBatch(files);
-  }
-  async function uploadAssetsBatch(files) {
-    if (!viewerData)
+    const current = data && sourceKey2(data.source) === key ? data.assets : shown;
+    const { entries, failures, attempted } = await uploadMediaFiles(files, current.map((asset) => asset.name), deps.log, (done, total, failed) => {
+      statuses.set(key, { text: `Uploading ${done}/${total}…${failed ? ` (${failed} failed)` : ""}`, tone: "neutral" });
+    });
+    const failed = failures.length ? describeFailures(failures) : "";
+    if (entries.length === 0) {
+      statuses.set(key, {
+        text: attempted ? `All ${plural(failures.length, "upload")} failed. ${failed}` : `${plural(failures.length, "file")} skipped, all over 50 MB. ${failed}`,
+        tone: "bad"
+      });
       return;
-    const startSource = viewerData.source.kind === "character" ? { kind: "character", characterId: viewerData.source.characterId } : { kind: "module", moduleId: viewerData.source.moduleId };
-    const existingNames = new Set(viewerData.assets.map((a) => a.name));
-    const planned = [];
-    const failures = [];
-    for (const f of files) {
-      if (f.size > MAX_ASSET_BYTES) {
-        failures.push({ filename: f.name, reason: `${formatMB(f.size)} > ${MAX_ASSET_MB} MB` });
-        continue;
+    }
+    deps.send({ type: "add_assets", source, entries });
+    deps.log.info(`inspect: add ${entries.length} asset(s) to ${key}`);
+    const count = plural(entries.length, "asset");
+    statuses.wait(key, failed ? { text: `Saving ${count}. ${failures.length} failed: ${failed}`, tone: "warn", then: { text: `Added ${count}. ${failures.length} failed: ${failed}`, tone: "warn" } } : { text: `Saving ${count}…`, tone: "neutral" }, `Could not add ${count}`);
+  }
+  const onKey = (event) => {
+    if (event.key !== "Escape" || !selecting || rename)
+      return;
+    const target = event.target;
+    if (root.hidden || deps.view.closest("[hidden]") || target !== document.body && !deps.view.contains(target))
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelecting(false);
+  };
+  document.addEventListener("keydown", onKey, true);
+  return {
+    root,
+    update(next) {
+      data = next;
+      paint();
+    },
+    settle(source) {
+      statuses.settle(sourceKey2(source));
+    },
+    fail(message) {
+      const waiting = statuses.fail(message);
+      if (!rename?.sent)
+        return waiting;
+      renameFailed(message);
+      return true;
+    },
+    reset() {
+      if (rename?.sent && data)
+        statuses.wait(sourceKey2(data.source), { text: `Renaming "${rename.oldName}"…`, tone: "neutral" }, `Could not rename "${rename.oldName}"`);
+      endRename();
+      clearTimeout(filterTimer);
+      query = search.input.value = "";
+      selecting = false;
+      selected.clear();
+      anchor = null;
+      data = null;
+      visible = [];
+      grid.invalidate();
+      grid.host.scrollTop = 0;
+      paintStatus();
+    },
+    leave() {
+      if (selecting)
+        setSelecting(false);
+    },
+    destroy() {
+      document.removeEventListener("keydown", onKey, true);
+      abort.abort();
+      clearTimeout(filterTimer);
+      clearTimeout(renameTimer);
+      statuses.destroy();
+      stopGestures();
+      grid.destroy();
+    }
+  };
+}
+
+// src/ui/inspect/lore-model.ts
+var ENVELOPE_GROUP = "module";
+var STATUS_LABEL = { constant: "Constant", enabled: "Enabled", disabled: "Disabled" };
+var POSITIONS = ["before char", "after char", "before AN", "after AN", null, "before ex", "after ex"];
+function isLiveBook(group) {
+  return group.groupId !== ENVELOPE_GROUP;
+}
+function statusOf(entry) {
+  return entry.disabled ? "disabled" : entry.constant ? "constant" : "enabled";
+}
+function positionLabel(entry) {
+  if (entry.position === undefined)
+    return null;
+  if (entry.position === 4)
+    return `depth ${entry.depth ?? "?"}`;
+  return POSITIONS[entry.position] ?? `pos ${entry.position}`;
+}
+function fallbackTitle(node) {
+  if (node.kind === "folder")
+    return "(unnamed folder)";
+  if (node.kind === "link")
+    return "(linked entry)";
+  return node.entry.key.join(", ") || "(unnamed)";
+}
+function buildTree(entries) {
+  const folders = new Map;
+  for (const entry of entries) {
+    if (entry.risuMode === "folder" && entry.risuFolderKey && !folders.has(entry.risuFolderKey))
+      folders.set(entry.risuFolderKey, entry);
+  }
+  const parentOf = (entry) => entry.risuFolderRef ? folders.get(entry.risuFolderRef) : undefined;
+  const loops = (entry) => {
+    const seen = new Set;
+    for (let at = entry;at; at = parentOf(at)) {
+      if (seen.has(at))
+        return true;
+      seen.add(at);
+    }
+    return false;
+  };
+  const roots = [];
+  const children = new Map;
+  for (const entry of entries) {
+    const parent = parentOf(entry);
+    if (!parent || loops(entry)) {
+      roots.push(entry);
+      continue;
+    }
+    const siblings = children.get(parent);
+    if (siblings)
+      siblings.push(entry);
+    else
+      children.set(parent, [entry]);
+  }
+  const toNode = (entry) => ({
+    kind: entry.risuMode === "folder" ? "folder" : entry.risuMode === "child" ? "link" : "entry",
+    entry,
+    children: (children.get(entry) ?? []).map(toNode)
+  });
+  return roots.map(toNode);
+}
+function primaryBook(groups) {
+  const live = groups.filter(isLiveBook);
+  return live.find((group) => !group.moduleId) ?? live[0] ?? null;
+}
+function groupTitle(group, source, library, translate) {
+  if (!translate)
+    return group.groupName;
+  const named = (library.modules ?? []).filter((mod) => mod.name);
+  const owner = group.moduleId ? library.modules?.find((mod) => mod.id === group.moduleId) : isLiveBook(group) ? named.find((mod) => group.groupName === mod.name || group.groupName === `Module: ${mod.name}` || group.groupName.includes(mod.name)) : undefined;
+  const card = !owner && source.kind === "character" ? library.cards?.find((item) => item.character_id === source.characterId) : undefined;
+  const original = owner?.name ?? card?.character_name;
+  const translated = owner?.translatedName ?? card?.translated_character_name;
+  if (original && translated && translated !== original) {
+    return group.groupName.includes(original) ? group.groupName.replace(original, () => translated) : translated;
+  }
+  return group.translatedGroupName ?? group.groupName;
+}
+
+// src/ui/inspect/lore-row.ts
+function statusDot() {
+  const dot = el("span", "lr-lore-dot");
+  dot.setAttribute("role", "img");
+  return dot;
+}
+function paintDot(dot, status) {
+  dot.dataset["status"] = status;
+  dot.title = STATUS_LABEL[status];
+  dot.setAttribute("aria-label", STATUS_LABEL[status]);
+}
+function facts(entry) {
+  const rows = [];
+  if (!entry.constant && entry.key.length)
+    rows.push(["Activation keys", entry.key.join(", ")]);
+  const position = positionLabel(entry);
+  if (position)
+    rows.push(["Position", position]);
+  if (entry.orderValue !== undefined)
+    rows.push(["Insert order", String(entry.orderValue)]);
+  return rows.length ? el("dl", "lr-lore-facts", ...rows.flatMap(([name, value]) => [el("dt", "", name), el("dd", "", value)])) : null;
+}
+function createHeadingRow(name) {
+  const title = el("strong");
+  return {
+    root: el("div", "lr-row lr-inspect-heading", icon(name), el("span", "lr-row-copy", title)),
+    body: null,
+    update(node, view) {
+      setText(title, view.title ?? fallbackTitle(node));
+    },
+    setTitle(text) {
+      setText(title, text);
+    }
+  };
+}
+function createFolderRow(open, actions) {
+  const copy = rowCopy("");
+  const count = el("span", "lr-count");
+  const row = disclosure([icon("folder"), copy, count], { open, onToggle: actions.onExpand, className: "lr-lore-folder" });
+  const title = copy.querySelector("strong");
+  return {
+    root: row.root,
+    body: row.body,
+    update(node, view) {
+      setText(title, view.title ?? fallbackTitle(node));
+      setText(count, String(node.children.length));
+    },
+    setTitle(text) {
+      setText(title, text);
+    }
+  };
+}
+function createEntryRow(open, actions) {
+  let entry;
+  let view;
+  let shown = "";
+  const dot = statusDot();
+  const title = el("strong");
+  const keys = el("small", "lr-muted");
+  const detail = el("div", "lr-stack");
+  const toggle = button("", () => actions.onToggle(entry), { small: true });
+  const openEntry = button("Open in Lumiverse", () => actions.onOpen(entry), {
+    small: true,
+    variant: "quiet",
+    icon: "external",
+    title: "Open this entry in Lumiverse's World Book Editor"
+  });
+  const buttons = el("div", "lr-actions", toggle, openEntry);
+  const row = disclosure([dot, el("span", "lr-row-copy", title, keys)], {
+    open,
+    onToggle(next) {
+      paintBody();
+      actions.onExpand(next);
+    }
+  });
+  function paintBody() {
+    if (!row.root.open)
+      return;
+    const signature = JSON.stringify([entry.key, entry.constant, entry.position, entry.depth, entry.orderValue, entry.content]);
+    if (signature !== shown) {
+      shown = signature;
+      const info = facts(entry);
+      detail.replaceChildren(...info ? [info] : [], codeBlock("Prompt", entry.content));
+    }
+    if (!detail.isConnected)
+      row.body.append(detail, buttons);
+    buttons.hidden = !view.live;
+    const target = view.toggling ?? !entry.disabled;
+    setButtonBusy(toggle, view.toggling === null ? target ? "Disable entry" : "Enable entry" : target ? "Disabling…" : "Enabling…", view.toggling !== null);
+    setButtonBusy(openEntry, view.opening ? "Opening…" : "Open in Lumiverse", view.opening);
+  }
+  return {
+    root: row.root,
+    body: null,
+    update(node, next) {
+      entry = node.entry;
+      view = next;
+      paintDot(dot, statusOf(entry));
+      setText(title, view.title ?? fallbackTitle(node));
+      const joined = entry.constant ? "" : entry.key.join(", ");
+      setText(keys, view.title ? joined : "");
+      keys.hidden = !view.title || !joined;
+      row.root.toggleAttribute("data-off", Boolean(entry.disabled));
+      paintBody();
+    },
+    setTitle(text) {
+      setText(title, text);
+    }
+  };
+}
+function rowShape(node) {
+  return node.kind === "folder" && !node.entry.risuFolderKey ? "heading" : node.kind;
+}
+function createLoreRow(node, open, actions) {
+  switch (rowShape(node)) {
+    case "heading":
+      return createHeadingRow("folder");
+    case "link":
+      return createHeadingRow("book");
+    case "folder":
+      return createFolderRow(open, actions);
+    case "entry":
+      return createEntryRow(open, actions);
+  }
+}
+
+// src/ui/inspect/lore.ts
+function createLoreSection(deps) {
+  let data = null;
+  let destroyed = false;
+  const collapsed = new Set;
+  const expanded = new Set;
+  const toggling = new Map;
+  const opening = new Set;
+  let books = new Map;
+  let rows = new Map;
+  const titles = new Map;
+  const openBook = button("Open book", () => {
+    const book = primaryBook(data.lorebook);
+    if (book)
+      navigate(book);
+  }, { small: true, icon: "external" });
+  const legend = el("div", "lr-lore-legend", ...Object.keys(STATUS_LABEL).map((status) => {
+    const dot = statusDot();
+    paintDot(dot, status);
+    dot.setAttribute("aria-hidden", "true");
+    return el("span", "", dot, STATUS_LABEL[status]);
+  }));
+  legend.setAttribute("role", "group");
+  legend.setAttribute("aria-label", "Lorebook entry status legend");
+  const alerts = el("div");
+  const list = el("div", "lr-stack lr-stack-tight");
+  const content = el("div", "lr-stack", el("div", "lr-toolbar lr-lore-bar", legend, openBook), alerts, list);
+  const legacy = notice("This card was imported before 0.3.0. Import it again to see its lore here.", { tone: "warn" });
+  const empty = emptyState("book", "No lore", "No lorebook entries available here.");
+  const root = el("div", "lr-stack", legacy, content);
+  function showError(message) {
+    alerts.replaceChildren(...message ? [notice(message, { tone: "bad", onDismiss: () => showError(null) })] : []);
+    alerts.hidden = !message;
+  }
+  async function navigate(group, entry) {
+    const from = sourceKey2(data.source);
+    const key = `${group.groupId}::${entry?.id ?? ""}`;
+    if (opening.has(key))
+      return;
+    opening.add(key);
+    showError(null);
+    paint();
+    let failure = null;
+    try {
+      await (entry ? deps.openWorldBookEditor(group.groupId, entry.id) : deps.openWorldBookEditor(group.groupId));
+    } catch (err) {
+      failure = `Could not open this ${entry ? "entry" : "lorebook"} in Lumiverse: ${sentence(reasonOf(err))}`;
+      deps.log.error("inspect: opening the World Book Editor failed", err);
+    }
+    if (destroyed)
+      return;
+    if (data && sourceKey2(data.source) === from) {
+      opening.delete(key);
+      if (failure)
+        showError(failure);
+      paint();
+    } else if (failure)
+      showToast(failure);
+  }
+  function toggle(group, entry) {
+    const disabled = !entry.disabled;
+    toggling.set(`${group.groupId}::${entry.id}`, disabled);
+    showError(null);
+    deps.send({ type: "set_viewer_lorebook_entry_disabled", source: sourceRef(data.source), worldBookId: group.groupId, entryId: entry.id, disabled });
+    deps.log.info(`inspect: set lore entry ${entry.id} disabled=${disabled}`);
+    paint();
+  }
+  function titleOf(key, entry) {
+    const original = entry.comment;
+    if (!original || !getTranslateEnabled())
+      return original || null;
+    if (entry.translatedComment)
+      return entry.translatedComment;
+    if (!entry.sourceHash)
+      return original;
+    const source = sourceRef(data.source);
+    const cacheKey = `${sourceKey2(source)}|${entry.sourceHash}|${original}`;
+    const cached = titles.get(cacheKey);
+    if (cached)
+      return cached;
+    translateLorebookComment(source, entry.sourceHash, original).then((translated) => {
+      if (!translated || translated === original)
+        return;
+      titles.set(cacheKey, translated);
+      if (!destroyed && data && sourceKey2(data.source) === sourceKey2(source) && getTranslateEnabled())
+        rows.get(key)?.row.setTitle(translated);
+    }).catch((err) => deps.log.warn("inspect: translating a lore title failed", err));
+    return original;
+  }
+  function syncNodes(parent, nodes, group, used, extra = null) {
+    const roots = nodes.map((node) => {
+      const key = `${group.groupId}::${node.entry.id}`;
+      const shape = rowShape(node);
+      let slot = rows.get(key);
+      if (slot?.shape !== shape) {
+        slot = { shape, row: createLoreRow(node, expanded.has(key), {
+          onExpand(open) {
+            if (open)
+              expanded.add(key);
+            else
+              expanded.delete(key);
+          },
+          onToggle: (entry) => toggle(group, entry),
+          onOpen: (entry) => void navigate(group, entry)
+        }) };
+        slot.row.root.dataset["entryId"] = node.entry.id;
       }
-      const { baseName, ext } = splitName(f.name);
-      const assetName = disambiguateName(baseName, existingNames);
-      existingNames.add(assetName);
-      planned.push({ file: f, assetName, ext });
-    }
-    const total = planned.length;
-    if (total === 0) {
-      assetUploadStatus = {
-        kind: "error",
-        message: `${failures.length} file${failures.length === 1 ? "" : "s"} skipped — all exceeded ${MAX_ASSET_MB} MB. ${formatFailureList(failures)}`
-      };
-      render();
-      return;
-    }
-    let processed = 0;
-    const results = [];
-    assetUploadStatus = { kind: "info", message: `Uploading 0/${total}…` };
-    render();
-    const concurrency = Math.min(6, total);
-    let nextIndex = 0;
-    const worker = async () => {
-      while (true) {
-        const i = nextIndex++;
-        if (i >= total)
-          break;
-        const p = planned[i];
-        try {
-          const imageId = await uploadOne(p.file);
-          results.push({
-            assetName: p.assetName,
-            imageId,
-            ...p.ext !== undefined ? { ext: p.ext } : {}
-          });
-        } catch (err) {
-          const reason = errMsg(err);
-          failures.push({ filename: p.file.name, reason });
-          log.warn(`viewer-panel: batch upload failed name="${p.assetName}" file="${p.file.name}": ${reason}`);
-        }
-        processed += 1;
-        if (processed === total || processed % Math.max(1, Math.floor(total / 20)) === 0) {
-          const tail = failures.length > 0 ? ` (${failures.length} failed)` : "";
-          assetUploadStatus = { kind: "info", message: `Uploading ${processed}/${total}${tail}…` };
-          render();
-        }
-      }
-    };
-    const workers = [];
-    for (let w = 0;w < concurrency; w++)
-      workers.push(worker());
-    await Promise.all(workers);
-    if (results.length === 0) {
-      assetUploadStatus = {
-        kind: "error",
-        message: `All ${files.length} upload(s) failed. ${formatFailureList(failures)}`
-      };
-      render();
-      return;
-    }
-    const tail = failures.length > 0 ? ` (${failures.length} failed — ${formatFailureList(failures)})` : "";
-    assetUploadStatus = {
-      kind: failures.length > 0 ? "error" : "info",
-      message: `Saving ${results.length} asset${results.length === 1 ? "" : "s"}${tail}…`
-    };
-    render();
-    log.info(`viewer-panel: add_assets via snapshot source kind=${startSource.kind} entries=${results.length}`);
-    sendToBackend({ type: "add_assets", source: startSource, entries: results });
+      used.set(key, slot);
+      slot.row.update(node, {
+        title: titleOf(key, node.entry),
+        live: isLiveBook(group),
+        toggling: toggling.get(key) ?? null,
+        opening: opening.has(key)
+      });
+      if (slot.row.body)
+        syncNodes(slot.row.body, node.children, group, used);
+      return slot.row.root;
+    });
+    if (extra)
+      roots.splice(extra.at, 0, extra.node);
+    syncChildren(parent, roots);
   }
-  function formatFailureList(failures) {
-    if (failures.length === 0)
-      return "";
-    const max = 3;
-    const shown = failures.slice(0, max).map((f) => `"${f.filename}" (${f.reason})`).join(", ");
-    if (failures.length <= max)
-      return shown + ".";
-    return `${shown}, +${failures.length - max} more — see console.`;
-  }
-  function formatMB(bytes) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  async function uploadOne(file) {
-    return uploadImageFile(file, file.name);
-  }
-  function splitName(filename) {
-    const lastDot = filename.lastIndexOf(".");
-    const baseName = lastDot > 0 ? filename.slice(0, lastDot) : filename;
-    const ext = lastDot > 0 ? filename.slice(lastDot + 1).toLowerCase() : undefined;
-    return { baseName, ext };
-  }
-  function disambiguateName(base, taken) {
-    if (!taken.has(base))
-      return base;
-    for (let n = 2;n < 1e4; n++) {
-      const candidate = `${base} (${n})`;
-      if (!taken.has(candidate))
-        return candidate;
-    }
-    return `${base} (${Date.now()})`;
-  }
-  function pickFiles() {
-    return new Promise((resolve, reject) => {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = "image/*,video/*,audio/*";
-      input.multiple = true;
-      input.style.display = "none";
-      document.body.appendChild(input);
-      let settled = false;
-      const done = (result, err) => {
-        if (settled)
-          return;
-        settled = true;
-        try {
-          document.body.removeChild(input);
-        } catch {}
-        if (err)
-          reject(err);
+  function createBook(groupId) {
+    const title = el("strong");
+    const count = el("span", "lr-count");
+    const handle = disclosure([icon("book"), el("span", "lr-row-copy", title), count], {
+      open: !collapsed.has(groupId),
+      className: "lr-list lr-lore-book",
+      onToggle(open) {
+        if (open)
+          collapsed.delete(groupId);
         else
-          resolve(result);
+          collapsed.add(groupId);
+      }
+    });
+    handle.root.dataset["groupId"] = groupId;
+    return { ...handle, title, count, userHeading: el("div", "lr-row lr-inspect-heading") };
+  }
+  function paint() {
+    if (!data)
+      return;
+    const needsReimport = data.source.kind === "character" && data.lorebookNeedsReimport === true;
+    legacy.hidden = !needsReimport;
+    content.hidden = needsReimport;
+    if (needsReimport)
+      return;
+    const target = primaryBook(data.lorebook);
+    openBook.hidden = !target;
+    if (target) {
+      const busy = opening.has(`${target.groupId}::`);
+      openBook.title = `Open ${target.groupName} in Lumiverse's World Book Editor`;
+      setButtonBusy(openBook, busy ? "Opening…" : "Open book", busy);
+    }
+    const nextBooks = new Map;
+    const nextRows = new Map;
+    for (const group of data.lorebook) {
+      const book = books.get(group.groupId) ?? createBook(group.groupId);
+      nextBooks.set(group.groupId, book);
+      const title = groupTitle(group, data.source, deps.library, getTranslateEnabled());
+      setText(book.title, title);
+      book.title.title = title === group.groupName ? "" : group.groupName;
+      setText(book.count, String(group.entries.length));
+      const own = group.entries.filter((entry) => entry.fromRisu !== false);
+      const added = group.entries.filter((entry) => entry.fromRisu === false);
+      const tree = buildTree(own);
+      setText(book.userHeading, `User additions (${added.length})`);
+      syncNodes(book.body, [...tree, ...buildTree(added)], group, nextRows, added.length ? { at: tree.length, node: book.userHeading } : null);
+    }
+    books = nextBooks;
+    rows = nextRows;
+    syncChildren(list, books.size ? [...books.values()].map((book) => book.root) : [empty]);
+  }
+  showError(null);
+  return {
+    root,
+    update(next) {
+      data = next;
+      paint();
+    },
+    toggleResult(msg) {
+      toggling.delete(`${msg.worldBookId}::${msg.entryId}`);
+      showError(msg.ok ? null : `Could not update lorebook entry: ${sentence(msg.error ?? "unknown error")}`);
+    },
+    reconnected() {
+      if (toggling.size === 0)
+        return;
+      toggling.clear();
+      showError("The connection dropped before the change was confirmed. Check the entry and try again if needed.");
+    },
+    reset() {
+      data = null;
+      for (const state of [collapsed, expanded, toggling, opening])
+        state.clear();
+      books.clear();
+      rows.clear();
+      list.replaceChildren();
+      showError(null);
+    },
+    destroy() {
+      destroyed = true;
+    }
+  };
+}
+
+// src/ui/inspect/notes.ts
+function createNotesSection() {
+  const root = el("div", "lr-inspect-notes");
+  let shown = null;
+  return {
+    root,
+    update({ creatorNotes = "" }) {
+      if (creatorNotes === shown)
+        return;
+      shown = creatorNotes;
+      root.replaceChildren(renderDescription(creatorNotes));
+    },
+    reset() {},
+    destroy() {}
+  };
+}
+
+// src/ui/inspect/picker.ts
+function names(original, translated, missing) {
+  const shown = getTranslateEnabled() && translated ? translated : original || missing;
+  const other = translated && translated !== original ? shown === translated ? original : translated : null;
+  return { label: shown, original: shown === translated ? other : null, alias: other };
+}
+function sourceLabel(source, library) {
+  if (source.kind === "character") {
+    const card = library.cards?.find((item) => item.character_id === source.characterId);
+    return names(card?.character_name ?? null, card?.translated_character_name, "(missing)").label;
+  }
+  const mod = library.modules?.find((item) => item.id === source.moduleId);
+  return names(mod?.name ?? null, mod?.translatedName, "(unnamed)").label;
+}
+function createPicker(deps) {
+  const { library } = deps;
+  let shown = "";
+  const select = createSearchableSelect({
+    items: [],
+    placeholder: "Choose a character or module",
+    searchPlaceholder: "Search characters and modules…",
+    emptyMessage: "No matches",
+    onChange(value) {
+      const source = value === null ? null : parseSourceKey(value);
+      if (source)
+        deps.onPick(source);
+    }
+  });
+  const current = iconButton("target", "Switch to the character of the open chat", deps.onCurrent);
+  const root = el("div", "lr-inspect-source", select.root, current, iconButton("refresh", "Load the selected source again", deps.onRefresh));
+  function items(unsaved) {
+    const item = (value, group, suffix, text) => {
+      const secondary = [text.original, unsaved.has(value) ? "Unsaved changes" : null].filter(Boolean).join(" · ");
+      return {
+        value,
+        group,
+        label: text.label + suffix,
+        title: text.label + suffix,
+        ...secondary ? { secondary } : {},
+        ...text.alias ? { searchTerms: [text.alias] } : {}
       };
-      input.addEventListener("change", () => {
-        const list = input.files;
-        const out = [];
-        if (list)
-          for (let i = 0;i < list.length; i++)
-            out.push(list.item(i));
-        done(out);
-      });
-      input.addEventListener("cancel", () => done([]));
-      input.click();
-    });
-  }
-  function errMsg(err) {
-    return err instanceof Error ? err.message : String(err);
-  }
-  function renderTriggersSection(triggers) {
-    const det = document.createElement("section");
-    if (triggers.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrv-empty";
-      empty.textContent = "No triggers.";
-      det.appendChild(empty);
-      return det;
-    }
-    for (let i = 0;i < triggers.length; i++) {
-      det.appendChild(renderTriggerRow(triggers[i], i));
-    }
-    return det;
-  }
-  function renderTriggerRow(t, index) {
-    const row = document.createElement("div");
-    row.className = "lrv-trigger-row";
-    const head = document.createElement("div");
-    head.className = "lrv-trigger-head";
-    const name = document.createElement("span");
-    name.className = "lrv-trigger-name";
-    name.textContent = t.name;
-    const tag = document.createElement("span");
-    tag.className = "lrv-trigger-tag";
-    tag.textContent = `${t.bindingType} · ${t.effectCount} effect${t.effectCount === 1 ? "" : "s"}`;
-    head.appendChild(name);
-    head.appendChild(tag);
-    row.appendChild(head);
-    if (editingTriggerIndex === index) {
-      const editor = document.createElement("div");
-      editor.className = "lrv-trigger-editor";
-      const ta = document.createElement("textarea");
-      ta.className = "lrv-trigger-textarea";
-      ta.spellcheck = false;
-      ta.value = editingTriggerLua;
-      ta.rows = Math.max(8, Math.min(24, editingTriggerLua.split(`
-`).length + 2));
-      ta.addEventListener("input", () => {
-        editingTriggerLua = ta.value;
-        const lines = ta.value.split(`
-`).length;
-        ta.rows = Math.max(8, Math.min(24, lines + 2));
-      });
-      ta.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-          e.preventDefault();
-          commitTriggerLuaEdit(index);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          editingTriggerIndex = null;
-          editingTriggerLua = "";
-          render();
-        }
-      });
-      editor.appendChild(ta);
-      const actions = document.createElement("div");
-      actions.className = "lrv-trigger-edit-actions";
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "lrv-asset-action lrv-asset-action-primary";
-      saveBtn.textContent = "Save";
-      saveBtn.title = "Save (Ctrl+Enter)";
-      saveBtn.addEventListener("click", () => commitTriggerLuaEdit(index));
-      actions.appendChild(saveBtn);
-      const cancelBtn = document.createElement("button");
-      cancelBtn.type = "button";
-      cancelBtn.className = "lrv-asset-action";
-      cancelBtn.textContent = "Cancel";
-      cancelBtn.title = "Cancel (Esc)";
-      cancelBtn.addEventListener("click", () => {
-        editingTriggerIndex = null;
-        editingTriggerLua = "";
-        render();
-      });
-      actions.appendChild(cancelBtn);
-      editor.appendChild(actions);
-      row.appendChild(editor);
-      queueMicrotask(() => {
-        ta.focus();
-      });
-    } else {
-      const luaDet = document.createElement("details");
-      luaDet.className = "lrv-trigger-lua";
-      const luaSum = document.createElement("summary");
-      const effectsLabel = t.effects.length > 0 ? ` · ${t.effects.length} V2 effect${t.effects.length === 1 ? "" : "s"}` : "";
-      const luaLabel = t.lua ? `Lua (${t.lua.length} chars)` : t.effects.length > 0 ? "Lua (none)" : "Lua (empty)";
-      luaSum.textContent = luaLabel + effectsLabel;
-      luaDet.appendChild(luaSum);
-      luaDet.open = !t.lua && t.effects.length > 0;
-      if (t.lua) {
-        const pre = document.createElement("pre");
-        pre.className = "lrv-pre";
-        pre.textContent = t.lua;
-        luaDet.appendChild(pre);
-      }
-      if (t.effects.length > 0) {
-        const pre = document.createElement("pre");
-        pre.className = "lrv-pre";
-        pre.textContent = t.effects.map((e) => `${"  ".repeat(Math.min(e.indent, 12))}${e.summary}`).join(`
-`);
-        luaDet.appendChild(pre);
-      }
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "lrv-asset-action";
-      editBtn.textContent = t.lua ? "Edit lua" : "Add lua";
-      editBtn.style.margin = "4px 0 0 0";
-      editBtn.addEventListener("click", () => {
-        editingTriggerIndex = index;
-        editingTriggerLua = t.lua ?? "";
-        render();
-      });
-      luaDet.appendChild(editBtn);
-      row.appendChild(luaDet);
-    }
-    return row;
-  }
-  function commitTriggerLuaEdit(index) {
-    if (!viewerData)
-      return;
-    const source = viewerData.source.kind === "character" ? { kind: "character", characterId: viewerData.source.characterId } : { kind: "module", moduleId: viewerData.source.moduleId };
-    log.info(`viewer-panel: set_trigger_lua index=${index} kind=${source.kind} luaLen=${editingTriggerLua.length}`);
-    sendToBackend({
-      type: "set_trigger_lua",
-      source,
-      triggerIndex: index,
-      lua: editingTriggerLua
-    });
-    editingTriggerIndex = null;
-    editingTriggerLua = "";
-  }
-  function renderRegexSection(regex) {
-    const det = document.createElement("section");
-    det.className = "lrv-section";
-    const sum = document.createElement("div");
-    sum.className = "lrv-section-summary";
-    sum.textContent = `Regex · ${regex.length}`;
-    det.appendChild(sum);
-    if (regex.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrv-empty";
-      empty.textContent = "No regex rules.";
-      det.appendChild(empty);
-      return det;
-    }
-    for (const r of regex) {
-      if (r.divider) {
-        const div = document.createElement("div");
-        div.className = "lrv-regex-divider";
-        const label = document.createElement("span");
-        label.className = "lrv-regex-divider-label";
-        label.textContent = r.name;
-        div.appendChild(label);
-        det.appendChild(div);
-        continue;
-      }
-      const row = document.createElement("div");
-      row.className = "lrv-regex-row";
-      if (r.disabled)
-        row.classList.add("lrv-regex-row-disabled");
-      const head = document.createElement("div");
-      head.className = "lrv-regex-head";
-      const name = document.createElement("span");
-      name.className = "lrv-regex-name";
-      name.textContent = r.name;
-      head.appendChild(name);
-      const tag = document.createElement("span");
-      tag.className = "lrv-regex-tag";
-      const tagParts = [r.target, r.placement].filter((p) => p && p.length > 0);
-      tag.textContent = tagParts.join(" · ");
-      head.appendChild(tag);
-      if (r.moduleId) {
-        const modBadge = document.createElement("span");
-        modBadge.className = "lrv-regex-module";
-        modBadge.textContent = `from module: ${r.moduleId.slice(0, 8)}…`;
-        modBadge.title = `Module id: ${r.moduleId}`;
-        head.appendChild(modBadge);
-      }
-      row.appendChild(head);
-      const find = document.createElement("div");
-      find.className = "lrv-regex-line";
-      const findLabel = document.createElement("span");
-      findLabel.className = "lrv-regex-line-label";
-      findLabel.textContent = "find:";
-      find.appendChild(findLabel);
-      const findCode = document.createElement("code");
-      findCode.textContent = r.find;
-      find.appendChild(findCode);
-      row.appendChild(find);
-      const repl = document.createElement("div");
-      repl.className = "lrv-regex-line";
-      const replLabel = document.createElement("span");
-      replLabel.className = "lrv-regex-line-label";
-      replLabel.textContent = "replace:";
-      repl.appendChild(replLabel);
-      const replCode = document.createElement("code");
-      replCode.textContent = r.replace.length > 200 ? r.replace.slice(0, 200) + "…" : r.replace;
-      repl.appendChild(replCode);
-      row.appendChild(repl);
-      det.appendChild(row);
-    }
-    return det;
-  }
-  function renderLorebookLegacyNotice() {
-    const wrap = document.createElement("div");
-    wrap.className = "lrv-empty lrv-lb-legacy";
-    wrap.textContent = "⚠️ This is a legacy card imported before 0.3.0. Please reimport this card to unlock the lorebook viewer.";
-    return wrap;
-  }
-  function findGroupModule(g) {
-    if (g.moduleId) {
-      const byId = modules.find((x) => x.id === g.moduleId);
-      if (byId)
-        return byId;
-    }
-    if (g.groupId === "module")
-      return;
-    return modules.find((x) => {
-      if (!x.name)
-        return false;
-      return g.groupName === x.name || g.groupName === `Module: ${x.name}` || g.groupName.includes(x.name);
-    });
-  }
-  function pickLoreGroupDisplay(g) {
-    if (!getTranslateEnabled())
-      return g.groupName;
-    const m = findGroupModule(g);
-    if (m && m.name) {
-      if (m.translatedName && m.translatedName !== m.name) {
-        return g.groupName.includes(m.name) ? g.groupName.replace(m.name, m.translatedName) : m.translatedName;
-      }
-      translateModuleName(m.id, m.name);
-      return g.translatedGroupName ?? g.groupName;
-    }
-    const src = viewerData?.source;
-    if (src && src.kind === "character") {
-      const c = cards.find((x) => x.character_id === src.characterId);
-      if (c && c.character_name) {
-        if (c.translated_character_name && c.translated_character_name !== c.character_name) {
-          return g.groupName.includes(c.character_name) ? g.groupName.replace(c.character_name, c.translated_character_name) : c.translated_character_name;
-        }
-        translateCharacterName(c.character_id, c.character_name);
-      }
-    }
-    return g.translatedGroupName ?? g.groupName;
-  }
-  function renderLorebookSection(groups) {
-    const det = document.createElement("section");
-    det.className = "lrv-section lrv-lb-section";
-    const toolbar = document.createElement("div");
-    toolbar.className = "lrv-lb-toolbar";
-    const legend = document.createElement("div");
-    legend.className = "lrv-lb-legend";
-    legend.setAttribute("aria-label", "Lorebook entry status legend");
-    const legendItems = [
-      { label: "Constant", status: "constant" },
-      { label: "Enabled", status: "enabled" },
-      { label: "Disabled", status: "disabled" }
+    };
+    return [
+      ...(library.cards ?? []).map((card) => {
+        const count = library.attached.get(card.character_id) ?? 0;
+        return item(sourceKey2({ kind: "character", characterId: card.character_id }), "Characters", count ? ` (+${plural(count, "module")})` : "", names(card.character_name, card.translated_character_name, "(missing)"));
+      }),
+      ...(library.modules ?? []).map((mod) => item(sourceKey2({ kind: "module", moduleId: mod.id }), "Modules", "", names(mod.name, mod.translatedName, "(unnamed)")))
     ];
-    for (const item of legendItems) {
-      const legendItem = document.createElement("span");
-      legendItem.className = "lrv-lb-legend-item";
-      const dot = document.createElement("span");
-      dot.className = `lrv-lb-status lrv-lb-status-${item.status}`;
-      dot.setAttribute("aria-hidden", "true");
-      legendItem.appendChild(dot);
-      legendItem.appendChild(document.createTextNode(item.label));
-      legend.appendChild(legendItem);
-    }
-    toolbar.appendChild(legend);
-    const bookTarget = groups.find((group) => group.groupId !== "module" && !group.moduleId) ?? groups.find((group) => group.groupId !== "module");
-    if (bookTarget) {
-      const navigationKey = lorebookNavigationKey(bookTarget.groupId);
-      const navigationPending = lorebookNavigationPending.has(navigationKey);
-      const openBookButton = document.createElement("button");
-      openBookButton.type = "button";
-      openBookButton.className = "lrv-btn lrv-lb-open-lumiverse lrv-lb-open-book";
-      openBookButton.textContent = navigationPending ? "Opening…" : "Open in Lumiverse";
-      openBookButton.disabled = navigationPending;
-      openBookButton.title = `Open ${bookTarget.groupName} in Lumiverse's World Book Editor.`;
-      openBookButton.addEventListener("click", () => {
-        beginOpenWorldBookEditor(bookTarget.groupId);
-      });
-      toolbar.appendChild(openBookButton);
-    }
-    det.appendChild(toolbar);
-    if (lorebookActionError) {
-      const error = document.createElement("div");
-      error.className = "lrv-lb-action-error";
-      error.textContent = lorebookActionError;
-      det.appendChild(error);
-    }
-    if (groups.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "lrv-empty";
-      empty.textContent = "No lorebook entries available here.";
-      det.appendChild(empty);
-      return det;
-    }
-    for (const g of groups) {
-      const risuEntries = [];
-      const userAdditions = [];
-      for (const e of g.entries) {
-        if (e.fromRisu === false)
-          userAdditions.push(e);
-        else
-          risuEntries.push(e);
-      }
-      const grpDet = document.createElement("details");
-      grpDet.className = "lrv-lb-group";
-      grpDet.open = !closedLorebookGroups.has(g.groupId);
-      grpDet.dataset["worldBookId"] = g.groupId;
-      grpDet.addEventListener("toggle", () => {
-        if (grpDet.open)
-          closedLorebookGroups.delete(g.groupId);
-        else
-          closedLorebookGroups.add(g.groupId);
-      });
-      const grpSum = document.createElement("summary");
-      grpSum.className = "lrv-lb-group-summary";
-      const display = pickLoreGroupDisplay(g);
-      const isTranslated = display !== g.groupName;
-      grpSum.textContent = `${display} (${g.entries.length})`;
-      if (isTranslated)
-        grpSum.title = g.groupName;
-      grpDet.appendChild(grpSum);
-      renderLorebookEntriesWithFolders(grpDet, g, risuEntries);
-      if (userAdditions.length > 0) {
-        const uaHead = document.createElement("div");
-        uaHead.className = "lrv-lb-useradds-head";
-        uaHead.textContent = `User Additions (${userAdditions.length})`;
-        grpDet.appendChild(uaHead);
-        renderLorebookEntriesWithFolders(grpDet, g, userAdditions);
-      }
-      det.appendChild(grpDet);
-    }
-    return det;
   }
-  function renderLorebookEntriesWithFolders(container, group, entries) {
-    const childrenByFolder = new Map;
-    const folderKeys = new Set;
-    for (const e of entries) {
-      if (e.risuMode === "folder" && e.risuFolderKey)
-        folderKeys.add(e.risuFolderKey);
-      if (e.risuFolderRef) {
-        const arr = childrenByFolder.get(e.risuFolderRef) ?? [];
-        arr.push(e);
-        childrenByFolder.set(e.risuFolderRef, arr);
+  return {
+    root,
+    update({ selected, active, unsaved }) {
+      const next = items(unsaved);
+      const signature = JSON.stringify(next);
+      if (signature !== shown) {
+        shown = signature;
+        select.setItems(next);
       }
-    }
-    for (const e of entries) {
-      if (e.risuMode === "folder" && e.risuFolderKey) {
-        const children = childrenByFolder.get(e.risuFolderKey) ?? [];
-        container.appendChild(renderLorebookFolderGroup(group, e, children));
-        continue;
+      const value = selected ? sourceKey2(selected) : null;
+      if (select.getValue() !== value)
+        select.setValue(value);
+      select.setDisabled(next.length === 0);
+      const label = next.find((item) => item.value === value)?.label;
+      select.root.setAttribute("aria-label", label ? `Source: ${label}` : "Source");
+      current.hidden = active === null;
+      current.disabled = !library.cards?.some((card) => card.character_id === active);
+    },
+    translateNames() {
+      if (!getTranslateEnabled())
+        return;
+      for (const card of library.cards ?? []) {
+        if (!card.character_name || card.translated_character_name)
+          continue;
+        setCharacterScopeLang(card.character_id, dominantScriptLang([card.character_name]));
+        translateCharacterName(card.character_id, card.character_name);
       }
-      if (e.risuFolderRef && folderKeys.has(e.risuFolderRef))
-        continue;
-      container.appendChild(renderLorebookRow(group, e));
+      for (const mod of library.modules ?? [])
+        if (mod.name && !mod.translatedName)
+          translateModuleName(mod.id, mod.name);
+    },
+    destroy() {
+      select.destroy();
     }
+  };
+}
+
+// src/ui/inspect/regex.ts
+function createRow(entry, open) {
+  if (entry.divider)
+    return el("div", "lr-row lr-inspect-heading", entry.name);
+  const where = [entry.target, entry.placement].filter(Boolean).join(" · ");
+  const row = disclosure([rowCopy(entry.name, where), entry.disabled ? badge("Disabled") : null], { open });
+  row.root.toggleAttribute("data-off", entry.disabled);
+  row.body.append(codeBlock("Find", entry.find), entry.replace ? codeBlock("Replace with", entry.replace) : el("span", "lr-muted", "Removes the match."));
+  if (entry.moduleId) {
+    const origin = el("small", "lr-muted", `From module ${entry.moduleId.slice(0, 8)}…`);
+    origin.title = `Module id: ${entry.moduleId}`;
+    row.body.append(origin);
   }
-  function renderLorebookFolderGroup(group, folder, children) {
-    const det = document.createElement("details");
-    det.className = "lrv-lb-folder-group";
-    const folderStateKey = `${group.groupId}::${folder.id}`;
-    det.open = openLorebookFolders.has(folderStateKey);
-    det.addEventListener("toggle", () => {
-      if (det.open)
-        openLorebookFolders.add(folderStateKey);
-      else
-        openLorebookFolders.delete(folderStateKey);
+  return row.root;
+}
+function createRegexSection() {
+  let rows = new Map;
+  const list = el("div", "lr-list");
+  const empty = emptyState("regex", "No regex rules", "This module does not rewrite any text.");
+  return {
+    root: el("div", "lr-stack", list, empty),
+    update({ regex }) {
+      const next = new Map;
+      for (const entry of regex) {
+        const old = rows.get(entry.id);
+        const signature = JSON.stringify(entry);
+        next.set(entry.id, old?.signature === signature ? old : { signature, root: createRow(entry, old?.root.hasAttribute("open") ?? false) });
+      }
+      rows = next;
+      syncChildren(list, [...rows.values()].map((row) => row.root));
+      list.hidden = regex.length === 0;
+      empty.hidden = regex.length > 0;
+    },
+    reset() {
+      rows.clear();
+      list.replaceChildren();
+    },
+    destroy() {}
+  };
+}
+
+// src/ui/inspect/code-editor.ts
+var MIN_ROWS = 6;
+function createCodeEditor(opts) {
+  const input = el("textarea", "lr-textarea lr-textarea-code");
+  input.spellcheck = false;
+  input.setAttribute("aria-label", opts.label);
+  input.setAttribute("autocapitalize", "off");
+  if (opts.placeholder)
+    input.placeholder = opts.placeholder;
+  const state = el("span", "lr-editor-state");
+  state.setAttribute("role", "status");
+  const save = button("Save", opts.onSave, { variant: "primary", title: opts.saveTitle });
+  const revert = button(opts.revertLabel, opts.onRevert, { variant: "quiet", title: opts.revertTitle });
+  const root = el("div", "lr-editor", input, el("div", "lr-editor-foot", state, el("div", "lr-actions", ...opts.actions ?? [], revert, save)));
+  function fit() {
+    input.rows = Math.min(opts.maxRows, Math.max(MIN_ROWS, input.value.split(`
+`).length + 1));
+  }
+  input.addEventListener("input", () => {
+    fit();
+    opts.onInput(input.value);
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing)
+      return;
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      if (!save.disabled)
+        opts.onSave();
+    } else if (event.key === "Escape" && !revert.disabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      opts.onRevert();
+    }
+  });
+  return {
+    root,
+    input,
+    update(stored, draft, idle) {
+      const text = draft ? draft.text : normalizeText(stored);
+      if (input.value !== text) {
+        const { selectionStart, selectionEnd, scrollTop } = input;
+        input.value = text;
+        input.setSelectionRange(Math.min(selectionStart, text.length), Math.min(selectionEnd, text.length));
+        input.scrollTop = scrollTop;
+        fit();
+      }
+      const saving = draft !== null && isWaiting(draft) && draft.save.text === draft.text;
+      const dirty = draft !== null && isDirty2(draft);
+      const failed = !saving && Boolean(draft?.error);
+      setText(state, saving ? "Saving" : failed ? `Not saved: ${sentence(draft.error)} Your text is still here.` : dirty ? "Unsaved changes" : draft?.note ?? idle);
+      state.dataset["tone"] = failed ? "bad" : dirty && !saving ? "warn" : "neutral";
+      state.setAttribute("role", failed ? "alert" : "status");
+      setButtonBusy(save, "Save", saving, !draft || !canSave(draft));
+      revert.disabled = draft !== null && isWaiting(draft) || !(dirty || failed || opts.revertAlways);
+    }
+  };
+}
+
+// src/ui/inspect/text-sections.ts
+function createTextSection(field, deps) {
+  let data = null;
+  const stored = () => normalizeText(field.read(data));
+  const reset = button("Reset to card", () => {
+    if (!data || !confirm(field.resetPrompt))
+      return;
+    deps.drafts.resetting(data.source, field.id, stored());
+    deps.send(field.message(data, null));
+    deps.changed();
+  }, { variant: "quiet", title: field.resetTitle });
+  const editor = createCodeEditor({
+    label: field.label,
+    placeholder: field.placeholder,
+    maxRows: 30,
+    saveTitle: field.saveTitle,
+    revertLabel: "Revert",
+    revertTitle: "Discard unsaved edits (Esc)",
+    actions: [reset],
+    onInput(text) {
+      deps.drafts.edit(data.source, field.id, stored(), text);
+      deps.changed();
+    },
+    onSave() {
+      const draft = deps.drafts.get(data.source, field.id);
+      if (!draft)
+        return;
+      deps.drafts.saving(draft, field.fallsBack(data, draft.text) ? "empty" : "exact");
+      deps.send(field.message(data, draft.text));
+      deps.changed();
+    },
+    onRevert() {
+      const draft = deps.drafts.get(data.source, field.id);
+      if (draft)
+        deps.drafts.discard(draft);
+      deps.changed();
+    }
+  });
+  const root = el("div", "lr-stack", editor.root);
+  return {
+    root,
+    update(next) {
+      data = next;
+      const draft = deps.drafts.get(next.source, field.id);
+      editor.update(field.read(next), draft, field.idle(next));
+      reset.hidden = !field.canReset(next);
+      reset.disabled = draft !== null && isWaiting(draft);
+    },
+    reset() {},
+    destroy() {}
+  };
+}
+function createDefaultsSection(deps) {
+  return createTextSection({
+    id: "defaults",
+    label: "Default variables, one name=value per line",
+    placeholder: `mood=happy
+affection=0`,
+    saveTitle: "Save as the default variables (Ctrl+Enter)",
+    resetTitle: "Discard your edits and use the defaults that came with the card",
+    resetPrompt: "Reset default variables to the ones that came with the card? This discards every edit you have saved.",
+    read: (data) => data.defaultVariablesText,
+    idle: (data) => data.defaultVariablesUserEdited ? "Saved (your edit)" : "Card defaults",
+    canReset: (data) => data.defaultVariablesUserEdited,
+    message: (data, text) => ({
+      type: "set_default_variables_text",
+      characterId: data.source.characterId,
+      text
+    }),
+    fallsBack: () => false
+  }, deps);
+}
+function createHtmlSection(deps) {
+  return createTextSection({
+    id: "html",
+    label: "Background HTML",
+    placeholder: `<style>
+  /* background CSS */
+</style>
+<div class="bg">…</div>`,
+    saveTitle: "Save background HTML (Ctrl+Enter)",
+    resetTitle: "Discard your edits and use the background that came with the card",
+    resetPrompt: "Reset background HTML to the one that came with the card? Your edits are discarded.",
+    read: (data) => data.backgroundHtml ?? "",
+    idle: (data) => data.backgroundHtml ? "Saved" : "Empty",
+    canReset: (data) => data.source.kind === "character",
+    message: ({ source }, text) => source.kind === "character" ? { type: "set_background_html", characterId: source.characterId, html: text || null } : { type: "set_module_background_embedding", moduleId: source.moduleId, html: text || null },
+    fallsBack: (data, text) => data.source.kind === "character" && text === ""
+  }, deps);
+}
+
+// src/ui/inspect/triggers.ts
+var INDENT_MAX = 12;
+function effectLines(trigger) {
+  return trigger.effects.map((effect) => "  ".repeat(Math.min(effect.indent, INDENT_MAX)) + effect.summary).join(`
+`);
+}
+function luaHeading(trigger) {
+  return trigger.lua ? `Lua (${trigger.lua.length} chars)` : trigger.effects.length ? "Lua (none)" : "Lua (empty)";
+}
+function createTriggersSection(deps) {
+  let data = null;
+  let rows = [];
+  let pickers = [];
+  const editors = new WeakMap;
+  const list = el("div", "lr-list");
+  const empty = emptyState("bolt", "No triggers", "This source does not define any triggers.");
+  const orphans = el("div", "lr-stack");
+  const root = el("div", "lr-stack", orphans, list, empty);
+  function createEditor(draft) {
+    return createCodeEditor({
+      label: `Lua for ${draft.trigger.label}`,
+      maxRows: 24,
+      saveTitle: "Save (Ctrl+Enter)",
+      revertLabel: "Cancel",
+      revertTitle: "Close the editor and discard edits (Esc)",
+      revertAlways: true,
+      onInput(text) {
+        draft.text = text;
+        draft.error = null;
+        deps.changed();
+      },
+      onSave() {
+        deps.drafts.saving(draft, "exact");
+        deps.send({ type: "set_trigger_lua", source: sourceRef(draft.source), triggerIndex: draft.trigger.index, lua: draft.text });
+        deps.changed();
+      },
+      onRevert() {
+        deps.drafts.discard(draft);
+        deps.changed();
+      }
     });
-    const sum = document.createElement("summary");
-    sum.className = "lrv-lb-folder-summary";
-    const icon = document.createElement("span");
-    icon.className = "lrv-lb-folder-icon";
-    icon.setAttribute("aria-hidden", "true");
-    sum.appendChild(icon);
-    const name = document.createElement("span");
-    name.className = "lrv-lb-folder-name";
-    const display = lorebookDisplayComment(folder);
-    name.textContent = display && display.length > 0 ? display : "(unnamed folder)";
-    sum.appendChild(name);
-    kickoffEntryTranslation(folder, name);
-    const count = document.createElement("span");
-    count.className = "lrv-lb-folder-count";
-    count.textContent = `(${children.length})`;
-    sum.appendChild(count);
-    det.appendChild(sum);
-    const body = document.createElement("div");
-    body.className = "lrv-lb-folder-body";
-    for (const c of children)
-      body.appendChild(renderLorebookRow(group, c));
-    det.appendChild(body);
-    return det;
   }
-  function lorebookStatus(e) {
-    if (e.disabled)
-      return { kind: "disabled", label: "Disabled" };
-    if (e.constant)
-      return { kind: "constant", label: "Constant" };
-    return { kind: "enabled", label: "Enabled" };
+  function editorFor(draft) {
+    let editor = editors.get(draft);
+    if (!editor)
+      editors.set(draft, editor = createEditor(draft));
+    return editor;
   }
-  function renderLorebookRow(group, e) {
-    if (e.risuMode === "folder")
-      return renderLorebookFolderHeader(e);
-    if (e.risuMode === "child")
-      return renderLorebookChildLink(e);
-    const row = document.createElement("details");
-    row.className = "lrv-lb-row";
-    row.dataset["entryId"] = e.id;
-    row.dataset["worldBookId"] = group.groupId;
-    if (e.disabled)
-      row.classList.add("lrv-lb-row-disabled");
-    const entryStateKey = `${group.groupId}::${e.id}`;
-    row.open = openLorebookEntries.has(entryStateKey);
-    row.addEventListener("toggle", () => {
-      if (row.open)
-        openLorebookEntries.add(entryStateKey);
-      else
-        openLorebookEntries.delete(entryStateKey);
-    });
-    const sum = document.createElement("summary");
-    sum.className = "lrv-lb-row-summary";
-    const dot = document.createElement("span");
-    const status = lorebookStatus(e);
-    dot.className = `lrv-lb-status lrv-lb-status-${status.kind}`;
-    dot.title = status.label;
-    dot.setAttribute("aria-label", status.label);
-    sum.appendChild(dot);
-    const name = document.createElement("span");
-    name.className = "lrv-lb-name";
-    name.textContent = lorebookEntryName(e);
-    sum.appendChild(name);
-    row.appendChild(sum);
-    row.appendChild(renderLorebookRowDetail(group, e));
-    kickoffEntryTranslation(e, name);
-    return row;
+  function createRow(trigger, index, signature, open) {
+    const unsaved = badge("Unsaved", "warn");
+    const row = disclosure([rowCopy(trigger.name, `${trigger.bindingType} · ${plural(trigger.effectCount, "effect")}`), unsaved], { open });
+    row.root.dataset["trigger"] = String(index);
+    const edit = button("", () => {
+      const draft = deps.drafts.openTrigger(data.source, data.triggers, index);
+      deps.changed();
+      editorFor(draft).input.focus();
+    }, { small: true, icon: "edit" });
+    const lua = el("div", "lr-inspect-lua", trigger.lua ? codeBlock(luaHeading(trigger), trigger.lua) : el("span", "lr-muted", luaHeading(trigger)));
+    row.body.append(lua, ...trigger.effects.length ? [codeBlock(plural(trigger.effects.length, "V2 effect"), effectLines(trigger))] : [], el("div", "lr-actions", edit));
+    return { ...row, signature, edit, unsaved, lua, editor: null };
   }
-  function renderLorebookFolderHeader(e) {
-    const row = document.createElement("div");
-    row.className = "lrv-lb-folder";
-    const icon = document.createElement("span");
-    icon.className = "lrv-lb-folder-icon";
-    icon.setAttribute("aria-hidden", "true");
-    row.appendChild(icon);
-    const name = document.createElement("span");
-    name.className = "lrv-lb-folder-name";
-    const display = lorebookDisplayComment(e);
-    name.textContent = display && display.length > 0 ? display : "(unnamed folder)";
-    row.appendChild(name);
-    kickoffEntryTranslation(e, name);
-    return row;
-  }
-  function renderLorebookChildLink(e) {
-    const row = document.createElement("div");
-    row.className = "lrv-lb-child";
-    const name = document.createElement("span");
-    name.className = "lrv-lb-child-name";
-    const display = lorebookDisplayComment(e);
-    name.textContent = display && display.length > 0 ? display : "(linked entry)";
-    row.appendChild(name);
-    kickoffEntryTranslation(e, name);
-    return row;
-  }
-  function lorebookDisplayComment(e) {
-    if (getTranslateEnabled() && e.translatedComment)
-      return e.translatedComment;
-    return e.comment;
-  }
-  function classifyViewerScope(d) {
-    const corpus = [];
-    for (const g of d.lorebook) {
-      corpus.push(g.groupName);
-      for (const e of g.entries) {
-        if (e.comment)
-          corpus.push(e.comment);
-      }
+  function paintRow(row, trigger, draft) {
+    const editor = draft?.trigger.open ? editorFor(draft) : null;
+    row.unsaved.hidden = !draft || !(isDirty2(draft) || draft.error);
+    setButtonLabel(row.edit, draft && !editor ? "Continue editing" : trigger.lua ? "Edit Lua" : "Add Lua");
+    row.edit.hidden = editor !== null;
+    row.lua.hidden = editor !== null;
+    if (row.editor && row.editor !== editor && row.body.contains(row.editor.root))
+      row.editor.root.remove();
+    row.editor = editor;
+    if (!editor)
+      return;
+    if (!row.body.contains(editor.root)) {
+      row.lua.after(editor.root);
+      row.root.open = true;
     }
-    const lang = dominantScriptLang(corpus);
-    if (d.source.kind === "character") {
-      setCharacterScopeLang(d.source.characterId, lang);
+    editor.update(trigger.lua ?? "", draft, "");
+  }
+  function orphanNotice(draft) {
+    const { label, lost } = draft.trigger;
+    const taken = new Set(deps.drafts.triggers(draft.source).map((other) => other.trigger.index));
+    const picker = createSearchableSelect({
+      items: data.triggers.map((trigger, index) => ({
+        value: String(index),
+        label: `${index + 1}. ${trigger.name}`,
+        secondary: trigger.bindingType,
+        disabled: taken.has(index)
+      })),
+      placeholder: "Pick its trigger",
+      searchPlaceholder: "Search triggers…",
+      onChange(value) {
+        deps.drafts.assignTrigger(draft, data.triggers, Number(value));
+        deps.changed();
+        editorFor(draft).input.focus();
+      }
+    });
+    picker.root.setAttribute("aria-label", `Pick the trigger for the unsaved Lua of ${label}`);
+    picker.setDisabled(data.triggers.length === 0);
+    pickers.push(picker);
+    return notice(codeBlock("Your unsaved Lua", draft.text), {
+      tone: "warn",
+      title: lost === "gone" ? `The trigger list changed and "${label}" is no longer here. Pick another trigger to save this Lua there, or discard it.` : `The trigger list changed and "${label}" can no longer be told apart. Pick the trigger this Lua belongs to before saving.`,
+      actions: [picker.root, button("Discard", () => {
+        deps.drafts.discard(draft);
+        deps.changed();
+      }, { small: true, variant: "danger" })]
+    });
+  }
+  function showOrphans(lost, signature) {
+    if (orphans.dataset["signature"] === signature)
+      return;
+    orphans.dataset["signature"] = signature;
+    for (const picker of pickers)
+      picker.destroy();
+    pickers = [];
+    orphans.replaceChildren(...lost.map(orphanNotice));
+    orphans.hidden = lost.length === 0;
+  }
+  return {
+    root,
+    update(next) {
+      data = next;
+      const drafts = deps.drafts.triggers(next.source);
+      const active = document.activeElement;
+      const activeRow = rows.findIndex((row) => row.root.contains(active));
+      rows = next.triggers.map((trigger, index) => {
+        const old = rows[index];
+        const signature = JSON.stringify(trigger);
+        return old?.signature === signature ? old : createRow(trigger, index, signature, old ? old.root.open : !trigger.lua && trigger.effects.length > 0);
+      });
+      syncChildren(list, rows.map((row) => row.root));
+      rows.forEach((row, index) => paintRow(row, next.triggers[index], drafts.find((draft) => draft.trigger.index === index) ?? null));
+      if (activeRow >= 0 && document.activeElement !== active) {
+        if (active.isConnected)
+          active.focus({ preventScroll: true });
+        else
+          rows[activeRow]?.edit.focus({ preventScroll: true });
+      }
+      list.hidden = rows.length === 0;
+      empty.hidden = rows.length > 0;
+      const lost = drafts.filter((draft) => draft.trigger.index === null);
+      showOrphans(lost, lost.length === 0 ? "" : JSON.stringify([
+        lost.map((draft) => [draft.trigger.label, draft.text]),
+        drafts.map((draft) => draft.trigger.index),
+        next.triggers.map((trigger) => [trigger.name, trigger.bindingType])
+      ]));
+    },
+    reset() {
+      rows = [];
+      list.replaceChildren();
+      showOrphans([], "");
+    },
+    destroy() {
+      showOrphans([], "");
+    }
+  };
+}
+
+// src/ui/inspect/index.ts
+var SECTIONS = [
+  { id: "notes", label: "Notes" },
+  { id: "assets", label: "Assets" },
+  { id: "lore", label: "Lore" },
+  { id: "regex", label: "Regex" },
+  { id: "triggers", label: "Triggers" },
+  { id: "defaults", label: "Defaults" },
+  { id: "html", label: "HTML" }
+];
+var SECTION_OF_FIELD = { defaults: "defaults", html: "html", trigger: "triggers" };
+var ASSET_ERROR = /^(?:add_assets|rename_asset|delete_assets): (.*)$/s;
+var SAVE_ERROR = /^(?:set_default_variables_text|set_background_html|set_module_background_embedding|set_trigger_lua): /;
+function isAvailable(id, data) {
+  const character = data.source.kind === "character";
+  return id === "notes" ? character && Boolean(data.creatorNotes?.trim()) : id === "regex" ? !character : id === "defaults" ? character : true;
+}
+function mountInspect(opts) {
+  const { root, sendToBackend: send, log } = opts;
+  const library = { cards: null, modules: null, attached: new Map };
+  let selected = null;
+  let state = { kind: "idle" };
+  let section = "notes";
+  let refetchWhenLoaded = false;
+  let chosenByHand = false;
+  let chat = null;
+  let followPending = false;
+  const drafts = createDraftStore(render);
+  const picker = createPicker({
+    library,
+    onPick: (source) => choose(source, "picked"),
+    onCurrent: () => {
+      const characterId = chat?.characterId;
+      if (characterId && !isSelected({ kind: "character", characterId }))
+        choose({ kind: "character", characterId }, "current chat");
+    },
+    onRefresh: () => {
+      if (selected)
+        load(selected, "refresh");
+    }
+  });
+  const textDeps = { drafts, send, changed: render };
+  const assets = createAssetsSection({ view: root, send, log });
+  const lore = createLoreSection({ library, send, log, openWorldBookEditor: opts.openWorldBookEditor });
+  const sections = {
+    notes: createNotesSection(),
+    assets,
+    lore,
+    regex: createRegexSection(),
+    triggers: createTriggersSection(textDeps),
+    defaults: createDefaultsSection(textDeps),
+    html: createHtmlSection(textDeps)
+  };
+  const elsewhere = el("div", "lr-inspect-elsewhere");
+  const status = el("div");
+  const warnings = el("div");
+  const announcer = el("div", "lr-inspect-announcer");
+  announcer.setAttribute("role", "status");
+  const pills = segments("pills", "Contents", SECTIONS, (id) => {
+    if (id === section)
+      return;
+    sections[section].leave?.();
+    section = id;
+    render();
+  });
+  const page = el("div", "lr-inspect-page");
+  page.id = "lumirealm-inspect-page";
+  page.setAttribute("role", "tabpanel");
+  for (const { id } of SECTIONS) {
+    const pill = pills.button(id);
+    pill.id = `lumirealm-inspect-${id}`;
+    pill.setAttribute("aria-controls", page.id);
+    sections[id].root.hidden = true;
+    page.append(sections[id].root);
+  }
+  const body = el("div", "lr-stack lr-inspect", picker.root, elsewhere, status, warnings, pills.root, page, announcer);
+  root.append(body);
+  function isSelected(source) {
+    return selected !== null && sourceKey2(selected) === sourceKey2(source);
+  }
+  function request(source) {
+    send({ type: "request_viewer_data", source });
+  }
+  function load(source, reason, at = null) {
+    log.info(`inspect: load ${sourceKey2(source)} (${reason})`);
+    if (selected)
+      drafts.closeTriggers(selected);
+    selected = sourceRef(source);
+    state = { kind: "loading" };
+    refetchWhenLoaded = false;
+    for (const item of Object.values(sections))
+      item.reset();
+    section = at ?? (source.kind === "character" ? "notes" : "assets");
+    request(selected);
+    render();
+    root.scrollTop = 0;
+  }
+  function choose(source, reason, at = null) {
+    chosenByHand = true;
+    followPending = false;
+    load(source, reason, at);
+  }
+  function refetch() {
+    if (state.kind === "loading")
+      refetchWhenLoaded = true;
+    else if (selected)
+      request(selected);
+  }
+  function exists(source) {
+    return source.kind === "character" ? library.cards?.some((card) => card.character_id === source.characterId) ?? true : library.modules?.some((mod) => mod.id === source.moduleId) ?? true;
+  }
+  function ensureSelection() {
+    if (selected && exists(selected))
+      return false;
+    const card = library.cards?.[0];
+    const mod = library.modules?.[0];
+    if (card)
+      load({ kind: "character", characterId: card.character_id }, "default");
+    else if (mod)
+      load({ kind: "module", moduleId: mod.id }, "default");
+    else if (selected) {
+      selected = null;
+      state = { kind: "idle" };
+      for (const item of Object.values(sections))
+        item.reset();
+    }
+    return true;
+  }
+  function follow() {
+    const characterId = chat?.characterId;
+    if (!characterId)
+      return false;
+    followPending = !library.cards?.some((card) => card.character_id === characterId);
+    if (followPending || isSelected({ kind: "character", characterId }))
+      return false;
+    load({ kind: "character", characterId }, "open chat changed");
+    return true;
+  }
+  function receive(data) {
+    assets.settle(data.source);
+    for (const draft of drafts.reconcile(data))
+      announcer.textContent = `Saved ${draft.trigger?.label ?? (draft.field === "html" ? "background HTML" : "default variables")}`;
+    if (selected && !isSelected(data.source)) {
+      log.info(`inspect: ignored a push for ${sourceKey2(data.source)}`);
+      render();
+      return;
+    }
+    state = { kind: "ready", data };
+    const texts = data.lorebook.flatMap((group) => [group.groupName, ...group.entries.map((entry) => entry.comment ?? "")]).filter(Boolean);
+    const lang = dominantScriptLang(texts);
+    if (data.source.kind === "character")
+      setCharacterScopeLang(data.source.characterId, lang);
+    else
+      setModuleScopeLang(data.source.moduleId, lang);
+    render();
+    if (refetchWhenLoaded) {
+      refetchWhenLoaded = false;
+      refetch();
+    }
+  }
+  function receiveError(message) {
+    const asset = ASSET_ERROR.exec(message);
+    if (asset || SAVE_ERROR.test(message)) {
+      const taken = asset ? assets.fail(asset[1]) : drafts.fail(message);
+      if (!taken)
+        log.warn(`inspect: late error: ${message}`);
+    } else if (state.kind === "loading") {
+      state = { kind: "failed", message };
+      refetchWhenLoaded = false;
     } else {
-      setModuleScopeLang(d.source.moduleId, lang);
+      const taken = [drafts.fail(message), assets.fail(message)].includes(true);
+      if (!taken)
+        log.info(`inspect: ignored an unrelated error: ${message}`);
     }
+    render();
   }
-  function viewerScopeForTranslate() {
-    const src = viewerData?.source;
-    if (!src)
-      return null;
-    return src.kind === "module" ? { kind: "module", moduleId: src.moduleId } : { kind: "character", characterId: src.characterId };
+  function setSlot(slot, signature, build) {
+    if (slot.dataset["shows"] === signature)
+      return;
+    slot.dataset["shows"] = signature;
+    slot.hidden = signature === "";
+    slot.replaceChildren(...signature && build ? [build()] : []);
   }
-  function kickoffEntryTranslation(e, nameEl) {
-    if (!getTranslateEnabled())
-      return;
-    if (e.translatedComment)
-      return;
-    if (!e.sourceHash || !e.comment)
-      return;
-    const scope = viewerScopeForTranslate();
-    if (!scope)
-      return;
-    const original = e.comment;
-    translateLorebookComment(scope, e.sourceHash, original).then((tx) => {
-      if (tx && tx !== original && nameEl.isConnected && getTranslateEnabled()) {
-        nameEl.textContent = tx;
-      }
-    });
+  function renderStatus() {
+    const name = selected ? sourceLabel(selected, library) : "";
+    if (state.kind === "failed") {
+      const { message } = state;
+      setSlot(status, `failed:${message}`, () => notice(message, {
+        tone: "bad",
+        title: "Could not load this source",
+        actions: [button("Try again", () => {
+          if (selected)
+            load(selected, "retry");
+        }, { small: true, icon: "refresh" })]
+      }));
+    } else if (state.kind === "loading" || state.kind === "idle" && (!library.cards || !library.modules)) {
+      setSlot(status, "loading", () => skeleton(4, name ? `Loading ${name}` : "Loading"));
+    } else if (state.kind === "idle") {
+      const empty = !library.cards?.length && !library.modules?.length;
+      setSlot(status, `idle:${empty}`, () => empty ? emptyState("inspect", "Nothing to inspect yet", "Import a character or upload a .risum module in the Library first.") : emptyState("inspect", "Nothing selected", "Pick a source above."));
+    } else
+      setSlot(status, "");
   }
-  function lorebookEntryName(e) {
-    const display = lorebookDisplayComment(e);
-    if (display && display.length > 0)
-      return display;
-    if (e.key.length > 0)
-      return e.key.join(", ");
-    return "(unnamed)";
-  }
-  function renderLorebookRowDetail(group, e) {
-    const body = document.createElement("div");
-    body.className = "lrv-lb-body";
-    if (!e.constant && e.key.length > 0) {
-      body.appendChild(field("Activation keys", e.key.join(", ")));
+  function renderElsewhere() {
+    const others = drafts.unsaved().filter((draft) => !selected || draft.key !== sourceKey2(selected));
+    const first = others.find((draft) => draft.error) ?? others[0];
+    if (!first) {
+      setSlot(elsewhere, "");
+      return;
     }
-    if (typeof e.position === "number") {
-      body.appendChild(field("Position", positionLabel(e.position, e.depth)));
-    }
-    if (typeof e.orderValue === "number") {
-      body.appendChild(field("Insert order", String(e.orderValue)));
-    }
-    const promptLabel = document.createElement("div");
-    promptLabel.className = "lrv-lb-field-label";
-    promptLabel.textContent = "Prompt";
-    body.appendChild(promptLabel);
-    const content = document.createElement("pre");
-    content.className = "lrv-lb-content";
-    content.textContent = e.content;
-    body.appendChild(content);
-    if (group.groupId !== "module") {
-      const actions = document.createElement("div");
-      actions.className = "lrv-lb-actions";
-      const mutationKey = `${group.groupId}::${e.id}`;
-      const navigationKey = lorebookNavigationKey(group.groupId, e.id);
-      const navigationPending = lorebookNavigationPending.has(navigationKey);
-      const pendingDisabled = lorebookMutationPending.get(mutationKey);
-      const pending = pendingDisabled !== undefined;
-      const openButton = document.createElement("button");
-      openButton.type = "button";
-      openButton.className = "lrv-btn lrv-lb-open-lumiverse lrv-lb-open-entry";
-      openButton.textContent = navigationPending ? "Opening…" : "Open in Lumiverse";
-      openButton.disabled = navigationPending;
-      openButton.title = "Open this exact entry in Lumiverse's World Book Editor.";
-      openButton.addEventListener("click", () => {
-        beginOpenWorldBookEditor(group.groupId, e.id);
-      });
-      actions.appendChild(openButton);
-      const toggle = document.createElement("button");
-      toggle.type = "button";
-      toggle.className = "lrv-btn lrv-lb-toggle-entry";
-      toggle.textContent = pending ? pendingDisabled ? "Disabling…" : "Enabling…" : e.disabled ? "Enable entry" : "Disable entry";
-      toggle.disabled = pending;
-      toggle.addEventListener("click", () => {
-        if (lorebookMutationPending.has(mutationKey))
+    const count = new Set(others.map((draft) => draft.key)).size - 1;
+    const present = exists(first.source);
+    const label = present ? sourceLabel(first.source, library) : first.name;
+    const text = first.error ? `Could not save changes in ${label}: ${sentence(first.error)}` : `Unsaved changes in ${label}${count > 0 ? ` and ${count} more` : ""}.` + (present ? "" : " That source is not in the library right now.");
+    setSlot(elsewhere, `${first.key}:${first.field}:${present}:${text}`, () => notice(text, {
+      tone: first.error ? "bad" : "warn",
+      actions: [present ? button("Go back to it", () => choose(first.source, "unsaved changes", SECTION_OF_FIELD[first.field]), { small: true }) : button("Discard", () => {
+        if (!confirm(`Discard all unsaved changes in ${label}? This cannot be undone.`))
           return;
-        const source = currentViewerSourceRef();
-        if (!source)
-          return;
-        lorebookMutationPending.set(mutationKey, !e.disabled);
-        openLorebookEntries.add(mutationKey);
-        lorebookActionError = null;
-        renderSurfaces();
-        sendToBackend({
-          type: "set_viewer_lorebook_entry_disabled",
-          source,
-          worldBookId: group.groupId,
-          entryId: e.id,
-          disabled: !e.disabled
-        });
-      });
-      actions.appendChild(toggle);
-      body.appendChild(actions);
-    }
-    return body;
-  }
-  function field(label, value) {
-    const row = document.createElement("div");
-    row.className = "lrv-lb-field";
-    const l = document.createElement("span");
-    l.className = "lrv-lb-field-label";
-    l.textContent = label;
-    const v = document.createElement("span");
-    v.className = "lrv-lb-field-value";
-    v.textContent = value;
-    row.appendChild(l);
-    row.appendChild(v);
-    return row;
-  }
-  function positionLabel(position, depth) {
-    switch (position) {
-      case 0:
-        return "before char";
-      case 1:
-        return "after char";
-      case 2:
-        return "before AN";
-      case 3:
-        return "after AN";
-      case 4:
-        return `depth ${depth ?? "?"}`;
-      case 5:
-        return "before ex";
-      case 6:
-        return "after ex";
-      default:
-        return `pos ${position}`;
-    }
+        drafts.discardSource(first.key);
+        render();
+      }, { small: true, variant: "danger" })]
+    }));
   }
   function render() {
+    const unsaved = drafts.unsaved();
+    picker.update({ selected, active: chat?.characterId ?? null, unsaved: new Set(unsaved.map((draft) => draft.key)) });
+    renderElsewhere();
     renderStatus();
-    renderSurfaces();
-  }
-  const unsubTranslate = subscribeTranslateEnabled(() => {
-    rebuildSourceSelect();
-    render();
-  });
-  refreshBtn.addEventListener("click", () => {
-    if (!selectedSourceKey)
+    const data = state.kind === "ready" ? state.data : null;
+    const warning = data?.fetchWarnings.join(" ") ?? "";
+    setSlot(warnings, warning, () => notice(warning, { tone: "warn", title: "Some of this could not be loaded" }));
+    pills.root.hidden = page.hidden = !data;
+    root.classList.toggle("lr-inspect-fill", data !== null && section === "assets");
+    if (!data)
       return;
-    const o = parseSourceKey(selectedSourceKey);
-    if (o)
-      requestForSelection(o);
-  });
+    if (!isAvailable(section, data))
+      section = SECTIONS.find(({ id }) => isAvailable(id, data)).id;
+    root.classList.toggle("lr-inspect-fill", section === "assets");
+    pills.setCount("assets", data.assets.length);
+    pills.setCount("lore", data.lorebook.reduce((sum, group) => sum + group.entries.length, 0));
+    pills.setCount("regex", data.regex.length);
+    pills.setCount("triggers", data.triggers.length);
+    for (const { id } of SECTIONS) {
+      pills.setHidden(id, !isAvailable(id, data));
+      const edited = unsaved.some((draft) => draft.key === sourceKey2(data.source) && SECTION_OF_FIELD[draft.field] === id);
+      const pill = pills.button(id);
+      pill.toggleAttribute("data-unsaved", edited);
+      pill.title = edited ? "Unsaved changes" : "";
+      sections[id].root.hidden = id !== section;
+    }
+    pills.select(section);
+    page.setAttribute("aria-labelledby", pills.button(section).id);
+    sections[section].update(data);
+  }
   function handleBackendMessage(msg) {
     switch (msg.type) {
-      case "set_active_chat": {
-        const next = msg.characterId ?? null;
-        if (next === activeCharacterId)
-          break;
-        activeCharacterId = next;
-        updateCurrentBtn();
-        pendingAutoSwitch = false;
-        if (next !== null) {
-          const switched = selectToCharacter(next, "set_active_chat");
-          pendingAutoSwitch = !switched;
-        }
-        break;
-      }
       case "cards_updated": {
-        cards = msg.cards;
-        const keyBeforeRebuild = selectedSourceKey;
-        rebuildSourceSelect();
-        updateCurrentBtn();
+        library.cards = msg.cards;
+        picker.translateNames();
+        const requested = ensureSelection();
+        if (!(followPending && follow()) && !requested && selected?.kind === "character")
+          refetch();
         render();
-        let switched = false;
-        if (pendingAutoSwitch && activeCharacterId !== null) {
-          switched = selectToCharacter(activeCharacterId, "cards_updated");
-          if (switched)
-            pendingAutoSwitch = false;
-        }
-        const rebuildPickedFresh = selectedSourceKey !== null && (keyBeforeRebuild === null || keyBeforeRebuild !== selectedSourceKey);
-        const rebuildIssuedFetch = rebuildPickedFresh && !switched;
-        if (selectedSourceKey !== null && !switched && !rebuildIssuedFetch) {
-          const o = parseSourceKey(selectedSourceKey);
-          if (o?.kind === "character")
-            requestForSelection(o);
-        }
-        break;
+        return;
       }
       case "modules_pushed": {
-        modules = msg.modules;
-        const affectedChars = new Set;
-        if (msg.attached_by_character) {
-          for (const [charId, list] of Object.entries(msg.attached_by_character)) {
-            attachedByCharacter.set(charId, list);
-            affectedChars.add(charId);
-          }
-        }
-        rebuildSourceSelect();
+        library.modules = msg.modules;
+        for (const [id, attached] of Object.entries(msg.attached_by_character ?? {}))
+          library.attached.set(id, attached.length);
+        picker.translateNames();
+        if (!ensureSelection() && selected?.kind === "character" && msg.attached_by_character?.[selected.characterId])
+          refetch();
         render();
-        const sel = selectedSourceKey ? parseSourceKey(selectedSourceKey) : null;
-        if (sel?.kind === "character" && affectedChars.has(sel.id)) {
-          softRefetchCurrentSelection();
-        } else if (sel?.kind === "module" && !modules.some((m) => m.id === sel.id)) {
-          viewerData = null;
-          loading = false;
-          render();
-        }
-        break;
+        return;
       }
-      case "attached_modules_pushed": {
-        attachedByCharacter.set(msg.characterId, msg.attached);
-        rebuildSourceSelect();
+      case "attached_modules_pushed":
+        library.attached.set(msg.characterId, msg.attached.length);
+        if (isSelected({ kind: "character", characterId: msg.characterId }))
+          refetch();
         render();
-        const sel = selectedSourceKey ? parseSourceKey(selectedSourceKey) : null;
-        if (sel?.kind === "character" && sel.id === msg.characterId) {
-          softRefetchCurrentSelection();
-        }
-        break;
-      }
-      case "viewer_lorebook_entry_disabled_result": {
-        const mutationKey = `${msg.worldBookId}::${msg.entryId}`;
-        if (selectedSourceKey !== viewerSourceKey(msg.source))
-          break;
-        lorebookMutationPending.delete(mutationKey);
-        if (!msg.ok) {
-          lorebookActionError = `Could not update lorebook entry: ${msg.error ?? "unknown error"}`;
-          render();
-          break;
-        }
-        lorebookActionError = null;
-        if (viewerData) {
-          viewerData = {
-            ...viewerData,
-            lorebook: viewerData.lorebook.map((group) => group.groupId !== msg.worldBookId ? group : {
-              ...group,
-              entries: group.entries.map((entry) => entry.id === msg.entryId ? { ...entry, disabled: msg.disabled } : entry)
-            })
-          };
-        }
-        render();
-        break;
-      }
-      case "viewer_data_pushed": {
-        const d = msg.data;
-        const expectedKey = sourceKey(d.source.kind === "character" ? { kind: "character", id: d.source.characterId, label: d.source.name } : { kind: "module", id: d.source.moduleId, label: d.source.name });
-        if (selectedSourceKey !== null && selectedSourceKey !== expectedKey) {
-          log.info(`viewer-panel: ignoring stale push for ${expectedKey} (selected=${selectedSourceKey})`);
+        return;
+      case "set_active_chat": {
+        const last = chat;
+        chat = { chatId: msg.chatId, characterId: msg.characterId ?? null };
+        if (last && last.characterId === chat.characterId)
           return;
-        }
-        viewerData = d;
-        loading = false;
-        lastError = null;
-        if (assetUploadStatus !== null && assetUploadStatus.kind === "info") {
-          assetUploadStatus = null;
-        }
-        if (defaultsTextBuffer !== null && d.source.kind === "character" && defaultsTextBuffer === d.defaultVariablesText) {
-          defaultsTextBuffer = null;
-        }
-        if (bgHtmlTextBuffer !== null && d.source.kind === "character" && bgHtmlTextBuffer === (d.backgroundHtml ?? "")) {
-          bgHtmlTextBuffer = null;
-        }
-        classifyViewerScope(d);
+        followPending = false;
+        if (!(chosenByHand && (!last || last.chatId === chat.chatId)))
+          follow();
         render();
-        break;
+        return;
+      }
+      case "viewer_data_pushed":
+        receive(msg.data);
+        return;
+      case "viewer_lorebook_entry_disabled_result": {
+        if (!isSelected(msg.source))
+          return;
+        if (msg.ok && state.kind === "ready") {
+          const { data } = state;
+          state = { kind: "ready", data: { ...data, lorebook: data.lorebook.map((group) => group.groupId !== msg.worldBookId ? group : { ...group, entries: group.entries.map((entry) => entry.id === msg.entryId ? { ...entry, disabled: msg.disabled } : entry) }) } };
+        }
+        lore.toggleResult(msg);
+        render();
+        return;
       }
       case "error":
-        if (loading) {
-          loading = false;
-          lastError = msg.message;
-          render();
-        } else if (assetUploadStatus !== null) {
-          assetUploadStatus = { kind: "error", message: msg.message };
-          render();
-        }
-        break;
+        receiveError(msg.message);
+        return;
     }
   }
-  function onEscapeKeyDown(e) {
-    if (e.key !== "Escape" || !assetSelectMode)
-      return;
-    e.stopPropagation();
-    setAssetSelectMode(false);
-  }
-  document.addEventListener("keydown", onEscapeKeyDown, true);
-  function destroy() {
-    log.info("viewer-panel: destroy");
-    destroyed = true;
-    try {
-      document.removeEventListener("keydown", onEscapeKeyDown, true);
-    } catch {}
-    try {
-      sourceSelect.destroy();
-    } catch {}
-    try {
-      unsubTranslate();
-    } catch {}
-    try {
-      root.replaceChildren();
-    } catch {}
-  }
-  sendToBackend({ type: "get_cards" });
-  sendToBackend({ type: "request_modules" });
-  updateCurrentBtn();
+  const stopTranslate = subscribeTranslateEnabled(() => {
+    picker.translateNames();
+    render();
+  });
   render();
-  log.info("viewer-panel: ready");
-  return { handleBackendMessage, destroy };
+  log.info("inspect: mounted");
+  send({ type: "get_cards" });
+  send({ type: "request_modules" });
+  return {
+    handleBackendMessage,
+    showSource(source) {
+      if (isSelected(source) && state.kind !== "failed") {
+        chosenByHand = true;
+        followPending = false;
+        refetch();
+      } else
+        choose(source, "opened from the library");
+    },
+    onReconnect() {
+      log.info("inspect: reconnected, asking again");
+      drafts.reconnected();
+      assets.fail(DROPPED);
+      lore.reconnected();
+      refetchWhenLoaded = false;
+      send({ type: "get_cards" });
+      send({ type: "request_modules" });
+      if (selected)
+        request(selected);
+      render();
+    },
+    destroy() {
+      stopTranslate();
+      drafts.destroy();
+      for (const item of Object.values(sections))
+        item.destroy();
+      picker.destroy();
+      root.classList.remove("lr-inspect-fill");
+      body.remove();
+    }
+  };
 }
 
-// src/ui/toggles-tab.ts
-function mountTogglesPanel(opts) {
-  const { sendToBackend, log } = opts;
-  log.info("toggles-panel: mounting");
-  const root = opts.root;
-  root.classList.add("lr-toggles-drawer");
-  const intro = document.createElement("p");
-  intro.className = "lr-toggles-intro";
-  intro.textContent = "Module-defined toggles for the active chat.";
-  root.appendChild(intro);
-  const status = document.createElement("div");
-  status.className = "lr-toggles-status";
-  root.appendChild(status);
-  const listHost = document.createElement("div");
-  listHost.className = "lr-toggles-list";
-  root.appendChild(listHost);
-  const localToggle = document.createElement("input");
-  localToggle.type = "checkbox";
-  localToggle.className = "lr-toggle-checkbox lr-toggle-local";
-  const localLabel = document.createElement("label");
-  localLabel.className = "lr-toggle-row lr-toggle-label";
-  localLabel.append(localToggle, "Local Toggles");
-  localToggle.addEventListener("change", () => {
-    if (activeChatId)
-      sendToBackend({ type: "set_local_toggles", chatId: activeChatId, enabled: localToggle.checked });
+// src/ui/chat/toggle-plan.ts
+function isInteractive(def) {
+  return def.type === "checkbox" || def.type === "select" || def.type === "text" || def.type === "textarea";
+}
+function planToggles(toggles, attribution) {
+  const blocks = [];
+  const seen = new Map;
+  const unique = (base) => {
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  };
+  let group = null;
+  let current = null;
+  for (const def of toggles) {
+    if (def.type === "groupEnd") {
+      group = null;
+      continue;
+    }
+    const inherited = group || def.moduleId ? current : blocks.at(-1)?.moduleId ?? null;
+    const moduleId = def.moduleId ?? (def.key ? attribution[def.key]?.moduleId : undefined) ?? inherited;
+    const row = { id: unique(JSON.stringify([def.type, moduleId, def.key ?? def.value ?? ""])), def, moduleId };
+    if (group && def.type !== "group") {
+      if (moduleId !== current)
+        group.children.push({ id: unique(JSON.stringify(["source", moduleId])), source: moduleId });
+      group.children.push(row);
+    } else {
+      let block = blocks.at(-1);
+      if (!block || block.moduleId !== moduleId) {
+        block = { id: unique(JSON.stringify(["block", moduleId])), moduleId, items: [] };
+        blocks.push(block);
+      }
+      group = def.type === "group" ? { ...row, children: [] } : null;
+      block.items.push(group ?? row);
+    }
+    current = moduleId;
+  }
+  return blocks;
+}
+function contributingModules(blocks) {
+  const ids = new Set;
+  for (const block of blocks) {
+    ids.add(block.moduleId);
+    for (const item of block.items)
+      if ("children" in item) {
+        for (const child of item.children)
+          if ("def" in child)
+            ids.add(child.moduleId);
+      }
+  }
+  return ids;
+}
+
+// src/ui/chat/dom.ts
+var nextId2 = 0;
+function uniqueId(prefix) {
+  return `${prefix}-${++nextId2}`;
+}
+function place(parent, nodes) {
+  const keep = new Set(nodes);
+  for (const child of [...parent.children])
+    if (!keep.has(child))
+      child.remove();
+  let cursor = parent.firstElementChild;
+  for (const node of nodes) {
+    if (node === cursor)
+      cursor = cursor.nextElementSibling;
+    else
+      parent.insertBefore(node, cursor);
+  }
+}
+function keepFocus(root, update) {
+  const active = document.activeElement;
+  const focused = active && root.contains(active) ? active : null;
+  const text = focused?.matches("textarea, input:not([type=checkbox])") ? focused : null;
+  const selection = text ? [text.selectionStart, text.selectionEnd] : null;
+  update();
+  if (!focused || document.activeElement === focused || !root.contains(focused))
+    return;
+  focused.focus({ preventScroll: true });
+  if (text && selection)
+    text.setSelectionRange(selection[0], selection[1]);
+}
+function isComposing(event) {
+  return event.isComposing || event.keyCode === 229;
+}
+function bindText(node, actions) {
+  node.spellcheck = false;
+  node.addEventListener("input", () => actions.input(node.value));
+  node.addEventListener("change", actions.commit);
+  node.addEventListener("blur", actions.commit);
+  node.addEventListener("keydown", (raw) => {
+    const event = raw;
+    if (isComposing(event))
+      return;
+    if (event.key === "Enter" && !event.shiftKey && (event.ctrlKey || event.metaKey || !actions.entersNewline())) {
+      event.preventDefault();
+      node.blur();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      actions.revert();
+      node.blur();
+    }
   });
-  root.appendChild(localLabel);
-  let activeChatId = null;
-  let defs = null;
-  let values = null;
-  const textEditBuffers = new Map;
-  function renderStatus() {
-    if (!activeChatId) {
-      status.textContent = "Open a Risu chat to see toggles.";
-      return;
-    }
-    if (!defs || defs.chatId !== activeChatId) {
-      status.textContent = "Loading toggles…";
-      return;
-    }
-    const interactiveCount = defs.toggles.filter((t) => t.type === "select" || t.type === "text" || t.type === "textarea" || t.type === "checkbox").length;
-    if (interactiveCount === 0) {
-      status.textContent = "No toggle-bearing modules attached.";
-      return;
-    }
-    status.textContent = `${interactiveCount} toggle${interactiveCount === 1 ? "" : "s"} from attached modules.`;
+}
+var COLUMNS = 46;
+var MAX_ROWS = 10;
+function fitRows(node) {
+  let rows = 0;
+  for (const line of node.value.split(`
+`)) {
+    rows += Math.max(1, Math.ceil(line.length / COLUMNS));
+    if (rows >= MAX_ROWS)
+      break;
   }
-  function renderList() {
-    listHost.innerHTML = "";
-    if (!activeChatId || !defs || defs.chatId !== activeChatId) {
+  node.rows = Math.min(rows, MAX_ROWS);
+}
+
+// src/ui/chat/edits.ts
+var CONFIRM_MS = 8000;
+
+class Edits {
+  options;
+  paused = false;
+  #drafts = new Map;
+  #pending = new Map;
+  #failed = new Map;
+  #sent = new Map;
+  constructor(options) {
+    this.options = options;
+  }
+  saved(key) {
+    return this.#pending.get(key)?.values.at(-1) ?? this.options.read(key);
+  }
+  shown(key) {
+    return this.#drafts.get(key) ?? this.saved(key) ?? "";
+  }
+  hasDraft(key) {
+    return this.#drafts.has(key);
+  }
+  hasFailed(key) {
+    return this.#failed.has(key);
+  }
+  failedValue(key) {
+    return this.#failed.get(key);
+  }
+  failedKeys() {
+    return [...this.#failed.keys()];
+  }
+  pendingKeys() {
+    return [...this.#pending.keys()];
+  }
+  sentKeys() {
+    return [...this.#sent.keys()];
+  }
+  setDraft(key, text) {
+    this.#drafts.set(key, text);
+  }
+  commit(key) {
+    const draft = this.#drafts.get(key);
+    if (draft === undefined || this.paused)
       return;
-    }
-    if (defs.toggles.length === 0) {
-      return;
-    }
-    const tree = groupFlat(defs.toggles);
-    for (const node of tree) {
-      const el = renderNode(node);
-      if (el)
-        listHost.appendChild(el);
+    this.revert(key);
+    if (draft !== (this.saved(key) ?? ""))
+      this.write(key, draft);
+  }
+  revert(key) {
+    this.#drafts.delete(key);
+    this.#failed.delete(key);
+  }
+  write(key, value) {
+    this.revert(key);
+    const pending = this.#pending.get(key) ?? { base: this.options.read(key), values: [], timer: undefined };
+    pending.values.push(value);
+    this.#pending.set(key, pending);
+    this.#dispatch(key, pending, value);
+  }
+  resend() {
+    for (const [key, pending] of this.#pending) {
+      const value = pending.values.at(-1);
+      pending.values = [value];
+      this.#dispatch(key, pending, value);
     }
   }
-  function renderNode(t) {
-    if (t.type === "group") {
-      const det = document.createElement("details");
-      det.className = "lr-toggle-group";
-      det.open = true;
-      const sum = document.createElement("summary");
-      sum.className = "lr-toggle-group-summary";
-      sum.textContent = pickDisplayValue(t) ?? "Group";
-      kickValueTranslate(t, sum);
-      det.appendChild(sum);
-      const children = t.children ?? [];
-      const groupAttr = pickGroupAttribution(children);
-      if (groupAttr) {
-        const attr = document.createElement("div");
-        attr.className = "lr-toggle-attribution";
-        const display = pickAttributionDisplay(groupAttr);
-        attr.textContent = display;
-        attr.title = `From module: ${display}`;
-        kickAttributionTranslate(groupAttr, attr);
-        det.appendChild(attr);
-      }
-      const body = document.createElement("div");
-      body.className = "lr-toggle-group-body";
-      for (const child of children) {
-        const cel = renderNode(child);
-        if (cel)
-          body.appendChild(cel);
-      }
-      det.appendChild(body);
-      return det;
+  #dispatch(key, pending, value) {
+    this.#sent.set(key, value);
+    clearTimeout(pending.timer);
+    if (this.options.confirmable?.(key) ?? true) {
+      pending.timer = setTimeout(() => {
+        this.fail(key);
+        this.options.onUnconfirmed(key);
+      }, CONFIRM_MS);
     }
-    if (t.type === "caption") {
-      const cap = document.createElement("div");
-      cap.className = "lr-toggle-caption";
-      cap.textContent = pickDisplayValue(t) ?? t.value;
-      kickValueTranslate(t, cap);
-      return cap;
-    }
-    if (t.type === "divider") {
-      const div = document.createElement("div");
-      div.className = "lr-toggle-divider";
-      if (t.value) {
-        const lbl = document.createElement("span");
-        lbl.className = "lr-toggle-divider-label";
-        lbl.textContent = pickDisplayValue(t) ?? t.value;
-        kickValueTranslate(t, lbl);
-        div.appendChild(lbl);
-      }
-      const hr = document.createElement("hr");
-      div.appendChild(hr);
-      return div;
-    }
-    if (t.type === "groupEnd")
-      return null;
-    return renderInteractive(t);
+    this.options.send(key, value);
   }
-  function pickDisplayValue(t) {
-    if (!getTranslateEnabled())
-      return t.value;
-    return t.translatedValue ?? t.value;
+  #forgetPending(key) {
+    clearTimeout(this.#pending.get(key)?.timer);
+    this.#pending.delete(key);
   }
-  function kickValueTranslate(t, el) {
-    if (!getTranslateEnabled())
+  settle() {
+    for (const [key, pending] of this.#pending) {
+      const stored = this.options.read(key);
+      const at = typeof stored === "string" ? pending.values.lastIndexOf(stored) : -1;
+      if (at >= 0)
+        pending.values.splice(0, at + 1);
+      else if (stored !== pending.base || this.options.yields?.(key, pending.values.at(-1)))
+        pending.values.length = 0;
+      pending.base = stored;
+      if (pending.values.length === 0)
+        this.#forgetPending(key);
+    }
+    for (const [key, value] of this.#sent)
+      if (this.options.read(key) === value)
+        this.#sent.delete(key);
+    const healed = [...this.#failed].filter(([key, value]) => this.options.read(key) === value);
+    for (const [key, value] of healed) {
+      this.#failed.delete(key);
+      if (this.#drafts.get(key) === value)
+        this.#drafts.delete(key);
+    }
+    return healed;
+  }
+  fail(key) {
+    const value = this.#pending.get(key)?.values.at(-1) ?? this.#failed.get(key) ?? this.#sent.get(key);
+    this.#forgetPending(key);
+    if (value === undefined)
       return;
-    if (t.translatedValue)
+    this.#failed.set(key, value);
+    if (this.options.keepsText(key) && !this.#drafts.has(key))
+      this.#drafts.set(key, value);
+  }
+  clear() {
+    for (const key of this.pendingKeys())
+      this.#forgetPending(key);
+    this.#drafts.clear();
+    this.#failed.clear();
+    this.#sent.clear();
+  }
+}
+
+// src/ui/chat/failure.ts
+var NO_ANSWER2 = "LumiRealm did not answer in time.";
+function describeUnsaved(edits, cause, name, remains) {
+  const keys = edits.failedKeys();
+  const outcome = cause === NO_ANSWER2 ? "not confirmed" : "not saved";
+  const where = keys.map(remains);
+  const lost = keys.filter((_, index) => where[index] === "lost");
+  const inField = keys.filter((_, index) => where[index] === "field").map((key) => `"${name(key)}"`).join(", ");
+  const body = el("div", "lr-stack lr-stack-tight", el("div", "", [
+    cause,
+    inField && (keys.length === 1 ? "Your text is still here, so you can save it again." : `Your text is still in the field of ${inField}, so you can save it again.`),
+    where.includes("reverted") && "The last saved value is shown. Try the change once more."
+  ].filter(Boolean).join(" ")));
+  for (const key of lost)
+    body.append(el("div", "", `Unsaved value of "${name(key)}":`), el("pre", "lr-code", edits.failedValue(key)));
+  return {
+    title: keys.length === 1 ? `"${name(keys[0])}" was ${outcome}` : `Some changes were ${outcome}`,
+    body,
+    resolved: () => keys.length > 0 && !keys.some((key) => edits.hasFailed(key))
+  };
+}
+
+// src/ui/chat/translated-text.ts
+class TranslatedText {
+  apply;
+  #source = null;
+  #version = 0;
+  constructor(apply) {
+    this.apply = apply;
+  }
+  set(source) {
+    this.#source = source;
+    this.refresh();
+  }
+  refresh() {
+    const version = ++this.#version;
+    const source = this.#source;
+    if (!source)
       return;
-    if (!t.moduleId)
+    const { original, cached, request } = source;
+    if (!getTranslateEnabled() || cached || !request || !original.trim()) {
+      this.apply(getTranslateEnabled() && cached ? cached : original);
       return;
-    const original = t.value;
-    if (!original || original.length === 0)
-      return;
-    translateModuleToggleText(t.moduleId, original).then((tx) => {
-      if (tx && tx !== original && el.isConnected && getTranslateEnabled()) {
-        el.textContent = tx;
-      }
+    }
+    this.apply(original);
+    request().then((text) => {
+      if (version === this.#version && text && text !== original)
+        this.apply(text);
     });
   }
-  function renderInteractive(t) {
-    const row = document.createElement("div");
-    row.className = "lr-toggle-row";
-    row.dataset["key"] = t.key ?? "";
-    row.dataset["kind"] = t.type;
-    const label = document.createElement("label");
-    label.className = "lr-toggle-label";
-    const labelText = document.createElement("span");
-    labelText.className = "lr-toggle-label-text";
-    labelText.textContent = pickDisplayValue(t) ?? t.value;
-    kickValueTranslate(t, labelText);
-    label.appendChild(labelText);
-    const key = t.key;
-    if (t.type === "checkbox") {
-      const stored = readToggle(key);
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.className = "lr-toggle-checkbox";
-      cb.checked = stored === "1";
-      cb.addEventListener("change", () => {
-        const next = cb.checked ? "1" : "0";
-        sendSet(key, next);
-      });
-      row.appendChild(cb);
-      row.appendChild(label);
-    } else if (t.type === "select") {
-      const sel = document.createElement("select");
-      sel.className = "lr-toggle-select";
-      const stored = readToggle(key);
-      const options = t.options ?? [];
-      const txMap = t.translatedOptionsByOriginal ?? {};
-      const translateOn = getTranslateEnabled();
-      for (let i = 0;i < options.length; i++) {
-        const original = options[i] ?? "";
-        const opt = document.createElement("option");
-        opt.value = String(i);
-        const cached = translateOn ? txMap[original] : undefined;
-        opt.textContent = cached ?? original;
-        if (stored === String(i))
-          opt.selected = true;
-        sel.appendChild(opt);
-        if (translateOn && !cached && t.moduleId && original.length > 0) {
-          const capturedOpt = opt;
-          const capturedOriginal = original;
-          translateModuleToggleText(t.moduleId, capturedOriginal).then((tx) => {
-            if (tx && tx !== capturedOriginal && capturedOpt.isConnected && getTranslateEnabled()) {
-              capturedOpt.textContent = tx;
-            }
-          });
-        }
-      }
-      if (!stored && options.length > 0) {
-        sel.selectedIndex = 0;
-      }
-      sel.addEventListener("change", () => {
-        sendSet(key, sel.value);
-      });
-      row.appendChild(label);
-      row.appendChild(sel);
-    } else if (t.type === "text") {
-      const stored = readToggle(key);
-      const buffered = textEditBuffers.get(key);
-      const input = document.createElement("input");
-      input.type = "text";
-      input.className = "lr-toggle-text";
-      input.value = buffered ?? stored;
-      input.addEventListener("input", () => {
-        textEditBuffers.set(key, input.value);
-      });
-      const commitText = () => {
-        const next = input.value;
-        textEditBuffers.delete(key);
-        if (next !== stored)
-          sendSet(key, next);
-      };
-      input.addEventListener("change", commitText);
-      input.addEventListener("blur", commitText);
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commitText();
-          input.blur();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          input.value = stored;
-          textEditBuffers.delete(key);
-          input.blur();
-        }
-      });
-      row.appendChild(label);
-      row.appendChild(input);
-    } else if (t.type === "textarea") {
-      const stored = readToggle(key);
-      const buffered = textEditBuffers.get(key);
-      const ta = document.createElement("textarea");
-      ta.className = "lr-toggle-textarea";
-      ta.rows = 3;
-      ta.value = buffered ?? stored;
-      ta.addEventListener("input", () => {
-        textEditBuffers.set(key, ta.value);
-      });
-      const commitTextarea = () => {
-        const next = ta.value;
-        textEditBuffers.delete(key);
-        if (next !== stored)
-          sendSet(key, next);
-      };
-      ta.addEventListener("change", commitTextarea);
-      ta.addEventListener("blur", commitTextarea);
-      ta.addEventListener("keydown", (e) => {
-        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-          e.preventDefault();
-          commitTextarea();
-          ta.blur();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          ta.value = stored;
-          textEditBuffers.delete(key);
-          ta.blur();
-        }
-      });
-      row.classList.add("lr-toggle-row-stacked");
-      row.appendChild(label);
-      row.appendChild(ta);
+  stop() {
+    this.#version++;
+  }
+}
+
+// src/ui/chat/toggle-rows.ts
+function source2(text, cached, moduleId) {
+  return { original: text, cached, request: moduleId ? () => translateModuleToggleText(moduleId, text) : null };
+}
+function labelled(node, apply, fallback = "", rest = {}) {
+  const label = new TranslatedText(apply);
+  return {
+    node,
+    update: ({ def, moduleId }) => label.set(source2(def.value || fallback, def.translatedValue, def.value ? moduleId : null)),
+    sync() {},
+    retranslate: () => label.refresh(),
+    destroy: () => label.stop(),
+    ...rest
+  };
+}
+function groupRow() {
+  const title = el("strong");
+  const view = disclosure([el("span", "lr-row-copy", title)], { open: true, className: "lr-toggle-group" });
+  return labelled(view.root, (text) => {
+    title.textContent = text;
+  }, "Group", { body: view.body });
+}
+function captionRow() {
+  const node = el("p", "lr-toggle-row lr-toggle-caption lr-muted");
+  return labelled(node, (text) => {
+    node.textContent = text;
+  });
+}
+function dividerRow() {
+  const label = el("span", "lr-muted");
+  const node = el("div", "lr-toggle-row lr-toggle-divider", label);
+  node.setAttribute("role", "separator");
+  return labelled(node, (text) => {
+    label.textContent = text;
+    label.hidden = !text;
+    if (text)
+      node.setAttribute("aria-label", text);
+    else
+      node.removeAttribute("aria-label");
+  });
+}
+function checkboxRow(key, { edits, syncKey }) {
+  const { root, input } = switchField("", null, false, (checked) => {
+    edits.write(key, checked ? "1" : "0");
+    syncKey(key);
+  });
+  root.classList.add("lr-toggle-row");
+  const label = root.querySelector(".lr-field-label");
+  label.id = uniqueId("lumirealm-toggle-label");
+  input.removeAttribute("aria-label");
+  input.setAttribute("aria-labelledby", label.id);
+  return labelled(root, (text) => {
+    label.textContent = text;
+  }, "", {
+    sync() {
+      input.checked = edits.saved(key) === "1";
     }
-    row.appendChild(createPin(key));
-    return row;
+  });
+}
+function textRow(key, multiline, { edits, syncKey }) {
+  const control = multiline ? el("textarea", "lr-textarea") : el("input", "lr-input");
+  control.id = uniqueId("lumirealm-toggle");
+  if (multiline)
+    control.title = "Ctrl+Enter or leaving the field saves. Escape undoes your edit.";
+  const label = el("label", "lr-field-label");
+  label.htmlFor = control.id;
+  const node = el("div", `lr-field lr-toggle-row${multiline ? " lr-field-wide" : ""}`, el("div", "lr-field-copy", label), control);
+  const settle = (change) => () => {
+    change();
+    syncKey(key);
+  };
+  bindText(control, {
+    entersNewline: () => multiline,
+    input: (text) => {
+      edits.setDraft(key, text);
+      syncKey(key);
+    },
+    commit: settle(() => edits.commit(key)),
+    revert: settle(() => edits.revert(key))
+  });
+  return labelled(node, (text) => {
+    label.textContent = text;
+  }, "", {
+    sync() {
+      const text = edits.shown(key);
+      if (control.value !== text)
+        control.value = text;
+      control.toggleAttribute("data-unsaved", edits.hasFailed(key));
+      if (control instanceof HTMLTextAreaElement) {
+        fitRows(control);
+        control.rows = Math.max(3, control.rows);
+      }
+    }
+  });
+}
+function selectRow(key, { edits, syncKey }) {
+  const id = uniqueId("lumirealm-toggle");
+  const select = createSearchableSelect({
+    items: [],
+    id,
+    placeholder: "No options",
+    onChange(value) {
+      if (value === null || value === edits.saved(key))
+        return;
+      edits.write(key, value);
+      syncKey(key);
+    }
+  });
+  const value = select.root.querySelector(".lr-select-label");
+  value.id = `${id}-value`;
+  const label = el("label", "lr-field-label");
+  label.id = `${id}-label`;
+  label.htmlFor = id;
+  select.root.setAttribute("aria-labelledby", `${label.id} ${value.id}`);
+  const title = new TranslatedText((text) => {
+    label.textContent = text;
+  });
+  let plan;
+  let version = 0;
+  function sync() {
+    const stored = edits.saved(key);
+    const count = plan.def.options.length;
+    const known = stored != null && Array.from({ length: count }, (_, i) => String(i)).includes(stored);
+    const next = known ? stored : count > 0 ? "0" : null;
+    if (select.getValue() !== next)
+      select.setValue(next);
   }
-  function createPin(key) {
-    const pin = document.createElement("button");
-    pin.type = "button";
-    pin.className = "lr-toggle-pin";
-    pin.textContent = "\uD83D\uDCCC";
-    pin.hidden = !isPinned(key);
-    pin.addEventListener("click", () => {
-      if (activeChatId)
-        sendToBackend({ type: "remove_local_toggle", chatId: activeChatId, key });
+  function setOptions(translated) {
+    const { options } = plan.def;
+    select.setItems(options.map((original, index) => {
+      const text = translated[index];
+      return { value: String(index), label: text && text !== original ? text : original, ...text && text !== original ? { secondary: original } : {} };
+    }));
+    select.setDisabled(options.length === 0);
+    sync();
+  }
+  function translateOptions() {
+    const mine = ++version;
+    const { options, translatedOptionsByOriginal: cached } = plan.def;
+    const { moduleId } = plan;
+    if (!getTranslateEnabled())
+      return setOptions([]);
+    setOptions(options.map((option) => cached?.[option]));
+    if (!moduleId || options.every((option) => cached?.[option] || !option.trim()))
+      return;
+    Promise.all(options.map((option) => cached?.[option] || translateModuleToggleText(moduleId, option))).then((texts) => {
+      if (mine === version)
+        setOptions(texts);
     });
-    return pin;
   }
-  function isPinned(key) {
-    return values?.localToggles.pinned.includes("toggle_" + key) === true;
+  return {
+    node: el("div", "lr-field lr-toggle-row", el("div", "lr-field-copy", label), select.root),
+    update(next) {
+      plan = next;
+      title.set(source2(next.def.value ?? "", next.def.translatedValue, next.moduleId));
+      translateOptions();
+    },
+    sync,
+    retranslate() {
+      title.refresh();
+      translateOptions();
+    },
+    destroy() {
+      version++;
+      title.stop();
+      select.destroy();
+    }
+  };
+}
+function withPin(key, view, { isPinned, unpin }) {
+  const label = view.node.querySelector(".lr-field-label");
+  const control = view.node.querySelector("input, textarea, button");
+  const pin = iconButton("pin", "Pinned to this chat. Click to use the shared value again.", () => unpin(key), "lr-toggle-pin");
+  pin.addEventListener("click", (event) => event.preventDefault());
+  const line = el("span", "lr-toggle-name");
+  label.replaceWith(line);
+  line.append(label, pin);
+  return {
+    ...view,
+    sync() {
+      const hide = !isPinned(key);
+      if (hide && pin.matches(":focus-visible"))
+        control.focus({ preventScroll: true });
+      pin.hidden = hide;
+      view.sync();
+    }
+  };
+}
+function createRow2({ def }, context) {
+  switch (def.type) {
+    case "group":
+      return groupRow();
+    case "caption":
+      return captionRow();
+    case "divider":
+      return dividerRow();
+    case "checkbox":
+      return withPin(def.key, checkboxRow(def.key, context), context);
+    case "select":
+      return withPin(def.key, selectRow(def.key, context), context);
+    case "text":
+      return withPin(def.key, textRow(def.key, false, context), context);
+    case "textarea":
+      return withPin(def.key, textRow(def.key, true, context), context);
   }
-  function renderLocalToggle() {
-    localLabel.hidden = !activeChatId;
-    localToggle.checked = values?.localToggles.enabled === true;
+}
+
+// src/ui/chat/toggles.ts
+var FAILURE_PREFIX = "set toggle failed: ";
+var NO_LOCAL = { enabled: false, pinned: [] };
+var LOCAL = "\x00local";
+var PIN = "\x00pin:";
+var pinKey = (key) => `${PIN}${key.trim()}`;
+function sourceLabel2(tag) {
+  const text = el("span");
+  const glyph = el("span", "lr-toggle-source-icon");
+  const node = el(tag, "lr-toggle-source", glyph, text);
+  node.id = uniqueId("lumirealm-toggle-source");
+  const name = new TranslatedText((value) => {
+    text.textContent = value;
+    node.title = `From: ${value}`;
+  });
+  return {
+    node,
+    name,
+    update(moduleId, attribution) {
+      glyph.replaceChildren(icon(moduleId?.startsWith("character:") ? "person" : "module"));
+      name.set(nameSource(moduleId, attribution));
+    }
+  };
+}
+function nameSource(moduleId, attribution) {
+  const entry = Object.values(attribution).find((item) => item.moduleId === moduleId);
+  return {
+    original: entry?.name ?? "Another module",
+    cached: entry?.translatedName,
+    request: entry ? () => translateModuleName(entry.moduleId, entry.name) : null
+  };
+}
+function createTogglesView({ set, setLocal, unpin, onFailure }) {
+  let values = {};
+  let local = NO_LOCAL;
+  let loaded = false;
+  let current = null;
+  let signature = "";
+  const edits = new Edits({
+    read(key) {
+      if (key === LOCAL)
+        return local.enabled ? "1" : "0";
+      if (key.startsWith(PIN))
+        return local.pinned.includes(`toggle_${key.slice(PIN.length)}`) ? "1" : "0";
+      const value = values[`toggle_${key}`];
+      return typeof value === "string" ? value : "";
+    },
+    send(key, value) {
+      if (key === LOCAL)
+        setLocal(value === "1");
+      else if (key.startsWith(PIN))
+        unpin(key.slice(PIN.length));
+      else
+        set(key, value);
+    },
+    onUnconfirmed: () => showUnsaved(NO_ANSWER2),
+    keepsText: isText,
+    confirmable: (key) => key === key.trim(),
+    yields: (_key, value) => local.enabled && (value === "" || value === "null")
+  });
+  const rows = new Map;
+  const sources = new Map;
+  const blocks = new Map;
+  const syncKey = (key) => {
+    for (const row of rows.values())
+      if (row.key === key)
+        row.view.sync();
+  };
+  const context = {
+    edits,
+    syncKey,
+    isPinned: (key) => edits.saved(pinKey(key)) === "1",
+    unpin(key) {
+      edits.write(pinKey(key), "0");
+      syncAll();
+    }
+  };
+  const loading = skeleton(4, "Loading toggles");
+  const empty = emptyState("toggle", "No toggles in this chat", "Toggles come from modules. Attach a module that has them to this character in Library.");
+  const onlyName = el("span");
+  const onlySource = new TranslatedText((text) => {
+    onlyName.textContent = text;
+  });
+  const from = el("span", "", "From ", onlyName, ". ");
+  const hint = el("p", "lr-muted", from);
+  const localSwitch = switchField("Local Toggles", " ", false, (checked) => {
+    edits.write(LOCAL, checked ? "1" : "0");
+    syncLocal();
+  });
+  const localHint = localSwitch.root.querySelector("small");
+  localHint.id = uniqueId("lumirealm-local-toggles");
+  localSwitch.input.setAttribute("aria-describedby", localHint.id);
+  localSwitch.root.classList.add("lr-toggle-row");
+  const localRow = el("div", "lr-list", localSwitch.root);
+  const list = el("div", "lr-stack");
+  const root = el("div", "lr-stack lr-stack-tight", localRow, hint, loading, empty, list);
+  function syncLocal() {
+    const on = edits.saved(LOCAL) === "1";
+    localSwitch.input.checked = on;
+    localSwitch.input.disabled = !loaded;
+    localHint.textContent = on ? "Changes stay in this chat and are marked with a pin." : "Changes apply in every chat.";
+    localRow.hidden = !current?.toggles.some(isInteractive) && !on;
   }
-  function pickGroupAttribution(children) {
-    if (!defs)
-      return null;
-    for (const c of children) {
-      const k = c.key;
-      if (!k)
+  function syncAll() {
+    syncLocal();
+    for (const row of rows.values())
+      row.view.sync();
+  }
+  function render(plan, attribution) {
+    const live = new Set;
+    const sourceFor = (id, moduleId, tag) => {
+      live.add(id);
+      const view = sources.get(id) ?? sourceLabel2(tag);
+      sources.set(id, view);
+      view.update(moduleId, attribution);
+      return view;
+    };
+    const several = contributingModules(plan).size > 1;
+    const rowFor = (item) => {
+      live.add(item.id);
+      const view = rows.get(item.id)?.view ?? createRow2(item, context);
+      rows.set(item.id, { view, key: isInteractive(item.def) ? item.def.key : undefined });
+      view.update(item);
+      if ("children" in item) {
+        place(view.body, item.children.map((child) => ("def" in child) ? rowFor(child).node : sourceFor(child.id, child.source, "p").node));
+      }
+      return view;
+    };
+    place(list, plan.map((block) => {
+      const heading = sourceFor(block.id, block.moduleId, "h3");
+      const existing = blocks.get(block.id);
+      const view = existing ?? { heading, list: el("div", "lr-list"), node: el("section", "lr-toggle-block") };
+      if (!existing) {
+        view.node.append(heading.node, view.list);
+        view.node.setAttribute("aria-labelledby", heading.node.id);
+        blocks.set(block.id, view);
+      }
+      heading.node.hidden = !several;
+      place(view.list, block.items.map((item) => rowFor(item).node));
+      return view.node;
+    }));
+    for (const [id, row] of rows)
+      if (!live.has(id)) {
+        row.view.destroy();
+        rows.delete(id);
+      }
+    for (const [id, source] of sources)
+      if (!live.has(id)) {
+        source.name.stop();
+        sources.delete(id);
+        blocks.delete(id);
+      }
+    from.hidden = several;
+  }
+  function pinLanguages(definitions) {
+    const texts = new Map;
+    for (const toggle of definitions.toggles) {
+      if (!toggle.moduleId)
         continue;
-      const a = defs.attribution[k];
-      if (a)
-        return a;
+      const list = texts.get(toggle.moduleId) ?? [];
+      texts.set(toggle.moduleId, list);
+      if (toggle.value)
+        list.push(toggle.value);
+      if (toggle.type === "select")
+        list.push(...toggle.options);
     }
-    return null;
+    for (const [moduleId, list] of texts)
+      setModuleScopeLang(moduleId, dominantScriptLang(list));
   }
-  function pickAttributionDisplay(a) {
-    if (!getTranslateEnabled())
-      return a.name;
-    return a.translatedName ?? a.name;
+  function setDefinitions(definitions) {
+    const next = definitions ? JSON.stringify([definitions.toggles, definitions.attribution]) : "";
+    if (next === signature)
+      return;
+    signature = next;
+    current = definitions;
+    const toggles = definitions?.toggles ?? [];
+    const interactive = toggles.some(isInteractive);
+    loading.hidden = definitions !== null;
+    empty.hidden = definitions === null || interactive;
+    if (definitions)
+      pinLanguages(definitions);
+    const attribution = definitions?.attribution ?? {};
+    const plan = planToggles(toggles, attribution);
+    edits.paused = true;
+    try {
+      keepFocus(root, () => render(plan, attribution));
+    } finally {
+      edits.paused = false;
+    }
+    hint.hidden = !interactive || from.hidden;
+    if (plan[0])
+      onlySource.set(nameSource(plan[0].moduleId, attribution));
+    syncAll();
   }
-  function kickAttributionTranslate(a, el) {
-    if (!getTranslateEnabled())
+  hint.hidden = true;
+  empty.hidden = true;
+  syncLocal();
+  const unsubscribe = subscribeTranslateEnabled(() => {
+    for (const row of rows.values())
+      row.view.retranslate();
+    for (const source of sources.values())
+      source.name.refresh();
+    onlySource.refresh();
+  });
+  function definitionOf(key) {
+    return current?.toggles.find((toggle) => toggle.key === key && isInteractive(toggle));
+  }
+  function isText(key) {
+    const type = definitionOf(key)?.type;
+    return type === "text" || type === "textarea";
+  }
+  function nameOf(key) {
+    if (key === LOCAL)
+      return "Local Toggles";
+    if (key.startsWith(PIN))
+      return `Unpin ${nameOf(key.slice(PIN.length))}`;
+    return definitionOf(key)?.value ?? key;
+  }
+  function showUnsaved(cause) {
+    syncAll();
+    onFailure(describeUnsaved(edits, cause, nameOf, (key) => isText(key) ? "field" : key === LOCAL || key.startsWith(PIN) || definitionOf(key) ? "reverted" : "lost"));
+  }
+  return {
+    root,
+    setDefinitions,
+    setValues(next, nextLocal = NO_LOCAL) {
+      values = next;
+      local = nextLocal;
+      loaded = true;
+      edits.settle();
+      syncAll();
+    },
+    reset() {
+      values = {};
+      local = NO_LOCAL;
+      loaded = false;
+      edits.clear();
+      setDefinitions(null);
+    },
+    handleError(message) {
+      if (!message.startsWith(FAILURE_PREFIX) || edits.sentKeys().length === 0)
+        return false;
+      const pending = edits.pendingKeys();
+      for (const key of pending.length ? pending : edits.sentKeys())
+        edits.fail(key);
+      showUnsaved(`${message.slice(FAILURE_PREFIX.length)}.`);
+      return true;
+    },
+    resend: () => edits.resend(),
+    destroy() {
+      unsubscribe();
+      edits.clear();
+      onlySource.stop();
+      for (const row of rows.values())
+        row.view.destroy();
+      for (const source of sources.values())
+        source.name.stop();
+      root.remove();
+    }
+  };
+}
+
+// src/ui/chat/variable-row.ts
+var LUA_RULE = 'Names that start with __ hold Lua state. Their values must be valid JSON, so text needs quotes: "like this".';
+var LONG_VALUE = 60;
+function isLuaKey(key) {
+  return key.startsWith("__");
+}
+function createVariableRow(key, edits, onDelete) {
+  const editor = el("textarea", "lr-textarea lr-var-editor");
+  editor.id = uniqueId("lumirealm-variable");
+  let long = false;
+  let current;
+  function paint() {
+    const text = edits.shown(key);
+    if (editor.value !== text)
+      editor.value = text;
+    if (!edits.hasDraft(key))
+      long = text.length > LONG_VALUE;
+    editor.placeholder = (edits.saved(key) ?? null) === null ? "null (never set)" : "Empty";
+    editor.title = long || text.includes(`
+`) ? "Ctrl+Enter or leaving the field saves. Escape undoes your edit." : "Enter or leaving the field saves. Escape undoes your edit.";
+    editor.toggleAttribute("data-unsaved", edits.hasFailed(key));
+    fitRows(editor);
+  }
+  bindText(editor, {
+    entersNewline: () => long || editor.value.includes(`
+`),
+    input(text) {
+      edits.setDraft(key, text);
+      paint();
+    },
+    commit() {
+      edits.commit(key);
+      paint();
+    },
+    revert() {
+      edits.revert(key);
+      paint();
+    }
+  });
+  const name = el("label", "lr-var-name", key);
+  name.htmlFor = editor.id;
+  name.title = key;
+  const remove = iconButton("trash", `Delete ${key}`, askDelete, "lr-icon-button-danger lr-var-delete");
+  const confirm2 = el("div", "lr-var-confirm");
+  confirm2.hidden = true;
+  const node = el("div", "lr-var", el("div", "lr-var-head", name, isLuaKey(key) ? badge("Lua", "accent", LUA_RULE) : null), editor, remove, confirm2);
+  node.dataset["key"] = key;
+  function closeConfirm() {
+    confirm2.hidden = true;
+    confirm2.replaceChildren();
+    remove.focus({ preventScroll: true });
+  }
+  function askDelete() {
+    if (!confirm2.hidden)
+      return closeConfirm();
+    const accept = button("Delete", () => {
+      closeConfirm();
+      node.setAttribute("aria-busy", "true");
+      remove.disabled = true;
+      onDelete();
+    }, { variant: "danger", small: true });
+    confirm2.replaceChildren(el("p", "", `Delete "${key}"? If the character has a default for it, getChatVar returns that. Otherwise it returns the text "null".`), el("div", "lr-actions", accept, button("Keep", closeConfirm, { variant: "quiet", small: true })));
+    confirm2.setAttribute("role", "group");
+    confirm2.setAttribute("aria-label", `Delete ${key}`);
+    confirm2.hidden = false;
+    accept.focus({ preventScroll: true });
+  }
+  confirm2.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape")
       return;
-    if (a.translatedName)
+    event.preventDefault();
+    event.stopPropagation();
+    closeConfirm();
+  });
+  function cancelDelete() {
+    node.removeAttribute("aria-busy");
+    remove.disabled = false;
+  }
+  return {
+    node,
+    sync(stored) {
+      if (current !== undefined && stored !== current)
+        cancelDelete();
+      current = stored;
+      paint();
+    },
+    cancelDelete,
+    focusDelete: () => remove.focus({ preventScroll: true })
+  };
+}
+
+// src/ui/chat/add-variable.ts
+function createAddVariable(exists, onAdd, onToggle) {
+  const name = el("input", "lr-input lr-var-mono");
+  const value = el("textarea", "lr-textarea lr-var-editor");
+  const hint = el("p", "lr-muted");
+  name.type = "text";
+  name.id = uniqueId("lumirealm-variable");
+  value.id = uniqueId("lumirealm-variable");
+  hint.id = uniqueId("lumirealm-variable");
+  for (const node of [name, value]) {
+    node.spellcheck = false;
+    node.autocomplete = "off";
+    node.setAttribute("aria-describedby", hint.id);
+  }
+  value.rows = 1;
+  const nameLabel = el("label", "lr-field-label", "Name");
+  nameLabel.htmlFor = name.id;
+  const valueLabel = el("label", "lr-field-label", "Value");
+  valueLabel.htmlFor = value.id;
+  const submit = button("Add", () => {}, { variant: "primary", small: true });
+  submit.type = "submit";
+  const form = el("form", "lr-group lr-var-add", el("div", "lr-var-add-fields", nameLabel, name, valueLabel, value), hint, el("div", "lr-actions lr-actions-end", button("Cancel", cancel, { variant: "quiet", small: true }), submit));
+  form.setAttribute("aria-label", "Add a variable");
+  form.noValidate = true;
+  form.hidden = true;
+  const opener = button("Add variable", () => {
+    open();
+    name.focus();
+  }, { icon: "plus", small: true });
+  function paintHint() {
+    const key = name.value.trim();
+    hint.textContent = exists(key) ? `"${key}" already exists. Adding it replaces its value.` : isLuaKey(key) ? LUA_RULE : "";
+    hint.removeAttribute("role");
+    name.removeAttribute("aria-invalid");
+  }
+  function open() {
+    form.hidden = false;
+    opener.hidden = true;
+    paintHint();
+    onToggle();
+  }
+  function reset() {
+    if (form.hidden)
       return;
-    if (!a.name || a.name.length === 0)
+    form.hidden = true;
+    opener.hidden = false;
+    name.value = "";
+    value.value = "";
+    fitRows(value);
+    onToggle();
+  }
+  function cancel() {
+    reset();
+    opener.focus({ preventScroll: true });
+  }
+  function add() {
+    const key = name.value.trim();
+    if (!key) {
+      hint.textContent = "Enter a name first.";
+      hint.setAttribute("role", "alert");
+      name.setAttribute("aria-invalid", "true");
+      name.focus();
       return;
-    const moduleId = a.moduleId;
-    const original = a.name;
-    translateModuleName(moduleId, original).then((tx) => {
-      if (tx && tx !== original && el.isConnected && getTranslateEnabled()) {
-        el.textContent = tx;
-        el.title = `From module: ${tx}`;
-      }
+    }
+    const text = value.value;
+    cancel();
+    onAdd(key, text);
+  }
+  name.addEventListener("input", paintHint);
+  value.addEventListener("input", () => fitRows(value));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    add();
+  });
+  form.addEventListener("keydown", (event) => {
+    if (isComposing(event))
+      return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    } else if (event.key === "Enter" && event.target === name) {
+      event.preventDefault();
+      value.focus();
+    } else if (event.key === "Enter" && event.target === value && !event.shiftKey) {
+      event.preventDefault();
+      add();
+    }
+  });
+  return {
+    opener,
+    form,
+    reset,
+    isOpen: () => !form.hidden,
+    holds: (key, text) => !form.hidden && name.value.trim() === key && value.value === text,
+    restore(key, text) {
+      if (!form.hidden)
+        return;
+      name.value = key;
+      value.value = text;
+      fitRows(value);
+      open();
+    }
+  };
+}
+
+// src/ui/chat/readonly-scope.ts
+var PREVIEW_CHARS = 200;
+var PREVIEW_LINES = 6;
+function createRow3(key) {
+  const text = el("div", "lr-var-text");
+  let value = null;
+  let open = false;
+  const more = button("Show all", () => {
+    open = !open;
+    paint();
+  }, { variant: "quiet", small: true });
+  const name = el("span", "lr-var-name", key);
+  name.title = key;
+  const node = el("div", "lr-var lr-var-readonly", el("div", "lr-var-head", name), el("div", "lr-var-value", text, more));
+  function paint() {
+    const full = value ?? "";
+    const preview = full.slice(0, PREVIEW_CHARS).split(`
+`).slice(0, PREVIEW_LINES).join(`
+`);
+    const cut = preview.length < full.length;
+    text.replaceChildren(value === null ? badge("null", "neutral", "Never set") : full === "" ? badge("Empty") : cut && !open ? `${preview}…` : full);
+    more.hidden = !cut;
+    setButtonLabel(more, open ? "Show less" : "Show all");
+    more.setAttribute("aria-expanded", String(open));
+    more.setAttribute("aria-label", `${open ? "Show less" : "Show all"} of ${key}`);
+  }
+  return { node, set(next) {
+    value = next;
+    paint();
+  } };
+}
+function createReadonlyScope(title) {
+  const rows = new Map;
+  const count = el("span", "lr-count");
+  const list = el("div", "lr-list");
+  const empty = el("p", "lr-muted");
+  const root = el("section", "lr-stack lr-stack-tight", el("h3", "lr-var-scope", title, count), list, empty);
+  root.setAttribute("aria-label", `${title} variables`);
+  return {
+    root,
+    render(values, matches, filtering) {
+      const keys = Object.keys(values).sort((a, b) => a.localeCompare(b));
+      const shown = keys.filter((key) => matches(key, values[key]));
+      for (const key of rows.keys())
+        if (!(key in values))
+          rows.delete(key);
+      place(list, shown.map((key) => {
+        const row = rows.get(key) ?? createRow3(key);
+        rows.set(key, row);
+        row.set(values[key]);
+        return row.node;
+      }));
+      count.textContent = filtering ? `${shown.length} of ${keys.length}` : String(shown.length);
+      list.hidden = shown.length === 0;
+      empty.hidden = shown.length > 0;
+      empty.textContent = filtering ? "No matches." : "Nothing here.";
+      return keys.length;
+    }
+  };
+}
+
+// src/ui/chat/variables.ts
+var FILTER_DELAY_MS2 = 60;
+var COPIED_MS = 1200;
+function createVariablesView(deps) {
+  let snapshot = null;
+  let scope = "local";
+  let term = "";
+  let filterTimer;
+  let copiedTimer;
+  let cause = NO_ANSWER2;
+  const deleting = new Map;
+  const rows = new Map;
+  const edits = new Edits({
+    read: (key) => snapshot?.scopes.local[key],
+    send: (key, value) => {
+      stopDeleting(key);
+      deps.set(key, value);
+    },
+    onUnconfirmed: (key) => showUnsaved(key, NO_ANSWER2),
+    keepsText: (key) => snapshot?.scopes.local[key] !== undefined
+  });
+  const search = searchField("Filter by name or value", (value) => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => {
+      term = value.trim();
+      render();
+    }, FILTER_DELAY_MS2);
+  });
+  search.input.spellcheck = false;
+  const refresh = iconButton("refresh", "Refresh variables", () => {
+    refresh.classList.add("lr-busy");
+    said.textContent = "Refreshing";
+    deps.refresh();
+  });
+  const copy = iconButton("copy", "Copy all as JSON", () => {
+    copyJson();
+  });
+  const scopes = segments("pills", "Variable scope", [
+    { id: "local", label: "Local", title: "Variables of this chat." },
+    { id: "lumiverse", label: "Lumiverse", title: "Variables Lumiverse itself keeps. Read-only." }
+  ], (id) => {
+    scope = id;
+    render();
+  });
+  const add = createAddVariable((name) => snapshot?.scopes.local[name] !== undefined, (name, value) => edits.write(name, value), () => render());
+  const list = el("div", "lr-list");
+  const luaNote = el("p", "lr-muted", LUA_RULE);
+  const empty = emptyState("variable", "No variables yet", "The character sets them as you chat. You can also add one yourself.");
+  const noMatch = el("p", "lr-muted lr-var-none");
+  noMatch.setAttribute("role", "status");
+  const local = el("div", "lr-stack lr-stack-tight", add.form, luaNote, list, empty, noMatch);
+  const globalScope = createReadonlyScope("Global");
+  const chatScope = createReadonlyScope("Chat");
+  const bothEmpty = el("p", "lr-muted", "Lumiverse keeps no variables for this chat.");
+  const lumiverse = el("div", "lr-stack", el("p", "lr-muted", "Read-only. Risu cards do not use these, but saved toggle choices are kept here as toggle_ entries."), bothEmpty, globalScope.root, chatScope.root);
+  const loading = skeleton(5, "Loading variables");
+  const updated = el("span");
+  const said = el("span");
+  said.setAttribute("role", "status");
+  const status = el("p", "lr-muted lr-var-status", updated, said);
+  const bar = el("div", "lr-var-bar", scopes.root, add.opener);
+  const body = el("div", "lr-stack", bar, loading, local, lumiverse, status);
+  const root = el("div", "lr-stack", el("div", "lr-toolbar lr-var-toolbar", search.root, refresh, copy), body);
+  const matches = (key, value) => {
+    const needle = term.toLocaleLowerCase();
+    return !needle || key.toLocaleLowerCase().includes(needle) || (value ?? "").toLocaleLowerCase().includes(needle);
+  };
+  function stopRefreshing() {
+    if (!refresh.classList.contains("lr-busy"))
+      return;
+    refresh.classList.remove("lr-busy");
+    said.textContent = "";
+  }
+  function stopDeleting(key) {
+    clearTimeout(deleting.get(key));
+    deleting.delete(key);
+    rows.get(key)?.cancelDelete();
+  }
+  function remove(key) {
+    clearTimeout(deleting.get(key));
+    deleting.set(key, setTimeout(() => showUndeleted(key, NO_ANSWER2), CONFIRM_MS));
+    deps.remove(key);
+  }
+  function showUndeleted(key, reason) {
+    stopDeleting(key);
+    deps.onFailure({
+      title: `"${key}" was ${reason === NO_ANSWER2 ? "not confirmed as deleted" : "not deleted"}`,
+      body: `${reason} If it is still listed, delete it again.`,
+      resolved: () => snapshot?.scopes.local[key] === undefined
     });
   }
-  function readToggle(key) {
-    if (!values)
-      return "";
-    const stored = values.scopes.global["toggle_" + key];
-    return typeof stored === "string" ? stored : "";
+  function reportUnsaved() {
+    deps.onFailure(describeUnsaved(edits, cause, (key) => key, (key) => snapshot?.scopes.local[key] !== undefined || add.holds(key, edits.failedValue(key)) ? "field" : "lost"));
   }
-  function sendSet(key, value) {
-    if (!activeChatId)
-      return;
-    log.info(`toggles-tab: set chatId=${activeChatId} key=${key} value=${value.length > 50 ? `<${value.length} chars>` : JSON.stringify(value)}`);
-    sendToBackend({
-      type: "set_toggle",
-      chatId: activeChatId,
-      key,
-      value
-    });
+  function showUnsaved(key, reason) {
+    cause = reason;
+    if (snapshot?.scopes.local[key] === undefined)
+      add.restore(key, edits.failedValue(key));
+    render();
+    reportUnsaved();
   }
-  function applyValues() {
-    for (const row of listHost.querySelectorAll(".lr-toggle-row")) {
-      const key = row.dataset["key"] ?? "";
-      const stored = readToggle(key);
-      const pin = row.querySelector(".lr-toggle-pin");
-      if (pin)
-        pin.hidden = !isPinned(key);
-      switch (row.dataset["kind"]) {
-        case "checkbox": {
-          const cb = row.querySelector(".lr-toggle-checkbox");
-          if (cb)
-            cb.checked = stored === "1";
-          break;
-        }
-        case "select": {
-          const sel = row.querySelector(".lr-toggle-select");
-          const index = Number.parseInt(stored, 10);
-          const opt = sel !== null && Number.isInteger(index) ? sel.options[index] : undefined;
-          if (opt && !opt.selected)
-            opt.selected = true;
-          break;
-        }
-        default: {
-          if (textEditBuffers.has(key))
-            break;
-          const field = row.querySelector(".lr-toggle-text, .lr-toggle-textarea");
-          if (field && field.value !== stored)
-            field.value = stored;
-          break;
-        }
+  function renderLocal(values) {
+    const shown = Object.keys(values).sort((a, b) => a.localeCompare(b)).filter((key) => matches(key, values[key]) || edits.hasFailed(key) || rows.get(key)?.node.contains(document.activeElement));
+    let successor;
+    let lostText = false;
+    for (const [key, row] of rows) {
+      if (values[key] !== undefined)
+        continue;
+      if (deleting.has(key) && (row.node.contains(document.activeElement) || document.activeElement === document.body)) {
+        successor = rows.get(shown.find((other) => other.localeCompare(key) > 0) ?? shown.at(-1) ?? "");
       }
+      if (edits.hasFailed(key))
+        lostText = true;
+      else
+        edits.revert(key);
+      stopDeleting(key);
+      rows.delete(key);
     }
+    edits.paused = true;
+    try {
+      keepFocus(list, () => place(list, shown.map((key) => {
+        const row = rows.get(key) ?? createVariableRow(key, edits, () => {
+          edits.revert(key);
+          remove(key);
+        });
+        rows.set(key, row);
+        row.sync(values[key]);
+        return row.node;
+      })));
+    } finally {
+      edits.paused = false;
+    }
+    successor?.focusDelete();
+    const nothing = shown.length === 0;
+    list.hidden = nothing;
+    luaNote.hidden = !shown.some(isLuaKey);
+    empty.hidden = !nothing || term !== "" || add.isOpen();
+    noMatch.hidden = !nothing || term === "" || add.isOpen();
+    noMatch.textContent = noMatch.hidden ? "" : `No matches for "${term}".`;
+    if (lostText)
+      reportUnsaved();
   }
   function render() {
-    renderStatus();
-    renderList();
-    renderLocalToggle();
+    scopes.select(scope);
+    loading.hidden = snapshot !== null;
+    status.hidden = snapshot === null;
+    copy.disabled = snapshot === null;
+    local.hidden = snapshot === null || scope !== "local";
+    lumiverse.hidden = snapshot === null || scope !== "lumiverse";
+    add.opener.hidden = snapshot === null || scope !== "local" || add.isOpen();
+    scopes.setCount("local", snapshot ? Object.keys(snapshot.scopes.local).length : null);
+    scopes.setCount("lumiverse", snapshot ? Object.keys(snapshot.scopes.global).length + Object.keys(snapshot.scopes.chat).length : null);
+    if (!snapshot)
+      return;
+    renderLocal(snapshot.scopes.local);
+    const total = globalScope.render(snapshot.scopes.global, matches, term !== "") + chatScope.render(snapshot.scopes.chat, matches, term !== "");
+    bothEmpty.hidden = total > 0 || term !== "";
+    globalScope.root.hidden = chatScope.root.hidden = !bothEmpty.hidden;
+    updated.textContent = `Updated ${new Date(snapshot.ts).toTimeString().slice(0, 8)}`;
+    updated.title = `Chat ${snapshot.chatId}, update ${snapshot.seq}`;
   }
-  function seedScopeLangs(toggles) {
-    const corpusByModule = new Map;
-    for (const t of toggles) {
-      if (!t.moduleId)
-        continue;
-      let bucket = corpusByModule.get(t.moduleId);
-      if (!bucket) {
-        bucket = [];
-        corpusByModule.set(t.moduleId, bucket);
+  async function copyJson() {
+    if (!snapshot)
+      return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(snapshot, null, 2));
+    } catch (err) {
+      deps.log.warn("variables: copy failed", err);
+      deps.onFailure({
+        title: "Could not copy the variables",
+        body: "The browser blocked the clipboard. It needs a secure (https) page and permission to copy.",
+        resolved: () => false
+      });
+      return;
+    }
+    said.textContent = "Copied as JSON";
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => {
+      said.textContent = "";
+    }, COPIED_MS);
+  }
+  render();
+  return {
+    root,
+    setSnapshot(next) {
+      snapshot = next;
+      if (next)
+        stopRefreshing();
+      for (const [key, value] of edits.settle())
+        if (add.holds(key, value))
+          add.reset();
+      render();
+    },
+    reset() {
+      snapshot = null;
+      edits.clear();
+      for (const key of [...deleting.keys()])
+        stopDeleting(key);
+      rows.clear();
+      add.reset();
+      list.replaceChildren();
+      stopRefreshing();
+      render();
+    },
+    handleError(message) {
+      const about = (verb, keys) => [...keys].filter((key) => message.startsWith(`${verb} ${key}: `)).sort((a, b) => b.length - a.length)[0];
+      const set = about("Set", edits.sentKeys());
+      const removed = set === undefined ? about("Delete", deleting.keys()) : undefined;
+      if (set !== undefined) {
+        edits.fail(set);
+        showUnsaved(set, `${message.slice(`Set ${set}: `.length)}.`);
+      } else if (removed !== undefined) {
+        showUndeleted(removed, `${message.slice(`Delete ${removed}: `.length)}.`);
       }
-      if (typeof t.value === "string" && t.value.length > 0)
-        bucket.push(t.value);
-      if (t.type === "select") {
-        for (const o of t.options) {
-          if (typeof o === "string" && o.length > 0)
-            bucket.push(o);
+      return set !== undefined || removed !== undefined;
+    },
+    resend() {
+      edits.resend();
+      for (const key of [...deleting.keys()])
+        remove(key);
+    },
+    destroy() {
+      clearTimeout(filterTimer);
+      clearTimeout(copiedTimer);
+      for (const timer of deleting.values())
+        clearTimeout(timer);
+      edits.clear();
+      root.remove();
+    }
+  };
+}
+
+// src/ui/chat/index.ts
+function isOutdated(held, next) {
+  return held !== null && held.chatId === next.chatId && next.seq < held.seq && next.ts <= held.ts;
+}
+function redacted(value) {
+  return value.length <= 50 ? JSON.stringify(value) : `<${value.length} chars>`;
+}
+function mountChat({ root, sendToBackend, log }) {
+  let chatId = null;
+  let snapshot = null;
+  let definitions = null;
+  let failure = null;
+  const toggles = createTogglesView({
+    set(key, value) {
+      if (chatId === null)
+        return;
+      log.info(`toggles: set chat=${chatId} key=${key} value=${redacted(value)}`);
+      sendToBackend({ type: "set_toggle", chatId, key, value });
+    },
+    setLocal(enabled) {
+      if (chatId === null)
+        return;
+      log.info(`toggles: local chat=${chatId} enabled=${enabled}`);
+      sendToBackend({ type: "set_local_toggles", chatId, enabled });
+    },
+    unpin(key) {
+      if (chatId === null)
+        return;
+      log.info(`toggles: unpin chat=${chatId} key=${key}`);
+      sendToBackend({ type: "remove_local_toggle", chatId, key });
+    },
+    onFailure: showFailure
+  });
+  const variables = createVariablesView({
+    log,
+    set(key, value) {
+      if (chatId === null)
+        return;
+      log.info(`variables: set chat=${chatId} key=${key} len=${value.length}`);
+      sendToBackend({ type: "set_variable", chatId, scope: "local", key, value });
+    },
+    remove(key) {
+      if (chatId === null)
+        return;
+      log.info(`variables: delete chat=${chatId} key=${key}`);
+      sendToBackend({ type: "delete_variable", chatId, scope: "local", key });
+    },
+    refresh() {
+      if (chatId !== null)
+        sendToBackend({ type: "request_variables_snapshot", chatId });
+    },
+    onFailure: showFailure
+  });
+  const pills = segments("pills", "Chat state", [
+    { id: "toggles", label: "Toggles", icon: "toggle", title: "Options that modules and the character offer." },
+    { id: "variables", label: "Variables", icon: "variable", title: "Values the character keeps for this chat." }
+  ], show);
+  const views = { toggles: toggles.root, variables: variables.root };
+  for (const id of ["toggles", "variables"]) {
+    const tab = pills.button(id);
+    tab.id = `lumirealm-chat-tab-${id}`;
+    views[id].id = `lumirealm-chat-${id}`;
+    views[id].setAttribute("role", "tabpanel");
+    views[id].setAttribute("aria-labelledby", tab.id);
+    tab.setAttribute("aria-controls", views[id].id);
+  }
+  const failures = el("div");
+  const content = el("div", "lr-stack", pills.root, failures, toggles.root, variables.root);
+  const noChat = emptyState("chat", "No LumiRealm chat open", "Open a chat with a character from your LumiRealm library. Its toggles and variables appear here.");
+  root.append(noChat, content);
+  function show(id) {
+    pills.select(id);
+    toggles.root.hidden = id !== "toggles";
+    variables.root.hidden = id !== "variables";
+  }
+  function clearFailure() {
+    failure = null;
+    failures.replaceChildren();
+    failures.hidden = true;
+  }
+  function showFailure(next) {
+    log.warn(`chat: ${next.title}`);
+    failure = next;
+    failures.replaceChildren(notice(next.body, { tone: "bad", title: next.title, onDismiss: clearFailure }));
+    failures.hidden = false;
+  }
+  function requestState() {
+    if (chatId === null)
+      return;
+    sendToBackend({ type: "request_toggle_definitions", chatId });
+    sendToBackend({ type: "request_variables_snapshot", chatId });
+  }
+  function showChat() {
+    noChat.hidden = chatId !== null;
+    content.hidden = chatId === null;
+  }
+  function applyDefinitions() {
+    toggles.setDefinitions(definitions);
+    pills.setCount("toggles", definitions?.toggles.filter(isInteractive).length ?? null);
+  }
+  function applySnapshot() {
+    if (snapshot)
+      toggles.setValues(snapshot.scopes.global, snapshot.localToggles);
+    variables.setSnapshot(snapshot);
+    pills.setCount("variables", snapshot ? Object.keys(snapshot.scopes.local).length : null);
+  }
+  function accepts(held, next) {
+    return (chatId === null || next.chatId === chatId) && !isOutdated(held, next);
+  }
+  clearFailure();
+  show("toggles");
+  showChat();
+  return {
+    setActiveChatId(next) {
+      if (next === chatId)
+        return;
+      chatId = next;
+      if (definitions?.chatId !== next)
+        definitions = null;
+      if (snapshot?.chatId !== next)
+        snapshot = null;
+      clearFailure();
+      toggles.reset();
+      variables.reset();
+      applyDefinitions();
+      applySnapshot();
+      showChat();
+      requestState();
+    },
+    onReconnect() {
+      toggles.resend();
+      variables.resend();
+      requestState();
+    },
+    handleBackendMessage(msg) {
+      if (msg.type === "set_toggle_definitions") {
+        if (!accepts(definitions, msg))
+          return;
+        definitions = msg;
+        if (chatId !== null)
+          applyDefinitions();
+      } else if (msg.type === "set_variables") {
+        if (!accepts(snapshot, msg))
+          return;
+        const { seq, scopes, defaults, defaultsCardSide = defaults, characterId = null, ts, localToggles } = msg;
+        snapshot = { chatId: msg.chatId, seq, scopes, defaults, defaultsCardSide, characterId, ts, ...localToggles ? { localToggles } : {} };
+        if (chatId === null)
+          return;
+        applySnapshot();
+        if (failure?.resolved())
+          clearFailure();
+      } else if (msg.type === "toggle_preferences_changed") {
+        if (chatId !== null && msg.chatId !== chatId)
+          sendToBackend({ type: "request_variables_snapshot", chatId });
+      } else if (msg.type === "error") {
+        if (toggles.handleError(msg.message) || variables.handleError(msg.message))
+          log.warn(`chat: ${msg.message}`);
+      }
+    },
+    destroy() {
+      toggles.destroy();
+      variables.destroy();
+      root.replaceChildren();
+    }
+  };
+}
+
+// src/ui/settings/activity.ts
+function createActivity() {
+  const jobs = new Set;
+  const listeners = [];
+  const notify = () => {
+    for (const listener of listeners)
+      listener();
+  };
+  const unsubscribe = subscribeTask(notify);
+  return {
+    set(job, running) {
+      if (jobs.has(job) === running)
+        return;
+      if (running)
+        jobs.add(job);
+      else
+        jobs.delete(job);
+      notify();
+    },
+    running: (job) => jobs.has(job),
+    blocked: () => jobs.size > 0 || currentTask() !== null,
+    subscribe(listener) {
+      listeners.push(listener);
+    },
+    destroy() {
+      unsubscribe();
+      listeners.length = 0;
+    }
+  };
+}
+
+// src/ui/settings/controls.ts
+var nextId3 = 0;
+var uniqueId2 = () => `lr-setting-${++nextId3}`;
+function plural2(count, noun, many = `${noun}s`) {
+  return `${count} ${count === 1 ? noun : many}`;
+}
+function parseNumber(text, whole) {
+  if (whole && /^\d{1,3}(,\d{3})+$/.test(text))
+    return Number(text.replaceAll(",", ""));
+  return Number(text.replace(",", "."));
+}
+function sentence2(text) {
+  return `${text.trim().replace(/[.\s]+$/, "")}.`;
+}
+function pickerField(label, hint, select) {
+  const title = el("span", "lr-field-label", label);
+  title.id = uniqueId2();
+  const value = select.root.querySelector(".lr-select-label");
+  value.id = uniqueId2();
+  select.root.setAttribute("aria-labelledby", `${title.id} ${value.id}`);
+  return el("div", "lr-field", el("div", "lr-field-copy", title, hint ? el("small", "lr-muted", hint) : null), select.root);
+}
+function textSetting(options) {
+  const input = options.multiline ? el("textarea", "lr-textarea lr-setting-prompt") : el("input", "lr-input");
+  input.id = uniqueId2();
+  input.placeholder = options.placeholder;
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  if (options.inputMode)
+    input.inputMode = options.inputMode;
+  const label = el("label", "lr-field-label", options.label);
+  label.htmlFor = input.id;
+  const status = el("small", "lr-save-state");
+  status.setAttribute("role", "status");
+  const root = el("div", `lr-field${options.multiline ? " lr-field-wide" : ""}`, el("div", "lr-field-copy", el("div", "lr-setting-title", label, status), options.hint ? el("small", "lr-muted", options.hint) : null), input);
+  let shown = "";
+  let draft = false;
+  let waiting = false;
+  let failed = false;
+  function mark(text, bad = false) {
+    failed = bad;
+    status.textContent = text;
+    status.classList.toggle("lr-save-failed", failed);
+    input.setAttribute("aria-invalid", String(failed));
+  }
+  function discard() {
+    draft = false;
+    input.value = shown;
+    mark("");
+  }
+  function commit() {
+    if (!draft) {
+      input.value = shown;
+      return;
+    }
+    const text = input.value.trim();
+    if (text === shown) {
+      discard();
+      return;
+    }
+    draft = false;
+    waiting = true;
+    mark("Saving…");
+    const problem = options.save(text);
+    if (problem === null)
+      return;
+    draft = true;
+    waiting = false;
+    mark(problem, true);
+  }
+  input.addEventListener("input", () => {
+    draft = true;
+    mark("");
+  });
+  input.addEventListener("blur", commit);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      commit();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      discard();
+      input.blur();
+    }
+  });
+  return {
+    root,
+    discard,
+    sync(value) {
+      shown = value;
+      if (waiting && !options.isPending()) {
+        waiting = false;
+        if (options.isRejected()) {
+          draft = true;
+          mark("Not saved", true);
+        } else if (!draft) {
+          input.value = value;
+          mark("Saved");
         }
       }
-    }
-    for (const [moduleId, corpus] of corpusByModule.entries()) {
-      setModuleScopeLang(moduleId, dominantScriptLang(corpus));
-    }
-  }
-  const unsubTranslate = subscribeTranslateEnabled(() => render());
-  function handleBackendMessage(msg) {
-    if (msg.type === "toggle_preferences_changed") {
-      if (activeChatId && activeChatId !== msg.chatId)
-        sendToBackend({ type: "request_variables_snapshot", chatId: activeChatId });
-      return;
-    }
-    if (msg.type === "set_toggle_definitions") {
-      if (activeChatId !== null && msg.chatId !== activeChatId)
-        return;
-      if (defs && defs.chatId === msg.chatId && defs.seq > msg.seq)
-        return;
-      defs = {
-        chatId: msg.chatId,
-        seq: msg.seq,
-        toggles: msg.toggles,
-        attribution: msg.attribution
-      };
-      seedScopeLangs(msg.toggles);
-      log.info(`toggles-tab.set_toggle_definitions: chat=${msg.chatId} seq=${msg.seq} count=${msg.toggles.length}`);
-      render();
-      return;
-    }
-    if (msg.type === "set_variables") {
-      if (activeChatId !== null && msg.chatId !== activeChatId)
-        return;
-      if (values && values.chatId === msg.chatId && values.seq > msg.seq)
-        return;
-      values = {
-        chatId: msg.chatId,
-        seq: msg.seq,
-        scopes: msg.scopes,
-        localToggles: msg.localToggles ?? { enabled: false, pinned: [] }
-      };
-      renderLocalToggle();
-      if (defs && defs.chatId === activeChatId) {
-        applyValues();
+      if (failed && input.value.trim() === value) {
+        draft = false;
+        mark("Saved");
       }
-      return;
+      if (!draft && (waiting || document.activeElement !== input))
+        input.value = value;
+    }
+  };
+}
+var shortId = (id) => `${id.slice(0, 8)}…`;
+function describeConnection(connections, id) {
+  if (id === null)
+    return "(default)";
+  return connections?.find((connection) => connection.id === id)?.name ?? `${shortId(id)} (unknown)`;
+}
+function connectionItems(options, connections, savedId) {
+  const loading = { value: "", label: `Loading ${options.noun}…`, disabled: true };
+  if (connections === null)
+    return savedId === null && options.noneAlways ? [{ value: "", label: options.none }] : [loading];
+  const none = connections.length > 0 || options.noneAlways ? { value: "", label: options.none } : { value: "", label: "No connections. Add one in Lumiverse.", disabled: true };
+  const items = [none, ...connections.map((connection) => ({
+    value: connection.id,
+    label: `${connection.name}${connection.is_default ? " [default]" : ""}`,
+    secondary: `${connection.provider}${connection.model ? ` / ${connection.model}` : ""}`
+  }))];
+  if (savedId !== null && !connections.some((connection) => connection.id === savedId)) {
+    items.push({ value: savedId, label: `${shortId(savedId)} (deleted? unknown)` });
+  }
+  return items;
+}
+function connectionPicker(options) {
+  let key = "";
+  const select = createSearchableSelect({
+    items: [],
+    placeholder: `Loading ${options.noun}…`,
+    searchPlaceholder: `Search ${options.noun}…`,
+    emptyMessage: `No matching ${options.noun}`,
+    onChange: (value) => options.onPick(value ?? "")
+  });
+  return {
+    root: pickerField(options.label, null, select),
+    sync(connections, savedId) {
+      const items = connectionItems(options, connections, savedId);
+      const nextKey = JSON.stringify(items);
+      if (nextKey !== key)
+        select.setItems(items);
+      key = nextKey;
+      const value = connections === null ? "" : savedId ?? "";
+      if (select.getValue() !== value)
+        select.setValue(value);
+    },
+    destroy: () => select.destroy()
+  };
+}
+
+// src/ui/settings/cleanup.ts
+var ROW_HEIGHT = 74;
+var foundText = (count) => `${plural2(count, "leftover image")} found.`;
+function scanText({ orphans, summary }) {
+  const live = summary.liveCharacterRefs + summary.liveModuleRefs + summary.liveJournalRefs;
+  const parts = [
+    orphans.length ? foundText(orphans.length) : "No leftover images found.",
+    `Checked ${plural2(summary.scannedTotal, "image")} against ${plural2(live, "reference")} in ${plural2(summary.charactersScanned, "character")} and ${plural2(summary.modulesScanned, "module")} (${summary.elapsedMs}ms).`
+  ];
+  if (summary.truncated)
+    parts.push(`Showing the newest ${orphans.length} of ${summary.totalOrphans}. Delete these, then scan again for the rest.`);
+  const rows = summary.orphanRegexCleaned ?? 0;
+  if (rows > 0)
+    parts.push(`The scan also removed ${plural2(rows, "regex rule")} left behind by deleted modules.`);
+  return parts.join(" ");
+}
+function countsText(result) {
+  return [
+    `Requested ${result.requested}`,
+    `deleted ${result.deleted}`,
+    result.absent > 0 && `already gone ${result.absent}`,
+    result.failed > 0 && `failed ${result.failed}`,
+    result.skipped > 0 && `skipped ${result.skipped} (now in use)`
+  ].filter(Boolean).join(", ");
+}
+function mountCleanup({ activity, sendToBackend, log }) {
+  let orphans = [];
+  let selected = new Set;
+  let submitted = null;
+  let grid = null;
+  const scanButton = button("Scan for leftover images", () => scan(), { icon: "search" });
+  const deleteButton = button("Delete selected (0)", remove, { variant: "danger", icon: "trash" });
+  const allButton = button("Select all", () => select(orphans.map((orphan) => orphan.id)), { variant: "quiet", small: true });
+  const noneButton = button("Select none", () => select([]), { variant: "quiet", small: true });
+  const status = el("p", "lr-muted", "No scan run yet.");
+  status.setAttribute("role", "status");
+  const results = el("div", "lr-stack lr-stack-tight", el("div", "lr-toolbar", allButton, noneButton, deleteButton));
+  const root = group("Leftover images", "Images LumiRealm uploaded that no character or module uses. They come from cards deleted while the extension was off and from interrupted imports.", el("div", "lr-actions", scanButton), status, results);
+  function refresh() {
+    const blocked = activity.blocked();
+    const scanning = activity.running("orphan-scan");
+    const deleting = activity.running("orphan-delete");
+    setButtonBusy(scanButton, scanning ? "Scanning…" : "Scan for leftover images", scanning, blocked);
+    setButtonLabel(deleteButton, `Delete selected (${selected.size})`);
+    deleteButton.disabled = selected.size === 0 || blocked;
+    allButton.disabled = orphans.length === 0 || blocked;
+    noneButton.disabled = selected.size === 0 || blocked;
+    results.hidden = orphans.length === 0;
+    for (const input of grid?.inner.querySelectorAll("input") ?? []) {
+      input.checked = selected.has(input.value);
+      input.disabled = deleting;
     }
   }
-  function setActiveChatId(chatId) {
-    if (activeChatId === chatId)
-      return;
-    log.info(`toggles-tab.setActiveChatId: ${activeChatId ?? "null"} -> ${chatId ?? "null"}`);
-    activeChatId = chatId;
-    textEditBuffers.clear();
-    if (chatId) {
-      if (defs && defs.chatId !== chatId)
-        defs = null;
-      if (values && values.chatId !== chatId)
-        values = null;
-      sendToBackend({ type: "request_toggle_definitions", chatId });
-      sendToBackend({ type: "request_variables_snapshot", chatId });
-    } else {
-      defs = null;
-      values = null;
+  function select(ids) {
+    selected = new Set(ids);
+    refresh();
+  }
+  function row(orphan) {
+    const name = orphan.filename || "(no filename)";
+    const input = el("input", "lr-check");
+    input.type = "checkbox";
+    input.value = orphan.id;
+    input.checked = selected.has(orphan.id);
+    input.disabled = activity.running("orphan-delete");
+    input.setAttribute("aria-label", name);
+    input.addEventListener("change", () => {
+      if (input.checked)
+        selected.add(orphan.id);
+      else
+        selected.delete(orphan.id);
+      refresh();
+    });
+    const preview = el("span", "lr-avatar lr-orphan-preview");
+    if (orphan.url && (!orphan.mime || orphan.mime.startsWith("image/"))) {
+      const image = el("img");
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.alt = orphan.filename || orphan.id;
+      image.src = orphan.url;
+      image.addEventListener("error", () => image.replaceWith(icon("image")));
+      preview.append(image);
+    } else
+      preview.append(orphan.mime.replace("/", "/​") || "?");
+    const details = [
+      orphan.mime,
+      orphan.width !== null && orphan.height !== null && `${orphan.width}x${orphan.height}`,
+      orphan.createdAt > 0 && new Date(orphan.createdAt).toLocaleString()
+    ].filter(Boolean).join(" · ");
+    const title = el("strong", "", name);
+    title.title = name;
+    const owner = el("small", "lr-muted", `${orphan.id.slice(0, 8)}… · ${orphan.ownerCharacterId ? `was tagged for character ${orphan.ownerCharacterId.slice(0, 8)}…` : "no owner tag"}`);
+    owner.title = `${orphan.id}${orphan.ownerCharacterId ? `
+owner: ${orphan.ownerCharacterId}` : ""}`;
+    return el("label", "lr-row lr-orphan", input, preview, el("span", "lr-row-copy", title, details ? el("small", "lr-muted", details) : null, owner));
+  }
+  function show(next) {
+    orphans = next;
+    if (next.length > 0 && !grid) {
+      grid = createVirtualGrid({ hostClassName: "lr-list lr-orphans", rowHeight: ROW_HEIGHT, overscanRows: 4, getItems: () => orphans, renderItem: row });
+      results.append(grid.host);
     }
+    results.hidden = next.length === 0;
+    grid?.refresh();
+  }
+  function scan() {
+    if (activity.running("orphan-scan") || activity.running("orphan-delete") || currentTask())
+      return;
+    log.info("settings: orphan scan requested");
+    selected = new Set;
+    show([]);
+    status.textContent = "Scanning…";
+    activity.set("orphan-scan", true);
+    sendToBackend({ type: "request_orphan_scan" });
+  }
+  function remove() {
+    if (selected.size === 0 || activity.blocked())
+      return;
+    const ids = [...selected];
+    if (!confirm(`Delete ${plural2(ids.length, "leftover image")}? This cannot be undone.`))
+      return;
+    if (activity.blocked())
+      return;
+    log.info(`settings: orphan delete requested count=${ids.length}`);
+    submitted = ids;
+    status.textContent = `Deleting ${plural2(ids.length, "image")}…`;
+    activity.set("orphan-delete", true);
+    sendToBackend({ type: "delete_orphan_assets", imageIds: ids });
+  }
+  function onScanResult(msg) {
+    log.info(`settings: orphan scan result count=${msg.orphans.length} total=${msg.summary.totalOrphans}${msg.error ? ` error=${msg.error}` : ""}`);
+    selected = new Set;
+    show(msg.error ? [] : msg.orphans);
+    status.textContent = msg.error ? `Scan failed: ${sentence2(msg.error)}` : scanText(msg);
+    activity.set("orphan-scan", false);
+    refresh();
+  }
+  function onDeleteResult(msg) {
+    const ids = submitted;
+    submitted = null;
+    const counts = countsText(msg);
+    log.info(`settings: orphan delete result ${counts}${msg.error ? ` error=${msg.error}` : ""}`);
+    selected = new Set;
+    if (msg.error)
+      status.textContent = `Delete failed: ${sentence2(`${msg.error.trim().replace(/\.$/, "")} (${counts})`)}`;
+    else if (msg.failed > 0 || !ids) {
+      status.textContent = `${sentence2(counts)} The list may be out of date. Scan again to see what is left.`;
+    } else {
+      const gone = new Set(ids);
+      for (const id of msg.skippedIds)
+        gone.delete(id);
+      show(orphans.filter((orphan) => !gone.has(orphan.id)));
+      status.textContent = `${orphans.length ? `${foundText(orphans.length)} ` : ""}${sentence2(counts)}`;
+    }
+    activity.set("orphan-delete", false);
+    refresh();
+  }
+  activity.subscribe(refresh);
+  refresh();
+  return {
+    root,
+    handleBackendMessage(msg) {
+      if (msg.type === "orphan_scan_started")
+        activity.set("orphan-scan", true);
+      else if (msg.type === "orphan_scan_result")
+        onScanResult(msg);
+      else if (msg.type === "orphan_delete_result")
+        onDeleteResult(msg);
+    },
+    reveal() {
+      root.scrollIntoView?.({ block: "start" });
+      scan();
+    },
+    destroy() {
+      grid?.destroy();
+    }
+  };
+}
+
+// src/ui/settings/pending.ts
+var STALE_MS = 1e4;
+function same(a, b) {
+  if (a === b)
+    return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null)
+    return false;
+  return Object.entries(a).every(([key, value]) => b[key] === value);
+}
+function contains(state, patch) {
+  return Object.keys(patch).every((key) => same(patch[key], state[key]));
+}
+var merge = (edits) => Object.assign({}, ...edits.map((edit) => edit.patch));
+function createPendingState(onChange) {
+  let stored = null;
+  let edits = [];
+  let rejected = null;
+  return {
+    get: () => stored && { ...stored, ...merge(edits) },
+    isPending: (key) => edits.some((edit) => (key in edit.patch)),
+    hasPending: () => edits.length > 0,
+    isRejected: (key) => rejected !== null && (key === undefined || (key in rejected)),
+    edit(patch) {
+      rejected = null;
+      edits.push({ patch, at: Date.now() });
+      onChange();
+    },
+    receive(next) {
+      stored = next;
+      let settled = -1;
+      edits.forEach((edit, index) => {
+        if (contains(next, edit.patch))
+          settled = index;
+      });
+      const open = edits.slice(settled + 1);
+      const expired = merge(open.filter((edit) => Date.now() - edit.at >= STALE_MS));
+      edits = open.filter((edit) => Date.now() - edit.at < STALE_MS);
+      for (const key of Object.keys(merge(edits)))
+        delete expired[key];
+      if (Object.keys(expired).length > 0)
+        rejected = expired;
+      else if (rejected && contains(next, rejected))
+        rejected = null;
+      onChange();
+    },
+    reject() {
+      rejected = merge(edits);
+      edits = [];
+      onChange();
+    },
+    clearRejected() {
+      rejected = null;
+    },
+    renew() {
+      if (edits.length === 0)
+        return null;
+      const patch = merge(edits);
+      edits = [{ patch, at: Date.now() }];
+      return patch;
+    }
+  };
+}
+
+// src/ui/settings/diagnostics.ts
+var POLL_MS = 1000;
+var MESSAGE_MS = 6000;
+var LEVELS = [
+  { value: "silent", label: "Silent", secondary: "Drop everything, including errors. Same as logging off but the master switch stays on." },
+  { value: "error", label: "Error", secondary: "Errors only." },
+  { value: "warn", label: "Warn", secondary: "Errors + warnings." },
+  { value: "info", label: "Info (default)", secondary: "Lifecycle events: chat open/close, import phases, generation start/end, button clicks." },
+  { value: "debug", label: "Debug", secondary: "Per-call internals: resolveReadonly, ensureActiveCardForChat, refreshBgHtml, macroInterceptor enter/exit." },
+  { value: "trace", label: "Trace", secondary: "Everything: WS frame traffic, [macro-tap], per-Lua-call ctx, periodic summaries. Very noisy." }
+];
+function isShown(node) {
+  return typeof node.checkVisibility === "function" ? node.checkVisibility() : node.isConnected && !node.closest("[hidden]");
+}
+function mountDiagnostics({ store, sendToBackend, log }) {
+  let backend = { events: 0, bytes: 0 };
+  let messageTimer;
+  const state = createPendingState(render);
+  const enable = switchField("Enable logging", "Captures events for a bug report.", false, (checked) => {
+    const { events } = totals();
+    if (!checked && events > 0 && !confirm(`Turn logging off? This deletes ${plural2(events, "captured event")}. Use Download first if you still need ${events === 1 ? "it" : "them"}.`)) {
+      enable.input.checked = true;
+      return;
+    }
+    change({ enabled: checked });
+  });
+  const chatData = switchField("Include chat data", "Off: message content and page HTML are redacted. On: everything is captured as is.", false, (checked) => change({ includeChatData: checked }));
+  const level = createSearchableSelect({
+    items: LEVELS,
+    value: DEFAULT_LOG_LEVEL,
+    searchPlaceholder: "Search levels…",
+    emptyMessage: "No matches",
+    onChange: (value) => {
+      if (isLogThreshold(value))
+        change({ level: value });
+    }
+  });
+  const counts = el("p", "lr-muted", "Loading state…");
+  const message = el("p", "lr-log-message");
+  message.setAttribute("role", "status");
+  const downloadButton = button("Download", download, { icon: "download", title: "Save the log file and turn logging off." });
+  const clearButton = button("Clear", clear, { variant: "quiet", title: "Delete captured events. Logging stays on." });
+  const logging = group("Logging", "Turn this on, repeat the problem, then download the log. Downloading turns logging off.", enable.root, chatData.root, pickerField("Verbosity", "Each level includes the ones above it.", level), counts, el("div", "lr-actions", downloadButton, clearButton), message);
+  const requests = switchField("Capture requests", "What is sent to the auxiliary model and submodel.", false, (checked) => capture({ auxDebugCaptureRequest: checked }));
+  const responses = switchField("Capture responses", "What they answer, including errors.", false, (checked) => capture({ auxDebugCaptureResponse: checked }));
+  const captures = group("Model captures", "Shows auxiliary model and submodel calls in a panel in the corner of the page.", requests.root, responses.root);
+  const root = el("div", "lr-stack lr-columns", logging, captures);
+  function totals() {
+    const local = logStore.getState();
+    return { events: backend.events + local.eventCount, bytes: backend.bytes + local.bufferBytes };
+  }
+  function render() {
+    const current = state.get();
+    for (const control of [enable.input, chatData.input, downloadButton, clearButton])
+      control.disabled = !current;
+    level.setDisabled(!current);
+    if (!current)
+      return;
+    if (state.isRejected()) {
+      state.clearRejected();
+      say("The last logging change was not saved. Try again.");
+    }
+    enable.input.checked = current.enabled;
+    chatData.input.checked = current.includeChatData;
+    chatData.input.disabled = !current.enabled;
+    if (level.getValue() !== current.level)
+      level.setValue(current.level);
+    const { events, bytes } = totals();
+    counts.textContent = `${current.enabled ? "Logging is on." : "Logging is off."} ${plural2(events, "event")}, ${(bytes / 1024).toFixed(1)} KB.`;
+  }
+  function change(patch) {
+    state.edit(patch);
+    const next = state.get();
+    if (!next)
+      return;
+    log.info(`settings: logging enabled=${next.enabled} includeChatData=${next.includeChatData} level=${next.level}`);
+    sendToBackend({ type: "log_set_state", ...next });
+  }
+  function capture(patch) {
+    log.info(`settings: save ${JSON.stringify(patch)}`);
+    store.save(patch);
+  }
+  function say(text) {
+    clearTimeout(messageTimer);
+    message.textContent = text;
+    messageTimer = setTimeout(() => {
+      message.textContent = "";
+    }, MESSAGE_MS);
+  }
+  function download() {
+    if (!state.get()?.enabled && totals().events === 0) {
+      say("Nothing to download. Enable logging first.");
+      return;
+    }
+    log.info("settings: log export requested");
+    say("Preparing download…");
+    sendToBackend({ type: "log_request_export" });
+  }
+  function clear() {
+    log.info("settings: log clear requested");
+    sendToBackend({ type: "log_clear" });
+    logStore.clear();
     render();
   }
   render();
-  log.info("toggles-panel: ready");
+  const poll = setInterval(() => {
+    if (!isShown(root))
+      return;
+    if (state.get()?.enabled)
+      sendToBackend({ type: "log_request_state" });
+    else
+      render();
+  }, POLL_MS);
   return {
-    handleBackendMessage,
-    setActiveChatId,
+    root,
+    sync() {
+      const settings = store.get();
+      for (const { input } of [requests, responses])
+        input.disabled = !settings;
+      if (!settings)
+        return;
+      requests.input.checked = settings.auxDebugCaptureRequest;
+      responses.input.checked = settings.auxDebugCaptureResponse;
+    },
+    handleBackendMessage(msg) {
+      if (msg.type === "log_export_pushed")
+        say("Log downloaded. Logging is off.");
+      if (msg.type !== "log_state_pushed")
+        return;
+      backend = { events: msg.eventCount, bytes: msg.bufferBytes };
+      state.receive({
+        enabled: msg.enabled,
+        includeChatData: msg.includeChatData,
+        level: isLogThreshold(msg.level) ? msg.level : state.get()?.level ?? DEFAULT_LOG_LEVEL
+      });
+    },
+    onReconnect() {
+      if (state.renew())
+        sendToBackend({ type: "log_set_state", ...state.get() });
+      sendToBackend({ type: "log_request_state" });
+    },
     destroy() {
-      log.info("toggles-panel: destroy");
-      try {
-        unsubTranslate();
-      } catch {}
-      try {
-        root.replaceChildren();
-      } catch {}
+      clearInterval(poll);
+      clearTimeout(messageTimer);
+      level.destroy();
     }
   };
-}
-function groupFlat(flat) {
-  const out = [];
-  let openGroup = null;
-  for (const t of flat) {
-    if (t.type === "group") {
-      const fresh = {
-        ...t,
-        children: []
-      };
-      out.push(fresh);
-      openGroup = fresh;
-      continue;
-    }
-    if (t.type === "groupEnd") {
-      openGroup = null;
-      continue;
-    }
-    if (openGroup) {
-      openGroup.children.push(t);
-    } else {
-      out.push(t);
-    }
-  }
-  return out;
 }
 
-// src/ui/compat-warnings.ts
-var FONT_SCALE_VAR = "--lumiverse-font-scale";
-function isGeckoBrowser(userAgent) {
-  return /\bGecko\/\d/.test(userAgent);
-}
-function compatWarnings(fontScale, userAgent) {
-  const warnings = [];
-  const scale = Number.parseFloat(fontScale);
-  if (Number.isFinite(scale) && Math.abs(scale - 1) > 0.001) {
-    warnings.push("You have changed your font scale. Changing font scale can cause RisuAI text to render wrongly! Be aware.");
+// src/ui/settings/novelai.ts
+function novelAiBlock(onCommit, state) {
+  let current = DEFAULT_NAI_SETTINGS;
+  function set(key, value) {
+    onCommit(normalizeNaiSettings({ ...current, [key]: value }), key);
   }
-  if (isGeckoBrowser(userAgent)) {
-    warnings.push("Firefox runs LumiRealm ~100x slower than Chromium based browsers. Please switch.");
-  }
-  return warnings;
-}
-function mountCompatWarnings(parent, before) {
-  const list = document.createElement("div");
-  list.className = "lr-compat-warnings";
-  list.setAttribute("role", "status");
-  parent.insertBefore(list, before);
-  let shown = "";
-  const refresh = () => {
-    const fontScale = getComputedStyle(document.documentElement).getPropertyValue(FONT_SCALE_VAR);
-    const warnings = compatWarnings(fontScale, navigator.userAgent);
-    const next = warnings.join(`
-`);
-    if (next === shown)
-      return;
-    shown = next;
-    list.replaceChildren(...warnings.map((text) => {
-      const item = document.createElement("div");
-      item.className = "lr-compat-warning";
-      item.textContent = text;
-      return item;
-    }));
-    list.hidden = warnings.length === 0;
+  const text = (key, label, placeholder, multiline = false) => ({
+    key,
+    field: textSetting({ label, placeholder, multiline, ...state, save(value) {
+      set(key, value);
+      return null;
+    } })
+  });
+  const number = (key, label, hint, inputMode) => ({
+    key,
+    field: textSetting({
+      label,
+      hint,
+      inputMode,
+      placeholder: String(DEFAULT_NAI_SETTINGS[key]),
+      ...state,
+      save(value) {
+        const parsed = value === "" ? DEFAULT_NAI_SETTINGS[key] : parseNumber(value, inputMode === "numeric");
+        if (!Number.isFinite(parsed))
+          return "Enter a number";
+        set(key, parsed);
+        return null;
+      }
+    })
+  });
+  const toggle = (key, label, hint) => ({
+    key,
+    field: switchField(label, hint, DEFAULT_NAI_SETTINGS[key], (checked) => set(key, checked))
+  });
+  const fields = [
+    text("resolution", "Resolution", "832x1216 (Portrait)"),
+    text("sampler", "Sampler", DEFAULT_NAI_SETTINGS.sampler),
+    number("steps", "Steps", "1 to 50", "numeric"),
+    number("guidance", "Guidance", "1 to 20", "decimal"),
+    number("ucPreset", "UC preset", "0 to 3", "numeric"),
+    text("negativePrompt", "Negative prompt", "Undesired content", true)
+  ];
+  const toggles = [
+    toggle("smea", "SMEA", "Specialized multiscale attention."),
+    toggle("smeaDyn", "SMEA DYN", "Dynamic variant of SMEA."),
+    toggle("qualityToggle", "Quality tags", "Adds NovelAI quality tags to the prompt.")
+  ];
+  const roots = (...keys) => fields.filter(({ key }) => keys.includes(key)).map(({ field }) => field.root);
+  const summary = el("span");
+  const block = disclosure([rowCopy("NovelAI parameters", summary)]);
+  block.body.append(el("p", "lr-muted", "Used when the image connection is a NovelAI one."), el("div", "lr-setting-grid", ...roots("resolution", "sampler")), el("div", "lr-setting-grid", ...roots("steps", "guidance", "ucPreset")), ...roots("negativePrompt"), ...toggles.map(({ field }) => field.root));
+  return {
+    root: el("div", "lr-list", block.root),
+    sync(settings) {
+      current = settings;
+      for (const { key, field } of fields)
+        field.sync(String(settings[key] ?? ""));
+      for (const { key, field } of toggles)
+        field.input.checked = settings[key];
+      summary.textContent = `${settings.resolution}, ${settings.sampler}, ${settings.steps} steps`;
+    }
   };
-  list.hidden = true;
+}
+
+// src/ui/settings/samplers.ts
+var SPECS = {
+  temperature: { label: "Temperature", int: false, min: 0, max: 2, hint: 1 },
+  maxTokens: { label: "Max response", int: true, min: 1, max: 128000, hint: 16384 },
+  contextSize: { label: "Context size", int: true, min: 1, max: 2000000, hint: 128000 },
+  topP: { label: "Top P", int: false, min: 0, max: 1, hint: 0.95 },
+  minP: { label: "Min P", int: false, min: 0, max: 1, hint: 0 },
+  topK: { label: "Top K", int: true, min: 0, max: 500, hint: 0 },
+  frequencyPenalty: { label: "Frequency penalty", int: false, min: 0, max: 2, hint: 0 },
+  presencePenalty: { label: "Presence penalty", int: false, min: 0, max: 2, hint: 0 },
+  repetitionPenalty: { label: "Repetition penalty", int: false, min: 0, max: 2, hint: 0 }
+};
+function snap(spec, value) {
+  const clamped = Math.min(spec.max, Math.max(spec.min, value));
+  return spec.int ? Math.round(clamped) : Math.round(clamped * 100) / 100;
+}
+function samplerRow(spec, commit, report) {
+  const range = el("input", "lr-range");
+  range.type = "range";
+  range.min = String(spec.min);
+  range.max = String(spec.max);
+  range.step = spec.int ? "1" : "0.01";
+  range.setAttribute("aria-label", spec.label);
+  const number = el("input", "lr-input");
+  number.inputMode = spec.int ? "numeric" : "decimal";
+  number.autocomplete = "off";
+  number.placeholder = String(spec.hint);
+  number.setAttribute("aria-label", `${spec.label} value`);
+  const reset = iconButton("undo", `Reset ${spec.label}`, () => {
+    commit(null);
+    number.focus();
+  });
+  const root = el("div", "lr-sampler", el("span", "lr-field-label", spec.label), range, number, reset);
+  let stored = null;
+  let moving = false;
+  let keys = false;
+  let typing = false;
+  const storedText = () => stored === null ? "" : String(stored);
+  function paint() {
+    const unset = stored === null && !moving;
+    if (!moving)
+      range.value = String(stored ?? spec.hint);
+    if (!typing)
+      number.value = moving ? range.value : storedText();
+    range.style.setProperty("--fill", `${(Number(range.value) - spec.min) / (spec.max - spec.min) * 100}%`);
+    range.setAttribute("aria-valuetext", unset ? "Not set" : range.value);
+    root.toggleAttribute("data-unset", unset);
+    reset.hidden = stored === null;
+  }
+  function finishMove() {
+    if (!moving)
+      return;
+    moving = false;
+    const value = snap(spec, Number(range.value));
+    if (value === stored)
+      paint();
+    else
+      commit(value);
+  }
+  range.addEventListener("input", () => {
+    moving = true;
+    typing = false;
+    paint();
+  });
+  range.addEventListener("change", () => {
+    if (!keys)
+      finishMove();
+  });
+  range.addEventListener("keydown", () => {
+    keys = true;
+  });
+  range.addEventListener("pointerdown", (event) => {
+    keys = false;
+    range.setPointerCapture?.(event.pointerId);
+  });
+  for (const type of ["keyup", "blur", "pointerup"])
+    range.addEventListener(type, () => {
+      keys = false;
+      finishMove();
+    });
+  range.addEventListener("pointercancel", () => {
+    moving = false;
+    paint();
+  });
+  number.addEventListener("input", () => {
+    typing = true;
+    report("");
+  });
+  number.addEventListener("blur", () => {
+    if (!typing)
+      return;
+    typing = false;
+    const text = number.value.trim();
+    const value = text === "" ? null : parseNumber(text, spec.int);
+    if (value !== null && !Number.isFinite(value)) {
+      report(`${spec.label} needs a number from ${spec.min} to ${spec.max}. Kept the previous value.`);
+    } else {
+      const next = value === null ? null : snap(spec, value);
+      if (next !== stored) {
+        commit(next);
+        return;
+      }
+    }
+    paint();
+  });
+  number.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== "Escape")
+      return;
+    event.preventDefault();
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      typing = false;
+      paint();
+    }
+    number.blur();
+  });
+  paint();
+  return { root, sync(value) {
+    stored = value;
+    paint();
+  } };
+}
+function samplerBlock(hint, onCommit) {
+  let current = null;
+  const summary = el("span");
+  const problem = el("p", "lr-save-failed");
+  problem.setAttribute("role", "status");
+  const block = disclosure([rowCopy("Samplers", summary)]);
+  const rows = SAMPLER_KEYS.map((key) => ({
+    key,
+    row: samplerRow(SPECS[key], (value) => {
+      if (!current)
+        return;
+      problem.textContent = "";
+      onCommit({ ...current, [key]: value }, key);
+    }, (text) => {
+      problem.textContent = text;
+    })
+  }));
+  block.body.append(el("p", "lr-muted", hint), el("div", "lr-samplers", ...rows.map(({ row }) => row.root)), problem);
+  return {
+    root: el("div", "lr-list", block.root),
+    sync(samplers) {
+      current = samplers;
+      for (const { key, row } of rows)
+        row.sync(samplers[key]);
+      const set = SAMPLER_KEYS.filter((key) => samplers[key] !== null);
+      summary.textContent = set.length ? set.map((key) => `${SPECS[key].label} ${samplers[key]}`).join(", ") : "Inherits everything";
+    }
+  };
+}
+
+// src/ui/settings/models.ts
+var PREFILL_HINT = 'For models that reject an assistant prefill. Sends it as a user message that starts with "Begin your response with:".';
+function toolGroup(title, hint, tools, ...children) {
+  const node = group(title, hint, ...children);
+  node.querySelector(".lr-group-head").append(el("div", "lr-group-tools", ...tools));
+  return node;
+}
+function setRefreshing(button, refreshing) {
+  button.classList.toggle("lr-busy", refreshing);
+  button.setAttribute("aria-busy", String(refreshing));
+}
+function mountModels({ store, sendToBackend, log }) {
+  let connections = null;
+  let imageConnections = null;
+  function save(patch) {
+    log.info(`settings: save ${JSON.stringify(patch)}`);
+    store.save(patch);
+  }
+  function modelOverride(key) {
+    return textSetting({
+      label: "Model override",
+      placeholder: "(use connection default)",
+      isPending: () => store.isPending(key),
+      isRejected: () => store.isRejected(key),
+      save(text) {
+        save({ [key]: text || null });
+        return null;
+      }
+    });
+  }
+  function textModel(keys, copy, tools) {
+    const picker = connectionPicker({ label: "Connection", none: copy.none, noun: "connections", onPick: (id) => save({ [keys.connection]: id }) });
+    const model = modelOverride(keys.model);
+    const prefill = switchField("Prefill compatibility", PREFILL_HINT, false, (checked) => save({ [keys.prefill]: checked }));
+    const samplers = samplerBlock(copy.samplers, (next, key) => {
+      log.info(`settings: ${keys.samplers} ${key} changed`);
+      store.save({ [keys.samplers]: next });
+    });
+    const reset = iconButton("undo", `Reset ${copy.title.toLowerCase()}`, () => {
+      if (!confirm(copy.reset))
+        return;
+      model.discard();
+      save({ [keys.connection]: null, [keys.model]: null, [keys.samplers]: DEFAULT_SAMPLERS });
+    });
+    return {
+      root: toolGroup(copy.title, copy.hint, [...tools, reset], picker.root, model.root, prefill.root, samplers.root),
+      sync() {
+        const settings = store.get();
+        picker.sync(connections, settings?.[keys.connection] ?? null);
+        if (!settings)
+          return;
+        model.sync(settings[keys.model] ?? "");
+        prefill.input.checked = settings[keys.prefill];
+        samplers.sync(settings[keys.samplers]);
+      },
+      destroy: picker.destroy
+    };
+  }
+  const refresh = iconButton("refresh", "Refresh connections", () => {
+    setRefreshing(refresh, true);
+    log.info("settings: refresh connections");
+    sendToBackend({ type: "request_connections_list" });
+  });
+  const aux = textModel({ connection: "auxConnectionId", model: "auxModelOverride", samplers: "auxSamplers", prefill: "auxPrefillCompat" }, {
+    title: "Auxiliary model",
+    none: "Use default connection",
+    hint: "Runs the axLLM calls a card makes for status windows and other side work.",
+    samplers: "Empty values come from the connection preset.",
+    reset: "Reset auxiliary model settings to defaults? Connection, model override, and all samplers will be cleared."
+  }, [refresh]);
+  const submodel = textModel({ connection: "submodelConnectionId", model: "submodelModelOverride", samplers: "submodelSamplers", prefill: "submodelPrefillCompat" }, {
+    title: "Submodel",
+    none: "Inherit from Aux Model",
+    hint: "Runs the submodel calls made by V2 triggers. Anything left empty falls back to the auxiliary model.",
+    samplers: "Empty values come from the auxiliary model.",
+    reset: "Reset submodel settings to defaults? Connection, model override, and all submodel samplers will be cleared (falls back to Aux Model)."
+  }, []);
+  const imagePicker = connectionPicker({
+    label: "Image connection",
+    none: "Use default image connection",
+    noneAlways: true,
+    noun: "image connections",
+    onPick: (id) => save({ imageConnectionId: id })
+  });
+  const imageModel = modelOverride("imageModelOverride");
+  const novelAi = novelAiBlock((next, key) => {
+    log.info(`settings: naiSettings ${key} changed`);
+    store.save({ naiSettings: next });
+  }, { isPending: () => store.isPending("naiSettings"), isRejected: () => store.isRejected("naiSettings") });
+  const refreshImages = iconButton("refresh", "Refresh image connections", () => {
+    setRefreshing(refreshImages, true);
+    log.info("settings: refresh image connections");
+    sendToBackend({ type: "request_image_connections_list" });
+  });
+  const resetImages = iconButton("undo", "Reset image connection and model", () => {
+    imageModel.discard();
+    save({ imageConnectionId: null, imageModelOverride: null });
+  });
+  const image = toolGroup("Image generation", "Used when a card generates images from Lua.", [refreshImages, resetImages], imagePicker.root, imageModel.root, novelAi.root);
+  function sync() {
+    aux.sync();
+    submodel.sync();
+    const settings = store.get();
+    imagePicker.sync(imageConnections, settings?.imageConnectionId ?? null);
+    if (!settings)
+      return;
+    imageModel.sync(settings.imageModelOverride ?? "");
+    novelAi.sync(settings.naiSettings);
+  }
+  return {
+    root: el("div", "lr-stack", el("p", "lr-muted", "Changes save right away. Text saves on Enter or when you leave the field."), el("div", "lr-stack lr-columns", aux.root, el("div", "lr-stack", submodel.root, image))),
+    sync,
+    setConnections(next) {
+      connections = next;
+      setRefreshing(refresh, false);
+      sync();
+    },
+    setImageConnections(next) {
+      imageConnections = next;
+      setRefreshing(refreshImages, false);
+      sync();
+    },
+    destroy() {
+      aux.destroy();
+      submodel.destroy();
+      imagePicker.destroy();
+    }
+  };
+}
+
+// src/ui/settings/repair.ts
+var TASK_ID = "repair";
+function resultText(result, error) {
+  const details = [
+    [result.staleCharRegexDeleted, "character regex row", "deleted"],
+    [result.staleModuleRegexDeleted, "module regex row", "deleted"],
+    [result.deadJournalsCleared, "journal", "cleared"],
+    [result.charactersRetranslated, "character", "re-translated"],
+    [result.charactersSkippedLegacy, "pre-0.3 card", "skipped (import again)"],
+    [result.modulesReattached, "module", "reattached"],
+    [result.modulesScrubbed, "dangling reference", "removed"]
+  ].filter(([count]) => count > 0).map(([count, noun, done]) => `${plural2(count, noun)} ${done}`).join(", ");
+  if (error !== undefined)
+    return `Repair failed: ${sentence2(error)}${details ? ` ${details}.` : ""}`;
+  return `Repair complete (${result.elapsedMs}ms): ${details ? `${details}.` : "Nothing to repair."}`;
+}
+function mountRepair({ activity, sendToBackend, log }) {
+  const choices = {
+    applyStaleCharRegex: true,
+    applyStaleModuleRegex: true,
+    applyDeadJournals: true,
+    applyForceRetranslate: false
+  };
+  let summary = null;
+  let cards = null;
+  let modules = null;
+  let applyButton = null;
+  let retranslateCount = null;
+  const scanButton = button("Scan for problems", scan, { icon: "search" });
+  const status = el("p", "lr-muted", "No scan run yet.");
+  status.setAttribute("role", "status");
+  const body = el("div", "lr-stack");
+  const root = group("Repair", "Fixes cards that stopped working after a failed migration, manual edits or an old version.", el("div", "lr-actions", scanButton), status, body);
+  const cardIds = () => cards?.getSelectedValues() ?? [];
+  const moduleIds = () => modules?.getSelectedValues() ?? [];
+  function plan() {
+    const lines = [];
+    if (!summary)
+      return { lines, deletesRows: false, retranslates: false };
+    if (choices.applyStaleCharRegex && summary.staleCharRegex > 0)
+      lines.push(`delete ${plural2(summary.staleCharRegex, "stale character regex row")}`);
+    if (choices.applyStaleModuleRegex && summary.staleModuleRegex > 0)
+      lines.push(`delete ${plural2(summary.staleModuleRegex, "stale module regex row")}`);
+    const deletesRows = lines.length > 0;
+    if (choices.applyDeadJournals && summary.deadJournals > 0)
+      lines.push(`clear ${plural2(summary.deadJournals, "dead journal")}`);
+    const picked = new Set(moduleIds());
+    const attachments = (missing) => summary.moduleTargets.filter((target) => picked.has(target.moduleId) && target.missing === missing).reduce((sum, target) => sum + target.attachmentCount, 0);
+    const retranslates = choices.applyForceRetranslate && (cardIds().length > 0 || picked.size > 0);
+    if (retranslates) {
+      const live = attachments(false);
+      const missing = attachments(true);
+      const steps = [
+        cardIds().length > 0 && `re-translate ${plural2(cardIds().length, "selected character")}`,
+        live > 0 && `refresh ${plural2(live, "selected module attachment")}`,
+        missing > 0 && `scrub ${plural2(missing, "dangling ref")}`
+      ].filter(Boolean);
+      lines.push(`${steps.join(" + ") || `check ${plural2(picked.size, "selected module")}`} (slow)`);
+    }
+    return { lines, deletesRows, retranslates };
+  }
+  function refresh() {
+    const scanning = activity.running("repair-scan");
+    const applying = activity.running("repair-apply");
+    setButtonBusy(scanButton, scanning ? "Scanning…" : summary || body.childElementCount ? "Scan again" : "Scan for problems", scanning, activity.blocked());
+    if (retranslateCount)
+      retranslateCount.textContent = `${plural2(cardIds().length, "card")} · ${plural2(moduleIds().length, "module")}`;
+    if (applyButton)
+      setButtonBusy(applyButton, applying ? "Applying…" : "Apply repair", applying, applying || currentTask() !== null || plan().lines.length === 0);
+  }
+  function clearBody() {
+    cards?.destroy();
+    modules?.destroy();
+    summary = null;
+    cards = modules = applyButton = retranslateCount = null;
+    body.replaceChildren();
+  }
+  function scan() {
+    if (activity.blocked())
+      return;
+    log.info("settings: repair scan requested");
+    clearBody();
+    status.textContent = "Scanning…";
+    activity.set("repair-scan", true);
+    sendToBackend({ type: "request_repair_scan" });
+  }
+  function choice(key, label, hint, count, disabled) {
+    const input = el("input", "lr-check");
+    input.type = "checkbox";
+    input.checked = choices[key];
+    input.disabled = disabled;
+    input.addEventListener("change", () => {
+      choices[key] = input.checked;
+      refresh();
+    });
+    const row = el("label", "lr-row lr-repair-choice", input, el("span", "lr-row-copy", el("strong", "", label), hint ? el("small", "lr-muted", hint) : null), count);
+    row.toggleAttribute("data-disabled", disabled);
+    return row;
+  }
+  function targetPicker(title, note, items, noun) {
+    const picker = createChipMultiSelect({
+      items,
+      selectedValues: items.filter((item) => !item.disabled).map((item) => item.value),
+      placeholder: `Search ${noun}… (${items.length})`,
+      searchPlaceholder: `Search ${noun} by name or ID…`,
+      emptySearchMessage: `No matching ${noun}`,
+      emptySelectionMessage: `No ${noun} selected`,
+      collapsedChipLimit: 6,
+      onChange: refresh
+    });
+    const section = el("section", "lr-stack lr-stack-tight", el("div", "lr-field-copy", el("span", "lr-field-label", title), note ? el("small", "lr-muted", note) : null), picker.root);
+    section.setAttribute("aria-label", title);
+    return { root: section, picker };
+  }
+  function showScan(next) {
+    summary = next;
+    const clean = next.staleCharRegex + next.staleModuleRegex + next.deadJournals + next.cardTargets.length + next.moduleTargets.length === 0;
+    status.textContent = clean ? "No issues detected." : `Scan complete (${next.elapsedMs}ms). Choose what to fix.`;
+    const count = (value) => badge(String(value), value > 0 ? "warn" : "neutral");
+    retranslateCount = badge("", "bad");
+    const targets = [];
+    if (next.cardTargets.length + next.moduleTargets.length > 0) {
+      const legacy = next.cardTargets.filter((target) => !target.canRetranslate).length;
+      const cardSection = targetPicker(`Cards (${next.charactersToRetranslate} repairable)`, legacy > 0 ? `${plural2(legacy, "legacy card")} cannot be repaired. Import ${legacy === 1 ? "it" : "them"} again instead.` : null, next.cardTargets.map((target) => ({
+        value: target.characterId,
+        label: target.characterName,
+        title: `${target.characterName}
+${target.characterId}`,
+        secondary: target.canRetranslate ? plural2(target.attachedModuleCount, "attached module") : "Legacy card - re-import required",
+        disabled: !target.canRetranslate
+      })), "cards");
+      const moduleSection = targetPicker(`Modules (${next.moduleTargets.length} in use)`, null, [...next.moduleTargets].sort((a, b) => Number(a.missing) - Number(b.missing)).map((target) => {
+        const label = target.moduleName ?? `Missing module ${target.moduleId.slice(0, 8)}…`;
+        return {
+          value: target.moduleId,
+          label,
+          title: `${label}
+${target.moduleId}`,
+          danger: target.missing,
+          group: target.missing ? "Missing references" : "Available modules",
+          secondary: plural2(target.attachmentCount, target.missing ? "dangling reference" : "character attachment")
+        };
+      }), "modules");
+      cards = cardSection.picker;
+      modules = moduleSection.picker;
+      targets.push(el("p", "lr-muted", "Force re-translate works on the cards and modules below. Modules are refreshed on every character that uses them. Missing modules are removed from those characters."), cardSection.root, moduleSection.root);
+    }
+    applyButton = button("Apply repair", apply, { variant: "danger", icon: "wrench" });
+    body.replaceChildren(el("div", "lr-list", choice("applyStaleCharRegex", "Stale character regex rows", "Their character no longer has LumiRealm data.", count(next.staleCharRegex), next.staleCharRegex === 0), choice("applyStaleModuleRegex", "Stale module regex rows", "Their module is gone.", count(next.staleModuleRegex), next.staleModuleRegex === 0), choice("applyDeadJournals", "Dead image journals", "Upload records whose owner is gone.", count(next.deadJournals), next.deadJournals === 0), choice("applyForceRetranslate", "Force re-translate", "Rebuilds the selected cards and modules. Slow.", retranslateCount, next.charactersToRetranslate === 0 && next.moduleTargets.length === 0)), ...targets, el("div", "lr-actions", applyButton));
+  }
+  function apply() {
+    if (currentTask() || activity.running("repair-apply"))
+      return;
+    const { lines, deletesRows, retranslates } = plan();
+    if (lines.length === 0)
+      return;
+    const warnings = `${deletesRows ? "Deleted rows cannot be recovered. " : ""}${retranslates ? "Re-translation may take a while for large libraries." : ""}`;
+    if (!confirm(`Apply repair? This will:
+
+• ${lines.join(`
+• `)}
+
+${warnings}`.trim()))
+      return;
+    if (!startTask({ id: TASK_ID, kind: "repair", label: "Repair" }))
+      return;
+    log.info(`settings: repair apply requested cards=${cardIds().length} modules=${moduleIds().length}`);
+    cards?.setDisabled(true);
+    modules?.setDisabled(true);
+    for (const input of body.querySelectorAll(".lr-repair-choice input"))
+      input.disabled = true;
+    status.textContent = "Applying…";
+    activity.set("repair-apply", true);
+    sendToBackend({ type: "apply_repair", options: { ...choices, characterIds: [...cardIds()], moduleIds: [...moduleIds()] } });
+  }
+  function onApplied(result, error) {
+    log.info(`settings: repair result elapsed=${result.elapsedMs}ms${error ? ` error=${error}` : ""}`);
+    clearBody();
+    const tone = error === undefined ? "good" : "bad";
+    status.textContent = "";
+    body.append(notice(resultText(result, error), { tone }));
+    finishTask(TASK_ID);
+    activity.set("repair-apply", false);
+    refresh();
+  }
+  activity.subscribe(refresh);
   refresh();
-  const observer = new MutationObserver(refresh);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
-  return () => {
-    observer.disconnect();
-    list.remove();
+  return {
+    root,
+    handleBackendMessage(msg) {
+      if (msg.type === "repair_apply_result")
+        onApplied(msg.result, msg.error);
+      else if (msg.type === "repair_scan_result") {
+        log.info(`settings: repair scan result${msg.error ? ` error=${msg.error}` : ""}`);
+        clearBody();
+        if (msg.error)
+          status.textContent = `Scan failed: ${sentence2(msg.error)}`;
+        else
+          showScan(msg.summary);
+        activity.set("repair-scan", false);
+        refresh();
+      }
+    },
+    destroy() {
+      cards?.destroy();
+      modules?.destroy();
+    }
+  };
+}
+
+// src/ui/settings/store.ts
+function createSettingsStore(send) {
+  const listeners = [];
+  const { edit, renew, ...state } = createPendingState(() => {
+    for (const listener of listeners)
+      listener();
+  });
+  let closed = false;
+  return {
+    ...state,
+    save(patch) {
+      if (closed)
+        return;
+      edit(normalizeSettingsPatch(patch));
+      send({ type: "update_settings", patch });
+    },
+    resend() {
+      const patch = renew();
+      if (patch)
+        send({ type: "update_settings", patch });
+    },
+    subscribe(listener) {
+      listeners.push(listener);
+    },
+    close() {
+      closed = true;
+      listeners.length = 0;
+    }
+  };
+}
+
+// src/ui/settings/index.ts
+var SECTIONS2 = [
+  { id: "models", label: "Models" },
+  { id: "behavior", label: "Behavior" },
+  { id: "maintenance", label: "Maintenance" },
+  { id: "diagnostics", label: "Diagnostics" }
+];
+function mountSettings({ root, sendToBackend, log }) {
+  log.info("settings: mount");
+  const store = createSettingsStore(sendToBackend);
+  const activity = createActivity();
+  const models = mountModels({ store, sendToBackend, log });
+  const diagnostics = mountDiagnostics({ store, sendToBackend, log });
+  const cleanup = mountCleanup({ activity, sendToBackend, log });
+  const repair = mountRepair({ activity, sendToBackend, log });
+  let saveError = null;
+  let connections = null;
+  const behaviorSwitch = (key, label, hint) => switchField(label, hint, false, (checked) => {
+    log.info(`settings: save ${key}=${checked}`);
+    store.save({ [key]: checked });
+  });
+  const legacyMedia = behaviorSwitch("legacyMediaFindings", "Legacy media findings", "Asset macros only match exact names, as in older Risu versions. Turn on only if a card needs it.");
+  const skipThumbnails = behaviorSwitch("skipAssetThumbnails", "Skip asset thumbnails", "Imports upload faster and take less disk space. Lumiverse shows the full-size image where it would use a thumbnail. Affects future imports only.");
+  const behavior = el("div", "lr-stack lr-columns", group("Risu parity", null, legacyMedia.root), group("Imports", null, skipThumbnails.root));
+  const failure = el("div");
+  const summary = el("p", "lr-muted lr-aux-summary");
+  const pills = segments("pills", "Settings sections", SECTIONS2, select);
+  const contents = {
+    models: models.root,
+    behavior,
+    maintenance: el("div", "lr-stack lr-columns", cleanup.root, repair.root),
+    diagnostics: diagnostics.root
+  };
+  const loading = { models: skeleton(4, "Loading settings"), behavior: skeleton(2, "Loading settings") };
+  const panels = new Map;
+  for (const { id } of SECTIONS2) {
+    const tab = pills.button(id);
+    const panel = el("div", "", id in loading ? loading[id] : null, contents[id]);
+    panel.id = `lumirealm-settings-${id}`;
+    tab.id = `${panel.id}-tab`;
+    tab.setAttribute("aria-controls", panel.id);
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", tab.id);
+    panels.set(id, panel);
+  }
+  const stack = el("div", "lr-stack lr-settings", pills.root, failure, summary, ...panels.values());
+  root.append(stack);
+  function select(id) {
+    pills.select(id);
+    summary.hidden = id !== "diagnostics";
+    for (const [key, panel] of panels)
+      panel.hidden = key !== id;
+    root.scrollTop = 0;
+  }
+  function renderSaveFailure() {
+    if (!store.isRejected()) {
+      failure.replaceChildren();
+      return;
+    }
+    if (failure.childElementCount)
+      return;
+    const message = saveError ?? "LumiRealm did not confirm it";
+    saveError = null;
+    failure.replaceChildren(notice(`${sentence2(message)} Try again.`, {
+      tone: "bad",
+      title: "Your last change was not saved",
+      onDismiss() {
+        store.clearRejected();
+        failure.replaceChildren();
+      }
+    }));
+  }
+  function renderLoadFailure(message) {
+    const retry = button("Try again", () => {
+      failure.replaceChildren();
+      sendToBackend({ type: "request_settings" });
+    });
+    failure.replaceChildren(notice(sentence2(message), { tone: "bad", title: "Settings could not be loaded", actions: [retry] }));
+  }
+  function renderSummary() {
+    const settings = store.get();
+    summary.textContent = settings ? `Auxiliary connection: ${describeConnection(connections, settings.auxConnectionId)} · Model: ${settings.auxModelOverride ?? "(use connection default)"}` : "Auxiliary connection: Loading…";
+  }
+  function requestSettings() {
+    sendToBackend({ type: "request_settings" });
+    sendToBackend({ type: "request_connections_list" });
+    sendToBackend({ type: "request_image_connections_list" });
+  }
+  function sync() {
+    const settings = store.get();
+    for (const key of ["models", "behavior"]) {
+      loading[key].hidden = settings !== null;
+      contents[key].hidden = settings === null;
+    }
+    models.sync();
+    diagnostics.sync();
+    if (settings) {
+      legacyMedia.input.checked = settings.legacyMediaFindings;
+      skipThumbnails.input.checked = settings.skipAssetThumbnails;
+    }
+    renderSaveFailure();
+    renderSummary();
+  }
+  store.subscribe(sync);
+  select("models");
+  sync();
+  sendToBackend({ type: "log_request_state" });
+  requestSettings();
+  log.info("settings: ready");
+  return {
+    showMaintenance() {
+      select("maintenance");
+      cleanup.reveal();
+    },
+    handleBackendMessage(msg) {
+      switch (msg.type) {
+        case "settings_pushed":
+          log.info(`settings: received auxConnectionId=${msg.settings.auxConnectionId ?? "<default>"} auxModelOverride=${msg.settings.auxModelOverride ?? "<connection>"}`);
+          store.receive(msg.settings);
+          break;
+        case "connections_list_pushed":
+          log.info(`settings: received ${msg.connections.length} connections`);
+          connections = msg.connections;
+          models.setConnections(msg.connections);
+          renderSummary();
+          break;
+        case "image_connections_list_pushed":
+          log.info(`settings: received ${msg.connections.length} image connections`);
+          models.setImageConnections(msg.connections);
+          break;
+        case "error":
+          if (msg.sessionId)
+            break;
+          if (!store.get()) {
+            log.warn(`settings: load failed: ${msg.message}`);
+            renderLoadFailure(msg.message);
+          } else if (store.hasPending()) {
+            log.warn(`settings: save failed: ${msg.message}`);
+            saveError = msg.message;
+            store.reject();
+          }
+          break;
+        default:
+          cleanup.handleBackendMessage(msg);
+          repair.handleBackendMessage(msg);
+          diagnostics.handleBackendMessage(msg);
+      }
+    },
+    onReconnect() {
+      log.info("settings: reconnected");
+      store.resend();
+      diagnostics.onReconnect();
+      requestSettings();
+    },
+    destroy() {
+      log.info("settings: destroy");
+      store.close();
+      activity.destroy();
+      models.destroy();
+      cleanup.destroy();
+      repair.destroy();
+      diagnostics.destroy();
+      root.replaceChildren();
+    }
   };
 }
 
@@ -40336,25 +37293,14 @@ function mountCompatWarnings(parent, before) {
 var sidebar_default = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-pyramid-icon lucide-pyramid"><path d="M2.5 16.88a1 1 0 0 1-.32-1.43l9-13.02a1 1 0 0 1 1.64 0l9 13.01a1 1 0 0 1-.32 1.44l-8.51 4.86a2 2 0 0 1-1.98 0Z"/><path d="M12 2v20"/></svg>';
 
 // src/ui/sidebar.ts
-var SUB_TABS2 = [
-  { id: "import", label: "Import", title: "Import cards and manage modules." },
-  { id: "viewer", label: "Viewer", title: "Inspect character and module contents." },
-  { id: "state", label: "State", title: "Variables, toggles, and persistent UIs for the active chat." },
-  { id: "settings", label: "Settings", title: "Aux model, parity toggles, and diagnostic logs." }
+var TABS = [
+  { id: "library", label: "Library", icon: "library", title: "Your characters and modules, and importing new ones." },
+  { id: "inspect", label: "Inspect", icon: "inspect", title: "Look inside a character or module." },
+  { id: "chat", label: "Chat", icon: "chat", title: "Toggles and variables for the open chat." }
 ];
-var STATE_SUB_TABS = [
-  { id: "variables", label: "Variables", title: "Live macro variables." },
-  { id: "toggles", label: "Toggles", title: "Custom toggles." }
-];
+var VIEW_IDS = ["library", "inspect", "chat", "settings"];
 function createSidebar(opts) {
   const { ctx, sendToBackend, log } = opts;
-  const openWorldBookEditor = async (worldBookId, entryId) => {
-    const surfaces = ctx.host.surfaces;
-    if (!surfaces)
-      throw new Error("Lumiverse host action API is unavailable");
-    await surfaces.invoke({ kind: "modal", id: "world_book_editor" }, { id: worldBookId, ...entryId ? { entryId } : {} });
-  };
-  log.info("sidebar: registering single drawer tab");
   const tab = ctx.ui.registerDrawerTab({
     id: "lumirealm",
     title: "LumiRealm",
@@ -40369,491 +37315,172 @@ function createSidebar(opts) {
       "translate",
       "lua",
       "lumirealm",
-      "persistent",
-      "portal",
-      "overlay",
+      "realm",
       "variables",
       "vars",
+      "toggles",
+      "assets",
+      "triggers",
       "settings",
-      "aux"
+      "aux",
+      "logs",
+      "repair"
     ],
     iconSvg: sidebar_default
   });
-  const root = tab.root;
-  root.classList.add("lr-sidebar");
-  const headerEl = document.createElement("div");
-  headerEl.className = "lr-sidebar-header";
-  root.appendChild(headerEl);
-  const navEl = document.createElement("div");
-  navEl.className = "lr-sidebar-nav";
-  navEl.setAttribute("role", "tablist");
-  root.appendChild(navEl);
-  const unmountCompatWarnings = mountCompatWarnings(root, navEl);
-  const navButtons = new Map;
-  for (const sub of SUB_TABS2) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "lr-sidebar-nav-btn";
-    btn.textContent = sub.label;
-    btn.title = sub.title;
-    btn.dataset["subtab"] = sub.id;
-    btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", "false");
-    btn.addEventListener("click", () => {
-      activateSubTab(sub.id);
-    });
-    navEl.appendChild(btn);
-    navButtons.set(sub.id, btn);
-  }
-  const panelsHost = document.createElement("div");
-  panelsHost.className = "lr-sidebar-panels";
-  root.appendChild(panelsHost);
-  const panelHosts = new Map;
-  const panels = new Map;
-  for (const sub of SUB_TABS2) {
-    const host = document.createElement("div");
-    host.className = "lr-sidebar-panel";
-    host.dataset["subtab"] = sub.id;
+  const tabs = segments("tabs", "LumiRealm", TABS, show);
+  const headerActions = el("div", "lr-actions");
+  const gear = iconButton("settings", "LumiRealm settings", () => show(view === "settings" ? lastTab : "settings"));
+  const banners = el("div", "lr-banners");
+  const views = el("div", "lr-views");
+  const root = el("div", "lr-root", el("header", "lr-bar", tabs.root, headerActions, gear), banners, views);
+  tab.root.append(root);
+  const unmountCompatWarnings = mountCompatWarnings(banners);
+  const hosts = new Map;
+  for (const id of VIEW_IDS) {
+    const host = el("div", "lr-view");
+    host.dataset["view"] = id;
+    host.id = `lumirealm-view-${id}`;
     host.hidden = true;
-    panelsHost.appendChild(host);
-    panelHosts.set(sub.id, host);
-  }
-  let activeSubTab = opts.initialTab ?? "import";
-  let cachedActiveChatId = null;
-  function ensurePanelMounted(id) {
-    const existing = panels.get(id);
-    if (existing)
-      return existing;
-    const host = panelHosts.get(id);
-    if (!host) {
-      throw new Error(`sidebar: missing host for sub-tab ${id}`);
+    if (id === "settings") {
+      host.setAttribute("role", "region");
+      host.setAttribute("aria-label", "Settings");
+      gear.setAttribute("aria-controls", host.id);
+    } else {
+      const button = tabs.button(id);
+      button.id = `lumirealm-tab-${id}`;
+      button.setAttribute("aria-controls", host.id);
+      host.setAttribute("role", "tabpanel");
+      host.setAttribute("aria-labelledby", button.id);
     }
-    let handle;
+    hosts.set(id, host);
+    views.append(host);
+  }
+  const panels = new Map;
+  const scroll = new Map;
+  let view = opts.initialView ?? "library";
+  let lastTab = view === "settings" ? "library" : view;
+  let activeChatId = null;
+  let lastActiveChat = null;
+  let lastCards = null;
+  async function openWorldBookEditor(worldBookId, entryId) {
+    const surfaces = ctx.host.surfaces;
+    if (!surfaces)
+      throw new Error("Lumiverse host action API is unavailable");
+    await surfaces.invoke({ kind: "modal", id: "world_book_editor" }, { id: worldBookId, ...entryId ? { entryId } : {} });
+  }
+  function inspect(source) {
+    show("inspect");
+    panels.get("inspect").showSource(source);
+  }
+  function mountPanel(id) {
+    const deps = { root: hosts.get(id), sendToBackend, log };
     switch (id) {
-      case "import": {
-        const modulesHandle = mountModulesPanel({
-          root: host,
-          sendToBackend,
-          log,
-          mountCharactersHeader: (slotRoot) => mountCardsPanel({
-            root: slotRoot,
-            ctx,
-            sendToBackend,
-            log,
-            ...opts.onImportStart ? { onImportStart: opts.onImportStart } : {},
-            ...opts.onImportError ? { onImportError: opts.onImportError } : {},
-            ...opts.onUploadProgress ? { onUploadProgress: opts.onUploadProgress } : {}
-          }),
-          ...opts.onModuleImportStart ? { onImportStart: opts.onModuleImportStart } : {},
-          ...opts.onImportError ? { onImportError: opts.onImportError } : {},
-          ...opts.onUploadProgress ? { onUploadProgress: opts.onUploadProgress } : {}
-        });
-        handle = {
-          handleBackendMessage(msg) {
-            modulesHandle.handleBackendMessage(msg);
-          },
-          destroy() {
-            try {
-              modulesHandle.destroy();
-            } catch {}
-            try {
-              host.replaceChildren();
-            } catch {}
-          }
-        };
-        break;
-      }
-      case "viewer":
-        handle = mountViewerPanel({ root: host, sendToBackend, log, openWorldBookEditor });
-        break;
-      case "state": {
-        let activateSub = function(id) {
-          for (const [navId, btn] of subBtns) {
-            const sel = navId === id;
-            btn.classList.toggle("lr-subnav-btn-active", sel);
-            btn.setAttribute("aria-selected", sel ? "true" : "false");
-          }
-          for (const [hostId, h] of subHosts) {
-            h.hidden = hostId !== id;
-          }
-          activeSub = id;
-          ensureSubMounted(id);
-        }, ensureSubMounted = function(id) {
-          const existing = subHandles.get(id);
-          if (existing)
-            return existing;
-          const h = subHosts.get(id);
-          if (!h)
-            throw new Error(`state-subtab missing host ${id}`);
-          let sub;
-          switch (id) {
-            case "variables":
-              sub = mountVariablesPanel({ root: h, sendToBackend, log });
-              if (sub.setActiveChatId)
-                sub.setActiveChatId(cachedActiveChatId);
-              break;
-            case "toggles":
-              sub = mountTogglesPanel({ root: h, sendToBackend, log });
-              if (sub.setActiveChatId)
-                sub.setActiveChatId(cachedActiveChatId);
-              break;
-            default: {
-              const ex = id;
-              throw new Error(`state-subtab unknown ${ex}`);
-            }
-          }
-          subHandles.set(id, sub);
-          return sub;
-        };
-        const subNav = document.createElement("div");
-        subNav.className = "lr-subnav";
-        subNav.setAttribute("role", "tablist");
-        host.appendChild(subNav);
-        const subPanelsHost = document.createElement("div");
-        subPanelsHost.className = "lr-subnav-panels";
-        host.appendChild(subPanelsHost);
-        const subBtns = new Map;
-        const subHosts = new Map;
-        const subHandles = new Map;
-        let activeSub = "variables";
-        for (const def of STATE_SUB_TABS) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "lr-subnav-btn";
-          btn.textContent = def.label;
-          btn.title = def.title;
-          btn.setAttribute("role", "tab");
-          btn.setAttribute("aria-selected", "false");
-          btn.addEventListener("click", () => activateSub(def.id));
-          subNav.appendChild(btn);
-          subBtns.set(def.id, btn);
-          const subHost = document.createElement("div");
-          subHost.className = "lr-subnav-panel";
-          subHost.dataset["subnav"] = def.id;
-          subHost.hidden = true;
-          subPanelsHost.appendChild(subHost);
-          subHosts.set(def.id, subHost);
-        }
-        ensureSubMounted("variables");
-        activateSub(activeSub);
-        handle = {
-          handleBackendMessage(msg) {
-            for (const sub of subHandles.values()) {
-              try {
-                sub.handleBackendMessage(msg);
-              } catch (err) {
-                log.error("state subpanel msg threw:", err);
-              }
-            }
-          },
-          setActiveChatId(chatId) {
-            for (const sub of subHandles.values()) {
-              if (sub.setActiveChatId) {
-                try {
-                  sub.setActiveChatId(chatId);
-                } catch (err) {
-                  log.error("state subpanel chat threw:", err);
-                }
-              }
-            }
-          },
-          destroy() {
-            for (const sub of subHandles.values()) {
-              try {
-                sub.destroy();
-              } catch {}
-            }
-            try {
-              host.replaceChildren();
-            } catch {}
-          }
-        };
-        break;
-      }
-      case "settings": {
-        const settingsHandle = mountSettingsPanel({ root: host, sendToBackend, log });
-        handle = {
-          handleBackendMessage(msg) {
-            settingsHandle.handleBackendMessage(msg);
-          },
-          destroy() {
-            try {
-              settingsHandle.destroy();
-            } catch {}
-            try {
-              host.replaceChildren();
-            } catch {}
-          }
-        };
-        break;
-      }
-      default: {
-        const exhaustive = id;
-        throw new Error(`sidebar: unknown sub-tab ${exhaustive}`);
-      }
+      case "library":
+        return mountLibrary({ ...deps, ...opts, root: deps.root, onInspect: inspect });
+      case "inspect":
+        return mountInspect({ ...deps, openWorldBookEditor });
+      case "chat":
+        return mountChat(deps);
+      case "settings":
+        return mountSettings(deps);
     }
-    panels.set(id, handle);
-    log.info(`sidebar: panel mounted id=${id}`);
-    return handle;
   }
-  function activateSubTab(id) {
-    if (id !== activeSubTab) {
-      const prevHost = panelHosts.get(activeSubTab);
-      if (prevHost)
-        prevHost.hidden = true;
-    }
-    for (const [navId, btn] of navButtons) {
-      const selected = navId === id;
-      btn.classList.toggle("lr-sidebar-nav-btn-active", selected);
-      btn.setAttribute("aria-selected", selected ? "true" : "false");
-    }
-    activeSubTab = id;
-    ensurePanelMounted(id);
-    const host = panelHosts.get(id);
-    if (host)
-      host.hidden = false;
+  function ensureMounted(id) {
+    if (panels.has(id))
+      return;
+    const panel = mountPanel(id);
+    panels.set(id, panel);
+    panel.setActiveChatId?.(activeChatId);
+    for (const msg of [lastCards, lastActiveChat])
+      if (msg)
+        panel.handleBackendMessage(msg);
   }
-  ensurePanelMounted("import");
-  activateSubTab(activeSubTab);
-  function handleBackendMessage(msg) {
-    if (msg.type === "open_settings_cleanup") {
+  function show(id) {
+    const previous = hosts.get(view);
+    if (!previous.hidden)
+      scroll.set(view, previous.scrollTop);
+    view = id;
+    if (id !== "settings")
+      lastTab = id;
+    tabs.select(id === "settings" ? null : id);
+    gear.setAttribute("aria-pressed", String(id === "settings"));
+    ensureMounted(id);
+    for (const [key, host] of hosts)
+      host.hidden = key !== id;
+    hosts.get(id).scrollTop = scroll.get(id) ?? 0;
+  }
+  const offConnected = ctx.events.on("CONNECTED", () => {
+    for (const [id, panel] of panels) {
       try {
-        tab.activate();
+        panel.onReconnect?.();
       } catch (err) {
-        log.warn("sidebar: tab.activate threw", err);
-      }
-      if (activeSubTab !== "settings")
-        activateSubTab("settings");
-    }
-    for (const handle of panels.values()) {
-      try {
-        handle.handleBackendMessage(msg);
-      } catch (err) {
-        log.error("sidebar: panel handleBackendMessage threw:", err);
+        log.error(`sidebar: ${id} panel threw on reconnect`, err);
       }
     }
-  }
-  function setActiveChatId(chatId) {
-    cachedActiveChatId = chatId;
-    for (const handle of panels.values()) {
-      if (handle.setActiveChatId) {
-        try {
-          handle.setActiveChatId(chatId);
-        } catch (err) {
-          log.error("sidebar: panel setActiveChatId threw:", err);
-        }
-      }
-    }
-  }
-  function destroy() {
-    log.info("sidebar: destroy");
-    for (const handle of panels.values()) {
-      try {
-        handle.destroy();
-      } catch {}
-    }
-    panels.clear();
-    unmountCompatWarnings();
-    try {
-      tab.destroy();
-    } catch {}
-  }
+  });
+  ensureMounted("library");
+  show(view);
   return {
-    handleBackendMessage,
-    setActiveChatId,
-    setActiveSubTab: activateSubTab,
-    getActiveSubTab: () => activeSubTab,
-    headerRoot: headerEl,
-    destroy
+    handleBackendMessage(msg) {
+      if (msg.type === "set_active_chat")
+        lastActiveChat = msg;
+      if (msg.type === "cards_updated")
+        lastCards = msg;
+      if (msg.type === "open_settings_cleanup") {
+        try {
+          tab.activate();
+        } catch (err) {
+          log.warn("sidebar: tab.activate threw", err);
+        }
+        show("settings");
+        panels.get("settings").showMaintenance();
+      }
+      for (const [id, panel] of panels) {
+        try {
+          panel.handleBackendMessage(msg);
+        } catch (err) {
+          log.error(`sidebar: ${id} panel threw on ${msg.type}`, err);
+        }
+      }
+    },
+    setActiveChatId(chatId) {
+      activeChatId = chatId;
+      for (const [id, panel] of panels) {
+        try {
+          panel.setActiveChatId?.(chatId);
+        } catch (err) {
+          log.error(`sidebar: ${id} panel threw on chat change`, err);
+        }
+      }
+    },
+    show,
+    current: () => view,
+    headerActions,
+    destroy() {
+      for (const [id, panel] of panels) {
+        try {
+          panel.destroy();
+        } catch (err) {
+          log.error(`sidebar: ${id} panel threw on destroy`, err);
+        }
+      }
+      panels.clear();
+      offConnected();
+      unmountCompatWarnings();
+      root.remove();
+      tab.destroy();
+    }
   };
 }
 
 // src/ui/aux-debug.ts
 var MAX_ENTRIES = 50;
-function createAuxDebugPanel(log) {
-  log.info("aux-debug: creating panel");
-  const host = document.createElement("div");
-  host.className = "risu-aux-debug-host";
-  host.hidden = true;
-  document.body.appendChild(host);
-  const toggleBtn = document.createElement("button");
-  toggleBtn.type = "button";
-  toggleBtn.className = "risu-aux-debug-toggle";
-  const toggleLabel = document.createElement("span");
-  toggleLabel.textContent = "Aux Debug";
-  toggleBtn.title = "Open the aux-model capture panel.";
-  const badge = document.createElement("span");
-  badge.className = "risu-aux-debug-toggle-badge";
-  badge.hidden = true;
-  toggleBtn.appendChild(toggleLabel);
-  toggleBtn.appendChild(badge);
-  host.appendChild(toggleBtn);
-  const panel = document.createElement("div");
-  panel.className = "risu-aux-debug-panel";
-  panel.hidden = true;
-  host.appendChild(panel);
-  const header = document.createElement("div");
-  header.className = "risu-aux-debug-header";
-  const title = document.createElement("div");
-  title.className = "risu-aux-debug-title";
-  title.textContent = "Aux-model captures";
-  header.appendChild(title);
-  const clearBtn = document.createElement("button");
-  clearBtn.type = "button";
-  clearBtn.className = "risu-aux-debug-action";
-  clearBtn.textContent = "Clear";
-  clearBtn.title = "Drop captured entries.";
-  header.appendChild(clearBtn);
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "risu-aux-debug-action";
-  closeBtn.textContent = "Close";
-  closeBtn.title = "Close the panel.";
-  header.appendChild(closeBtn);
-  panel.appendChild(header);
-  const listEl = document.createElement("div");
-  listEl.className = "risu-aux-debug-list";
-  panel.appendChild(listEl);
-  const emptyEl = document.createElement("div");
-  emptyEl.className = "risu-aux-debug-empty";
-  emptyEl.textContent = "No captures. Enable in Settings > Debug capture.";
-  const entries = [];
-  let unread = 0;
-  let panelOpen = false;
-  function refreshToggle() {
-    host.hidden = entries.length === 0 && !panelOpen;
-    if (unread > 0) {
-      badge.hidden = false;
-      badge.textContent = String(unread);
-    } else {
-      badge.hidden = true;
-    }
-  }
-  function refreshListEmpty() {
-    if (entries.length === 0) {
-      if (!emptyEl.parentNode)
-        listEl.appendChild(emptyEl);
-    } else {
-      if (emptyEl.parentNode)
-        emptyEl.remove();
-    }
-  }
-  function setPanelOpen(next) {
-    panelOpen = next;
-    panel.hidden = !next;
-    if (next) {
-      unread = 0;
-    }
-    refreshToggle();
-  }
-  toggleBtn.addEventListener("click", () => setPanelOpen(!panelOpen));
-  closeBtn.addEventListener("click", () => setPanelOpen(false));
-  clearBtn.addEventListener("click", () => {
-    while (entries.length > 0) {
-      const e = entries.pop();
-      e.el.remove();
-    }
-    unread = 0;
-    refreshListEmpty();
-    refreshToggle();
-    log.info("aux-debug: cleared");
-  });
-  function formatHeader(msg) {
-    const ts = new Date(msg.ts);
-    const hh = String(ts.getHours()).padStart(2, "0");
-    const mm = String(ts.getMinutes()).padStart(2, "0");
-    const ss = String(ts.getSeconds()).padStart(2, "0");
-    const channel = msg.channel ?? "aux";
-    const conn = msg.auxConnectionId ? msg.auxConnectionId.slice(0, 8) + "…" : "<default>";
-    const model = msg.auxModelOverride ?? "<connection>";
-    const chat = msg.chatId ? msg.chatId.slice(0, 8) + "…" : "<no-chat>";
-    return `${hh}:${mm}:${ss} · ${channel} · conn=${conn} · model=${model} · chat=${chat}`;
-  }
-  function buildEntry(msg) {
-    const entryEl = document.createElement("div");
-    entryEl.className = "risu-aux-debug-entry";
-    const headerRow = document.createElement("div");
-    headerRow.className = "risu-aux-debug-entry-header";
-    const channel = msg.channel ?? "aux";
-    const channelBadge = document.createElement("span");
-    channelBadge.className = `risu-aux-debug-channel risu-aux-debug-channel-${channel}`;
-    channelBadge.textContent = channel;
-    channelBadge.title = channel === "submodel" ? "V2 runLLM(model='submodel') call" : "Aux model (axLLMMain / LLMMain) call";
-    headerRow.appendChild(channelBadge);
-    const kindBadge = document.createElement("span");
-    kindBadge.className = `risu-aux-debug-kind risu-aux-debug-kind-${msg.kind}`;
-    kindBadge.textContent = msg.kind;
-    headerRow.appendChild(kindBadge);
-    const meta = document.createElement("span");
-    meta.className = "risu-aux-debug-meta";
-    meta.textContent = formatHeader(msg);
-    headerRow.appendChild(meta);
-    const elapsed = document.createElement("span");
-    elapsed.className = "risu-aux-debug-elapsed";
-    elapsed.textContent = msg.elapsedMs === null ? "-" : `${msg.elapsedMs}ms`;
-    headerRow.appendChild(elapsed);
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "risu-aux-debug-copy";
-    copyBtn.textContent = "Copy";
-    copyBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const json = formatJson(msg.payload);
-      copyToClipboard(json).then((ok) => {
-        copyBtn.textContent = ok ? "Copied!" : "Failed";
-        window.setTimeout(() => {
-          copyBtn.textContent = "Copy";
-        }, 1200);
-      });
-    });
-    headerRow.appendChild(copyBtn);
-    entryEl.appendChild(headerRow);
-    const body = document.createElement("div");
-    body.className = "risu-aux-debug-body";
-    const pre = document.createElement("pre");
-    pre.className = "risu-aux-debug-json";
-    pre.textContent = formatJson(msg.payload);
-    body.appendChild(pre);
-    entryEl.appendChild(body);
-    headerRow.addEventListener("click", () => {
-      entryEl.classList.toggle("is-open");
-    });
-    return entryEl;
-  }
-  function addEntry(msg) {
-    const el = buildEntry(msg);
-    listEl.appendChild(el);
-    entries.push({ msg, el });
-    while (entries.length > MAX_ENTRIES) {
-      const dropped = entries.shift();
-      dropped.el.remove();
-    }
-    if (!panelOpen)
-      unread++;
-    refreshListEmpty();
-    refreshToggle();
-  }
-  function handleBackendMessage(msg) {
-    if (msg.type !== "aux_debug_capture")
-      return;
-    log.info(`aux-debug: capture id=${msg.id} channel=${msg.channel ?? "aux"} kind=${msg.kind} ` + `chatId=${msg.chatId ?? "<none>"} elapsed=${msg.elapsedMs ?? "—"}ms`);
-    addEntry(msg);
-  }
-  function destroy() {
-    log.info("aux-debug: destroy");
-    try {
-      host.remove();
-    } catch {}
-    entries.length = 0;
-  }
-  refreshListEmpty();
-  refreshToggle();
-  log.info("aux-debug: ready");
-  return { handleBackendMessage, destroy };
-}
+var COPY_FEEDBACK_MS = 1200;
+var KIND_TONES = { request: "accent", response: "good", error: "bad" };
 function formatJson(value) {
   try {
-    return JSON.stringify(value, null, 2);
+    return JSON.stringify(value, null, 2) ?? String(value);
   } catch {
     try {
       return String(value);
@@ -40862,25 +37489,148 @@ function formatJson(value) {
     }
   }
 }
-async function copyToClipboard(text) {
+function metaLine(msg, channel) {
+  const time = new Date(msg.ts);
+  const clock = [time.getHours(), time.getMinutes(), time.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":");
+  const short = (id, none) => id ? `${id.slice(0, 8)}…` : none;
+  return `${clock} · ${channel} · conn=${short(msg.auxConnectionId, "<default>")} · model=${msg.auxModelOverride ?? "<connection>"} · chat=${short(msg.chatId, "<no-chat>")}`;
+}
+function createAuxDebugPanel(log) {
+  log.info("aux-debug: creating panel");
+  const entries = [];
+  const timers = new Set;
+  let unread = 0;
+  let open = false;
+  const count = badge("", "accent");
+  const launcher = button("Model captures", () => setOpen(!open), { icon: "activity", title: "Open the model capture panel." });
+  launcher.classList.add("lr-capture-launcher");
+  launcher.append(count);
+  const clearButton = button("Clear", clear, { variant: "quiet", small: true, title: "Drop captured entries." });
+  const title = el("h3", "", "Model captures");
+  title.id = "lumirealm-capture-title";
+  const empty = el("p", "lr-muted lr-capture-empty", "No captures. Turn them on in LumiRealm settings, under Diagnostics.");
+  const list = el("div", "lr-capture-list", empty);
+  const panel = el("div", "lr-capture-panel", el("header", "lr-capture-head", title, clearButton, iconButton("close", "Close the panel", () => setOpen(false))), list);
+  panel.id = "lumirealm-capture-panel";
+  panel.tabIndex = -1;
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-labelledby", title.id);
+  launcher.setAttribute("aria-controls", panel.id);
+  const host = el("div", "lr-surface lr-capture", panel, launcher);
+  document.body.append(host);
+  panel.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape")
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+  });
+  function render() {
+    host.hidden = entries.length === 0 && !open;
+    panel.hidden = !open;
+    launcher.setAttribute("aria-expanded", String(open));
+    count.hidden = unread === 0;
+    count.textContent = String(unread);
+    launcher.setAttribute("aria-label", unread ? `Model captures, ${unread} unread` : "Model captures");
+    empty.hidden = entries.length > 0;
+    clearButton.disabled = entries.length === 0;
+  }
+  function setOpen(next) {
+    const hadFocus = panel.contains(document.activeElement);
+    open = next;
+    if (open)
+      unread = 0;
+    render();
+    if (open)
+      panel.focus({ preventScroll: true });
+    else if (hadFocus && !host.hidden)
+      launcher.focus({ preventScroll: true });
+  }
+  function clear() {
+    for (const entry of entries.splice(0))
+      entry.remove();
+    unread = 0;
+    render();
+    panel.focus({ preventScroll: true });
+    log.info("aux-debug: cleared");
+  }
+  function buildEntry(msg) {
+    const channel = msg.channel ?? "aux";
+    const json = formatJson(msg.payload);
+    const block = disclosure([
+      rowCopy(el("span", "lr-capture-tags", badge(msg.kind, KIND_TONES[msg.kind]), badge(channel, "neutral", channel === "submodel" ? "V2 runLLM(model='submodel') call" : "Aux model (axLLMMain / LLMMain) call"), el("span", "lr-muted", msg.elapsedMs === null ? "-" : `${msg.elapsedMs}ms`)), metaLine(msg, channel))
+    ], { onToggle(shown) {
+      if (shown && !code.textContent)
+        code.textContent = json;
+    } });
+    const code = el("pre", "lr-code");
+    code.tabIndex = 0;
+    block.body.append(code);
+    let timer;
+    const copy = button("Copy", () => {
+      copyText(json).then((copied) => {
+        if (!host.isConnected)
+          return;
+        if (!copied)
+          log.warn("aux-debug: copy failed");
+        setButtonLabel(copy, copied ? "Copied!" : "Failed");
+        if (timer) {
+          clearTimeout(timer);
+          timers.delete(timer);
+        }
+        timer = setTimeout(() => {
+          timers.delete(timer);
+          setButtonLabel(copy, "Copy");
+        }, COPY_FEEDBACK_MS);
+        timers.add(timer);
+      });
+    }, { variant: "quiet", small: true });
+    return el("div", "lr-capture-entry", block.root, copy);
+  }
+  render();
+  log.info("aux-debug: ready");
+  return {
+    handleBackendMessage(msg) {
+      if (msg.type !== "aux_debug_capture")
+        return;
+      log.info(`aux-debug: capture id=${msg.id} channel=${msg.channel ?? "aux"} kind=${msg.kind} chatId=${msg.chatId ?? "<none>"} elapsed=${msg.elapsedMs ?? "-"}ms`);
+      const entry = buildEntry(msg);
+      list.prepend(entry);
+      entries.push(entry);
+      if (entries.length > MAX_ENTRIES)
+        entries.shift().remove();
+      if (!open)
+        unread++;
+      render();
+    },
+    destroy() {
+      log.info("aux-debug: destroy");
+      for (const timer of timers)
+        clearTimeout(timer);
+      entries.length = 0;
+      host.remove();
+    }
+  };
+}
+async function copyText(text) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       return true;
     }
   } catch {}
+  const focused = document.activeElement;
+  const area = el("textarea", "lr-capture-copy", text);
+  area.value = text;
+  document.body.append(area);
+  area.select();
   try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    ta.remove();
-    return ok;
+    return document.execCommand("copy");
   } catch {
     return false;
+  } finally {
+    area.remove();
+    focused?.focus({ preventScroll: true });
   }
 }
 
@@ -41279,378 +38029,371 @@ function setupBgHtmlRenderer(ctx, flog) {
 var PHASE_LABEL = {
   decoding: "Decoding",
   translating: "Translating",
+  awaiting_consent: "Awaiting consent",
   creating_character: "Creating character",
   uploading_assets: "Uploading assets",
   saving_payload: "Saving",
   done: "Done",
   error: "Error"
 };
+var PLACEHOLDER_NAME = /^realm-[0-9a-f-]+\.[a-z0-9]+$/i;
 var AUTO_HIDE_DELAY_MS = 1200;
+var SILENCE_MS2 = 60000;
 function setupImportOverlay(log, sendToBackend) {
-  const overlay = document.createElement("div");
-  overlay.className = "lr-import-overlay";
-  overlay.hidden = true;
-  document.body.appendChild(overlay);
-  const card = document.createElement("div");
-  card.className = "lr-import-card";
-  card.setAttribute("role", "dialog");
-  card.setAttribute("aria-label", "Operation progress");
-  card.setAttribute("aria-live", "polite");
-  overlay.appendChild(card);
-  const minimizeBtn = document.createElement("button");
-  minimizeBtn.type = "button";
-  minimizeBtn.className = "lrm-btn lr-import-minimize";
-  minimizeBtn.textContent = "Minimize";
-  minimizeBtn.setAttribute("aria-expanded", "true");
-  minimizeBtn.addEventListener("click", () => {
-    const minimized = overlay.classList.toggle("lr-import-minimized");
-    minimizeBtn.textContent = minimized ? "Expand" : "Minimize";
-    minimizeBtn.setAttribute("aria-expanded", String(!minimized));
-  });
-  card.appendChild(minimizeBtn);
-  const titleEl = document.createElement("div");
-  titleEl.className = "lr-import-title";
-  card.appendChild(titleEl);
-  const phaseEl = document.createElement("div");
-  phaseEl.className = "lr-import-phase";
-  card.appendChild(phaseEl);
-  const messageEl = document.createElement("div");
-  messageEl.className = "lr-import-message";
-  card.appendChild(messageEl);
-  const consentEl = document.createElement("div");
-  consentEl.className = "lr-import-consent";
-  consentEl.hidden = true;
-  const consentMsg = document.createElement("div");
-  consentMsg.className = "lr-import-consent-message";
-  consentEl.appendChild(consentMsg);
-  const consentBtnRow = document.createElement("div");
-  consentBtnRow.className = "lr-import-consent-buttons";
-  const declineBtn = document.createElement("button");
-  declineBtn.type = "button";
-  declineBtn.className = "lrm-btn lrm-btn-secondary";
-  const grantBtn = document.createElement("button");
-  grantBtn.type = "button";
-  grantBtn.className = "lrm-btn lrm-btn-primary";
-  consentBtnRow.appendChild(declineBtn);
-  consentBtnRow.appendChild(grantBtn);
-  consentEl.appendChild(consentBtnRow);
-  card.appendChild(consentEl);
-  const progressOuter = document.createElement("div");
-  progressOuter.className = "lr-import-progress";
-  const progressInner = document.createElement("div");
-  progressInner.className = "lr-import-progress-fill";
-  progressOuter.appendChild(progressInner);
-  card.appendChild(progressOuter);
-  const buttonRow = document.createElement("div");
-  buttonRow.className = "lr-import-button-row";
-  card.appendChild(buttonRow);
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "lrm-btn lrm-btn-secondary";
-  cancelBtn.textContent = "Cancel";
-  cancelBtn.hidden = true;
-  buttonRow.appendChild(cancelBtn);
-  const dismissBtn = document.createElement("button");
-  dismissBtn.type = "button";
-  dismissBtn.className = "lrm-btn lrm-btn-primary";
-  dismissBtn.textContent = "Dismiss";
-  dismissBtn.hidden = true;
-  dismissBtn.addEventListener("click", () => hideNow());
-  buttonRow.appendChild(dismissBtn);
+  const state = el("span", "lr-progress-state");
+  const title = el("strong", "lr-progress-title");
+  const toggle = iconButton("down", "Minimize", () => setMinimized(toggle.getAttribute("aria-expanded") === "true"), "lr-progress-toggle");
+  const phase = el("span", "lr-progress-phase");
+  const percent = el("span", "lr-muted lr-progress-percent");
+  const message = el("p", "lr-muted lr-progress-message");
+  const consentText = el("p", "lr-progress-consent-text");
+  const decline = button("", () => answerConsent(false));
+  const grant = button("", () => answerConsent(true), { variant: "primary" });
+  const consent = el("div", "lr-progress-consent", consentText, el("div", "lr-actions lr-actions-end", decline, grant));
+  const fill = el("i");
+  const bar = el("div", "lr-progress", fill);
+  const cancel = button("Cancel", onCancelClick, { small: true });
+  const dismiss = button("Dismiss", onDismissClick, { small: true });
+  const actions = el("div", "lr-actions lr-actions-end lr-progress-actions", cancel, dismiss);
+  const root = el("div", "lr-surface lr-progress-card", el("div", "lr-progress-head", state, title, toggle), el("div", "lr-progress-line", phase, percent), message, consent, bar, actions);
+  root.hidden = true;
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-label", "Operation progress");
+  root.setAttribute("aria-live", "polite");
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-label", "Progress");
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", "100");
+  percent.setAttribute("aria-hidden", "true");
+  toggle.setAttribute("aria-expanded", "true");
+  document.body.append(root);
   let visible = false;
-  let label = "";
-  let lastPhase = "";
-  let hideTimer;
-  let pendingConsentRequestId = null;
-  let pendingCancel = null;
   let importing = false;
-  const queuedOperations = new Map;
-  function setIndeterminate() {
-    progressOuter.classList.add("lr-import-progress-indeterminate");
-    progressInner.style.width = "40%";
+  let uploading = false;
+  let failed = false;
+  let backendStarted = false;
+  let label = "";
+  let hideTimer;
+  let stopWaiting = () => {};
+  let consentId = null;
+  let pendingCancel = null;
+  let operation = null;
+  const queue = new Map;
+  function setMinimized(minimized) {
+    root.toggleAttribute("data-minimized", minimized);
+    toggle.setAttribute("aria-expanded", String(!minimized));
+    toggle.title = minimized ? "Expand" : "Minimize";
+    toggle.setAttribute("aria-label", toggle.title);
   }
-  function setFraction(frac) {
-    progressOuter.classList.remove("lr-import-progress-indeterminate");
-    const clamped = Math.max(0, Math.min(1, frac));
-    progressInner.style.width = `${clamped * 100}%`;
+  function setTitle(text) {
+    title.textContent = text;
+    title.title = text;
   }
-  function cancelHide() {
-    if (hideTimer) {
-      clearTimeout(hideTimer);
-      hideTimer = undefined;
+  function setTone(tone) {
+    root.dataset["tone"] = tone;
+    state.replaceChildren(...tone === "busy" ? [] : [icon(tone === "good" ? "check" : "warning")]);
+    state.classList.toggle("lr-busy", tone === "busy");
+  }
+  function setText(phaseText, messageText) {
+    phase.textContent = phaseText;
+    message.removeAttribute("aria-live");
+    message.textContent = messageText;
+  }
+  function setFraction(fraction) {
+    bar.toggleAttribute("data-indeterminate", fraction === null);
+    if (fraction === null) {
+      bar.removeAttribute("aria-valuenow");
+      fill.style.width = "";
+      percent.textContent = "";
+      return;
     }
+    const value = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+    bar.setAttribute("aria-valuenow", String(value));
+    fill.style.width = `${value}%`;
+    percent.textContent = `${value}%`;
   }
-  function showOverlay(newLabel) {
-    cancelHide();
-    label = newLabel;
+  function clearConsent() {
+    consentId = null;
+    consent.hidden = true;
+  }
+  function dropCancel() {
+    pendingCancel = null;
+    cancel.hidden = true;
+  }
+  function open() {
+    clearTimeout(hideTimer);
     visible = true;
-    lastPhase = "";
-    titleEl.textContent = `Importing ${label}`;
-    phaseEl.textContent = "Starting";
-    messageEl.textContent = "Preparing import…";
-    progressOuter.classList.remove("lr-import-progress-error");
-    setIndeterminate();
-    dismissBtn.hidden = true;
-    consentEl.hidden = true;
-    overlay.hidden = false;
+    failed = false;
+    backendStarted = false;
+    clearConsent();
+    dismiss.hidden = true;
+    cancel.hidden = true;
+    setTone("busy");
+    root.hidden = false;
+  }
+  function openImport(name) {
+    if (operation && operation.phase !== "done")
+      queue.set(operation.operationId, operation);
+    operation = null;
+    label = name;
+    open();
+    setTitle(`Importing ${label}`);
+    setText("Starting", "Preparing import…");
+    setFraction(null);
     log.info(`import-overlay: show label=${label}`);
   }
-  function lockCancel() {
-    pendingCancel = null;
-    cancelBtn.hidden = true;
-  }
-  cancelBtn.addEventListener("click", () => {
-    const cb = pendingCancel;
-    pendingCancel = null;
-    cancelBtn.hidden = true;
-    if (cb) {
-      try {
-        if (cb() === true) {
-          phaseEl.textContent = "Cancelling";
-          messageEl.textContent = "Waiting for the current batch and removing temporary assets…";
-          consentEl.hidden = true;
-          return;
-        }
-      } catch (err) {
-        log.warn("import-overlay: cancel callback threw", err);
-      }
-    }
-    importing = false;
-    finishTask("import");
-    hideNow();
-  });
-  function hideNow() {
-    cancelHide();
-    visible = false;
-    overlay.hidden = true;
-    log.info("import-overlay: hidden");
-    activeOperationId = null;
-    const next = queuedOperations.values().next().value;
-    if (next) {
-      queuedOperations.delete(next.operationId);
-      applyOperationProgress(next);
-    }
-  }
-  function scheduleHide() {
-    cancelHide();
-    hideTimer = setTimeout(() => {
-      hideTimer = undefined;
-      hideNow();
-    }, AUTO_HIDE_DELAY_MS);
-  }
-  function applyProgress(phase, message, fraction) {
-    cancelHide();
-    phaseEl.textContent = PHASE_LABEL[phase] ?? phase;
-    messageEl.textContent = message || "";
-    lastPhase = phase;
-    if (phase === "done" || phase === "error" || phase === "saving_payload")
-      lockCancel();
-    if (phase === "done") {
-      pendingConsentRequestId = null;
-      importing = false;
-      finishTask("import");
-      titleEl.classList.remove("lr-busy");
-      progressOuter.classList.remove("lr-import-progress-error");
-      setFraction(1);
-      dismissBtn.hidden = true;
-      consentEl.hidden = true;
-      scheduleHide();
-      return;
-    }
-    if (phase === "error") {
-      pendingConsentRequestId = null;
-      expand();
-      importing = false;
-      finishTask("import");
-      titleEl.classList.remove("lr-busy");
-      progressOuter.classList.add("lr-import-progress-error");
-      setFraction(1);
-      dismissBtn.hidden = false;
-      consentEl.hidden = true;
-      return;
-    }
-    if (typeof fraction === "number") {
-      setFraction(fraction);
-    } else {
-      setIndeterminate();
-    }
-  }
-  let activeOperationId = null;
-  function applyOperationProgress(msg) {
-    activeOperationId = msg.operationId;
-    titleEl.classList.toggle("lr-busy", msg.phase === "started" || msg.phase === "progress");
-    cancelHide();
-    if (msg.phase === "started" || !visible) {
-      visible = true;
-      lastPhase = "";
-      progressOuter.classList.remove("lr-import-progress-error");
-      consentEl.hidden = true;
-      dismissBtn.hidden = true;
-      cancelBtn.hidden = true;
-      pendingCancel = null;
-      overlay.hidden = false;
-    }
-    titleEl.textContent = msg.title;
-    if (msg.phase === "error") {
-      expand();
-      finishTask(msg.operationId);
-      progressOuter.classList.add("lr-import-progress-error");
-      phaseEl.textContent = "Error";
-      messageEl.textContent = msg.error || msg.message || "Operation failed";
-      setFraction(1);
-      dismissBtn.hidden = false;
-      return;
-    }
-    if (msg.phase === "done") {
-      finishTask(msg.operationId);
-      progressOuter.classList.remove("lr-import-progress-error");
-      phaseEl.textContent = "Done";
-      messageEl.textContent = msg.message || "";
-      setFraction(1);
-      scheduleHide();
-      return;
-    }
-    phaseEl.textContent = msg.phase === "started" ? "Starting" : "Working";
-    messageEl.textContent = msg.message || "";
-    if (typeof msg.fraction === "number") {
-      setFraction(msg.fraction);
-    } else {
-      setIndeterminate();
-    }
-  }
-  function expand() {
-    overlay.classList.remove("lr-import-minimized");
-    minimizeBtn.textContent = "Minimize";
-    minimizeBtn.setAttribute("aria-expanded", "true");
-  }
-  function showConsent(prompt) {
-    cancelHide();
-    if (!visible)
-      showOverlay(label || "character");
-    pendingConsentRequestId = prompt.requestId;
-    expand();
-    titleEl.textContent = prompt.title;
-    phaseEl.textContent = "Awaiting consent";
-    messageEl.textContent = "";
-    consentMsg.textContent = prompt.message;
-    grantBtn.textContent = prompt.confirmLabel;
-    declineBtn.textContent = prompt.cancelLabel;
-    grantBtn.disabled = false;
-    declineBtn.disabled = false;
-    consentEl.hidden = false;
-    setIndeterminate();
-    log.info(`import-overlay: consent prompt requestId=${prompt.requestId}`);
-  }
-  function resolveConsent(confirmed) {
-    const requestId = pendingConsentRequestId;
-    if (!requestId)
-      return;
-    pendingConsentRequestId = null;
-    grantBtn.disabled = true;
-    declineBtn.disabled = true;
-    consentEl.hidden = true;
-    log.info(`import-overlay: consent response requestId=${requestId} confirmed=${confirmed}`);
-    sendToBackend({ type: "consent_response", requestId, confirmed });
-  }
-  grantBtn.addEventListener("click", () => resolveConsent(true));
-  declineBtn.addEventListener("click", () => resolveConsent(false));
-  function notifyImportStart(newLabel, source, onCancel, totalBytes) {
-    if (!startTask({ id: "import", kind: "import", label: newLabel }))
-      return false;
-    importing = true;
-    activeOperationId = null;
-    log.info(`import-overlay: notifyImportStart label=${newLabel} source=${source} cancellable=${!!onCancel} totalBytes=${totalBytes ?? "?"}`);
-    showOverlay(newLabel);
-    pendingCancel = onCancel ?? null;
-    cancelBtn.hidden = !pendingCancel;
-    titleEl.classList.add("lr-busy");
-    return true;
-  }
-  function setUploadProgress(sent, total) {
+  function waitForServer() {
+    stopWaiting();
     if (!importing)
       return;
-    if (!visible)
-      showOverlay(label || "character");
-    if (lastPhase !== "")
+    stopWaiting = visibleTimeout(() => {
+      log.warn(`import-overlay: no answer from the server for ${SILENCE_MS2} ms label=${label}`);
+      setMinimized(false);
+      setTone("warn");
+      setText("No answer", "The server has not answered. The import may still finish. Dismiss this to stop waiting.");
+      dismiss.hidden = false;
+    }, SILENCE_MS2);
+  }
+  function endImport() {
+    stopWaiting();
+    importing = false;
+    uploading = false;
+    clearConsent();
+    dropCancel();
+    finishTask("import");
+  }
+  function succeed(phaseText, messageText, fraction = 1) {
+    setTone("good");
+    setText(phaseText, messageText);
+    setFraction(fraction);
+    dismiss.hidden = true;
+    hideTimer = setTimeout(hide, AUTO_HIDE_DELAY_MS);
+  }
+  function fail(text) {
+    failed = true;
+    setMinimized(false);
+    setTone("bad");
+    setText("Error", text);
+    setFraction(1);
+    dismiss.hidden = false;
+  }
+  function hide() {
+    clearTimeout(hideTimer);
+    visible = false;
+    failed = false;
+    operation = null;
+    clearConsent();
+    root.hidden = true;
+    log.info("import-overlay: hidden");
+    const next = queue.values().next().value;
+    if (next)
+      applyOperation(next);
+  }
+  function onDismissClick() {
+    if (importing)
+      endImport();
+    hide();
+  }
+  function onCancelClick() {
+    const callback = pendingCancel;
+    dropCancel();
+    uploading = false;
+    try {
+      if (callback?.() === true) {
+        clearConsent();
+        setText("Cancelling", "Waiting for the current batch and removing temporary assets…");
+        setFraction(null);
+        waitForServer();
+        return;
+      }
+    } catch (err) {
+      log.warn("import-overlay: cancel callback threw", err);
+    }
+    endImport();
+    hide();
+  }
+  function onImportProgress(msg) {
+    if (uploading)
       return;
-    phaseEl.textContent = "Uploading";
-    if (total > 0) {
-      messageEl.textContent = `Sent ${formatBytes(Math.min(sent, total))} of ${formatBytes(total)}…`;
-      setFraction(sent / total);
+    const terminal = msg.phase === "done" || msg.phase === "error";
+    if (!visible && terminal)
+      return;
+    if (!visible || !terminal && (failed || operation))
+      openImport(label || "character");
+    clearTimeout(hideTimer);
+    backendStarted = true;
+    if (msg.phase === "done") {
+      endImport();
+      if (msg.cancelled)
+        succeed("Cancelled", "Import cancelled", 0);
+      else
+        succeed("Done", msg.message);
+      return;
+    }
+    if (msg.phase === "error") {
+      endImport();
+      fail(msg.error ?? msg.message);
+      return;
+    }
+    if (msg.phase === "saving_payload")
+      dropCancel();
+    cancel.hidden = !pendingCancel || msg.cancellable !== true;
+    dismiss.hidden = true;
+    if (!consentId)
+      waitForServer();
+    setTone("busy");
+    setText(PHASE_LABEL[msg.phase] ?? msg.phase, msg.error ?? msg.message);
+    setFraction(msg.fraction);
+  }
+  function applyOperation(msg) {
+    clearTimeout(hideTimer);
+    queue.delete(msg.operationId);
+    if (!visible || operation?.operationId !== msg.operationId || msg.phase === "started") {
+      dropCancel();
+      open();
+    }
+    operation = msg;
+    setTitle(msg.title);
+    if (msg.phase === "done") {
+      finishTask(msg.operationId);
+      succeed("Done", msg.message);
+    } else if (msg.phase === "error") {
+      finishTask(msg.operationId);
+      fail(msg.error || msg.message || "Operation failed");
     } else {
-      messageEl.textContent = `Sent ${formatBytes(sent)}…`;
+      setText(msg.phase === "started" ? "Starting" : "Working", msg.message);
+      setFraction(msg.fraction);
     }
   }
-  function handleBackendMessage(msg) {
-    switch (msg.type) {
-      case "realm_download_started": {
-        if (msg.ok) {
-          const isPlaceholder = !!msg.fileName && /^realm-[0-9a-f-]+\.[a-z0-9]+$/i.test(msg.fileName);
-          const preferred = isPlaceholder ? label : msg.fileName ?? label;
-          if (!visible)
-            showOverlay(preferred || "character");
-          else
-            titleEl.textContent = `Importing ${preferred || "character"}`;
-        } else if (visible) {
-          applyProgress("error", msg.error ?? "Download failed", null);
-        }
-        break;
-      }
-      case "import_progress": {
-        if (!visible && msg.phase !== "done" && msg.phase !== "error") {
-          showOverlay(label || "character");
-        }
-        if (visible) {
-          cancelBtn.hidden = !pendingCancel || msg.cancellable !== true;
-          applyProgress(msg.phase, msg.error ?? msg.message, msg.fraction ?? null);
-          if (msg.cancelled) {
-            phaseEl.textContent = "Cancelled";
-            setFraction(0);
+  function onOperation(msg) {
+    const covered = visible && (failed || operation !== null) && operation?.operationId !== msg.operationId;
+    if (!importing && !consentId && !covered) {
+      applyOperation(msg);
+      return;
+    }
+    queue.set(msg.operationId, msg);
+    if (msg.phase === "done" || msg.phase === "error")
+      finishTask(msg.operationId);
+  }
+  function showConsent(prompt) {
+    if (!visible || failed || operation)
+      openImport(label || "character");
+    clearTimeout(hideTimer);
+    stopWaiting();
+    dismiss.hidden = true;
+    consentId = prompt.requestId;
+    setMinimized(false);
+    setTone("warn");
+    setTitle(prompt.title);
+    setText("Awaiting consent", "");
+    setFraction(null);
+    consentText.textContent = prompt.message;
+    setButtonLabel(grant, prompt.confirmLabel);
+    setButtonLabel(decline, prompt.cancelLabel);
+    consent.hidden = false;
+    log.info(`import-overlay: consent prompt requestId=${prompt.requestId}`);
+  }
+  function answerConsent(confirmed) {
+    if (!consentId)
+      return;
+    const requestId = consentId;
+    clearConsent();
+    setTone("busy");
+    setTitle(`Importing ${label}`);
+    setText(confirmed ? "Access granted" : "Access declined", "Waiting for the server…");
+    log.info(`import-overlay: consent response requestId=${requestId} confirmed=${confirmed}`);
+    sendToBackend({ type: "consent_response", requestId, confirmed });
+    if (!importing)
+      hide();
+    else if (!uploading)
+      waitForServer();
+  }
+  return {
+    handleBackendMessage(msg) {
+      switch (msg.type) {
+        case "realm_download_started": {
+          if (uploading)
+            break;
+          if (!msg.ok) {
+            if (visible && !operation) {
+              endImport();
+              fail(msg.error ?? "Download failed");
+            }
+            break;
           }
-        }
-        break;
-      }
-      case "consent_prompt": {
-        showConsent(msg);
-        break;
-      }
-      case "operation_progress": {
-        if (importing || pendingConsentRequestId || activeOperationId && activeOperationId !== msg.operationId && visible) {
-          queuedOperations.set(msg.operationId, msg);
-          if (msg.phase === "done" || msg.phase === "error")
-            finishTask(msg.operationId);
+          const name = msg.fileName && !PLACEHOLDER_NAME.test(msg.fileName) ? msg.fileName : label || "character";
+          if (!visible || failed || operation)
+            openImport(name);
+          label = name;
+          setTitle(`Importing ${name}`);
           break;
         }
-        applyOperationProgress(msg);
-        break;
+        case "import_progress":
+          onImportProgress(msg);
+          break;
+        case "consent_prompt":
+          showConsent(msg);
+          break;
+        case "operation_progress":
+          onOperation(msg);
+          break;
+        case "rasterize_svgs":
+          if (!visible)
+            break;
+          setText("Rasterizing SVGs", `Rasterizing ${msg.svgs.length} SVG${msg.svgs.length === 1 ? "" : "s"}…`);
+          setFraction(null);
+          break;
       }
-      case "rasterize_svgs": {
-        if (visible) {
-          phaseEl.textContent = "Rasterizing SVGs";
-          messageEl.textContent = `Rasterizing ${msg.svgs.length} SVG${msg.svgs.length === 1 ? "" : "s"}…`;
-          setIndeterminate();
+    },
+    notifyImportStart(name, source, onCancel, totalBytes) {
+      if (!startTask({ id: "import", kind: "import", label: name }))
+        return false;
+      log.info(`import-overlay: start label=${name} source=${source} cancellable=${!!onCancel} totalBytes=${totalBytes ?? "?"}`);
+      importing = true;
+      uploading = totalBytes !== undefined;
+      openImport(name);
+      pendingCancel = onCancel ?? null;
+      cancel.hidden = !pendingCancel;
+      return true;
+    },
+    notifyImportError(text) {
+      if (!importing)
+        return;
+      endImport();
+      fail(text);
+    },
+    setUploadProgress(sent, total) {
+      if (!importing || backendStarted)
+        return;
+      if (total > 0 && sent >= total) {
+        uploading = false;
+        cancel.hidden = true;
+        waitForServer();
+        setText("Uploaded", "Waiting for the server to start…");
+        setFraction(null);
+        return;
+      }
+      phase.textContent = "Uploading";
+      message.setAttribute("aria-live", "off");
+      message.textContent = total > 0 ? `Sent ${formatBytes(sent)} of ${formatBytes(total)}…` : `Sent ${formatBytes(sent)}…`;
+      setFraction(total > 0 ? sent / total : null);
+    },
+    destroy() {
+      clearTimeout(hideTimer);
+      stopWaiting();
+      if (importing) {
+        try {
+          pendingCancel?.();
+        } catch (err) {
+          log.warn("import-overlay: cancel callback threw", err);
         }
-        break;
+        finishTask("import");
       }
+      if (operation)
+        finishTask(operation.operationId);
+      root.remove();
     }
-  }
-  function destroy() {
-    cancelHide();
-    if (importing) {
-      pendingCancel?.();
-      finishTask("import");
-    }
-    if (activeOperationId)
-      finishTask(activeOperationId);
-    const task = currentTask();
-    if (task)
-      finishTask(task.id);
-    overlay.remove();
-  }
-  return { handleBackendMessage, notifyImportStart, setUploadProgress, notifyImportError: (message) => {
-    if (importing)
-      applyProgress("error", message, null);
-  }, destroy };
+  };
 }
 function formatBytes(n) {
   if (n < 1024)
@@ -41948,25 +38691,6 @@ function setupSvgRasterizer(opts) {
   };
 }
 
-// src/ui/modal-press-guard.ts
-function guardModalPressRelease(root) {
-  let pressTarget = null;
-  const onPress = (event) => {
-    pressTarget = event.composedPath()[0] ?? null;
-  };
-  const onClick = (event) => {
-    const target = event.target;
-    if (target !== pressTarget && target instanceof Node && target !== root && target.contains(root))
-      event.stopPropagation();
-  };
-  window.addEventListener("pointerdown", onPress, true);
-  window.addEventListener("click", onClick, true);
-  return () => {
-    window.removeEventListener("pointerdown", onPress, true);
-    window.removeEventListener("click", onClick, true);
-  };
-}
-
 // src/realm/messages.ts
 var REALM_HUB_API_URL = "https://sv.risuai.xyz";
 var REALM_DOWNLOAD_URL = "https://realm.risuai.net";
@@ -41977,1710 +38701,915 @@ function realmShareUrl(id) {
   return `${REALM_DOWNLOAD_URL}/character/${id}`;
 }
 
-// src/realm/api.ts
-function extractRealmId(input) {
-  const trimmed = input.trim();
-  if (trimmed.length === 0)
-    return null;
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const url = new URL(trimmed);
-      const realm = url.searchParams.get("realm") ?? url.searchParams.get("code");
-      if (realm)
-        return realm;
-      const last = trimmed.split(/[/?#]/).filter(Boolean).pop();
-      return last ?? null;
-    } catch {
-      return null;
-    }
+// src/realm/cards.ts
+function descriptionText(raw) {
+  const text = (raw ?? "").trim();
+  if (!text.startsWith("{") || !text.endsWith("}"))
+    return text;
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
   }
-  const tail = trimmed.split("?").pop();
-  return tail && tail.length > 0 ? tail : trimmed;
+  const language = (navigator.language ?? "").slice(0, 2);
+  for (const value of [parsed[language], parsed["en"], parsed["xx"], ...Object.values(parsed)]) {
+    if (typeof value === "string" && value)
+      return value;
+  }
+  return text;
+}
+var cardName2 = (card) => card.name || "(unnamed)";
+function cardFacts(card) {
+  const facts = [`↓ ${card.download || 0}`];
+  if (card.hasLore)
+    facts.push("Lorebook");
+  if (card.hasEmotion)
+    facts.push("Emotion");
+  if (card.hasAsset)
+    facts.push("Assets");
+  return facts;
+}
+function coverImage(card, className, onError) {
+  const image = el("img", className);
+  image.alt = cardName2(card);
+  image.loading = "lazy";
+  image.referrerPolicy = "no-referrer";
+  image.addEventListener("error", () => onError(image), { once: true });
+  image.src = realmResourceUrl(card.img);
+  return image;
+}
+function emptyCover() {
+  const node = el("span", "lr-realm-cover lr-realm-cover-empty", icon("person"));
+  node.dataset["cover"] = "empty";
+  return node;
+}
+var nextId4 = 0;
+function tagRow(tags) {
+  const track = el("span", "lr-realm-tags-track", ...tags.map((tag) => el("span", "lr-realm-tag", tag)));
+  const row = el("span", "lr-realm-tags", track);
+  row.addEventListener("pointerenter", () => {
+    const hidden = Math.max(0, row.scrollWidth - row.clientWidth - row.scrollLeft);
+    track.style.setProperty("--shift", `${-hidden}px`);
+    track.style.setProperty("--duration", `${Math.max(2, hidden / 30)}s`);
+  });
+  return row;
+}
+function createCard(card, onOpen) {
+  const id = `lr-realm-card-${nextId4++}`;
+  const name = el("strong", "lr-realm-name", cardName2(card));
+  name.id = `${id}-name`;
+  const desc = el("span", "lr-realm-desc", descriptionText(card.desc));
+  desc.id = `${id}-desc`;
+  const facts = cardFacts(card).join(" · ");
+  const stats = el("span", "lr-realm-stats", facts);
+  stats.id = `${id}-stats`;
+  stats.title = facts;
+  const tags = card.tags ?? [];
+  const node = el("button", "lr-realm-card", card.img ? coverImage(card, "lr-realm-cover", (image) => image.replaceWith(emptyCover())) : emptyCover(), el("span", "lr-realm-copy", name, desc, el("span", "lr-realm-foot", stats, tags.length ? tagRow(tags) : null)));
+  node.type = "button";
+  node.dataset["cardId"] = card.id;
+  node.setAttribute("aria-labelledby", name.id);
+  node.setAttribute("aria-describedby", `${desc.id} ${stats.id}`);
+  node.addEventListener("click", onOpen);
+  return node;
+}
+
+// src/realm/link.ts
+var SCHEMELESS_HOST = /^[\w-]+(?:\.[\w-]+)+(?:[:/?#]|$)/;
+var REALM_HOST = /(?:^|\.)risuai\.(?:net|xyz)$/;
+var REALM_ID = /^(?=.*\d)[\w-]+$/;
+function parseRealmLink(input) {
+  const text = input.trim();
+  let url;
+  try {
+    url = new URL(SCHEMELESS_HOST.test(text) ? `https://${text}` : text, `${REALM_DOWNLOAD_URL}/`);
+  } catch {
+    return null;
+  }
+  const id = url.searchParams.get("realm") ?? url.searchParams.get("code") ?? (REALM_HOST.test(url.hostname) ? url.pathname.split("/").filter(Boolean).pop() : undefined);
+  return id && REALM_ID.test(id) ? id : null;
+}
+
+// src/realm/link-form.ts
+var nextId5 = 0;
+function createLinkForm(startImport, onClose) {
+  const errorId = `lr-realm-link-error-${nextId5++}`;
+  const input = el("input", "lr-input");
+  input.type = "text";
+  input.placeholder = "realm.risuai.net/character/…";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.enterKeyHint = "go";
+  const error = el("p", "lr-realm-link-error");
+  error.id = errorId;
+  error.setAttribute("role", "alert");
+  function setError(message) {
+    error.textContent = message;
+    input.setAttribute("aria-invalid", String(message !== ""));
+    if (message)
+      input.setAttribute("aria-describedby", errorId);
+    else
+      input.removeAttribute("aria-describedby");
+  }
+  input.addEventListener("input", () => setError(""));
+  const submit = button("Import", () => {}, { variant: "primary", icon: "download" });
+  submit.type = "submit";
+  const root = el("form", "lr-realm-link-form", el("label", "lr-realm-link-field", el("span", "lr-field-label", "RisuRealm link or character ID"), input), el("div", "lr-actions", button("Cancel", onClose), submit), error);
+  root.noValidate = true;
+  root.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const id = parseRealmLink(input.value);
+    const problem = id ? startImport(id) : "That is not a RisuRealm link or character ID. Copy the link from the character page and paste it here.";
+    if (problem) {
+      setError(problem);
+      input.focus();
+      return;
+    }
+    onClose();
+  });
+  return { root, focus: () => input.focus() };
+}
+
+// src/realm/state.ts
+function pagingLocked(state) {
+  return state.queryPending || state.sort === "recommended" || state.sort === "random";
+}
+
+// src/realm/pager.ts
+var INVALID2 = "Enter a whole page number of 1 or greater.";
+function createPager(onPage, step, focusRoot) {
+  const previous = iconButton("chevron", "Previous page", () => step(-1), "lr-realm-previous");
+  const next = iconButton("chevron", "Next page", () => step(1));
+  const input = el("input", "lr-realm-page");
+  input.type = "number";
+  input.min = "1";
+  input.max = String(Number.MAX_SAFE_INTEGER);
+  input.step = "1";
+  input.inputMode = "numeric";
+  input.enterKeyHint = "go";
+  input.title = "Page number (press Enter to go)";
+  input.setAttribute("aria-label", "Page number");
+  input.addEventListener("input", () => input.setCustomValidity(""));
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter")
+      return;
+    event.preventDefault();
+    const page = Number(input.value);
+    if (!Number.isSafeInteger(page) || page < 1) {
+      input.setCustomValidity(INVALID2);
+      input.reportValidity();
+      return;
+    }
+    onPage(page - 1);
+  });
+  const root = el("nav", "lr-realm-pager", previous, input, next);
+  root.setAttribute("aria-label", "Result pages");
+  return {
+    root,
+    update(state, searchStarted) {
+      const locked = pagingLocked(state);
+      previous.disabled = locked || state.page === 0;
+      next.disabled = locked || !state.cards?.length;
+      input.disabled = locked;
+      if ([previous, next, input].some((node) => node.disabled && node === document.activeElement))
+        focusRoot();
+      if (!searchStarted && document.activeElement === input)
+        return;
+      input.value = String(state.page + 1);
+      input.setCustomValidity("");
+    }
+  };
+}
+
+// src/realm/toolbar.ts
+var SORTS = [
+  { id: "recommended", label: "Recommended" },
+  { id: "", label: "Recent" },
+  { id: "trending", label: "Trending" },
+  { id: "downloads", label: "Downloads" },
+  { id: "random", label: "Random", title: "Click again for another random set" }
+];
+function createToolbar(state, actions) {
+  const input = el("input", "lr-input");
+  input.type = "search";
+  input.placeholder = "Search RisuRealm…";
+  input.enterKeyHint = "search";
+  input.value = state.search;
+  input.setAttribute("aria-label", "Search RisuRealm");
+  input.addEventListener("input", () => actions.typeQuery(input.value));
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
+      return;
+    event.preventDefault();
+    actions.submitQuery();
+  });
+  const search = el("div", "lr-search lr-realm-search", input, iconButton("search", "Search", () => actions.submitQuery()));
+  search.setAttribute("role", "search");
+  const sorts = segments("pills", "Sort", SORTS, (sort) => actions.setSort(sort));
+  const nsfw = switchField("NSFW", null, state.nsfw, (on) => actions.setNsfw(on));
+  nsfw.root.classList.add("lr-realm-nsfw");
+  const view = iconButton("grid", "", () => actions.toggleView());
+  const linkButton = button("Import by link", () => actions.toggleLinkForm(), { icon: "plus" });
+  linkButton.classList.add("lr-realm-link-button");
+  linkButton.title = "Import a character from its RisuRealm link or ID";
+  linkButton.setAttribute("aria-label", "Import by link");
+  linkButton.setAttribute("aria-expanded", "false");
+  const root = el("header", "lr-realm-toolbar", search, sorts.root, nsfw.root, view, linkButton);
+  let shownView = null;
+  let shownSort = null;
+  let refocusView = false;
+  return {
+    root,
+    linkButton,
+    update(next) {
+      if (input.value !== next.search)
+        input.value = next.search;
+      if (shownSort !== next.sort) {
+        shownSort = next.sort;
+        sorts.select(next.sort);
+        sorts.button(next.sort).scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      nsfw.input.checked = next.nsfw;
+      if (shownView !== next.view) {
+        shownView = next.view;
+        const label = next.view === "grid" ? "Switch to default view" : "Switch to grid view";
+        view.title = label;
+        view.setAttribute("aria-label", label);
+        view.replaceChildren(icon(next.view === "grid" ? "list" : "grid"));
+      }
+      if (next.viewSaving && document.activeElement === view)
+        refocusView = true;
+      view.disabled = next.viewSaving;
+      if (!next.viewSaving && refocusView) {
+        refocusView = false;
+        view.focus();
+      }
+    }
+  };
+}
+
+// src/realm/browser.ts
+var SKELETON_CARDS = 12;
+function createBrowser(state, actions) {
+  let form = null;
+  const toolbar = createToolbar(state, {
+    ...actions,
+    toggleLinkForm: () => {
+      if (!closeLinkForm())
+        openLinkForm();
+    }
+  });
+  const formSlot = el("div", "lr-realm-form-slot");
+  const status = el("div", "lr-realm-status");
+  status.setAttribute("role", "status");
+  const grid = el("div", "lr-realm-grid");
+  const results = el("div", "lr-realm-results", grid);
+  const pager = createPager((page) => actions.goToPage(page), (by) => actions.step(by), () => actions.focusRoot());
+  const root = el("div", "lr-realm-browser", toolbar.root, formSlot, status, results, pager.root);
+  let shownStatus = "";
+  function openLinkForm() {
+    form = createLinkForm((id) => actions.importLink(id), () => closeLinkForm());
+    formSlot.append(form.root);
+    toolbar.linkButton.setAttribute("aria-expanded", "true");
+    form.focus();
+  }
+  function closeLinkForm() {
+    if (!form)
+      return false;
+    const focused = form.root.contains(document.activeElement);
+    formSlot.replaceChildren();
+    form = null;
+    toolbar.linkButton.setAttribute("aria-expanded", "false");
+    if (focused)
+      toolbar.linkButton.focus();
+    return true;
+  }
+  function statusContent(next) {
+    if (next.loading)
+      return [el("div", "lr-realm-loading lr-busy", "Loading…")];
+    if (next.error !== null) {
+      const text = /[.!?]$/.test(next.error) ? next.error : `${next.error}.`;
+      return [notice(`${text}${next.cards?.length ? " Previous results are still shown." : ""}`, {
+        tone: "bad",
+        title: "Could not load characters",
+        actions: [button("Try again", () => actions.retry(), { small: true, icon: "refresh" })]
+      })];
+    }
+    const nodes = [];
+    if (next.viewError !== null)
+      nodes.push(notice(next.viewError, { tone: "warn", onDismiss: () => actions.dismissViewError() }));
+    if (next.cards?.length === 0) {
+      nodes.push(emptyState("search", "No characters found.", next.page > 0 ? "There is nothing on this page. Go back a page." : next.search.trim() ? "Try fewer or different words, or another sort." : "Try another sort."));
+    }
+    return nodes;
+  }
+  function updateStatus(next) {
+    const key = JSON.stringify([next.loading, next.error, next.viewError, next.cards?.length === 0 ? [next.page, next.search] : !!next.cards]);
+    if (key === shownStatus)
+      return;
+    shownStatus = key;
+    const nodes = statusContent(next);
+    for (const node of nodes)
+      node.removeAttribute("role");
+    const focused = status.contains(document.activeElement);
+    status.replaceChildren(...nodes);
+    if (focused)
+      actions.focusRoot();
+  }
+  return {
+    root,
+    closeLinkForm,
+    setCovered(covered) {
+      root.toggleAttribute("inert", covered);
+    },
+    focusCard(id) {
+      const node = Array.from(grid.children).find((child) => child.dataset["cardId"] === id);
+      node?.focus({ preventScroll: true });
+      return node !== undefined;
+    },
+    update(next, change) {
+      toolbar.update(next);
+      pager.update(next, change === "search");
+      updateStatus(next);
+      grid.dataset["view"] = next.view;
+      grid.setAttribute("aria-busy", String(next.loading));
+      grid.toggleAttribute("inert", next.loading);
+      if (change === "results") {
+        grid.replaceChildren(...(next.cards ?? []).map((card) => createCard(card, () => actions.openCard(card))));
+        results.scrollTop = 0;
+      }
+      if (!next.cards?.length) {
+        if (!next.loading)
+          grid.replaceChildren();
+        else if (!grid.childElementCount)
+          grid.append(...Array.from({ length: SKELETON_CARDS }, () => el("div", "lr-realm-skeleton")));
+      }
+    }
+  };
+}
+
+// src/realm/detail.ts
+function createDetail(card, actions) {
+  const facts = cardFacts(card);
+  if (card.viewScreen && card.viewScreen !== "none")
+    facts.push(`view: ${card.viewScreen}`);
+  const title = el("h3", "lr-realm-title", cardName2(card));
+  const description = el("div", "lr-prose");
+  description.append(renderDescription(descriptionText(card.desc)));
+  const back = button("Back", actions.back, { variant: "quiet", icon: "chevron", title: "Back to results" });
+  back.classList.add("lr-realm-back");
+  const importButton = button("Import to Lumiverse", actions.import, { variant: "primary", icon: "download" });
+  const hint = el("p", "lr-muted lr-realm-hint");
+  hint.setAttribute("role", "status");
+  const cover = card.img ? el("div", "lr-realm-detail-cover") : null;
+  cover?.append(coverImage(card, "", () => cover.remove()));
+  const tags = card.tags ?? [];
+  const scroller = el("div", "lr-realm-detail-scroll", el("div", "lr-realm-detail-page", cover, el("div", "lr-realm-detail-copy", el("div", "lr-realm-detail-head", title, card.authorname ? el("p", "lr-realm-author", `by ${card.authorname}`) : null), el("p", "lr-muted", facts.join(" · ")), tags.length ? el("div", "lr-realm-detail-tags", ...tags.map((tag) => el("span", "lr-realm-tag", tag))) : null, card.license ? el("p", "lr-muted", `License: ${card.license}`) : null, description.childNodes.length ? description : null)));
+  scroller.tabIndex = 0;
+  scroller.setAttribute("role", "region");
+  scroller.setAttribute("aria-label", "Character details");
+  const root = el("section", "lr-realm-detail", el("header", "lr-realm-detail-bar", back), scroller, el("footer", "lr-realm-detail-actions", hint, button("Copy share link", actions.share, { icon: "copy" }), importButton));
+  root.setAttribute("aria-label", cardName2(card));
+  let refocusImport = false;
+  return {
+    root,
+    card,
+    focus: () => back.focus({ preventScroll: true }),
+    update({ downloading, waitingFor }) {
+      setButtonBusy(importButton, downloading ? "Downloading…" : "Import to Lumiverse", downloading, downloading || waitingFor !== null);
+      if (downloading)
+        refocusImport = true;
+      else if (refocusImport && waitingFor === null) {
+        refocusImport = false;
+        if (document.activeElement === document.body)
+          importButton.focus({ preventScroll: true });
+      }
+      const text = waitingFor !== null && !downloading ? `Waiting for ${waitingFor} to finish.` : "";
+      if (hint.textContent !== text)
+        hint.textContent = text;
+    }
+  };
 }
 
 // src/realm/styles.css
-var styles_default2 = `.lr-realm-launcher {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  margin: 0;
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: 999px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: var(--lumiverse-text, #e6e6e6);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition: transform var(--lumiverse-transition-fast, 120ms) ease,
-    background var(--lumiverse-transition-fast, 120ms) ease,
-    border-color var(--lumiverse-transition-fast, 120ms) ease;
-}
+var styles_default = `/* The host modal sizes itself to its content and scrolls its body. This browser takes the full height and scrolls only its results. */
+:has(> .lr-realm-host) { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
+.lr-realm-host { display: flex; flex: 1 1 200vh; min-height: 0; }
+.lr-realm { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; container: lr-realm / inline-size; }
+.lr-realm-browser, .lr-realm-detail { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
+.lr-realm-browser[inert] { visibility: hidden; }
 
-.lr-sidebar-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-}
+/* Toolbar */
+.lr-realm-toolbar { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "search view link" "sort nsfw nsfw"; align-items: center; gap: 10px 8px; flex: none; padding: 12px 14px 10px; }
+.lr-realm-toolbar::after { content: ""; position: absolute; inset: 100% 0 auto; height: 12px; background: linear-gradient(to bottom, var(--lr-bg), transparent); pointer-events: none; }
+.lr-realm-search { grid-area: search; }
+.lr-realm-search > .lr-input { padding-left: 36px; }
+.lr-realm-search > .lr-icon-button { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); width: 32px; min-width: 0; height: 32px; min-height: 0; }
+.lr-realm-toolbar > .lr-pills { grid-area: sort; min-width: 0; }
+.lr-realm-nsfw { grid-area: nsfw; flex: none; gap: 8px; }
+.lr-realm-toolbar > .lr-icon-button { grid-area: view; }
+.lr-realm-link-button { grid-area: link; min-width: 34px; }
+.lr-realm-link-form { display: grid; gap: 10px; margin: 2px 14px 8px; padding: 12px; border: 1px solid var(--lr-line); border-radius: 13px; background: color-mix(in srgb, var(--lr-panel) 55%, transparent); }
+.lr-realm-link-field { display: grid; gap: 6px; min-width: 0; font-size: 12px; }
+.lr-realm-link-form > .lr-actions { justify-content: flex-end; }
+.lr-realm-link-error { color: var(--lr-bad-text); font-size: 12px; }
+.lr-realm-link-error:empty { display: none; }
+.lr-realm-form-slot { position: relative; z-index: 3; flex: none; }
 
-.lr-realm-launcher:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.06));
-  border-color: var(--lumiverse-primary, #5b8cff);
-  transform: translateY(-1px);
-}
+/* Status */
+.lr-realm-status { position: relative; z-index: 3; flex: none; }
+.lr-realm-status > .lr-notice { margin: 4px 14px 8px; }
+.lr-realm-loading { position: absolute; top: 14px; left: 50%; display: flex; align-items: center; gap: 8px; transform: translateX(-50%); padding: 6px 14px; border: 1px solid var(--lr-line); border-radius: 16px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 6px 20px #00000040; font-size: 12px; white-space: nowrap; }
 
-.lr-realm-launcher-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.lr-realm-launcher-icon svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-/* Keep the host's padded modal body from becoming a second scroll surface. */
-div:has(> .lr-realm-modal-root) {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.lr-realm-modal-root {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  height: min(1600px, calc(100dvh - 64px));
-}
-
-.lr-realm-root {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  position: relative;
-  width: 100%;
-  flex: 1;
-  min-height: 0;
-  font-family: inherit;
-  color: var(--lumiverse-text, #e6e6e6);
-}
-
-.lr-realm-toolbar {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-.lr-realm-toolbar::after {
-  content: '';
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  height: 14px;
-  background: linear-gradient(to bottom, var(--lumiverse-bg, #1c1f24), transparent);
-  pointer-events: none;
-}
-
-.lr-realm-search {
-  flex: 1 1 320px;
-  min-width: 240px;
-  display: flex;
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: var(--lumiverse-radius, 8px);
-  overflow: hidden;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-}
-
-.lr-realm-search input {
-  flex: 1;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  outline: 0;
-  color: inherit;
-  padding: 8px 12px;
-  font-size: 14px;
-  font-family: inherit;
-}
-
-.lr-realm-search button {
-  background: transparent;
-  border: 0;
-  color: var(--lumiverse-text, #e6e6e6);
-  padding: 0 14px;
-  cursor: pointer;
-}
-
-.lr-realm-search button:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.06));
-}
-
-.lr-realm-sort {
-  display: inline-flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.lr-realm-pill {
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: var(--lumiverse-text, #e6e6e6);
-  cursor: pointer;
-  font-size: 12px;
-  font-family: inherit;
-}
-
-.lr-realm-pill:hover {
-  border-color: var(--lumiverse-border-hover, var(--lumiverse-primary, #5b8cff));
-}
-
-.lr-realm-pill.active {
-  border-color: var(--lumiverse-primary, #5b8cff);
-  background: color-mix(in srgb, var(--lumiverse-primary, #5b8cff) 18%, transparent);
-  color: var(--lumiverse-primary-text, #b3c7ff);
-}
-
-.lr-realm-pill.danger {
-  color: #ff8a8a;
-}
-
-.lr-realm-pill.danger.active {
-  background: rgba(255, 95, 95, 0.18);
-  border-color: #ff5f5f;
-  color: #ff8a8a;
-}
-
-.lr-realm-additional {
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, #8b8b8b);
-  flex-shrink: 0;
-}
-
-.lr-realm-body {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-  padding-bottom: 52px;
-  padding-right: 6px;
-  scroll-padding-bottom: 52px;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--lumiverse-primary, #5b8cff) transparent;
-}
-.lr-realm-body::-webkit-scrollbar { width: 6px; }
-.lr-realm-body::-webkit-scrollbar-thumb { background: var(--lumiverse-primary, #5b8cff); border-radius: 999px; }
-.lr-realm-body::-webkit-scrollbar-track { background: transparent; }
-
-.lr-realm-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(260px, calc((100% - 48px) / 5))), 1fr));
-  gap: 12px;
-  transition: filter 0.3s ease;
-}
-
-.lr-realm-grid.lr-realm-loading { filter: blur(4px); }
-.lr-realm-view {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: var(--lumiverse-btn-icon, 32px);
-  height: var(--lumiverse-btn-icon, 32px);
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: 6px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: var(--lumiverse-text-dim, #8b8b8b);
-  cursor: pointer;
-  transition: background var(--lumiverse-transition-fast, 120ms), color var(--lumiverse-transition-fast, 120ms);
-}
-.lr-realm-view:hover:not(:disabled) {
-  background: var(--lumiverse-fill-hover, rgba(255, 255, 255, 0.08));
-  color: var(--lumiverse-text, #e6e6e6);
-}
-.lr-realm-view:disabled { opacity: 0.4; cursor: not-allowed; }
-.lr-realm-grid[data-view="grid"] {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(200px, calc((100% - 48px) / 5))), 1fr));
-}
-.lr-realm-grid[data-view="grid"] .lr-realm-card {
-  position: relative;
-  display: block;
-  padding: 0;
-  min-width: 0;
-  aspect-ratio: 1;
-  overflow: hidden;
-}
-.lr-realm-grid[data-view="grid"] :is(.lr-realm-thumb, .lr-realm-thumb-fallback) {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: 0;
-}
-.lr-realm-grid[data-view="grid"] .lr-realm-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to bottom, transparent 20%, rgba(0, 0, 0, 0.2) 40%, rgba(0, 0, 0, 0.75) 70%, rgba(0, 0, 0, 0.95));
-  pointer-events: none;
-}
-.lr-realm-grid[data-view="grid"] .lr-realm-card-body {
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 1;
-  box-sizing: border-box;
-  padding: 10px;
-  gap: 3px;
-  overflow: hidden;
-  color: #fff;
-}
-.lr-realm-grid[data-view="grid"] .lr-realm-card-name { flex-shrink: 0; }
-.lr-realm-grid[data-view="grid"] .lr-realm-card-desc { color: #e6e6e6; min-height: 0; }
-.lr-realm-grid[data-view="grid"] .lr-realm-card-footer { margin-top: 0; }
-.lr-realm-grid[data-view="grid"] .lr-realm-tag {
-  flex: 0 0 auto;
-  max-width: 100%;
-  box-sizing: border-box;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #c9ddff;
-  background: rgba(112, 157, 255, 0.18);
-}
-.lr-realm-grid[data-view="grid"] .lr-realm-card-stats {
-  flex-shrink: 0;
-  color: #ccc;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.lr-realm-feedback {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 20px;
-  flex-shrink: 0;
-  font-size: 13px;
-  color: var(--lumiverse-text-muted, #8b8b8b);
-}
-.lr-realm-feedback:empty { display: none; }
-.lr-realm-feedback.error { color: #ff8a8a; }
-@media (prefers-reduced-motion: reduce) {
-  .lr-realm-grid { transition: none; }
-  .lr-realm-spinner { animation: none; }
-}
-
-.lr-realm-card {
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: var(--lumiverse-radius, 8px);
-  padding: 12px;
-  display: flex;
-  gap: 10px;
-  cursor: pointer;
-  text-align: left;
-  font-family: inherit;
-  color: inherit;
-  transition: background var(--lumiverse-transition-fast, 120ms) ease,
-    border-color var(--lumiverse-transition-fast, 120ms) ease;
-}
-
-.lr-realm-card:hover {
-  background: var(--lumiverse-fill, rgba(255, 255, 255, 0.06));
-  border-color: var(--lumiverse-border-hover, var(--lumiverse-primary, #5b8cff));
-}
-
-.lr-realm-thumb {
-  width: 84px;
-  height: 84px;
-  flex-shrink: 0;
-  border-radius: var(--lumiverse-radius, 8px);
-  background: rgba(255, 255, 255, 0.04);
-  object-fit: cover;
-  object-position: top;
-}
-
-.lr-realm-thumb-fallback {
-  width: 84px;
-  height: 84px;
-  flex-shrink: 0;
-  border-radius: var(--lumiverse-radius, 8px);
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--lumiverse-text-dim, #6f6f6f);
-  font-size: 24px;
-}
-
-.lr-realm-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-}
-
-.lr-realm-card-name {
-  font-weight: 600;
-  font-size: 14px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.lr-realm-card-desc {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, #8b8b8b);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.lr-realm-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: auto;
-}
-
-.lr-realm-tag {
-  font-size: 10px;
-  color: var(--lumiverse-primary, #6ea6ff);
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--lumiverse-primary, #5b8cff) 8%, transparent);
-}
-
-.lr-realm-card-footer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 18px;
-  min-width: 0;
-  flex-shrink: 0;
-  margin-top: auto;
-}
-
-.lr-realm-card-stats {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 50%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 10px;
-  color: var(--lumiverse-text-dim, #6f6f6f);
-}
-
-.lr-realm-card-footer .lr-realm-tags {
-  display: block;
-  flex: 1;
-  min-width: 0;
-  margin-top: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-.lr-realm-card-footer .lr-realm-tags::-webkit-scrollbar { display: none; }
+/* Results */
+.lr-realm-results { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; margin-right: 6px; padding: 12px 6px 76px 14px; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--lr-primary) transparent; }
+.lr-realm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; transition: filter .3s ease, opacity .3s ease; }
+.lr-realm-grid[aria-busy=true]:has(> .lr-realm-card) { filter: blur(3px); opacity: .7; }
+.lr-realm-skeleton { height: 122px; border-radius: 13px; background: linear-gradient(100deg, var(--lr-soft) 30%, color-mix(in srgb, var(--lr-text) 10%, transparent) 50%, var(--lr-soft) 70%); background-size: 200% 100%; animation: lr-shimmer 1.8s ease-in-out infinite; }
+.lr-realm-card { position: relative; display: flex; align-items: stretch; gap: 12px; width: 100%; min-width: 0; height: 122px; padding: 8px; border: 1px solid var(--lr-line); border-radius: 13px; background: color-mix(in srgb, var(--lr-panel) 55%, transparent); color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; transition: border-color .15s, background .15s; }
+.lr-realm-card:hover { border-color: color-mix(in srgb, var(--lr-accent) 50%, var(--lr-line)); background: color-mix(in srgb, var(--lr-accent) 7%, var(--lr-panel)); }
+.lr-realm-cover { display: block; flex: none; width: 80px; height: 100%; border-radius: 8px; background: var(--lr-soft); object-fit: cover; object-position: top; }
+.lr-realm-cover-empty { display: grid; place-items: center; color: var(--lr-muted); }
+.lr-realm-cover-empty > .lr-icon { width: 26px; height: 26px; }
+.lr-realm-copy { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }
+.lr-realm-name { flex: none; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.lr-realm-desc { display: -webkit-box; flex: none; overflow: hidden; color: var(--lr-muted); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.lr-realm-foot { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; margin-top: auto; }
+.lr-realm-stats { flex: 0 1 auto; max-width: 60%; overflow: hidden; color: var(--lr-muted); font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.lr-realm-tags { flex: 1; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
+.lr-realm-tags::-webkit-scrollbar { display: none; }
 .lr-realm-tags-track { display: flex; gap: 4px; width: max-content; }
-.lr-realm-tags-track .lr-realm-tag { flex-shrink: 0; white-space: nowrap; }
+.lr-realm-tag { flex: none; padding: 0 7px; border-radius: 7px; background: var(--lr-soft); color: var(--lr-muted); font-size: 10px; font-weight: 550; line-height: 18px; white-space: nowrap; }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .lr-realm-card-footer .lr-realm-tags:hover .lr-realm-tags-track {
-    animation: lr-realm-tags-scroll var(--lr-tag-duration, 2s) linear alternate infinite;
-  }
+  .lr-realm-tags:hover > .lr-realm-tags-track { animation: lr-realm-tags var(--duration, 2s) ease-in-out .2s infinite alternate; }
 }
-@keyframes lr-realm-tags-scroll {
-  0%, 15% { transform: translateX(0); }
-  85%, 100% { transform: translateX(var(--lr-tag-offset, 0px)); }
-}
+@keyframes lr-realm-tags { to { transform: translateX(var(--shift, 0)); } }
 
-.lr-realm-pager {
-  display: flex;
-  position: absolute;
-  bottom: 6px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  justify-content: center;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: 999px;
-  background: var(--lumiverse-bg, #1c1f24);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
-}
+/* Grid view. Text sits on the cover, so it uses fixed light on dark in every theme. */
+.lr-realm-grid[data-view=grid] { grid-template-columns: repeat(auto-fill, minmax(max(150px, (100% - 48px) / 5), 1fr)); gap: 12px; }
+.lr-realm-grid[data-view=grid] > .lr-realm-skeleton { height: auto; aspect-ratio: 1; }
+.lr-realm-grid[data-view=grid] > .lr-realm-card { display: block; height: auto; padding: 0; aspect-ratio: 1; border: 0; }
+.lr-realm-grid[data-view=grid] .lr-realm-cover { position: absolute; inset: 0; width: 100%; border-radius: inherit; }
+.lr-realm-grid[data-view=grid] .lr-realm-cover-empty { padding-bottom: 42%; }
+.lr-realm-grid[data-view=grid] > .lr-realm-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(to bottom, transparent 25%, rgb(0 0 0 / .62) 58%, rgb(0 0 0 / .9)); pointer-events: none; }
+.lr-realm-grid[data-view=grid] > .lr-realm-card:hover::after { box-shadow: inset 0 0 0 2px var(--lr-accent); }
+.lr-realm-grid[data-view=grid] .lr-realm-copy { position: absolute; inset: auto 0 0; z-index: 1; gap: 3px; padding: 10px; color: white; }
+.lr-realm-grid[data-view=grid] :is(.lr-realm-desc, .lr-realm-stats) { color: rgb(255 255 255 / .82); }
+.lr-realm-grid[data-view=grid] .lr-realm-foot { flex-direction: column-reverse; align-items: flex-start; gap: 3px; height: auto; margin-top: 0; }
+.lr-realm-grid[data-view=grid] .lr-realm-stats { max-width: 100%; }
+.lr-realm-grid[data-view=grid] .lr-realm-tags { flex: none; width: 100%; }
+.lr-realm-grid[data-view=grid] .lr-realm-tag { background: rgb(255 255 255 / .18); color: white; }
 
-.lr-realm-pager button {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
+/* Paging */
+.lr-realm-pager { position: absolute; left: 50%; bottom: 12px; z-index: 2; display: flex; align-items: center; transform: translateX(-50%); padding: 1px; border: 1px solid var(--lr-line); border-radius: 14px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 6px 20px #00000040; }
+.lr-realm-previous > .lr-icon, .lr-realm-back > .lr-icon { transform: rotate(180deg); }
+.lr-realm-page { width: 46px; height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: var(--lr-soft); color: inherit; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; appearance: textfield; }
+.lr-realm-page::-webkit-inner-spin-button, .lr-realm-page::-webkit-outer-spin-button { margin: 0; appearance: none; }
+.lr-realm-page:disabled { opacity: .5; }
 
-.lr-realm-pager button:hover:not(:disabled) {
-  background: var(--lumiverse-fill-hover, rgba(255, 255, 255, 0.08));
-}
+/* Character page */
+.lr-realm-detail-bar { display: flex; flex: none; padding: 8px 10px; border-bottom: 1px solid var(--lr-line); }
+.lr-realm-detail-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--lr-line) transparent; }
+.lr-surface .lr-realm-detail-scroll:focus-visible { outline-offset: -2px; }
+.lr-realm-detail-page { display: flex; flex-direction: column; gap: 16px; max-width: 1040px; margin: 0 auto; padding: 16px 14px 24px; }
+.lr-realm-detail-cover { flex: none; align-self: center; min-width: 160px; min-height: 200px; border-radius: 13px; overflow: hidden; background: var(--lr-soft); }
+.lr-realm-detail-cover > img { display: block; max-width: 100%; max-height: 300px; object-fit: contain; }
+.lr-realm-detail-copy { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; }
+.lr-realm-title { font-size: 20px !important; line-height: 1.3; overflow-wrap: anywhere; }
+.lr-realm-author { color: var(--lr-muted); overflow-wrap: anywhere; }
+.lr-realm-detail-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.lr-realm-detail-tags > .lr-realm-tag { max-width: 100%; padding: 1px 9px; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+.lr-realm-detail-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; padding: 10px 14px max(10px, env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--lr-line); }
+.lr-realm-hint { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lr-realm-toast { position: absolute; left: 50%; top: 60px; z-index: 5; pointer-events: none; transform: translateX(-50%); width: max-content; max-width: min(440px, calc(100% - 28px)); padding: 10px 16px; border: 1px solid color-mix(in srgb, var(--tone, var(--lr-line)) 50%, var(--lr-line)); border-radius: 12px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; overflow-wrap: anywhere; }
 
-.lr-realm-pager button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
+/* Rendered descriptions */
+.lr-prose { min-width: 0; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.lr-prose > * + * { margin-top: 10px !important; }
+.lr-prose :is(h1, h2, h3, h4, h5, h6) { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.lr-prose h1 { font-size: 17px; }
+.lr-prose h2 { font-size: 15.5px; }
+.lr-prose :is(ul, ol) { margin: 0; padding-left: 20px; list-style: disc; }
+.lr-prose ol { list-style: decimal; }
+.lr-prose details > summary { display: list-item; list-style: disclosure-closed inside; }
+.lr-prose details[open] > summary { list-style-type: disclosure-open; }
+.lr-prose img { max-width: 100%; height: auto; border-radius: 8px; }
+.lr-prose a { color: var(--lr-accent); text-decoration: underline; text-underline-offset: 2px; }
+.lr-prose :is(code, pre) { border-radius: 6px; background: var(--lr-soft); font: 11.5px/1.6 var(--lr-mono); }
+.lr-prose code { padding: 1px 4px; }
+.lr-prose pre { margin: 0; padding: 10px; overflow-x: auto; }
+.lr-prose pre > code { padding: 0; background: none; }
+.lr-prose blockquote { margin: 0; padding-left: 12px; border-left: 2px solid var(--lr-line); color: var(--lr-muted); }
+.lr-prose hr { width: 100%; height: 1px; border: 0; background: var(--lr-line); }
+.lr-prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.lr-prose :is(th, td) { padding: 5px 9px; border: 1px solid var(--lr-line); text-align: left; }
 
-.lr-realm-pager-page {
-  appearance: textfield;
-  width: 48px;
-  height: 28px;
-  box-sizing: border-box;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: center;
-  font-weight: 600;
+@container lr-realm (min-width: 700px) {
+  .lr-realm-toolbar { grid-template-columns: minmax(150px, 1fr) minmax(0, auto) auto auto auto; grid-template-areas: "search sort nsfw view link"; padding-inline: 18px; }
+  .lr-realm-results { padding-left: 18px; }
+  .lr-realm-link-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; margin-inline: 18px; }
+  .lr-realm-link-error { grid-column: 1 / -1; }
+  .lr-realm-status > .lr-notice { margin-inline: 18px; }
+  .lr-realm-detail-page { flex-direction: row; gap: 24px; padding: 22px 24px 30px; }
+  .lr-realm-detail-cover { align-self: flex-start; width: min(34%, 320px); }
+  .lr-realm-detail-cover > img { width: 100%; max-height: none; }
 }
-.lr-realm-pager-page::-webkit-inner-spin-button,
-.lr-realm-pager-page::-webkit-outer-spin-button { appearance: none; margin: 0; }
-.lr-realm-pager :focus-visible { outline: 2px solid var(--lumiverse-primary, #5b8cff); outline-offset: 1px; }
-
-.lr-realm-status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 60px 20px;
-  text-align: center;
-  color: var(--lumiverse-text-muted, #8b8b8b);
-  font-size: 13px;
-  gap: 8px;
+@container lr-realm (max-width: 699px) {
+  .lr-realm-toolbar > .lr-pills { padding-right: 18px; mask-image: linear-gradient(to left, transparent, black 20px); }
 }
-
-.lr-realm-status.error {
-  color: #ff8a8a;
+@container lr-realm (max-width: 1000px) {
+  .lr-realm-link-button > .lr-button-label { display: none; }
+  .lr-realm-link-button { padding-inline: 8px; }
 }
-
-.lr-realm-popup-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--lumiverse-bg-deep, #050608);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  z-index: 2147483600;
-  overscroll-behavior: contain;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.lr-realm-popup {
-  background: var(--lumiverse-fill, #1c1f24);
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: var(--lumiverse-radius, 10px);
-  width: min(640px, 100%);
-  max-height: calc(100vh - 48px);
-  max-height: calc(100dvh - 48px);
-  overflow-y: auto;
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-}
-
-@media (max-width: 600px) {
-  .lr-realm-popup-overlay {
-    padding: 0;
-  }
-  .lr-realm-popup {
-    width: 100%;
-    height: 100%;
-    height: 100dvh;
-    max-height: 100vh;
-    max-height: 100dvh;
-    border-radius: 0;
-    border: 0;
-  }
-  .lr-realm-popup-header {
-    flex-direction: column;
-  }
-  .lr-realm-popup-thumb {
-    width: 100%;
-    height: 200px;
-  }
-  .lr-realm-popup-actions button {
-    flex: 1 1 calc(50% - 4px);
-    min-height: 44px;
-  }
-}
-
-.lr-realm-popup-header {
-  display: flex;
-  gap: 16px;
-}
-
-.lr-realm-popup-thumb {
-  width: 132px;
-  height: 132px;
-  border-radius: var(--lumiverse-radius, 10px);
-  object-fit: cover;
-  object-position: top;
-  flex-shrink: 0;
-}
-
-.lr-realm-popup-info {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-}
-
-.lr-realm-popup-name {
-  font-size: 20px;
-  font-weight: 700;
-  word-break: break-word;
-}
-
-.lr-realm-popup-author {
-  font-size: 12px;
-  color: var(--lumiverse-text-muted, #8b8b8b);
-}
-
-.lr-realm-popup-license {
-  font-size: 11px;
-  color: var(--lumiverse-text-muted, #8b8b8b);
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  padding: 4px 8px;
-  border-radius: 6px;
-  display: inline-block;
-  width: fit-content;
-}
-
-.lr-realm-popup-desc {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--lumiverse-text, #e6e6e6);
-  word-break: break-word;
-}
-
-.lr-realm-popup-desc > *:first-child { margin-top: 0; }
-.lr-realm-popup-desc > *:last-child { margin-bottom: 0; }
-.lr-realm-popup-desc p { margin: 0 0 10px 0; }
-.lr-realm-popup-desc h1,
-.lr-realm-popup-desc h2,
-.lr-realm-popup-desc h3,
-.lr-realm-popup-desc h4,
-.lr-realm-popup-desc h5,
-.lr-realm-popup-desc h6 {
-  margin: 12px 0 6px 0;
-  font-weight: 700;
-  line-height: 1.3;
-}
-.lr-realm-popup-desc h1 { font-size: 18px; }
-.lr-realm-popup-desc h2 { font-size: 16px; }
-.lr-realm-popup-desc h3 { font-size: 15px; }
-.lr-realm-popup-desc h4,
-.lr-realm-popup-desc h5,
-.lr-realm-popup-desc h6 { font-size: 14px; }
-.lr-realm-popup-desc strong,
-.lr-realm-popup-desc b { font-weight: 700; }
-.lr-realm-popup-desc em,
-.lr-realm-popup-desc i { font-style: italic; }
-.lr-realm-popup-desc del,
-.lr-realm-popup-desc s { text-decoration: line-through; opacity: 0.75; }
-.lr-realm-popup-desc a {
-  color: var(--lumiverse-primary, #5b8cff);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.lr-realm-popup-desc a:hover { filter: brightness(1.15); }
-.lr-realm-popup-desc img {
-  max-width: 100%;
-  height: auto;
-  border-radius: 6px;
-  margin: 6px 0;
-}
-.lr-realm-popup-desc ul,
-.lr-realm-popup-desc ol {
-  margin: 0 0 10px 0;
-  padding-left: 22px;
-}
-.lr-realm-popup-desc li { margin: 2px 0; }
-.lr-realm-popup-desc code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.06));
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-.lr-realm-popup-desc pre {
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.05));
-  border: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.08));
-  border-radius: 6px;
-  padding: 8px 10px;
-  overflow-x: auto;
-  margin: 0 0 10px 0;
-}
-.lr-realm-popup-desc pre code {
-  background: transparent;
-  padding: 0;
-  font-size: 12px;
-}
-.lr-realm-popup-desc blockquote {
-  margin: 0 0 10px 0;
-  padding: 4px 12px;
-  border-left: 3px solid var(--lumiverse-border, rgba(255, 255, 255, 0.18));
-  color: var(--lumiverse-text-muted, rgba(255, 255, 255, 0.7));
-}
-.lr-realm-popup-desc hr {
-  border: 0;
-  border-top: 1px solid var(--lumiverse-border, rgba(255, 255, 255, 0.12));
-  margin: 12px 0;
-}
-
-.lr-realm-popup-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.lr-realm-primary {
-  background: var(--lumiverse-primary, #5b8cff);
-  color: #ffffff;
-  border: 0;
-  padding: 9px 16px;
-  border-radius: var(--lumiverse-radius, 8px);
-  font-weight: 600;
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.lr-realm-primary:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-
-.lr-realm-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.lr-realm-secondary {
-  background: transparent;
-  color: inherit;
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  padding: 9px 14px;
-  border-radius: var(--lumiverse-radius, 8px);
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.lr-realm-secondary:hover {
-  border-color: var(--lumiverse-primary, #5b8cff);
-}
-
-.lr-realm-toast {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--lumiverse-fill, rgba(40, 40, 60, 0.95));
-  color: var(--lumiverse-text, #e6e6e6);
-  padding: 9px 14px;
-  border-radius: var(--lumiverse-radius, 8px);
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  font-size: 12.5px;
-  pointer-events: none;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  z-index: 3;
-}
-
-.lr-realm-toast.error {
-  border-color: #ff5f5f;
-  color: #ff8a8a;
-}
-
-.lr-realm-prompt-overlay {
-  position: fixed;
-  inset: 0;
-  background: var(--lumiverse-bg-deep, #050608);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  z-index: 2147483601;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.lr-realm-prompt {
-  background: var(--lumiverse-fill, #1c1f24);
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: var(--lumiverse-radius, 10px);
-  width: min(420px, 100%);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-}
-
-@media (max-width: 600px) {
-  .lr-realm-prompt-overlay {
-    padding: 16px;
-  }
-  .lr-realm-prompt input {
-    min-height: 44px;
-  }
-  .lr-realm-prompt-actions button {
-    min-height: 44px;
-  }
-}
-
-.lr-realm-prompt input {
-  width: 100%;
-  background: var(--lumiverse-fill-subtle, rgba(255, 255, 255, 0.04));
-  color: inherit;
-  border: 1px solid var(--lumiverse-border, #2a2a2a);
-  border-radius: var(--lumiverse-radius, 8px);
-  padding: 9px 12px;
-  font-family: inherit;
-  font-size: 13px;
-  outline: 0;
-  box-sizing: border-box;
-}
-
-.lr-realm-prompt input:focus {
-  border-color: var(--lumiverse-primary, #5b8cff);
-}
-
-.lr-realm-prompt-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.lr-realm-spinner {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.2);
-  border-top-color: var(--lumiverse-primary, #5b8cff);
-  animation: lr-realm-spin 800ms linear infinite;
-  display: inline-block;
-}
-
-@keyframes lr-realm-spin {
-  to {
-    transform: rotate(360deg);
-  }
+@container lr-realm (max-width: 600px) {
+  .lr-realm-link-form :is(.lr-input, .lr-button), .lr-realm-detail-actions > .lr-button { min-height: 44px; }
+  .lr-realm-link-form > .lr-actions > .lr-button, .lr-realm-detail-actions > .lr-button { flex: 1 1 auto; white-space: nowrap; }
+  .lr-realm-detail-actions > .lr-button:not(.lr-button-primary) > .lr-icon { display: none; }
+  .lr-realm-detail-actions { flex-wrap: wrap; }
+  .lr-realm-hint { flex: 1 0 100%; }
+  .lr-realm-hint:empty { display: none; }
 }
 `;
 
 // src/realm/styles.ts
-var REALM_STYLES = styles_default2;
+var REALM_STYLES = styles_default;
 
 // src/realm/frontend.ts
+var SEARCH_DEBOUNCE_MS2 = 350;
+var TOAST_MS2 = 4000;
+var VIEW_KEY = "realm:view";
+var REALM_MESSAGES = new Set(["realm_search_result", "realm_info_result", "realm_download_started"]);
 function isRealmBackendMessage(msg) {
-  return msg.type === "realm_search_result" || msg.type === "realm_info_result" || msg.type === "realm_download_started";
+  return REALM_MESSAGES.has(msg.type);
 }
-var ICON_HUB = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14.4 14.4 0 0 1 0 18M12 3a14.4 14.4 0 0 0 0 18"/></svg>';
-var ICON_SEARCH = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
-var ICON_LEFT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="15 18 9 12 15 6"/></svg>';
-var ICON_RIGHT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><polyline points="9 18 15 12 9 6"/></svg>';
-var ICON_GRID = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>';
-var ICON_LIST = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>';
-var SEARCH_DEBOUNCE_MS = 350;
-var TOAST_DURATION_MS = 4000;
-var MODAL_MAX_WIDTH = 1696;
-var MODAL_MAX_HEIGHT_CAP = 1600;
-var MODAL_VIEWPORT_MARGIN = 32;
-function computeModalWidth() {
-  const vw = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 1180;
-  return Math.max(640, Math.min(MODAL_MAX_WIDTH, vw - MODAL_VIEWPORT_MARGIN * 2));
+var newId = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+function modalSize() {
+  return {
+    width: window.innerWidth ? Math.max(640, Math.min(1696, window.innerWidth - 64)) : 1180,
+    maxHeight: window.innerHeight ? Math.max(400, Math.min(1600, window.innerHeight - 64)) : 880
+  };
 }
-function computeModalMaxHeight() {
-  const vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 880;
-  return Math.max(400, Math.min(MODAL_MAX_HEIGHT_CAP, vh - MODAL_VIEWPORT_MARGIN * 2));
+function inOtherDialog(target, modalRoot) {
+  let layer = target;
+  while (layer.parentElement && layer.parentElement !== document.body)
+    layer = layer.parentElement;
+  if (layer.contains(modalRoot))
+    return false;
+  return target.closest?.("[role=dialog], [role=alertdialog], [aria-modal=true], dialog") != null || layer.querySelector("[data-spindle-modal]") !== null;
 }
 function setupRealmModal(deps) {
   const { ctx, sendToBackend, log } = deps;
-  if (!ctx.settings)
-    throw new Error("RisuRealm requires the Lumiverse settings API");
   const settings = ctx.settings;
-  const cleanups = [];
-  cleanups.push(ctx.dom.addStyle(REALM_STYLES));
+  if (!settings)
+    throw new Error("RisuRealm requires the Lumiverse settings API");
   const state = {
-    viewMode: "default",
     search: "",
     page: 0,
     sort: "recommended",
     nsfw: false,
+    view: "default",
+    cards: null,
+    error: null,
     loading: false,
-    cards: [],
-    additionalHTML: "",
-    errorText: "",
-    selected: null,
-    promptOpen: false,
-    downloading: false,
-    pendingSearchReq: null,
-    pendingInfoReq: null,
-    pendingDownloadReq: null
+    queryPending: false,
+    viewSaving: false,
+    viewError: null
   };
-  let surface = null;
-  let searchDebounceTimer;
-  let toastTimer;
-  let toastEl = null;
-  let popupOverlay = null;
-  let promptOverlay = null;
-  let viewChanged = false;
-  let savingView = false;
-  let viewError = "";
+  let session = null;
+  let searchId = null;
+  let downloadId = null;
+  let downloading = false;
+  let viewTouched = false;
   let destroyed = false;
-  const launchBtn = document.createElement("button");
-  launchBtn.type = "button";
-  launchBtn.className = "lr-realm-launcher";
-  launchBtn.title = "Browse RisuRealm characters";
-  const launchIcon = document.createElement("span");
-  launchIcon.className = "lr-realm-launcher-icon";
-  launchIcon.innerHTML = ICON_HUB;
-  const launchLabel = document.createElement("span");
-  launchLabel.textContent = "Browse RisuRealm";
-  launchBtn.append(launchIcon, launchLabel);
-  launchBtn.addEventListener("click", () => open());
-  deps.mountTarget.appendChild(launchBtn);
-  cleanups.push(() => launchBtn.remove());
-  function open() {
-    if (surface)
-      return;
-    log.info("realm: opening modal");
-    let modalHandle;
-    try {
-      modalHandle = ctx.ui.showModal({
-        title: "RisuRealm",
-        width: computeModalWidth(),
-        maxHeight: computeModalMaxHeight()
-      });
-    } catch (err) {
-      log.error("realm: showModal failed:", err);
-      return;
-    }
-    const removePressGuard = guardModalPressRelease(modalHandle.root);
-    const root = document.createElement("div");
-    root.className = "lr-realm-root";
-    modalHandle.root.classList.add("lr-realm-modal-root");
-    modalHandle.root.appendChild(root);
-    const toolbar = document.createElement("div");
-    toolbar.className = "lr-realm-toolbar";
-    root.appendChild(toolbar);
-    const searchWrap = document.createElement("div");
-    searchWrap.className = "lr-realm-search";
-    toolbar.appendChild(searchWrap);
-    const searchInput = document.createElement("input");
-    searchInput.type = "search";
-    searchInput.placeholder = "Search RisuRealm…";
-    searchInput.value = state.search;
-    searchInput.addEventListener("input", () => {
-      state.search = searchInput.value;
-      if (searchDebounceTimer)
-        clearTimeout(searchDebounceTimer);
-      searchDebounceTimer = setTimeout(() => {
-        state.page = 0;
-        if (state.sort === "recommended" || state.sort === "random") {
-          state.sort = "";
-        }
-        doSearch();
-      }, SEARCH_DEBOUNCE_MS);
-      render();
-    });
-    searchInput.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") {
-        if (searchDebounceTimer)
-          clearTimeout(searchDebounceTimer);
-        state.page = 0;
-        if (state.sort === "recommended" || state.sort === "random") {
-          state.sort = "";
-        }
-        doSearch();
-      }
-    });
-    searchWrap.appendChild(searchInput);
-    const searchBtn = document.createElement("button");
-    searchBtn.type = "button";
-    searchBtn.title = "Search";
-    searchBtn.innerHTML = ICON_SEARCH;
-    searchBtn.addEventListener("click", () => {
-      if (searchDebounceTimer)
-        clearTimeout(searchDebounceTimer);
-      state.page = 0;
-      if (state.sort === "recommended" || state.sort === "random") {
-        state.sort = "";
-      }
-      doSearch();
-    });
-    searchWrap.appendChild(searchBtn);
-    const SORTS = [
-      { id: "recommended", label: "Recommended" },
-      { id: "", label: "Recent" },
-      { id: "trending", label: "Trending" },
-      { id: "downloads", label: "Downloads" },
-      { id: "random", label: "Random" }
-    ];
-    const sortBtns = new Map;
-    const sortRow = document.createElement("div");
-    sortRow.className = "lr-realm-sort";
-    toolbar.appendChild(sortRow);
-    for (const s of SORTS) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "lr-realm-pill";
-      b.textContent = s.label;
-      b.addEventListener("click", () => {
-        const next = state.sort === s.id ? "recommended" : s.id;
-        state.sort = next;
-        if (next === "recommended" && state.nsfw)
-          state.nsfw = false;
-        state.page = 0;
-        doSearch();
-      });
-      sortRow.appendChild(b);
-      sortBtns.set(s.id, b);
-    }
-    const nsfwBtn = document.createElement("button");
-    nsfwBtn.type = "button";
-    nsfwBtn.className = "lr-realm-pill danger";
-    nsfwBtn.textContent = "NSFW";
-    nsfwBtn.addEventListener("click", () => {
-      state.nsfw = !state.nsfw;
-      if (state.nsfw && state.sort === "recommended")
-        state.sort = "trending";
-      state.page = 0;
-      doSearch();
-    });
-    toolbar.appendChild(nsfwBtn);
-    const viewButton = document.createElement("button");
-    viewButton.type = "button";
-    viewButton.className = "lr-realm-view";
-    viewButton.addEventListener("click", () => {
-      state.viewMode = state.viewMode === "default" ? "grid" : "default";
-      viewChanged = true;
-      savingView = true;
-      viewError = "";
-      render();
-      settings.set("realm:view", state.viewMode).catch((error) => {
-        if (destroyed)
-          return;
-        log.error("realm: could not save view preference", error);
-        viewError = "Could not save the view preference.";
-      }).finally(() => {
-        savingView = false;
-        if (!destroyed)
-          render();
-      });
-    });
-    toolbar.appendChild(viewButton);
-    const importBtn = document.createElement("button");
-    importBtn.type = "button";
-    importBtn.className = "lr-realm-secondary";
-    importBtn.textContent = "Import by URL/ID";
-    importBtn.addEventListener("click", () => {
-      state.promptOpen = true;
-      render();
-    });
-    toolbar.appendChild(importBtn);
-    const additionalEl = document.createElement("div");
-    additionalEl.className = "lr-realm-additional";
-    additionalEl.hidden = true;
-    root.appendChild(additionalEl);
-    const status = document.createElement("div");
-    status.className = "lr-realm-feedback";
-    status.setAttribute("role", "status");
-    root.appendChild(status);
-    const body = document.createElement("div");
-    body.className = "lr-realm-body";
-    root.appendChild(body);
-    const results = document.createElement("div");
-    results.className = "lr-realm-grid";
-    const pager = renderPager();
-    body.append(results);
-    root.append(pager);
-    surface = {
-      handle: modalHandle,
-      bodyEl: body,
-      toolbarEl: toolbar,
-      searchInputEl: searchInput,
-      sortBtns,
-      nsfwBtn,
-      additionalEl,
-      resultsEl: results,
-      statusEl: status,
-      pagerEl: pager,
-      renderedCards: null,
-      viewButtonEl: viewButton
-    };
-    modalHandle.onDismiss(() => {
-      log.info("realm: modal dismissed");
-      removePressGuard();
-      surface = null;
-      state.selected = null;
-      state.promptOpen = false;
-      popupOverlay?.remove();
-      popupOverlay = null;
-      promptOverlay?.remove();
-      promptOverlay = null;
-      if (toastTimer) {
-        clearTimeout(toastTimer);
-        toastTimer = undefined;
-      }
-      toastEl?.remove();
-      toastEl = null;
-    });
-    if (state.cards.length === 0 && !state.loading) {
-      doSearch();
-    } else {
-      render();
-    }
+  let debounce;
+  let toastTimer;
+  function render(change) {
+    session?.browser.update(state, change);
+    session?.detail?.update({ downloading, waitingFor: currentTask()?.label ?? null });
   }
-  function close() {
-    surface?.handle.dismiss();
-  }
-  function render() {
-    if (!surface)
-      return;
-    const { sortBtns, nsfwBtn, additionalEl, bodyEl, resultsEl, statusEl, pagerEl } = surface;
-    const scrollTop = bodyEl.scrollTop;
-    nsfwBtn.classList.toggle("active", state.nsfw);
-    for (const [id, btn] of sortBtns) {
-      btn.classList.toggle("active", id === state.sort);
-    }
-    additionalEl.hidden = true;
-    additionalEl.textContent = "";
-    resultsEl.classList.toggle("lr-realm-loading", state.loading);
-    resultsEl.dataset.view = state.viewMode;
-    const viewLabel = state.viewMode === "default" ? "Switch to grid view" : "Switch to default view";
-    surface.viewButtonEl.title = viewLabel;
-    surface.viewButtonEl.setAttribute("aria-label", viewLabel);
-    surface.viewButtonEl.innerHTML = state.viewMode === "default" ? ICON_GRID : ICON_LIST;
-    surface.viewButtonEl.disabled = savingView;
-    resultsEl.setAttribute("aria-busy", String(state.loading));
-    resultsEl.inert = state.loading;
-    if (surface.renderedCards !== state.cards) {
-      resultsEl.replaceChildren(...state.cards.map(renderCard));
-      surface.renderedCards = state.cards;
-    }
-    statusEl.replaceChildren();
-    statusEl.classList.toggle("error", state.errorText.length > 0 || viewError.length > 0);
-    if (state.loading) {
-      const spinner = document.createElement("span");
-      spinner.className = "lr-realm-spinner";
-      const label = document.createElement("span");
-      label.textContent = "Loading…";
-      statusEl.append(spinner, label);
-    } else if (state.errorText.length > 0) {
-      statusEl.textContent = state.errorText + (state.cards.length > 0 ? " Previous results are still shown." : "");
-    } else if (state.cards.length === 0) {
-      statusEl.textContent = "No characters found.";
-    } else if (viewError) {
-      statusEl.textContent = viewError;
-    }
-    const pagingBusy = searchDebounceTimer !== undefined || state.sort === "random" || state.sort === "recommended";
-    pagerEl.querySelector('[title="Previous page"]').disabled = pagingBusy || state.page === 0;
-    pagerEl.querySelector('[title="Next page"]').disabled = pagingBusy || state.cards.length === 0;
-    const pageInput = pagerEl.querySelector(".lr-realm-pager-page");
-    pageInput.disabled = pagingBusy;
-    if (document.activeElement !== pageInput || state.loading) {
-      pageInput.value = String(state.page + 1);
-      pageInput.setCustomValidity("");
-    }
-    bodyEl.scrollTop = scrollTop;
-    syncOverlays();
-  }
-  function syncOverlays() {
-    if (state.selected) {
-      if (popupOverlay)
-        popupOverlay.remove();
-      const next = renderPopup(state.selected);
-      document.body.appendChild(next);
-      popupOverlay = next;
-    } else if (popupOverlay) {
-      popupOverlay.remove();
-      popupOverlay = null;
-    }
-    if (state.promptOpen) {
-      if (promptOverlay)
-        promptOverlay.remove();
-      const next = renderPrompt();
-      document.body.appendChild(next);
-      promptOverlay = next;
-    } else if (promptOverlay) {
-      promptOverlay.remove();
-      promptOverlay = null;
-    }
-  }
-  function renderCard(card) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "lr-realm-card";
-    btn.addEventListener("click", () => {
-      state.selected = card;
-      render();
-    });
-    if (card.img && card.img.length > 0) {
-      const img = document.createElement("img");
-      img.className = "lr-realm-thumb";
-      img.alt = card.name;
-      img.loading = "lazy";
-      img.referrerPolicy = "no-referrer";
-      img.src = realmResourceUrl(card.img);
-      img.addEventListener("error", () => {
-        const fb = document.createElement("div");
-        fb.className = "lr-realm-thumb-fallback";
-        fb.textContent = "?";
-        img.replaceWith(fb);
-      });
-      btn.appendChild(img);
-    } else {
-      const fb = document.createElement("div");
-      fb.className = "lr-realm-thumb-fallback";
-      fb.textContent = "?";
-      btn.appendChild(fb);
-    }
-    const bodyEl = document.createElement("div");
-    bodyEl.className = "lr-realm-card-body";
-    btn.appendChild(bodyEl);
-    const name = document.createElement("div");
-    name.className = "lr-realm-card-name";
-    name.textContent = card.name || "(unnamed)";
-    bodyEl.appendChild(name);
-    const desc = document.createElement("div");
-    desc.className = "lr-realm-card-desc";
-    desc.textContent = pickDescription(card.desc);
-    bodyEl.appendChild(desc);
-    const footer = document.createElement("div");
-    footer.className = "lr-realm-card-footer";
-    bodyEl.appendChild(footer);
-    const stats = document.createElement("div");
-    stats.className = "lr-realm-card-stats";
-    const featureLabels = [];
-    if (card.hasLore)
-      featureLabels.push("Lorebook");
-    if (card.hasEmotion)
-      featureLabels.push("Emotion");
-    if (card.hasAsset)
-      featureLabels.push("Assets");
-    const featurePart = featureLabels.length > 0 ? ` · ${featureLabels.join(" · ")}` : "";
-    stats.textContent = `↓ ${card.download ?? 0}${featurePart}`;
-    stats.title = stats.textContent;
-    footer.appendChild(stats);
-    if (card.tags && card.tags.length > 0) {
-      const tags = document.createElement("div");
-      tags.className = "lr-realm-tags";
-      const track = document.createElement("div");
-      track.className = "lr-realm-tags-track";
-      for (const t of card.tags) {
-        const tag = document.createElement("span");
-        tag.className = "lr-realm-tag";
-        tag.textContent = t;
-        track.appendChild(tag);
-      }
-      tags.appendChild(track);
-      tags.addEventListener("pointerenter", () => {
-        const overflow = Math.max(0, track.scrollWidth - tags.clientWidth);
-        tags.style.setProperty("--lr-tag-offset", `${-overflow}px`);
-        tags.style.setProperty("--lr-tag-duration", `${Math.max(2, overflow / 30)}s`);
-      });
-      footer.appendChild(tags);
-    }
-    return btn;
-  }
-  function renderPager() {
-    const pager = document.createElement("div");
-    pager.className = "lr-realm-pager";
-    const prev = document.createElement("button");
-    prev.type = "button";
-    prev.title = "Previous page";
-    prev.disabled = state.page === 0;
-    prev.innerHTML = ICON_LEFT;
-    prev.addEventListener("click", () => {
-      if (state.page > 0) {
-        state.page -= 1;
-        doSearch();
-      }
-    });
-    pager.appendChild(prev);
-    const pageInput = document.createElement("input");
-    pageInput.type = "number";
-    pageInput.min = "1";
-    pageInput.max = String(Number.MAX_SAFE_INTEGER);
-    pageInput.step = "1";
-    pageInput.inputMode = "numeric";
-    pageInput.enterKeyHint = "go";
-    pageInput.className = "lr-realm-pager-page";
-    pageInput.setAttribute("aria-label", "Page number");
-    pageInput.title = "Page number (press Enter to go)";
-    pageInput.value = String(state.page + 1);
-    pageInput.addEventListener("input", () => pageInput.setCustomValidity(""));
-    pageInput.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter")
-        return;
-      event.preventDefault();
-      const page = pageInput.valueAsNumber;
-      if (!Number.isSafeInteger(page) || page < 1) {
-        pageInput.setCustomValidity("Enter a whole page number of 1 or greater.");
-        pageInput.reportValidity();
-        return;
-      }
-      if (searchDebounceTimer !== undefined || page - 1 === state.page)
-        return;
-      state.page = page - 1;
-      doSearch();
-    });
-    pager.appendChild(pageInput);
-    const next = document.createElement("button");
-    next.type = "button";
-    next.title = "Next page";
-    next.innerHTML = ICON_RIGHT;
-    next.addEventListener("click", () => {
-      state.page += 1;
-      doSearch();
-    });
-    pager.appendChild(next);
-    return pager;
-  }
-  function renderPopup(card) {
-    const wrap = document.createElement("div");
-    wrap.className = "lr-realm-popup-overlay";
-    let pointerDownOnOverlay = false;
-    wrap.addEventListener("pointerdown", (ev) => {
-      pointerDownOnOverlay = ev.target === wrap;
-    });
-    wrap.addEventListener("click", (ev) => {
-      if (ev.target === wrap && pointerDownOnOverlay) {
-        state.selected = null;
-        render();
-      }
-    });
-    const popup = document.createElement("div");
-    popup.className = "lr-realm-popup";
-    wrap.appendChild(popup);
-    const headerRow = document.createElement("div");
-    headerRow.className = "lr-realm-popup-header";
-    popup.appendChild(headerRow);
-    if (card.img) {
-      const img = document.createElement("img");
-      img.className = "lr-realm-popup-thumb";
-      img.alt = card.name;
-      img.referrerPolicy = "no-referrer";
-      img.src = realmResourceUrl(card.img);
-      headerRow.appendChild(img);
-    }
-    const info = document.createElement("div");
-    info.className = "lr-realm-popup-info";
-    headerRow.appendChild(info);
-    const name = document.createElement("div");
-    name.className = "lr-realm-popup-name";
-    name.textContent = card.name || "(unnamed)";
-    info.appendChild(name);
-    if (card.authorname) {
-      const author = document.createElement("div");
-      author.className = "lr-realm-popup-author";
-      author.textContent = `by ${card.authorname}`;
-      info.appendChild(author);
-    }
-    if (card.tags && card.tags.length > 0) {
-      const tags = document.createElement("div");
-      tags.className = "lr-realm-tags";
-      for (const t of card.tags) {
-        const tag = document.createElement("span");
-        tag.className = "lr-realm-tag";
-        tag.textContent = t;
-        tags.appendChild(tag);
-      }
-      info.appendChild(tags);
-    }
-    const featureRow = document.createElement("div");
-    featureRow.className = "lr-realm-popup-author";
-    const featureBits = [`↓ ${card.download ?? 0}`];
-    if (card.hasLore)
-      featureBits.push("Lorebook");
-    if (card.hasEmotion)
-      featureBits.push("Emotion");
-    if (card.hasAsset)
-      featureBits.push("Assets");
-    if (card.viewScreen && card.viewScreen !== "none")
-      featureBits.push(`view: ${card.viewScreen}`);
-    featureRow.textContent = featureBits.join(" · ");
-    info.appendChild(featureRow);
-    if (card.license && card.license.length > 0) {
-      const lic = document.createElement("div");
-      lic.className = "lr-realm-popup-license";
-      lic.textContent = `License: ${card.license}`;
-      info.appendChild(lic);
-    }
-    const desc = document.createElement("div");
-    desc.className = "lr-realm-popup-desc";
-    desc.appendChild(renderDescription(pickDescription(card.desc)));
-    popup.appendChild(desc);
-    const actions = document.createElement("div");
-    actions.className = "lr-realm-popup-actions";
-    popup.appendChild(actions);
-    const importBtn = document.createElement("button");
-    importBtn.type = "button";
-    importBtn.className = "lr-realm-primary";
-    importBtn.disabled = state.downloading || currentTask() !== null;
-    if (state.downloading) {
-      const spin = document.createElement("span");
-      spin.className = "lr-realm-spinner";
-      const lbl = document.createElement("span");
-      lbl.textContent = "Downloading…";
-      importBtn.append(spin, lbl);
-    } else {
-      importBtn.textContent = "Import to Lumiverse";
-    }
-    importBtn.addEventListener("click", () => {
-      if (state.downloading)
-        return;
-      doDownload(card.id);
-    });
-    actions.appendChild(importBtn);
-    const linkBtn = document.createElement("button");
-    linkBtn.type = "button";
-    linkBtn.className = "lr-realm-secondary";
-    linkBtn.textContent = "Copy share link";
-    linkBtn.addEventListener("click", () => {
-      const url = realmShareUrl(card.id);
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(url).then(() => showToast("Share link copied"), () => showToast("Copy failed", true));
-      } else {
-        showToast(url);
-      }
-    });
-    actions.appendChild(linkBtn);
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "lr-realm-secondary";
-    cancel.textContent = "Close";
-    cancel.addEventListener("click", () => {
-      state.selected = null;
-      render();
-    });
-    actions.appendChild(cancel);
-    return wrap;
-  }
-  function renderPrompt() {
-    const wrap = document.createElement("div");
-    wrap.className = "lr-realm-prompt-overlay";
-    let pointerDownOnOverlay = false;
-    wrap.addEventListener("pointerdown", (ev) => {
-      pointerDownOnOverlay = ev.target === wrap;
-    });
-    wrap.addEventListener("click", (ev) => {
-      if (ev.target === wrap && pointerDownOnOverlay) {
-        state.promptOpen = false;
-        render();
-      }
-    });
-    const promptEl = document.createElement("div");
-    promptEl.className = "lr-realm-prompt";
-    wrap.appendChild(promptEl);
-    const heading = document.createElement("div");
-    heading.style.fontWeight = "600";
-    heading.textContent = "Import character from URL or ID";
-    promptEl.appendChild(heading);
-    const input = document.createElement("input");
-    input.placeholder = "realm.risuai.net/character/… or character id";
-    promptEl.appendChild(input);
-    const actions = document.createElement("div");
-    actions.className = "lr-realm-prompt-actions";
-    promptEl.appendChild(actions);
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "lr-realm-secondary";
-    cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => {
-      state.promptOpen = false;
-      render();
-    });
-    actions.appendChild(cancel);
-    const ok = document.createElement("button");
-    ok.type = "button";
-    ok.className = "lr-realm-primary";
-    ok.textContent = "Import";
-    const submit = () => {
-      const id = extractRealmId(input.value);
-      if (!id) {
-        showToast("Could not parse URL or ID", true);
-        return;
-      }
-      state.promptOpen = false;
-      doDownload(id);
-    };
-    ok.addEventListener("click", submit);
-    input.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter")
-        submit();
-    });
-    actions.appendChild(ok);
-    setTimeout(() => input.focus(), 0);
-    return wrap;
-  }
-  function showToast(message, isError = false) {
-    if (!surface)
-      return;
-    if (toastTimer)
-      clearTimeout(toastTimer);
-    toastEl?.remove();
-    toastEl = document.createElement("div");
-    toastEl.className = isError ? "lr-realm-toast error" : "lr-realm-toast";
-    toastEl.textContent = message;
-    surface.bodyEl.appendChild(toastEl);
-    toastTimer = setTimeout(() => {
-      toastEl?.remove();
-      toastEl = null;
-      toastTimer = undefined;
-    }, TOAST_DURATION_MS);
-  }
-  function pickDescription(raw) {
-    if (!raw)
-      return "";
-    const trimmed = raw.trim();
-    if (trimmed.length === 0)
-      return "";
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      try {
-        const obj = JSON.parse(trimmed);
-        const lang = (typeof navigator !== "undefined" ? navigator.language?.slice(0, 2) : "en") ?? "en";
-        return obj[lang] ?? obj.en ?? obj.xx ?? Object.values(obj)[0] ?? trimmed;
-      } catch {
-        return trimmed;
-      }
-    }
-    return trimmed;
-  }
-  function nextRequestId(prefix) {
-    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  }
-  function doSearch() {
-    if (searchDebounceTimer) {
-      clearTimeout(searchDebounceTimer);
-      searchDebounceTimer = undefined;
-    }
+  function startSearch() {
+    clearTimeout(debounce);
+    state.queryPending = false;
     state.loading = true;
-    state.errorText = "";
-    const requestId = nextRequestId("search");
-    state.pendingSearchReq = requestId;
-    log.info(`realm modal: search req=${requestId} q=${JSON.stringify(state.search)} page=${state.page} sort=${state.sort} nsfw=${state.nsfw}`);
-    sendToBackend({
-      type: "realm_search",
-      requestId,
-      search: state.search,
-      page: state.page,
-      nsfw: state.nsfw,
-      sort: state.sort
-    });
+    state.error = null;
+    searchId = newId("search");
+    const { search, page, nsfw, sort } = state;
+    log.info("realm: search", { requestId: searchId, search, page, sort, nsfw });
+    render("search");
+    sendToBackend({ type: "realm_search", requestId: searchId, search, page, nsfw, sort });
+  }
+  function submitQuery() {
+    if (state.sort === "recommended" || state.sort === "random")
+      state.sort = "";
+    state.page = 0;
+    startSearch();
+  }
+  function typeQuery(text) {
+    state.search = text;
+    state.queryPending = true;
+    clearTimeout(debounce);
+    debounce = setTimeout(submitQuery, SEARCH_DEBOUNCE_MS2);
     render();
   }
-  function doDownload(id) {
-    if (state.downloading || currentTask())
-      return;
-    state.downloading = true;
-    const requestId = nextRequestId("download");
-    state.pendingDownloadReq = requestId;
-    log.info(`realm modal: download req=${requestId} id=${id}`);
-    const label = state.selected?.name || `RisuRealm character ${id}`;
-    if (deps.onImportStart?.(label) === false) {
-      state.downloading = false;
-      state.pendingDownloadReq = null;
-      render();
-      return;
-    }
-    sendToBackend({ type: "realm_download", requestId, id });
+  function setSort(sort) {
+    state.sort = sort === state.sort && sort !== "random" ? "recommended" : sort;
+    if (state.sort === "recommended")
+      state.nsfw = false;
+    state.page = 0;
+    startSearch();
   }
-  function handleBackendMessage(msg) {
-    switch (msg.type) {
-      case "realm_search_result": {
-        if (msg.requestId !== state.pendingSearchReq)
-          return;
-        state.pendingSearchReq = null;
-        state.loading = false;
-        if (msg.ok) {
-          state.cards = msg.cards;
-          state.errorText = "";
-          state.additionalHTML = msg.additionalHTML ?? "";
-        } else {
-          state.errorText = msg.error ?? "Search failed";
-          state.additionalHTML = "";
-        }
-        render();
-        if (msg.ok && surface)
-          surface.bodyEl.scrollTop = 0;
-        break;
-      }
-      case "realm_info_result": {
-        if (state.pendingInfoReq && msg.requestId !== state.pendingInfoReq)
-          return;
-        state.pendingInfoReq = null;
-        if (msg.ok && msg.info) {
-          state.selected = msg.info;
-          if (!surface)
-            open();
-          render();
-        } else {
-          showToast(msg.error ?? "Lookup failed", true);
-        }
-        break;
-      }
-      case "realm_download_started": {
-        if (state.pendingDownloadReq && msg.requestId !== state.pendingDownloadReq)
-          return;
-        state.pendingDownloadReq = null;
-        state.downloading = false;
-        if (msg.ok) {
-          showToast("Downloaded — translating now…");
-          state.selected = null;
-          render();
-        } else {
-          showToast(msg.error ?? "Download failed", true);
-          render();
-        }
-        break;
-      }
-    }
+  function setNsfw(on) {
+    state.nsfw = on;
+    if (on && state.sort === "recommended")
+      state.sort = "trending";
+    state.page = 0;
+    startSearch();
   }
-  const onKeyDownCapture = (ev) => {
-    if (ev.key !== "Escape")
+  function goToPage(page) {
+    if (pagingLocked(state) || page === state.page && state.error === null)
       return;
-    if (state.promptOpen) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      ev.stopImmediatePropagation();
-      state.promptOpen = false;
-      render();
-      return;
-    }
-    if (state.selected) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      ev.stopImmediatePropagation();
-      state.selected = null;
-      render();
-    }
-  };
-  document.addEventListener("keydown", onKeyDownCapture, true);
-  cleanups.push(subscribeTask(() => render()));
-  cleanups.push(() => document.removeEventListener("keydown", onKeyDownCapture, true));
-  function destroy() {
-    destroyed = true;
-    if (searchDebounceTimer)
-      clearTimeout(searchDebounceTimer);
-    if (toastTimer)
-      clearTimeout(toastTimer);
-    surface?.handle.dismiss();
-    for (const fn of cleanups) {
-      try {
-        fn();
-      } catch {}
-    }
+    state.page = page;
+    startSearch();
   }
-  settings.get("realm:view").then((view) => {
-    if (destroyed || viewChanged)
+  async function toggleView() {
+    if (state.viewSaving)
       return;
-    if (view === "default" || view === "grid") {
-      state.viewMode = view;
-      render();
+    viewTouched = true;
+    state.view = state.view === "grid" ? "default" : "grid";
+    state.viewError = null;
+    state.viewSaving = true;
+    render();
+    try {
+      await settings.set(VIEW_KEY, state.view);
+    } catch (err) {
+      if (destroyed)
+        return;
+      log.error("realm: saving the view preference failed:", err);
+      state.viewError = "Could not save the view preference.";
     }
-  }).catch((error) => {
     if (destroyed)
       return;
-    log.error("realm: could not load view preference", error);
-    viewError = "Could not load the saved view preference.";
-    if (!destroyed)
+    state.viewSaving = false;
+    render();
+  }
+  async function loadView() {
+    try {
+      const saved = await settings.get(VIEW_KEY);
+      if (destroyed || viewTouched || saved !== "default" && saved !== "grid")
+        return;
+      state.view = saved;
+    } catch (err) {
+      if (destroyed)
+        return;
+      log.error("realm: loading the view preference failed:", err);
+      if (viewTouched)
+        return;
+      state.viewError = "Could not load the saved view preference.";
+    }
+    render();
+  }
+  function toast(message, tone = "neutral") {
+    if (!session)
+      return;
+    clearToast();
+    const node = el("div", "lr-realm-toast", message);
+    node.dataset["tone"] = tone;
+    node.setAttribute("role", tone === "bad" ? "alert" : "status");
+    session.root.append(node);
+    toastTimer = setTimeout(clearToast, TOAST_MS2);
+  }
+  function clearToast() {
+    clearTimeout(toastTimer);
+    session?.root.querySelector(":scope > .lr-realm-toast")?.remove();
+  }
+  function startImport(id, label) {
+    const task = currentTask();
+    if (task)
+      return `Waiting for ${task.label} to finish. Try again after that.`;
+    if (downloading)
+      return "Another RisuRealm download is running. Try again when it finishes.";
+    downloading = true;
+    downloadId = newId("download");
+    render();
+    if (deps.onImportStart?.(label) === false) {
+      downloading = false;
+      downloadId = null;
       render();
-  });
+      return "Another import is running. Try again when it finishes.";
+    }
+    log.info("realm: download", { requestId: downloadId, id });
+    sendToBackend({ type: "realm_download", requestId: downloadId, id });
+    return null;
+  }
+  function openDetail(card) {
+    if (!session)
+      return;
+    session.detail?.root.remove();
+    session.detail = createDetail(card, {
+      back: () => closeDetail(),
+      share: () => {
+        copyShareLink(card.id);
+      },
+      import: () => {
+        const problem = startImport(card.id, cardName2(card));
+        if (problem)
+          toast(problem, "bad");
+      }
+    });
+    session.browser.setCovered(true);
+    session.root.append(session.detail.root);
+    render();
+    session.detail.focus();
+  }
+  function closeDetail() {
+    if (!session?.detail)
+      return false;
+    const { root, card } = session.detail;
+    const focused = root.contains(document.activeElement) || document.activeElement === document.body;
+    root.remove();
+    session.detail = null;
+    session.browser.setCovered(false);
+    if (focused && !session.browser.focusCard(card.id))
+      session.root.focus({ preventScroll: true });
+    return true;
+  }
+  async function copyShareLink(id) {
+    const url = realmShareUrl(id);
+    if (!navigator.clipboard) {
+      toast(url);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      toast("Share link copied");
+    } catch (err) {
+      log.warn("realm: copying the share link failed:", err);
+      toast(`Copy failed. The link is ${url}`, "bad");
+    }
+  }
+  function onKeydown(event) {
+    if (event.key !== "Escape" || event.isComposing || !session)
+      return;
+    if (inOtherDialog(event.target, session.modal.root))
+      return;
+    if (!closeDetail() && !session.browser.closeLinkForm())
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  function open() {
+    if (session || destroyed)
+      return;
+    const restoreFocus = rememberFocus();
+    let modal;
+    try {
+      modal = ctx.ui.showModal({ title: "RisuRealm", ...modalSize() });
+    } catch (err) {
+      log.error("realm: showModal failed:", err);
+      showToast("RisuRealm could not open. Close any other LumiRealm dialog and try again.");
+      return;
+    }
+    log.info("realm: opened");
+    const browser = createBrowser(state, {
+      typeQuery,
+      submitQuery,
+      setSort,
+      setNsfw,
+      goToPage,
+      toggleView: () => {
+        toggleView();
+      },
+      step: (by) => goToPage(state.page + by),
+      retry: startSearch,
+      dismissViewError: () => {
+        state.viewError = null;
+        render();
+      },
+      openCard: openDetail,
+      focusRoot: () => session?.root.focus({ preventScroll: true }),
+      importLink: (id) => startImport(id, `RisuRealm character ${id}`)
+    });
+    modal.root.classList.add("lr-realm-host");
+    const root = el("div", "lr-surface lr-realm", browser.root);
+    root.tabIndex = -1;
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-label", "RisuRealm");
+    modal.root.append(root);
+    session = { modal, root, browser, detail: null };
+    const removeGuard = guardModalPressRelease(modal.root);
+    document.addEventListener("keydown", onKeydown, true);
+    modal.onDismiss(() => {
+      log.info("realm: dismissed");
+      clearTimeout(debounce);
+      clearToast();
+      removeGuard();
+      document.removeEventListener("keydown", onKeydown, true);
+      root.remove();
+      modal.root.classList.remove("lr-realm-host");
+      session = null;
+      restoreFocus();
+    });
+    render("results");
+    root.focus({ preventScroll: true });
+    if (state.queryPending)
+      submitQuery();
+    else if (!state.cards?.length && !searchId)
+      startSearch();
+  }
+  function close() {
+    session?.modal.dismiss();
+  }
+  function handleBackendMessage(msg) {
+    if (destroyed)
+      return;
+    switch (msg.type) {
+      case "realm_search_result": {
+        if (!searchId || msg.requestId !== searchId)
+          return;
+        searchId = null;
+        state.loading = false;
+        state.error = msg.ok ? null : msg.error || "Search failed";
+        if (msg.ok)
+          state.cards = msg.cards;
+        render(msg.ok ? "results" : undefined);
+        return;
+      }
+      case "realm_info_result": {
+        if (!msg.ok || !msg.info) {
+          toast(msg.error || "Lookup failed", "bad");
+          return;
+        }
+        open();
+        openDetail(msg.info);
+        return;
+      }
+      case "realm_download_started": {
+        if (downloadId && msg.requestId !== downloadId)
+          return;
+        downloadId = null;
+        downloading = false;
+        render();
+        if (msg.ok) {
+          closeDetail();
+          toast("Downloaded. Translating now.");
+        } else {
+          toast(msg.error || "Download failed", "bad");
+        }
+      }
+    }
+  }
+  const removeStyles = ctx.dom.addStyle(REALM_STYLES);
+  const unsubscribeTask = subscribeTask(() => render());
+  loadView();
   return {
     open,
     close,
-    isOpen: () => surface !== null,
+    isOpen: () => session !== null,
     handleBackendMessage,
-    destroy
+    destroy() {
+      destroyed = true;
+      clearTimeout(debounce);
+      for (const cleanup of [close, unsubscribeTask, removeStyles]) {
+        try {
+          cleanup();
+        } catch (err) {
+          log.error("realm: cleanup failed:", err);
+        }
+      }
+    }
   };
 }
 
 // src/ui/alert-modal.ts
+var WAIT_MS = 55000;
 function setupAlertModal(opts) {
   const { ctx, sendToBackend, log } = opts;
   const open = new Map;
-  function show(msg) {
-    let modal;
-    try {
-      modal = ctx.ui.showModal({ title: "", width: 380 });
-    } catch (err) {
-      log.error("alert-modal: showModal failed", err);
-      sendToBackend({ type: "alert_dismissed", requestId: msg.requestId });
-      return;
-    }
-    open.set(msg.requestId, modal);
-    const root = modal.root;
-    root.classList.add("lr-alert-modal");
-    if (msg.kind === "error")
-      root.classList.add("lr-alert-error");
-    const messageEl = document.createElement("p");
-    messageEl.className = "lr-alert-message";
-    messageEl.textContent = msg.message;
-    root.appendChild(messageEl);
-    const actions = document.createElement("div");
-    actions.className = "lr-alert-actions";
-    const okBtn = document.createElement("button");
-    okBtn.type = "button";
-    okBtn.className = "lr-alert-ok";
-    okBtn.textContent = "OK";
-    okBtn.addEventListener("click", () => {
-      try {
-        modal.dismiss();
-      } catch {}
+  function show({ requestId, message, kind }) {
+    let closed = false;
+    const close = openOwnedModal({
+      ctx,
+      log,
+      name: "alert-modal",
+      waitMs: WAIT_MS,
+      options: { title: "", width: 380 },
+      label: kind === "error" ? "Error from this card" : "Message from this card",
+      failure: message,
+      build(dismiss) {
+        const ok = button("OK", dismiss, { variant: "primary" });
+        const text = kind === "error" ? notice(message, { tone: "bad" }) : el("p", "", message);
+        text.classList.add("lr-dialog-message");
+        return { content: dialogContent([text], [ok]), focus: ok };
+      },
+      onClosed() {
+        closed = true;
+        open.delete(requestId);
+        sendToBackend({ type: "alert_dismissed", requestId });
+      }
     });
-    actions.appendChild(okBtn);
-    root.appendChild(actions);
-    modal.onDismiss(() => {
-      open.delete(msg.requestId);
-      sendToBackend({ type: "alert_dismissed", requestId: msg.requestId });
-    });
-    queueMicrotask(() => {
-      try {
-        okBtn.focus();
-      } catch {}
-    });
+    if (!closed)
+      open.set(requestId, close);
   }
   return {
     handleBackendMessage(msg) {
@@ -43688,72 +39617,46 @@ function setupAlertModal(opts) {
         show(msg);
     },
     destroy() {
-      for (const m of open.values()) {
-        try {
-          m.dismiss();
-        } catch {}
-      }
-      open.clear();
+      for (const close of [...open.values()])
+        close();
     }
   };
 }
 
 // src/ui/pick-modal.ts
+var WAIT_MS2 = 115000;
 function setupPickModal(opts) {
   const { ctx, sendToBackend, log } = opts;
   const open = new Map;
-  function show(msg) {
-    let modal;
-    try {
-      modal = ctx.ui.showModal({ title: msg.title || "", width: 420 });
-    } catch (err) {
-      log.error("pick-modal: showModal failed", err);
-      sendToBackend({ type: "pick_resolved", requestId: msg.requestId, value: null });
-      return;
-    }
-    open.set(msg.requestId, modal);
+  function show({ requestId, title, options }) {
     let chosen = null;
-    const root = modal.root;
-    root.classList.add("lr-pick-modal");
-    const list = document.createElement("div");
-    list.className = "lr-pick-list";
-    for (const [index, opt] of msg.options.entries()) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "lr-pick-option";
-      btn.textContent = opt;
-      btn.addEventListener("click", () => {
-        chosen = String(index);
-        try {
-          modal.dismiss();
-        } catch {}
-      });
-      list.appendChild(btn);
-    }
-    root.appendChild(list);
-    const actions = document.createElement("div");
-    actions.className = "lr-pick-actions";
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "lr-pick-cancel";
-    cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => {
-      chosen = null;
-      try {
-        modal.dismiss();
-      } catch {}
+    let closed = false;
+    const close = openOwnedModal({
+      ctx,
+      log,
+      name: "pick-modal",
+      waitMs: WAIT_MS2,
+      options: { title: title || "", width: 420 },
+      label: title || "Choose an option",
+      failure: "A card asked you to choose an option, but the dialog could not open. Nothing was chosen.",
+      build(dismiss) {
+        const list = optionList(options, (index) => {
+          chosen = String(index);
+          dismiss();
+        });
+        return {
+          content: dialogContent([options.length ? list : null], [button("Cancel", dismiss)]),
+          focus: list.querySelector("button")
+        };
+      },
+      onClosed() {
+        closed = true;
+        open.delete(requestId);
+        sendToBackend({ type: "pick_resolved", requestId, value: chosen });
+      }
     });
-    actions.appendChild(cancel);
-    root.appendChild(actions);
-    modal.onDismiss(() => {
-      open.delete(msg.requestId);
-      sendToBackend({ type: "pick_resolved", requestId: msg.requestId, value: chosen });
-    });
-    queueMicrotask(() => {
-      try {
-        list.firstElementChild?.focus();
-      } catch {}
-    });
+    if (!closed)
+      open.set(requestId, close);
   }
   return {
     handleBackendMessage(msg) {
@@ -43761,12 +39664,8 @@ function setupPickModal(opts) {
         show(msg);
     },
     destroy() {
-      for (const m of open.values()) {
-        try {
-          m.dismiss();
-        } catch {}
-      }
-      open.clear();
+      for (const close of [...open.values()])
+        close();
     }
   };
 }
@@ -44070,7 +39969,7 @@ var SHELL_CSS = `:host{font-family:var(--risu-font-family);font-size:1rem;line-h
 var BUTTON = "border text-textcolor rounded-control shadow-xs focus:outline-hidden focus:ring-2 transition-colors duration-200 px-2 py-1 text-sm";
 var OUTLINED = "bg-transparent hover:bg-darkbg focus:ring-selected border-darkborderc text-textcolor2";
 var PRIMARY = "bg-darkbutton hover:bg-selected focus:ring-selected border-darkborderc";
-function el(tag, className, ...children) {
+function el2(tag, className, ...children) {
   const node = document.createElement(tag);
   node.className = className;
   node.append(...children);
@@ -44079,19 +39978,19 @@ function el(tag, className, ...children) {
 function iconSvg(name, size, className = "", strokeWidth = 2) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" class="${className}">${ICONS[name]}</svg>`;
 }
-function icon(...args) {
+function icon2(...args) {
   const holder = document.createElement("template");
   holder.innerHTML = iconSvg(...args);
   return holder.content.firstChild;
 }
-function button(className, onclick, ...children) {
-  const node = el("button", className, ...children);
+function button2(className, onclick, ...children) {
+  const node = el2("button", className, ...children);
   node.type = "button";
   node.addEventListener("click", onclick);
   return node;
 }
 function closeButton(size, className, onclick) {
-  const node = button(className, onclick, icon("x", size));
+  const node = button2(className, onclick, icon2("x", size));
   node.setAttribute("aria-label", "Close");
   return node;
 }
@@ -44218,18 +40117,18 @@ function setupOnboarding(opts) {
         update();
     };
     if (onboarding.description)
-      body.appendChild(el("p", "text-sm text-textcolor/70 whitespace-pre-wrap", onboarding.description));
+      body.appendChild(el2("p", "text-sm text-textcolor/70 whitespace-pre-wrap", onboarding.description));
     for (const question of questions) {
       const { varName, type } = question;
-      const title = el("h3", "text-sm font-semibold text-textcolor/90", question.title || varName);
+      const title = el2("h3", "text-sm font-semibold text-textcolor/90", question.title || varName);
       if (question.required)
-        title.append(" ", el("span", "text-draculared", "*"));
-      const heading = el("div", "", title);
+        title.append(" ", el2("span", "text-draculared", "*"));
+      const heading = el2("div", "", title);
       if (question.description)
-        heading.appendChild(el("p", "text-xs text-textcolor/50 mt-0.5 whitespace-pre-wrap", question.description));
-      const section = el("section", "flex flex-col gap-2", heading);
+        heading.appendChild(el2("p", "text-xs text-textcolor/50 mt-0.5 whitespace-pre-wrap", question.description));
+      const section = el2("section", "flex flex-col gap-2", heading);
       if (type === "text") {
-        const input = el("input", "risu-field border border-darkborderc peer focus:border-borderc rounded-control shadow-xs text-textcolor bg-transparent focus:ring-borderc focus:ring-2 focus:outline-hidden transition-colors duration-200 text-sm px-2 py-1 w-full");
+        const input = el2("input", "risu-field border border-darkborderc peer focus:border-borderc rounded-control shadow-xs text-textcolor bg-transparent focus:ring-borderc focus:ring-2 focus:outline-hidden transition-colors duration-200 text-sm px-2 py-1 w-full");
         input.type = "text";
         input.autocomplete = "off";
         input.placeholder = question.placeholder;
@@ -44241,28 +40140,28 @@ function setupOnboarding(opts) {
         section.appendChild(input);
       } else {
         const multiple = type === "multiple";
-        const list = el("div", "flex flex-col gap-1.5");
+        const list = el2("div", "flex flex-col gap-1.5");
         list.setAttribute("role", multiple ? "group" : "radiogroup");
         for (const option of question.options) {
           const value = option.value !== "" ? option.value : option.label;
-          const mark = el("span", "");
-          const choice = button("", () => {
+          const mark = el2("span", "");
+          const choice = button2("", () => {
             answers[varName] = multiple ? toggleMultipleValue(answers[varName], value) : value;
             refreshForm();
-          }, mark, el("span", "text-sm break-any", option.label || value));
+          }, mark, el2("span", "text-sm break-any", option.label || value));
           choice.setAttribute("role", multiple ? "checkbox" : "radio");
           updates.push(() => {
             const selected = multiple ? parseMultipleValue(answers[varName]).includes(value) : answers[varName] === value;
             choice.className = `flex items-center gap-3 w-full text-left px-3 py-2.5 rounded-md border transition-colors ${selected ? "border-borderc bg-selected text-textcolor" : "border-darkborderc bg-textcolor/5 text-textcolor/80 hover:bg-textcolor/10"}`;
             choice.setAttribute("aria-checked", String(selected));
             mark.className = `shrink-0 w-4 h-4 flex items-center justify-center border transition-colors ${multiple ? "rounded-sm" : "rounded-full"} ${selected ? "border-textcolor bg-textcolor text-bgcolor" : "border-textcolor/40"}`;
-            mark.replaceChildren(...!selected ? [] : [multiple ? icon("check", 12, "", 3) : el("span", "w-1.5 h-1.5 rounded-full bg-bgcolor")]);
+            mark.replaceChildren(...!selected ? [] : [multiple ? icon2("check", 12, "", 3) : el2("span", "w-1.5 h-1.5 rounded-full bg-bgcolor")]);
           });
           list.appendChild(choice);
         }
         section.appendChild(list);
       }
-      const error = el("span", "text-xs text-draculared", LANGUAGE.requiredMissing);
+      const error = el2("span", "text-xs text-draculared", LANGUAGE.requiredMissing);
       updates.push(() => {
         if (showErrors && question.required && !isQuestionAnswered(question, answers[varName]))
           section.appendChild(error);
@@ -44327,13 +40226,13 @@ function setupOnboarding(opts) {
         close();
     };
     const footer = () => [
-      button(`${OUTLINED} ${BUTTON}`, skip, LANGUAGE.skip),
-      button(`${PRIMARY} ${BUTTON}`, () => finish(), LANGUAGE.done)
+      button2(`${OUTLINED} ${BUTTON}`, skip, LANGUAGE.skip),
+      button2(`${PRIMARY} ${BUTTON}`, () => finish(), LANGUAGE.done)
     ];
     if (onboarding.mode === "html" && onboarding.fullCustomHTML) {
-      const scroller = el("div", "fixed inset-0 z-50 w-full h-dvh overflow-y-auto");
+      const scroller = el2("div", "fixed inset-0 z-50 w-full h-dvh overflow-y-auto");
       scroller.addEventListener("click", onBackdrop);
-      const controls = el("div", "fixed bottom-4 right-4 z-[60] flex items-center gap-2 p-2 rounded-lg bg-darkbg/90 border border-darkborderc shadow-xl", ...footer(), closeButton(16, "text-textcolor/60 hover:text-textcolor p-1 transition-colors", close));
+      const controls = el2("div", "fixed bottom-4 right-4 z-[60] flex items-center gap-2 p-2 rounded-lg bg-darkbg/90 border border-darkborderc shadow-xl", ...footer(), closeButton(16, "text-textcolor/60 hover:text-textcolor p-1 transition-colors", close));
       html = htmlBody(chatId, onboarding, scroller, { done: () => finish(), skip, close, rendered(hasCloseAction) {
         if (hasCloseAction)
           controls.remove();
@@ -44345,10 +40244,10 @@ function setupOnboarding(opts) {
       scroller.appendChild(html.view.element);
       root.appendChild(scroller);
     } else {
-      const title = el("span", "flex items-center gap-2 min-w-0 text-base font-semibold text-textcolor/90", icon("compass", 18, "shrink-0"), el("span", "truncate", onboarding.title || snap.charName || LANGUAGE.onboarding));
-      const body = el("div", "overflow-y-auto flex-1 px-5 py-4 flex flex-col gap-5 break-any");
+      const title = el2("span", "flex items-center gap-2 min-w-0 text-base font-semibold text-textcolor/90", icon2("compass", 18, "shrink-0"), el2("span", "truncate", onboarding.title || snap.charName || LANGUAGE.onboarding));
+      const body = el2("div", "overflow-y-auto flex-1 px-5 py-4 flex flex-col gap-5 break-any");
       const [skipButton, doneButton] = footer();
-      const backdrop = el("div", "fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4", el("div", "bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-xl", el("div", "flex items-center justify-between gap-2 px-5 py-3 border-b border-textcolor/10 shrink-0", title, closeButton(18, "text-textcolor/50 hover:text-textcolor/90 transition-colors", close)), body, el("div", "flex items-center justify-end gap-2 px-5 py-3 border-t border-textcolor/10 shrink-0", skipButton, doneButton)));
+      const backdrop = el2("div", "fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4", el2("div", "bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-xl", el2("div", "flex items-center justify-between gap-2 px-5 py-3 border-b border-textcolor/10 shrink-0", title, closeButton(18, "text-textcolor/50 hover:text-textcolor/90 transition-colors", close)), body, el2("div", "flex items-center justify-end gap-2 px-5 py-3 border-t border-textcolor/10 shrink-0", skipButton, doneButton)));
       backdrop.addEventListener("click", onBackdrop);
       root.appendChild(backdrop);
       if (onboarding.mode === "html") {
@@ -44394,7 +40293,7 @@ function setupOnboarding(opts) {
     if (banner)
       return;
     const { host, root } = shell();
-    root.appendChild(el("div", "mx-4 my-2 flex justify-center", button("w-full max-w-xl flex items-center gap-3 px-4 py-3 rounded-md border border-darkborderc bg-darkbg text-left text-textcolor hover:bg-selected transition-colors", open, icon("compass", 20, "shrink-0 text-textcolor2"), el("span", "flex flex-col min-w-0 flex-1", el("span", "text-sm font-semibold", LANGUAGE.available), el("span", "text-xs text-textcolor2", LANGUAGE.availableDesc)), icon("chevronRight", 18, "shrink-0 text-textcolor2"))));
+    root.appendChild(el2("div", "mx-4 my-2 flex justify-center", button2("w-full max-w-xl flex items-center gap-3 px-4 py-3 rounded-md border border-darkborderc bg-darkbg text-left text-textcolor hover:bg-selected transition-colors", open, icon2("compass", 20, "shrink-0 text-textcolor2"), el2("span", "flex flex-col min-w-0 flex-1", el2("span", "text-sm font-semibold", LANGUAGE.available), el2("span", "text-xs text-textcolor2", LANGUAGE.availableDesc)), icon2("chevronRight", 18, "shrink-0 text-textcolor2"))));
     ctx.ui.mount("chat_composer_above").appendChild(host);
     banner = host;
   }
@@ -44416,7 +40315,7 @@ function setupOnboarding(opts) {
       let view;
       if (html) {
         view = createOnboardingCardView(ctx.dom, stylesheets, false);
-        control = el("div", "max-w-[260px] max-h-[160px] overflow-hidden cursor-pointer", view.element);
+        control = el2("div", "max-w-[260px] max-h-[160px] overflow-hidden cursor-pointer", view.element);
         control.setAttribute("role", "button");
         control.tabIndex = 0;
         control.addEventListener("click", open);
@@ -44427,11 +40326,11 @@ function setupOnboarding(opts) {
           open();
         });
       } else {
-        control = button("bg-blue-500 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 hover:bg-blue-600 transition-colors", open, icon("compass", 20));
+        control = button2("bg-blue-500 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 hover:bg-blue-600 transition-colors", open, icon2("compass", 20));
       }
       control.title = label;
       control.setAttribute("aria-label", label);
-      root.appendChild(el("div", "absolute right-0 top-0 flex flex-col items-end gap-3", control));
+      root.appendChild(el2("div", "absolute right-0 top-0 flex flex-col items-end gap-3", control));
       Object.assign(host.style, { position: "sticky", top: "1rem", height: "0", zIndex: "50" });
       const mount = ctx.ui.mount("chat_stream_before");
       mount.style.display = "contents";
@@ -44486,68 +40385,41 @@ function setupOnboarding(opts) {
 // src/ui/legacy-reimport-modal.ts
 function setupLegacyReimportModal(opts) {
   const { ctx, log } = opts;
-  opts.sendToBackend;
+  const shown = new Set;
   const open = new Map;
-  const shownThisSession = new Set;
-  function show(msg) {
-    if (shownThisSession.has(msg.characterId))
+  function show({ characterId, characterName }) {
+    if (shown.has(characterId) || open.has(characterId))
       return;
-    shownThisSession.add(msg.characterId);
-    let modal;
-    try {
-      modal = ctx.ui.showModal({ title: "Legacy Card Detected", width: 460 });
-    } catch (err) {
-      log.error("legacy-reimport-modal: showModal failed", err);
-      return;
-    }
-    open.set(msg.characterId, modal);
-    const root = modal.root;
-    root.classList.add("lr-alert-modal");
-    const lead = document.createElement("p");
-    lead.className = "lr-alert-lead";
-    lead.textContent = "If you notice any issues with this card, please re-import it.";
-    root.appendChild(lead);
-    const context = document.createElement("p");
-    context.className = "lr-alert-message";
-    const nameEl = document.createElement("span");
-    nameEl.className = "lr-alert-card-name";
-    nameEl.textContent = msg.characterName;
-    context.appendChild(nameEl);
-    context.appendChild(document.createTextNode(" was imported before LumiRealm 0.3.0. Future translator updates apply " + "automatically only to cards imported on 0.3.0 or later."));
-    root.appendChild(context);
-    const guidance = document.createElement("p");
-    guidance.className = "lr-alert-message";
-    guidance.textContent = "You only need to re-import this card if you notice something rendering incorrectly. " + "This is a one-time prompt.";
-    root.appendChild(guidance);
-    const note = document.createElement("p");
-    note.className = "lr-alert-note";
-    const label = document.createElement("span");
-    label.className = "lr-alert-note-label";
-    label.textContent = "Note:";
-    note.appendChild(label);
-    note.appendChild(document.createTextNode(" you will never need to re-import cards imported from today onward. " + "This is a one-time improvement to our translator pipeline."));
-    root.appendChild(note);
-    const actions = document.createElement("div");
-    actions.className = "lr-alert-actions";
-    const okBtn = document.createElement("button");
-    okBtn.type = "button";
-    okBtn.className = "lr-alert-ok";
-    okBtn.textContent = "Got it";
-    okBtn.addEventListener("click", () => {
-      try {
-        modal.dismiss();
-      } catch {}
+    let closed = false;
+    const close = openOwnedModal({
+      ctx,
+      log,
+      name: "legacy-reimport-modal",
+      options: { title: "Legacy Card Detected", width: 460 },
+      label: "Legacy Card Detected",
+      failure: `${characterName} was imported before LumiRealm 0.3.0. Re-import it if something renders incorrectly.`,
+      build(dismiss) {
+        const ok = button("Got it", dismiss, { variant: "primary" });
+        return {
+          content: dialogContent([
+            el("p", "lr-dialog-lead", "If you notice any issues with this card, please re-import it."),
+            el("p", "lr-dialog-message", el("strong", "", characterName), " was imported before LumiRealm 0.3.0. Future translator updates apply automatically only to cards imported on 0.3.0 or later."),
+            el("p", "", "You only need to re-import this card if you notice something rendering incorrectly. This is a one-time prompt."),
+            el("p", "lr-muted", "Note: you will never need to re-import cards imported on 0.3.0 or later. This is a one-time improvement to our translator pipeline.")
+          ], [ok]),
+          focus: ok
+        };
+      },
+      onShown() {
+        shown.add(characterId);
+      },
+      onClosed() {
+        closed = true;
+        open.delete(characterId);
+      }
     });
-    actions.appendChild(okBtn);
-    root.appendChild(actions);
-    modal.onDismiss(() => {
-      open.delete(msg.characterId);
-    });
-    queueMicrotask(() => {
-      try {
-        okBtn.focus();
-      } catch {}
-    });
+    if (!closed)
+      open.set(characterId, close);
   }
   return {
     handleBackendMessage(msg) {
@@ -44555,12 +40427,8 @@ function setupLegacyReimportModal(opts) {
         show(msg);
     },
     destroy() {
-      for (const m of open.values()) {
-        try {
-          m.dismiss();
-        } catch {}
-      }
-      open.clear();
+      for (const close of [...open.values()])
+        close();
     }
   };
 }
@@ -44568,108 +40436,60 @@ function setupLegacyReimportModal(opts) {
 // src/ui/permissions-modal.ts
 function setupPermissionsModal(opts) {
   const { ctx, log } = opts;
-  opts.sendToBackend;
   let current = null;
-  let lastShownKey = null;
-  function show(msg) {
-    if (msg.missing.length === 0) {
-      if (current) {
-        try {
-          current.dismiss();
-        } catch {}
-        current = null;
+  let shownKey = null;
+  function closeCurrent() {
+    const previous = current;
+    current = null;
+    previous?.close();
+  }
+  function show({ missing, purposes }) {
+    if (missing.length === 0) {
+      closeCurrent();
+      shownKey = null;
+      return;
+    }
+    const key = [...missing].sort().join(",");
+    if (key === (current?.key ?? shownKey))
+      return;
+    closeCurrent();
+    let closed = false;
+    const close = openOwnedModal({
+      ctx,
+      log,
+      name: "permissions-modal",
+      options: { title: "LumiRealm: missing permissions", width: 520 },
+      label: "LumiRealm: missing permissions",
+      failure: `LumiRealm is missing permissions: ${missing.join(", ")}. Grant them in the Extensions panel.`,
+      build(dismiss) {
+        const ok = button("Got it", dismiss, { variant: "primary" });
+        return {
+          content: dialogContent([
+            el("p", "lr-dialog-lead", missing.length === 1 ? "LumiRealm needs one permission that hasn't been granted." : `LumiRealm needs ${missing.length} permissions that haven't been granted.`),
+            el("ul", "lr-list lr-dialog-permissions", ...missing.map((permission) => el("li", "", el("strong", "", permission), purposes[permission] ? `: ${purposes[permission]}` : null))),
+            notice(el("span", "", "Grant them, then toggle LumiRealm ", el("strong", "", "off and back on"), " in the Extensions panel."), { tone: "warn" })
+          ], [ok]),
+          focus: ok
+        };
+      },
+      onShown() {
+        shownKey = key;
+      },
+      onClosed() {
+        closed = true;
+        if (current?.key === key)
+          current = null;
       }
-      lastShownKey = null;
-      return;
-    }
-    const key = [...msg.missing].sort().join(",");
-    if (key === lastShownKey)
-      return;
-    lastShownKey = key;
-    if (current) {
-      try {
-        current.dismiss();
-      } catch {}
-      current = null;
-    }
-    let modal;
-    try {
-      modal = ctx.ui.showModal({ title: "LumiRealm: missing permissions", width: 520 });
-    } catch (err) {
-      log.error("permissions-modal: showModal failed", err);
-      return;
-    }
-    current = modal;
-    const root = modal.root;
-    root.classList.add("lr-alert-modal");
-    const lead = document.createElement("p");
-    lead.className = "lr-alert-lead";
-    lead.textContent = msg.missing.length === 1 ? "LumiRealm needs one permission that hasn't been granted." : `LumiRealm needs ${msg.missing.length} permissions that haven't been granted.`;
-    root.appendChild(lead);
-    const list = document.createElement("ul");
-    list.className = "lr-alert-perm-list";
-    for (const perm of msg.missing) {
-      const li = document.createElement("li");
-      const name = document.createElement("span");
-      name.className = "lr-alert-card-name";
-      name.textContent = perm;
-      li.appendChild(name);
-      const purpose = msg.purposes[perm];
-      if (purpose) {
-        li.appendChild(document.createTextNode(`: ${purpose}`));
-      }
-      list.appendChild(li);
-    }
-    root.appendChild(list);
-    const note = document.createElement("div");
-    note.className = "lr-alert-note";
-    const noteLabel = document.createElement("span");
-    noteLabel.className = "lr-alert-note-label";
-    noteLabel.textContent = "⚠️";
-    note.appendChild(noteLabel);
-    note.appendChild(document.createTextNode(" Grant them, then toggle LumiRealm "));
-    const emphasis = document.createElement("span");
-    emphasis.className = "lr-alert-emphasize";
-    emphasis.textContent = "off and back on";
-    note.appendChild(emphasis);
-    note.appendChild(document.createTextNode(" in the Extensions panel."));
-    root.appendChild(note);
-    const actions = document.createElement("div");
-    actions.className = "lr-alert-actions";
-    const okBtn = document.createElement("button");
-    okBtn.type = "button";
-    okBtn.className = "lr-alert-ok";
-    okBtn.textContent = "Got it";
-    okBtn.addEventListener("click", () => {
-      try {
-        modal.dismiss();
-      } catch {}
     });
-    actions.appendChild(okBtn);
-    root.appendChild(actions);
-    modal.onDismiss(() => {
-      if (current === modal)
-        current = null;
-    });
-    queueMicrotask(() => {
-      try {
-        okBtn.focus();
-      } catch {}
-    });
+    if (!closed)
+      current = { key, close };
   }
   return {
     handleBackendMessage(msg) {
       if (msg.type === "notify_missing_permissions")
         show(msg);
     },
-    destroy() {
-      if (current) {
-        try {
-          current.dismiss();
-        } catch {}
-        current = null;
-      }
-    }
+    destroy: closeCurrent
   };
 }
 
@@ -44680,131 +40500,42 @@ function filterBridgePermissions(permissions) {
 }
 
 // src/ui/bridge-status-banner.ts
-var EXT_LABELS = {
-  lumiagent: "LumiAgent",
-  lumirealm: "LumiRealm"
-};
-function labelFor(id) {
-  if (!id)
-    return "extension";
-  return EXT_LABELS[id] ?? id;
+var CALLER_NAMES = { lumiagent: "LumiAgent", lumirealm: "LumiRealm" };
+function bannerBody(caller, missing) {
+  const names = missing.flatMap((name, index) => [index ? ", " : null, el("code", "lr-bridge-permission", name)]);
+  return el("span", "", `LumiRealm is missing the ${missing.length === 1 ? "permission" : "permissions"} `, ...names, `, required for ${caller} communication. The agent integration will not work until this is granted in Lumiverse's extension panel.`);
 }
 function setupBridgeStatusBanner(opts) {
-  const { log } = opts;
-  let host = null;
-  let lastKey = null;
-  const dismissedKeys = new Set;
-  function clearBanner() {
-    if (host) {
-      try {
-        host.remove();
-      } catch {}
-      host = null;
-    }
+  let banner = null;
+  let shownKey = null;
+  const dismissed = new Set;
+  function clear() {
+    banner?.remove();
+    banner = null;
+    shownKey = null;
   }
-  function makePermChip(text) {
-    const chip = document.createElement("span");
-    chip.className = "lr-bridge-perm";
-    chip.textContent = text;
-    Object.assign(chip.style, {
-      display: "inline-block",
-      padding: "1px 6px",
-      margin: "0 1px",
-      background: "var(--lumiverse-surface-alt, rgba(147, 112, 219, 0.18))",
-      color: "var(--lumiverse-primary, #9370db)",
-      borderRadius: "3px",
-      fontFamily: "var(--lumiverse-mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
-      fontSize: "0.9em",
-      fontWeight: "600"
-    });
-    return chip;
-  }
-  function renderBody(body, missing, missingSide, otherSide) {
-    body.textContent = "";
-    body.appendChild(document.createTextNode(`${missingSide} is missing the `));
-    if (missing.length === 1) {
-      body.appendChild(document.createTextNode("permission "));
-      body.appendChild(makePermChip(missing[0]));
-    } else {
-      body.appendChild(document.createTextNode("permissions "));
-      missing.forEach((p, i) => {
-        if (i > 0)
-          body.appendChild(document.createTextNode(", "));
-        body.appendChild(makePermChip(p));
-      });
-    }
-    body.appendChild(document.createTextNode(`, required for ${otherSide} communication. The agent integration will not work until this is granted in Lumiverse's extension panel.`));
-  }
-  function show(missing, forCaller) {
-    const missingSide = "LumiRealm";
-    const otherSide = labelFor(forCaller);
-    const key = `${otherSide}::${[...missing].sort().join(",")}`;
-    if (lastKey === key && host)
+  function show(caller, missing) {
+    const key = JSON.stringify([caller, missing]);
+    if (key === shownKey)
       return;
-    lastKey = key;
-    if (dismissedKeys.has(key)) {
-      clearBanner();
+    clear();
+    if (dismissed.has(key))
       return;
-    }
-    clearBanner();
     try {
-      host = document.createElement("div");
-      host.className = "lr-bridge-banner";
-      Object.assign(host.style, {
-        position: "fixed",
-        right: "16px",
-        bottom: "16px",
-        maxWidth: "420px",
-        background: "var(--lumiverse-bg-elevated, #1a1a1a)",
-        color: "var(--lumiverse-text, #e5e5e5)",
-        border: "1px solid var(--lumiverse-border, #333)",
-        borderRadius: "6px",
-        padding: "12px 14px",
-        boxShadow: "0 8px 24px rgba(0,0,0,0.4)",
-        fontSize: "13px",
-        lineHeight: "1.4",
-        zIndex: "9999"
-      });
-      const title = document.createElement("div");
-      title.textContent = `${otherSide} bridge offline`;
-      Object.assign(title.style, {
-        fontWeight: "600",
-        marginBottom: "6px",
-        color: "var(--lumiverse-warning, #f0a04b)"
-      });
-      host.appendChild(title);
-      const body = document.createElement("div");
-      renderBody(body, missing, missingSide, otherSide);
-      Object.assign(body.style, { marginBottom: "10px" });
-      host.appendChild(body);
-      const actions = document.createElement("div");
-      Object.assign(actions.style, {
-        display: "flex",
-        justifyContent: "flex-end",
-        gap: "8px"
-      });
-      const dismiss = document.createElement("button");
-      dismiss.type = "button";
-      dismiss.textContent = "Dismiss";
-      Object.assign(dismiss.style, {
-        background: "transparent",
-        color: "var(--lumiverse-text-secondary, #aaa)",
-        border: "1px solid var(--lumiverse-border, #333)",
-        borderRadius: "4px",
-        padding: "4px 10px",
-        cursor: "pointer",
-        fontSize: "12px"
-      });
-      dismiss.addEventListener("click", () => {
-        dismissedKeys.add(key);
-        clearBanner();
-      });
-      actions.appendChild(dismiss);
-      host.appendChild(actions);
-      document.body.appendChild(host);
+      banner = el("aside", "lr-surface lr-bridge-banner", notice(bannerBody(caller, missing), {
+        tone: "warn",
+        title: `${caller} bridge offline`,
+        onDismiss: () => {
+          dismissed.add(key);
+          clear();
+        }
+      }));
+      banner.setAttribute("aria-label", `${caller} bridge offline`);
+      document.body.append(banner);
+      shownKey = key;
     } catch (err) {
-      log.warn("bridge-status-banner: render failed", err);
-      clearBanner();
+      opts.log.warn("bridge-status-banner: render failed", err);
+      clear();
     }
   }
   return {
@@ -44813,17 +40544,19 @@ function setupBridgeStatusBanner(opts) {
         return;
       const missing = filterBridgePermissions(msg.missingPermissions);
       if (!msg.offline || missing.length === 0) {
-        lastKey = null;
-        dismissedKeys.clear();
-        clearBanner();
+        dismissed.clear();
+        clear();
         return;
       }
-      show(missing, msg.forCaller ?? null);
+      show(msg.forCaller ? CALLER_NAMES[msg.forCaller] ?? msg.forCaller : "extension", missing);
     },
-    destroy() {
-      clearBanner();
-    }
+    destroy: clear
   };
+}
+
+// src/log/transport.ts
+function isLogTransportNoise(type) {
+  return type === "log_request_state" || type === "log_state_pushed" || type === "log_export_pushed";
 }
 
 // src/log/frontend-capture.ts
@@ -45235,12 +40968,20 @@ function mount(ctx) {
   };
   const importOverlay = setupImportOverlay(flog2, sendToBackend);
   cleanups.push(() => importOverlay.destroy());
+  const handleArtifactMessage = createArtifactInstaller({ sendToBackend, log: flog2 });
+  let realm = null;
   let sidebar = null;
   try {
     sidebar = createSidebar({
       ctx,
       sendToBackend,
       log: flog2,
+      onBrowseRealm: () => {
+        if (realm)
+          realm.open();
+        else
+          showToast("The RisuRealm browser could not start. Reload the page to try again.");
+      },
       onImportStart: (fileName, onCancel, totalBytes) => importOverlay.notifyImportStart(fileName, "drawer", onCancel, totalBytes),
       onUploadProgress: (sent, total) => importOverlay.setUploadProgress(sent, total),
       onImportError: (message) => importOverlay.notifyImportError(message),
@@ -45286,15 +41027,11 @@ function mount(ctx) {
   cleanups.push(() => permissionsModal.destroy());
   const bridgeBanner = setupBridgeStatusBanner({ ctx, log: flog2 });
   cleanups.push(() => bridgeBanner.destroy());
-  let realm = null;
   try {
-    if (!sidebar)
-      throw new Error("realm: sidebar required");
     realm = setupRealmModal({
       ctx,
       sendToBackend,
       log: flog2,
-      mountTarget: sidebar.headerRoot,
       onImportStart: (label) => importOverlay.notifyImportStart(label, "realm")
     });
     cleanups.push(() => realm?.destroy());
@@ -45303,7 +41040,7 @@ function mount(ctx) {
     flog2.error("setupRealmModal failed:", err);
   }
   const translateToggle = setupTranslateToggle({
-    mountTarget: sidebar.headerRoot,
+    mountTarget: sidebar.headerActions,
     sendToBackend,
     log: flog2
   });
@@ -45537,6 +41274,8 @@ function mount(ctx) {
       bridgeBanner.handleBackendMessage(msg);
       return;
     }
+    if (handleArtifactMessage(msg))
+      return;
     if (isRealmBackendMessage(msg)) {
       realm?.handleBackendMessage(msg);
       try {

@@ -1,5 +1,8 @@
 import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js';
-import { currentTask, startTask, finishTask } from './busy.js';
+import { startTask, finishTask } from './busy.js';
+import { button, el, iconButton, setButtonLabel } from './kit/elements.js';
+import { icon } from './kit/icons.js';
+import { visibleTimeout } from './library/visible-timeout.js';
 
 export interface ImportOverlayLog {
   info(msg: string, ...rest: unknown[]): void;
@@ -15,402 +18,377 @@ export interface ImportOverlayHandle {
     totalBytes?: number,
   ): boolean;
   notifyImportError(message: string): void;
+  /** Reaching the total means the server has the whole file, so the local cancel no longer applies. */
   setUploadProgress(sent: number, total: number): void;
   destroy(): void;
 }
 
+type OperationMessage = Extract<BackendToFrontend, { type: 'operation_progress' }>;
+type Tone = 'busy' | 'good' | 'warn' | 'bad';
+
 const PHASE_LABEL: Record<string, string> = {
   decoding: 'Decoding',
   translating: 'Translating',
+  awaiting_consent: 'Awaiting consent',
   creating_character: 'Creating character',
   uploading_assets: 'Uploading assets',
   saving_payload: 'Saving',
   done: 'Done',
   error: 'Error',
 };
-
+const PLACEHOLDER_NAME = /^realm-[0-9a-f-]+\.[a-z0-9]+$/i;
 const AUTO_HIDE_DELAY_MS = 1200;
+const SILENCE_MS = 60_000;
 
 export function setupImportOverlay(
   log: ImportOverlayLog,
   sendToBackend: (msg: FrontendToBackend) => void,
 ): ImportOverlayHandle {
-  const overlay = document.createElement('div');
-  overlay.className = 'lr-import-overlay';
-  overlay.hidden = true;
-  document.body.appendChild(overlay);
+  const state = el('span', 'lr-progress-state');
+  const title = el('strong', 'lr-progress-title');
+  const toggle = iconButton('down', 'Minimize', () => setMinimized(toggle.getAttribute('aria-expanded') === 'true'), 'lr-progress-toggle');
+  const phase = el('span', 'lr-progress-phase');
+  const percent = el('span', 'lr-muted lr-progress-percent');
+  const message = el('p', 'lr-muted lr-progress-message');
+  const consentText = el('p', 'lr-progress-consent-text');
+  const decline = button('', () => answerConsent(false));
+  const grant = button('', () => answerConsent(true), { variant: 'primary' });
+  const consent = el('div', 'lr-progress-consent', consentText, el('div', 'lr-actions lr-actions-end', decline, grant));
+  const fill = el('i');
+  const bar = el('div', 'lr-progress', fill);
+  const cancel = button('Cancel', onCancelClick, { small: true });
+  const dismiss = button('Dismiss', onDismissClick, { small: true });
+  const actions = el('div', 'lr-actions lr-actions-end lr-progress-actions', cancel, dismiss);
+  const root = el('div', 'lr-surface lr-progress-card',
+    el('div', 'lr-progress-head', state, title, toggle),
+    el('div', 'lr-progress-line', phase, percent), message, consent, bar, actions);
 
-  const card = document.createElement('div');
-  card.className = 'lr-import-card';
-  card.setAttribute('role', 'dialog');
-  card.setAttribute('aria-label', 'Operation progress');
-  card.setAttribute('aria-live', 'polite');
-  overlay.appendChild(card);
-
-  const minimizeBtn = document.createElement('button');
-  minimizeBtn.type = 'button';
-  minimizeBtn.className = 'lrm-btn lr-import-minimize';
-  minimizeBtn.textContent = 'Minimize';
-  minimizeBtn.setAttribute('aria-expanded', 'true');
-  minimizeBtn.addEventListener('click', () => {
-    const minimized = overlay.classList.toggle('lr-import-minimized');
-    minimizeBtn.textContent = minimized ? 'Expand' : 'Minimize';
-    minimizeBtn.setAttribute('aria-expanded', String(!minimized));
-  });
-  card.appendChild(minimizeBtn);
-
-  const titleEl = document.createElement('div');
-  titleEl.className = 'lr-import-title';
-  card.appendChild(titleEl);
-
-  const phaseEl = document.createElement('div');
-  phaseEl.className = 'lr-import-phase';
-  card.appendChild(phaseEl);
-
-  const messageEl = document.createElement('div');
-  messageEl.className = 'lr-import-message';
-  card.appendChild(messageEl);
-
-  const consentEl = document.createElement('div');
-  consentEl.className = 'lr-import-consent';
-  consentEl.hidden = true;
-  const consentMsg = document.createElement('div');
-  consentMsg.className = 'lr-import-consent-message';
-  consentEl.appendChild(consentMsg);
-  const consentBtnRow = document.createElement('div');
-  consentBtnRow.className = 'lr-import-consent-buttons';
-  const declineBtn = document.createElement('button');
-  declineBtn.type = 'button';
-  declineBtn.className = 'lrm-btn lrm-btn-secondary';
-  const grantBtn = document.createElement('button');
-  grantBtn.type = 'button';
-  grantBtn.className = 'lrm-btn lrm-btn-primary';
-  consentBtnRow.appendChild(declineBtn);
-  consentBtnRow.appendChild(grantBtn);
-  consentEl.appendChild(consentBtnRow);
-  card.appendChild(consentEl);
-
-  const progressOuter = document.createElement('div');
-  progressOuter.className = 'lr-import-progress';
-  const progressInner = document.createElement('div');
-  progressInner.className = 'lr-import-progress-fill';
-  progressOuter.appendChild(progressInner);
-  card.appendChild(progressOuter);
-
-  const buttonRow = document.createElement('div');
-  buttonRow.className = 'lr-import-button-row';
-  card.appendChild(buttonRow);
-
-  const cancelBtn = document.createElement('button');
-  cancelBtn.type = 'button';
-  cancelBtn.className = 'lrm-btn lrm-btn-secondary';
-  cancelBtn.textContent = 'Cancel';
-  cancelBtn.hidden = true;
-  buttonRow.appendChild(cancelBtn);
-
-  const dismissBtn = document.createElement('button');
-  dismissBtn.type = 'button';
-  dismissBtn.className = 'lrm-btn lrm-btn-primary';
-  dismissBtn.textContent = 'Dismiss';
-  dismissBtn.hidden = true;
-  dismissBtn.addEventListener('click', () => hideNow());
-  buttonRow.appendChild(dismissBtn);
+  root.hidden = true;
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-label', 'Operation progress');
+  root.setAttribute('aria-live', 'polite');
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-label', 'Progress');
+  bar.setAttribute('aria-valuemin', '0');
+  bar.setAttribute('aria-valuemax', '100');
+  percent.setAttribute('aria-hidden', 'true');
+  toggle.setAttribute('aria-expanded', 'true');
+  document.body.append(root);
 
   let visible = false;
-  let label = '';
-  let lastPhase: string = '';
-  let hideTimer: ReturnType<typeof setTimeout> | undefined;
-  let pendingConsentRequestId: string | null = null;
-  let pendingCancel: (() => boolean | void) | null = null;
   let importing = false;
-  const queuedOperations = new Map<string, Extract<BackendToFrontend, { type: 'operation_progress' }>>();
+  let uploading = false;
+  let failed = false;
+  let backendStarted = false;
+  let label = '';
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopWaiting = (): void => {};
+  let consentId: string | null = null;
+  let pendingCancel: (() => boolean | void) | null = null;
+  let operation: OperationMessage | null = null;
+  const queue = new Map<string, OperationMessage>();
 
-  function setIndeterminate(): void {
-    progressOuter.classList.add('lr-import-progress-indeterminate');
-    progressInner.style.width = '40%';
+  function setMinimized(minimized: boolean): void {
+    root.toggleAttribute('data-minimized', minimized);
+    toggle.setAttribute('aria-expanded', String(!minimized));
+    toggle.title = minimized ? 'Expand' : 'Minimize';
+    toggle.setAttribute('aria-label', toggle.title);
   }
 
-  function setFraction(frac: number): void {
-    progressOuter.classList.remove('lr-import-progress-indeterminate');
-    const clamped = Math.max(0, Math.min(1, frac));
-    progressInner.style.width = `${clamped * 100}%`;
+  function setTitle(text: string): void {
+    title.textContent = text;
+    title.title = text;
   }
 
-  function cancelHide(): void {
-    if (hideTimer) {
-      clearTimeout(hideTimer);
-      hideTimer = undefined;
+  function setTone(tone: Tone): void {
+    root.dataset['tone'] = tone;
+    state.replaceChildren(...(tone === 'busy' ? [] : [icon(tone === 'good' ? 'check' : 'warning')]));
+    state.classList.toggle('lr-busy', tone === 'busy');
+  }
+
+  function setText(phaseText: string, messageText: string): void {
+    phase.textContent = phaseText;
+    message.removeAttribute('aria-live');
+    message.textContent = messageText;
+  }
+
+  function setFraction(fraction: number | null): void {
+    bar.toggleAttribute('data-indeterminate', fraction === null);
+    if (fraction === null) {
+      bar.removeAttribute('aria-valuenow');
+      fill.style.width = '';
+      percent.textContent = '';
+      return;
     }
+    const value = Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+    bar.setAttribute('aria-valuenow', String(value));
+    fill.style.width = `${value}%`;
+    percent.textContent = `${value}%`;
   }
 
-  function showOverlay(newLabel: string): void {
-    cancelHide();
-    label = newLabel;
+  function clearConsent(): void {
+    consentId = null;
+    consent.hidden = true;
+  }
+
+  function dropCancel(): void {
+    pendingCancel = null;
+    cancel.hidden = true;
+  }
+
+  function open(): void {
+    clearTimeout(hideTimer);
     visible = true;
-    lastPhase = '';
-    titleEl.textContent = `Importing ${label}`;
-    phaseEl.textContent = 'Starting';
-    messageEl.textContent = 'Preparing import…';
-    progressOuter.classList.remove('lr-import-progress-error');
-    setIndeterminate();
-    dismissBtn.hidden = true;
-    consentEl.hidden = true;
-    overlay.hidden = false;
+    failed = false;
+    backendStarted = false;
+    clearConsent();
+    dismiss.hidden = true;
+    cancel.hidden = true;
+    setTone('busy');
+    root.hidden = false;
+  }
+
+  function openImport(name: string): void {
+    // An operation the import covers up comes back once the import is gone.
+    if (operation && operation.phase !== 'done') queue.set(operation.operationId, operation);
+    operation = null;
+    label = name;
+    open();
+    setTitle(`Importing ${label}`);
+    setText('Starting', 'Preparing import…');
+    setFraction(null);
     log.info(`import-overlay: show label=${label}`);
   }
 
-  function lockCancel(): void {
-    pendingCancel = null;
-    cancelBtn.hidden = true;
+  /** A lost request or reply would otherwise hold the lock until a reload. */
+  function waitForServer(): void {
+    stopWaiting();
+    if (!importing) return;
+    stopWaiting = visibleTimeout(() => {
+      log.warn(`import-overlay: no answer from the server for ${SILENCE_MS} ms label=${label}`);
+      setMinimized(false);
+      setTone('warn');
+      setText('No answer', 'The server has not answered. The import may still finish. Dismiss this to stop waiting.');
+      dismiss.hidden = false;
+    }, SILENCE_MS);
   }
 
-  cancelBtn.addEventListener('click', () => {
-    const cb = pendingCancel;
-    pendingCancel = null;
-    cancelBtn.hidden = true;
-    if (cb) {
-      try {
-        if (cb() === true) {
-          phaseEl.textContent = 'Cancelling';
-          messageEl.textContent = 'Waiting for the current batch and removing temporary assets…';
-          consentEl.hidden = true;
-          return;
-        }
-      } catch (err) { log.warn('import-overlay: cancel callback threw', err); }
-    }
+  function endImport(): void {
+    stopWaiting();
     importing = false;
+    uploading = false;
+    clearConsent();
+    dropCancel();
     finishTask('import');
-    hideNow();
-  });
+  }
 
-  function hideNow(): void {
-    cancelHide();
+  function succeed(phaseText: string, messageText: string, fraction = 1): void {
+    setTone('good');
+    setText(phaseText, messageText);
+    setFraction(fraction);
+    dismiss.hidden = true;
+    hideTimer = setTimeout(hide, AUTO_HIDE_DELAY_MS);
+  }
+
+  function fail(text: string): void {
+    failed = true;
+    setMinimized(false);
+    setTone('bad');
+    setText('Error', text);
+    setFraction(1);
+    dismiss.hidden = false;
+  }
+
+  function hide(): void {
+    clearTimeout(hideTimer);
     visible = false;
-    overlay.hidden = true;
+    failed = false;
+    operation = null;
+    clearConsent();
+    root.hidden = true;
     log.info('import-overlay: hidden');
-    activeOperationId = null;
-    const next = queuedOperations.values().next().value;
-    if (next) { queuedOperations.delete(next.operationId); applyOperationProgress(next); }
+    const next = queue.values().next().value;
+    if (next) applyOperation(next);
   }
 
-  function scheduleHide(): void {
-    cancelHide();
-    hideTimer = setTimeout(() => {
-      hideTimer = undefined;
-      hideNow();
-    }, AUTO_HIDE_DELAY_MS);
+  function onDismissClick(): void {
+    if (importing) endImport();
+    hide();
   }
 
-  function applyProgress(phase: string, message: string, fraction: number | null): void {
-    cancelHide();
-    phaseEl.textContent = PHASE_LABEL[phase] ?? phase;
-    messageEl.textContent = message || '';
-    lastPhase = phase;
-    if (phase === 'done' || phase === 'error' || phase === 'saving_payload') lockCancel();
-    if (phase === 'done') {
-      pendingConsentRequestId = null;
-      importing = false;
-      finishTask('import');
-      titleEl.classList.remove('lr-busy');
-      progressOuter.classList.remove('lr-import-progress-error');
-      setFraction(1);
-      dismissBtn.hidden = true;
-      consentEl.hidden = true;
-      scheduleHide();
+  function onCancelClick(): void {
+    const callback = pendingCancel;
+    dropCancel();
+    uploading = false;
+    try {
+      if (callback?.() === true) {
+        clearConsent();
+        setText('Cancelling', 'Waiting for the current batch and removing temporary assets…');
+        setFraction(null);
+        waitForServer();
+        return;
+      }
+    } catch (err) {
+      log.warn('import-overlay: cancel callback threw', err);
+    }
+    endImport();
+    hide();
+  }
+
+  function onImportProgress(msg: Extract<BackendToFrontend, { type: 'import_progress' }>): void {
+    // The server cannot know a file that is still being sent, so this reports an import from another tab.
+    if (uploading) return;
+    const terminal = msg.phase === 'done' || msg.phase === 'error';
+    if (!visible && terminal) return;
+    if (!visible || (!terminal && (failed || operation))) openImport(label || 'character');
+    clearTimeout(hideTimer);
+    backendStarted = true;
+    if (msg.phase === 'done') {
+      endImport();
+      if (msg.cancelled) succeed('Cancelled', 'Import cancelled', 0);
+      else succeed('Done', msg.message);
       return;
     }
-    if (phase === 'error') {
-      pendingConsentRequestId = null;
-      expand();
-      importing = false;
-      finishTask('import');
-      titleEl.classList.remove('lr-busy');
-      progressOuter.classList.add('lr-import-progress-error');
-      setFraction(1);
-      dismissBtn.hidden = false;
-      consentEl.hidden = true;
-      return;
-    }
-    if (typeof fraction === 'number') {
-      setFraction(fraction);
-    } else {
-      setIndeterminate();
-    }
-  }
-
-  // Background cleanup must not replace a running import or consent request.
-  let activeOperationId: string | null = null;
-  function applyOperationProgress(
-    msg: Extract<BackendToFrontend, { type: 'operation_progress' }>,
-  ): void {
-    activeOperationId = msg.operationId;
-    titleEl.classList.toggle('lr-busy', msg.phase === 'started' || msg.phase === 'progress');
-    cancelHide();
-    if (msg.phase === 'started' || !visible) {
-      visible = true;
-      lastPhase = '';
-      progressOuter.classList.remove('lr-import-progress-error');
-      consentEl.hidden = true;
-      dismissBtn.hidden = true;
-      cancelBtn.hidden = true;
-      pendingCancel = null;
-      overlay.hidden = false;
-    }
-    titleEl.textContent = msg.title;
     if (msg.phase === 'error') {
-      expand();
-      finishTask(msg.operationId);
-      progressOuter.classList.add('lr-import-progress-error');
-      phaseEl.textContent = 'Error';
-      messageEl.textContent = msg.error || msg.message || 'Operation failed';
-      setFraction(1);
-      dismissBtn.hidden = false;
+      endImport();
+      fail(msg.error ?? msg.message);
       return;
     }
+    if (msg.phase === 'saving_payload') dropCancel();
+    cancel.hidden = !pendingCancel || msg.cancellable !== true;
+    dismiss.hidden = true;
+    if (!consentId) waitForServer();
+    setTone('busy');
+    setText(PHASE_LABEL[msg.phase] ?? msg.phase, msg.error ?? msg.message);
+    setFraction(msg.fraction);
+  }
+
+  function applyOperation(msg: OperationMessage): void {
+    clearTimeout(hideTimer);
+    queue.delete(msg.operationId);
+    if (!visible || operation?.operationId !== msg.operationId || msg.phase === 'started') {
+      dropCancel();
+      open();
+    }
+    operation = msg;
+    setTitle(msg.title);
     if (msg.phase === 'done') {
       finishTask(msg.operationId);
-      progressOuter.classList.remove('lr-import-progress-error');
-      phaseEl.textContent = 'Done';
-      messageEl.textContent = msg.message || '';
-      setFraction(1);
-      scheduleHide();
-      return;
-    }
-    phaseEl.textContent = msg.phase === 'started' ? 'Starting' : 'Working';
-    messageEl.textContent = msg.message || '';
-    if (typeof msg.fraction === 'number') {
-      setFraction(msg.fraction);
+      succeed('Done', msg.message);
+    } else if (msg.phase === 'error') {
+      finishTask(msg.operationId);
+      fail(msg.error || msg.message || 'Operation failed');
     } else {
-      setIndeterminate();
+      setText(msg.phase === 'started' ? 'Starting' : 'Working', msg.message);
+      setFraction(msg.fraction);
     }
   }
 
-  function expand(): void {
-    overlay.classList.remove('lr-import-minimized');
-    minimizeBtn.textContent = 'Minimize';
-    minimizeBtn.setAttribute('aria-expanded', 'true');
+  function onOperation(msg: OperationMessage): void {
+    const covered = visible && (failed || operation !== null) && operation?.operationId !== msg.operationId;
+    if (!importing && !consentId && !covered) { applyOperation(msg); return; }
+    queue.set(msg.operationId, msg);
+    if (msg.phase === 'done' || msg.phase === 'error') finishTask(msg.operationId);
   }
 
   function showConsent(prompt: Extract<BackendToFrontend, { type: 'consent_prompt' }>): void {
-    cancelHide();
-    if (!visible) showOverlay(label || 'character');
-    pendingConsentRequestId = prompt.requestId;
-    expand();
-    titleEl.textContent = prompt.title;
-    phaseEl.textContent = 'Awaiting consent';
-    messageEl.textContent = '';
-    consentMsg.textContent = prompt.message;
-    grantBtn.textContent = prompt.confirmLabel;
-    declineBtn.textContent = prompt.cancelLabel;
-    grantBtn.disabled = false;
-    declineBtn.disabled = false;
-    consentEl.hidden = false;
-    setIndeterminate();
+    if (!visible || failed || operation) openImport(label || 'character');
+    clearTimeout(hideTimer);
+    stopWaiting();
+    dismiss.hidden = true;
+    consentId = prompt.requestId;
+    setMinimized(false);
+    setTone('warn');
+    setTitle(prompt.title);
+    setText('Awaiting consent', '');
+    setFraction(null);
+    consentText.textContent = prompt.message;
+    setButtonLabel(grant, prompt.confirmLabel);
+    setButtonLabel(decline, prompt.cancelLabel);
+    consent.hidden = false;
     log.info(`import-overlay: consent prompt requestId=${prompt.requestId}`);
   }
 
-  function resolveConsent(confirmed: boolean): void {
-    const requestId = pendingConsentRequestId;
-    if (!requestId) return;
-    pendingConsentRequestId = null;
-    grantBtn.disabled = true;
-    declineBtn.disabled = true;
-    consentEl.hidden = true;
+  function answerConsent(confirmed: boolean): void {
+    if (!consentId) return;
+    const requestId = consentId;
+    clearConsent();
+    setTone('busy');
+    setTitle(`Importing ${label}`);
+    setText(confirmed ? 'Access granted' : 'Access declined', 'Waiting for the server…');
     log.info(`import-overlay: consent response requestId=${requestId} confirmed=${confirmed}`);
     sendToBackend({ type: 'consent_response', requestId, confirmed });
+    // Re-translating an installed card also asks for consent, and no import progress follows that.
+    if (!importing) hide();
+    else if (!uploading) waitForServer();
   }
 
-  grantBtn.addEventListener('click', () => resolveConsent(true));
-  declineBtn.addEventListener('click', () => resolveConsent(false));
-
-  function notifyImportStart(
-    newLabel: string,
-    source: 'realm' | 'drawer' | 'module',
-    onCancel?: () => boolean | void,
-    totalBytes?: number,
-  ): boolean {
-    if (!startTask({ id: 'import', kind: 'import', label: newLabel })) return false;
-    importing = true;
-    activeOperationId = null;
-    log.info(`import-overlay: notifyImportStart label=${newLabel} source=${source} cancellable=${!!onCancel} totalBytes=${totalBytes ?? '?'}`);
-    showOverlay(newLabel);
-    pendingCancel = onCancel ?? null;
-    cancelBtn.hidden = !pendingCancel;
-    titleEl.classList.add('lr-busy');
-    return true;
-  }
-
-  function setUploadProgress(sent: number, total: number): void {
-    if (!importing) return;
-    if (!visible) showOverlay(label || 'character');
-    if (lastPhase !== '') return;
-    phaseEl.textContent = 'Uploading';
-    if (total > 0) {
-      messageEl.textContent = `Sent ${formatBytes(Math.min(sent, total))} of ${formatBytes(total)}…`;
-      setFraction(sent / total);
-    } else {
-      messageEl.textContent = `Sent ${formatBytes(sent)}…`;
-    }
-  }
-
-  function handleBackendMessage(msg: BackendToFrontend): void {
-    switch (msg.type) {
-      case 'realm_download_started': {
-        if (msg.ok) {
-          const isPlaceholder = !!msg.fileName && /^realm-[0-9a-f-]+\.[a-z0-9]+$/i.test(msg.fileName);
-          const preferred = isPlaceholder ? label : (msg.fileName ?? label);
-          if (!visible) showOverlay(preferred || 'character');
-          else titleEl.textContent = `Importing ${preferred || 'character'}`;
-        } else if (visible) {
-          applyProgress('error', msg.error ?? 'Download failed', null);
-        }
-        break;
-      }
-      case 'import_progress': {
-        if (!visible && msg.phase !== 'done' && msg.phase !== 'error') {
-          showOverlay(label || 'character');
-        }
-        if (visible) {
-          cancelBtn.hidden = !pendingCancel || msg.cancellable !== true;
-          applyProgress(msg.phase, msg.error ?? msg.message, msg.fraction ?? null);
-          if (msg.cancelled) { phaseEl.textContent = 'Cancelled'; setFraction(0); }
-        }
-        break;
-      }
-      case 'consent_prompt': {
-        showConsent(msg);
-        break;
-      }
-      case 'operation_progress': {
-        if (importing || pendingConsentRequestId || (activeOperationId && activeOperationId !== msg.operationId && visible)) {
-          queuedOperations.set(msg.operationId, msg);
-          if (msg.phase === 'done' || msg.phase === 'error') finishTask(msg.operationId);
+  return {
+    handleBackendMessage(msg) {
+      switch (msg.type) {
+        case 'realm_download_started': {
+          if (uploading) break;
+          if (!msg.ok) {
+            if (visible && !operation) { endImport(); fail(msg.error ?? 'Download failed'); }
+            break;
+          }
+          const name = msg.fileName && !PLACEHOLDER_NAME.test(msg.fileName) ? msg.fileName : label || 'character';
+          if (!visible || failed || operation) openImport(name);
+          label = name;
+          setTitle(`Importing ${name}`);
           break;
         }
-        applyOperationProgress(msg);
-        break;
+        case 'import_progress': onImportProgress(msg); break;
+        case 'consent_prompt': showConsent(msg); break;
+        case 'operation_progress': onOperation(msg); break;
+        case 'rasterize_svgs':
+          if (!visible) break;
+          setText('Rasterizing SVGs', `Rasterizing ${msg.svgs.length} SVG${msg.svgs.length === 1 ? '' : 's'}…`);
+          setFraction(null);
+          break;
       }
-      case 'rasterize_svgs': {
-        if (visible) {
-          phaseEl.textContent = 'Rasterizing SVGs';
-          messageEl.textContent = `Rasterizing ${msg.svgs.length} SVG${msg.svgs.length === 1 ? '' : 's'}…`;
-          setIndeterminate();
-        }
-        break;
+    },
+    notifyImportStart(name, source, onCancel, totalBytes) {
+      if (!startTask({ id: 'import', kind: 'import', label: name })) return false;
+      log.info(`import-overlay: start label=${name} source=${source} cancellable=${!!onCancel} totalBytes=${totalBytes ?? '?'}`);
+      importing = true;
+      uploading = totalBytes !== undefined;
+      openImport(name);
+      pendingCancel = onCancel ?? null;
+      cancel.hidden = !pendingCancel;
+      return true;
+    },
+    notifyImportError(text) {
+      if (!importing) return;
+      endImport();
+      fail(text);
+    },
+    setUploadProgress(sent, total) {
+      if (!importing || backendStarted) return;
+      if (total > 0 && sent >= total) {
+        uploading = false;
+        cancel.hidden = true;
+        waitForServer();
+        setText('Uploaded', 'Waiting for the server to start…');
+        setFraction(null);
+        return;
       }
-    }
-  }
-
-  function destroy(): void {
-    cancelHide();
-    if (importing) { pendingCancel?.(); finishTask('import'); }
-    if (activeOperationId) finishTask(activeOperationId);
-    const task = currentTask();
-    if (task) finishTask(task.id);
-    overlay.remove();
-  }
-
-  return { handleBackendMessage, notifyImportStart, setUploadProgress, notifyImportError: message => { if (importing) applyProgress('error', message, null); }, destroy };
+      phase.textContent = 'Uploading';
+      message.setAttribute('aria-live', 'off');
+      message.textContent = total > 0 ? `Sent ${formatBytes(sent)} of ${formatBytes(total)}…` : `Sent ${formatBytes(sent)}…`;
+      setFraction(total > 0 ? sent / total : null);
+    },
+    destroy() {
+      clearTimeout(hideTimer);
+      stopWaiting();
+      if (importing) {
+        try { pendingCancel?.(); } catch (err) { log.warn('import-overlay: cancel callback threw', err); }
+        finishTask('import');
+      }
+      if (operation) finishTask(operation.operationId);
+      root.remove();
+    },
+  };
 }
 
 function formatBytes(n: number): string {

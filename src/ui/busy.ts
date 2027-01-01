@@ -1,3 +1,5 @@
+import { setButtonLabel } from './kit/elements.js';
+
 export interface BusyTask {
   readonly id: string;
   readonly kind: 'import' | 'module' | 'repair';
@@ -24,7 +26,7 @@ export function subscribeTask(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 export function setButtonBusy(button: HTMLButtonElement, label: string, busy: boolean, disabled = busy): void {
-  button.textContent = label;
+  setButtonLabel(button, label);
   button.classList.toggle('lr-busy', busy);
   button.setAttribute('aria-busy', String(busy));
   button.disabled = disabled;

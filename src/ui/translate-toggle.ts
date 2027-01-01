@@ -1,8 +1,8 @@
-// Header-mounted toggle that flips display between original and browser-
-// translated text. Persists via update_settings.translateEnabled.
-
+import { iconButton } from './kit/elements.js';
+import { showToast } from './kit/toast.js';
 import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js';
-import { isTranslationAvailable, isUsingFallback, subscribeFallbackDisabled } from './browser-translator.js';
+import { retryFailedTranslations } from './translate-orchestrator.js';
+import { canUseFallback, isTranslationAvailable, isUsingFallback, subscribeFallbackDisabled } from './browser-translator.js';
 
 export interface TranslateToggleHandle {
   handleBackendMessage(msg: BackendToFrontend): void;
@@ -28,80 +28,55 @@ export function subscribeTranslateEnabled(cb: (enabled: boolean) => void): () =>
 }
 
 export function setupTranslateToggle(opts: SetupTranslateToggleOpts): TranslateToggleHandle {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  // Share the realm-launcher pill geometry verbatim, then add a state-only modifier.
-  btn.className = 'lr-realm-launcher lr-translate-toggle';
-  const label = document.createElement('span');
-  btn.appendChild(label);
+  const btn = iconButton('translate', 'Translate names', () => {
+    if (!apiAvailable) return;
+    applyEnabled(!enabled, 'click');
+    opts.sendToBackend({ type: 'update_settings', patch: { translateEnabled: enabled } });
+  });
   let enabled = lastTranslateEnabled;
   let apiAvailable = isTranslationAvailable();
 
   function paint(): void {
-    label.textContent = `Translate: ${enabled && apiAvailable ? 'On' : 'Off'}`;
-    btn.classList.toggle('lr-translate-toggle-on', enabled && apiAvailable);
-    btn.classList.toggle('lr-translate-toggle-disabled', !apiAvailable);
-    if (!apiAvailable) {
-      btn.title = 'Unavaliable. Blame Google Translate.';
-    } else if (isUsingFallback()) {
-      btn.title = enabled
-        ? 'Display module + lorebook names translated via Google Translate.'
-        : 'Display original names.';
-    } else {
-      btn.title = enabled
-        ? 'Display module + lorebook names in browser-translated form (English).'
-        : 'Display original names.';
-    }
+    btn.setAttribute('aria-pressed', String(enabled && apiAvailable));
+    btn.disabled = !apiAvailable;
+    btn.title = !apiAvailable ? 'Translation is unavailable. Blame Google Translate.'
+      : enabled ? `Translating names to English ${translatedBy()}. Click to show original names.`
+        : `Showing original names. Click to translate them to English ${translatedBy()}.`;
   }
 
-  function showToast(message: string): void {
-    const t = document.createElement('div');
-    t.className = 'lr-translate-toast';
-    t.textContent = message;
-    Object.assign(t.style, {
-      position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)',
-      background: 'rgba(20,20,20,0.92)', color: '#fff', padding: '10px 16px',
-      borderRadius: '8px', fontSize: '13px', zIndex: '99999', maxWidth: '90vw',
-      boxShadow: '0 4px 16px rgba(0,0,0,0.3)',
-    } satisfies Partial<CSSStyleDeclaration>);
-    document.body.appendChild(t);
-    setTimeout(() => { try { t.remove(); } catch { /* */ } }, 5000);
+  function translatedBy(): string {
+    if (isUsingFallback()) return 'with Google Translate';
+    return canUseFallback() ? 'in your browser, or with Google Translate for languages it does not have' : 'in your browser only';
   }
 
   // Idempotent state-update path used by both click and settings_pushed.
-  function applyEnabled(next: boolean, source: 'click' | 'settings_pushed'): void {
+  function applyEnabled(requested: boolean, source: 'click' | 'settings_pushed' | 'fallback'): void {
+    const next = requested && apiAvailable;
     if (next === enabled && next === lastTranslateEnabled) return;
     enabled = next;
     lastTranslateEnabled = next;
     paint();
+    if (next) retryFailedTranslations();
     opts.log.info(`translate-toggle: -> ${enabled ? 'on' : 'off'} (via ${source})`);
     for (const cb of subscribers) {
       try { cb(next); } catch (err) { opts.log.error('translate-toggle: subscriber threw', err); }
     }
   }
 
+  if (!apiAvailable) applyEnabled(false, 'fallback');
   paint();
-  btn.addEventListener('click', () => {
-    if (!apiAvailable) return;
-    applyEnabled(!enabled, 'click');
-    opts.sendToBackend({
-      type: 'update_settings',
-      patch: { translateEnabled: enabled },
-    });
-  });
-  if (!apiAvailable) {
-    btn.setAttribute('aria-disabled', 'true');
-    btn.disabled = true;
-  }
   opts.mountTarget.appendChild(btn);
 
   const unsubscribeFallback = subscribeFallbackDisabled((reason) => {
-    apiAvailable = false;
-    btn.setAttribute('aria-disabled', 'true');
-    btn.disabled = true;
-    if (enabled) applyEnabled(false, 'click');
-    else paint();
+    apiAvailable = isTranslationAvailable();
     opts.log.warn(`translate-toggle: fallback disabled (${reason})`);
+    if (apiAvailable) {
+      paint();
+      showToast('Google Translate is rate-limited. Only languages your browser can translate are shown in English.');
+      return;
+    }
+    applyEnabled(false, 'fallback');
+    paint();
     showToast('Translation rate-limited. Translator turned off.');
   });
 
@@ -116,8 +91,8 @@ export function setupTranslateToggle(opts: SetupTranslateToggleOpts): TranslateT
   }
 
   function destroy(): void {
-    try { unsubscribeFallback(); } catch { /* */ }
-    try { btn.remove(); } catch { /* */ }
+    unsubscribeFallback();
+    btn.remove();
   }
 
   return { handleBackendMessage, destroy };

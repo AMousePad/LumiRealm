@@ -18,7 +18,7 @@ export const SAMPLER_KEYS: readonly (keyof AuxSamplerOverrides)[] = [
   'frequencyPenalty', 'presencePenalty', 'repetitionPenalty',
 ] as const;
 
-const DEFAULT_SAMPLERS: AuxSamplerOverrides = {
+export const DEFAULT_SAMPLERS: AuxSamplerOverrides = {
   temperature: null, maxTokens: null, contextSize: null,
   topP: null, minP: null, topK: null,
   frequencyPenalty: null, presencePenalty: null, repetitionPenalty: null,

@@ -5,12 +5,12 @@ import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import { createFrontendLuaUi } from '../../src/frontend-lua/ui';
 import { FrontendLuaUnavailableError } from '../../src/core/errors';
 
-test('Lua modals retain their styling and independent cancellation', async () => {
+test('Lua dialogs keep their line breaks and independent cancellation', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const window = new Window();
   Object.defineProperty(globalThis, 'document', { configurable: true, value: window.document });
   const style = document.createElement('style');
-  style.textContent = readFileSync(new URL('../../src/ui/styles.css', import.meta.url), 'utf8');
+  style.textContent = readFileSync(new URL('../../src/ui/styles/overlays.css', import.meta.url), 'utf8');
   document.head.appendChild(style);
   const modals: { root: HTMLElement; dismissed: boolean; dismiss(): void; onDismiss(callback: () => void): void }[] = [];
   const ctx = { ui: { showModal() {
@@ -27,7 +27,7 @@ test('Lua modals retain their styling and independent cancellation', async () =>
   try {
     const alert = ui.api().alert!('Language changed').catch(error => error);
     const alertButton = window.document.querySelector('button')!;
-    expect(window.getComputedStyle(alertButton).padding).toBe('7px 18px');
+    expect(modals[0]!.root.querySelector('[role=dialog]')!.getAttribute('aria-label')).toBeTruthy();
     expect(window.getComputedStyle(window.document.querySelector('p')!).whiteSpace).toBe('pre-wrap');
     alertButton.click();
     expect(await alert).toBeUndefined();

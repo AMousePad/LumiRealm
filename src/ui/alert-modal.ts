@@ -1,10 +1,11 @@
-import type { SpindleFrontendContext, SpindleModalHandle } from 'lumiverse-spindle-types';
+import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js';
-import type { FrontendLog } from './drawer.js';
+import type { FrontendLogger } from '../log/frontend-log.js';
+import { button, el, notice } from './kit/elements.js';
+import { dialogContent, openOwnedModal } from './owned-modal.js';
 
-// Owned alert modal. Backend sends `request_alert`; we mount via
-// ctx.ui.showModal with our own DOM (just message + OK button) and
-// reply with `alert_dismissed` once the user closes it.
+// The backend stops waiting after 60 seconds.
+const WAIT_MS = 55_000;
 
 export interface AlertModalHandle {
   handleBackendMessage(msg: BackendToFrontend): void;
@@ -14,60 +15,35 @@ export interface AlertModalHandle {
 export function setupAlertModal(opts: {
   ctx: SpindleFrontendContext;
   sendToBackend: (msg: FrontendToBackend) => void;
-  log: FrontendLog;
+  log: FrontendLogger;
 }): AlertModalHandle {
   const { ctx, sendToBackend, log } = opts;
-  const open = new Map<string, SpindleModalHandle>();
+  const open = new Map<string, () => void>();
 
-  function show(msg: Extract<BackendToFrontend, { type: 'request_alert' }>): void {
-    let modal: SpindleModalHandle;
-    try {
-      modal = ctx.ui.showModal({ title: '', width: 380 });
-    } catch (err) {
-      log.error('alert-modal: showModal failed', err);
-      sendToBackend({ type: 'alert_dismissed', requestId: msg.requestId });
-      return;
-    }
-    open.set(msg.requestId, modal);
-
-    const root = modal.root;
-    root.classList.add('lr-alert-modal');
-    if (msg.kind === 'error') root.classList.add('lr-alert-error');
-
-    const messageEl = document.createElement('p');
-    messageEl.className = 'lr-alert-message';
-    messageEl.textContent = msg.message;
-    root.appendChild(messageEl);
-
-    const actions = document.createElement('div');
-    actions.className = 'lr-alert-actions';
-    const okBtn = document.createElement('button');
-    okBtn.type = 'button';
-    okBtn.className = 'lr-alert-ok';
-    okBtn.textContent = 'OK';
-    okBtn.addEventListener('click', () => {
-      try { modal.dismiss(); } catch { /* */ }
+  function show({ requestId, message, kind }: Extract<BackendToFrontend, { type: 'request_alert' }>): void {
+    let closed = false;
+    const close = openOwnedModal({
+      ctx, log, name: 'alert-modal', waitMs: WAIT_MS,
+      options: { title: '', width: 380 },
+      label: kind === 'error' ? 'Error from this card' : 'Message from this card',
+      failure: message,
+      build(dismiss) {
+        const ok = button('OK', dismiss, { variant: 'primary' });
+        const text = kind === 'error' ? notice(message, { tone: 'bad' }) : el('p', '', message);
+        text.classList.add('lr-dialog-message');
+        return { content: dialogContent([text], [ok]), focus: ok };
+      },
+      onClosed() {
+        closed = true;
+        open.delete(requestId);
+        sendToBackend({ type: 'alert_dismissed', requestId });
+      },
     });
-    actions.appendChild(okBtn);
-    root.appendChild(actions);
-
-    modal.onDismiss(() => {
-      open.delete(msg.requestId);
-      sendToBackend({ type: 'alert_dismissed', requestId: msg.requestId });
-    });
-
-    queueMicrotask(() => { try { okBtn.focus(); } catch { /* */ } });
+    if (!closed) open.set(requestId, close);
   }
 
   return {
-    handleBackendMessage(msg: BackendToFrontend): void {
-      if (msg.type === 'request_alert') show(msg);
-    },
-    destroy(): void {
-      for (const m of open.values()) {
-        try { m.dismiss(); } catch { /* */ }
-      }
-      open.clear();
-    },
+    handleBackendMessage(msg) { if (msg.type === 'request_alert') show(msg); },
+    destroy() { for (const close of [...open.values()]) close(); },
   };
 }

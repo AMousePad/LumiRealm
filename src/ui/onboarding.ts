@@ -5,7 +5,7 @@ import {
 } from '../core/onboarding.js';
 import { renderOnboardingTemplate } from '../display/resolver.js';
 import { getDisplaySnapshot, subscribeDisplaySnapshots, type DisplaySnapshot } from '../display/snapshot.js';
-import type { FrontendLog } from './drawer.js';
+import type { FrontendLogger } from '../log/frontend-log.js';
 import { createOnboardingCardView, type OnboardingCardView } from './onboarding-card-view.js';
 
 const VAR_NAME = 'risu-change-var-name';
@@ -105,7 +105,7 @@ export interface OnboardingHandle {
 
 export function setupOnboarding(opts: {
   ctx: SpindleFrontendContext;
-  log: FrontendLog;
+  log: FrontendLogger;
   stylesheets: () => readonly CSSStyleSheet[];
   save: (chatId: string, values: Record<string, string>, done: boolean) => Promise<void>;
 }): OnboardingHandle {

@@ -1,8 +1,5 @@
-// Coordinates browser-side translation + batched cache writeback to BE.
-// Display-only, never alters originals.
-
 import type { FrontendToBackend } from '../types/messages.js';
-import { getTranslator } from './browser-translator.js';
+import { forgetFailedTranslations, getTranslator, scriptLangFromText } from './browser-translator.js';
 
 export interface TranslateOrchestratorOpts {
   readonly sendToBackend: (msg: FrontendToBackend) => void;
@@ -29,6 +26,8 @@ export interface TranslateOrchestrator {
   // Pin a source language for a scope. Skips per-string detection inside the scope.
   setScopeLang(scope: Scope, lang: string | null): void;
   flush(): void;
+  /** Lets strings that came back untranslated be asked for again. */
+  retryFailed(): void;
   destroy(): void;
 }
 
@@ -36,8 +35,21 @@ let singleton: TranslateOrchestrator | null = null;
 
 export function initTranslateOrchestrator(opts: TranslateOrchestratorOpts): TranslateOrchestrator {
   if (singleton !== null) return singleton;
-  singleton = setupTranslateOrchestrator(opts);
-  return singleton;
+  const created = setupTranslateOrchestrator(opts);
+  const shared: TranslateOrchestrator = {
+    ...created,
+    destroy() {
+      created.destroy();
+      if (singleton === shared) singleton = null;
+    },
+  };
+  singleton = shared;
+  return shared;
+}
+
+export function retryFailedTranslations(): void {
+  forgetFailedTranslations();
+  singleton?.retryFailed();
 }
 
 export function getTranslateOrchestrator(): TranslateOrchestrator | null {
@@ -82,6 +94,7 @@ export function setCharacterScopeLang(characterId: string, lang: string | null):
 
 export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): TranslateOrchestrator {
   const inFlight = new Map<string, Promise<string>>();
+  const untranslated = new Set<string>();
   const scopeLangs = new Map<string, string | null>();
   const moduleBatches = new Map<string, {
     name?: { translated: string };
@@ -105,7 +118,18 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
   }
 
   function setScopeLang(scope: Scope, lang: string | null): void {
-    scopeLangs.set(scopeBatchKey(scope), lang);
+    const key = scopeBatchKey(scope);
+    // Panels classify different strings of one scope, so "already English" must not undo a detected language.
+    if (lang === null && scopeLangs.get(key)) return;
+    scopeLangs.set(key, lang);
+  }
+
+  /** Null means the text is already in the target language. */
+  function sourceLang(scope: Scope, text: string): string | null | undefined {
+    const scopeLang = scopeLangs.get(scopeBatchKey(scope));
+    const own = scriptLangFromText(text);
+    if (own === 'ko' || own === 'ja') return own;
+    return scopeLang === null ? own : scopeLang ?? own ?? undefined;
   }
 
   function scheduleFlush(): void {
@@ -189,17 +213,19 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
     if (existing) return existing;
     const translator = getTranslator();
     if (!translator) return original;
-    const scopeLang = scopeLangs.get(scopeBatchKey(scope));
-    // Scope was classified as already-target-language, skip translation.
-    if (scopeLang === null) return original;
+    const source = sourceLang(scope, original);
+    if (source === null) return original;
     const promise = (async () => {
       try {
-        const translated = await translator.translateOne(original, scopeLang ?? undefined);
+        const translated = await translator.translateOne(original, source);
         if (translated && translated !== original) {
           enqueue(scope, key, kind, translated);
+        } else {
+          untranslated.add(flightKey);
         }
         return translated;
       } catch (err) {
+        untranslated.add(flightKey);
         opts.log.warn(`translate-orchestrator: ${kind} ${flightKey} threw: ${err instanceof Error ? err.message : String(err)}`);
         return original;
       }
@@ -212,11 +238,15 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
     request,
     setScopeLang,
     flush,
+    retryFailed: () => {
+      for (const key of untranslated) inFlight.delete(key);
+      untranslated.clear();
+    },
     destroy: () => {
       destroyed = true;
-      if (timer !== null) { clearTimeout(timer); timer = null; }
       flush();
       inFlight.clear();
+      untranslated.clear();
       scopeLangs.clear();
     },
   };
