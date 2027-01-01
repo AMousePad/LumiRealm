@@ -360,7 +360,11 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     render();
   });
   // The host drops messages while its socket is down.
-  const offConnected = ctx.events.on('CONNECTED', () => { if (searchId) startSearch(); });
+  const offConnected = ctx.events.on('CONNECTED', () => {
+    if (!searchId) return;
+    if (state.queryPending) submitQuery();
+    else startSearch();
+  });
   void loadView();
 
   return {

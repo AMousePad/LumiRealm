@@ -349,6 +349,15 @@ test('a reconnect repeats only an unanswered search', () => {
   expect(h.cards()[0]!.textContent).toContain('After');
 });
 
+test('a reconnect with typed text searches it from the first page', () => {
+  h.control('Recent').click();
+  h.reply([CARD]);
+  h.control('Next page').click();
+  h.type(search(), 'fox');
+  h.host.reconnect();
+  expect(h.sent.at(-1)).toMatchObject({ search: 'fox', page: 0 });
+});
+
 test('the announcement of the hub is shown sanitised and stays until another one comes', () => {
   h.reply([CARD]);
   h.control('Recent').click();

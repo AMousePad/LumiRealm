@@ -39764,7 +39764,11 @@ function setupRealmModal(deps) {
     render();
   });
   const offConnected = ctx.events.on("CONNECTED", () => {
-    if (searchId)
+    if (!searchId)
+      return;
+    if (state.queryPending)
+      submitQuery();
+    else
       startSearch();
   });
   loadView();

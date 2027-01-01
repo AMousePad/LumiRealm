@@ -171,7 +171,7 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
     cancel_module_import: async (msg, ctx) => {
       const entry = activeImports.get(ctx.userId);
       if (entry?.uploadId === msg.uploadId && !entry.saving) entry.controller.abort();
-      else if (!entry && msg.stagedUpload === true) {
+      else if (entry?.uploadId !== msg.uploadId && msg.stagedUpload === true) {
         try {
           await deps.deleteUpload(msg.uploadId, ctx.userId);
           ctx.send({ type: 'import_progress', phase: 'done', message: 'Module import cancelled', fraction: null, cancelled: true }, ctx.userId);
