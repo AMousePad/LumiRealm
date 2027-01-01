@@ -2,11 +2,12 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { BackendToFrontend, CardSummary } from '../types/messages.js';
 import type { PendingImportCompletion } from '../handlers/import.js';
+import { currentImportId } from '../backend/import-scope.js';
 import type { UserStorageLike } from '../payload/installer.js';
 import { importCard, type SpindleImportApi } from '../payload/import.js';
 import { RisuConsentDeclinedError } from '../payload/codec.js';
-import { ensureRegexOwnership } from '../state/regex-ownership.js';
-import type { PreparedCard } from '../core/charx/staged-reader.js';
+import { ensureRegexOwnership } from '../state/regex/regex-ownership.js';
+import type { PreparedCard } from '../payload/staged-reader.js';
 
 export interface ImportCardOrchestratorDeps {
   readonly extensionVersion: string;
@@ -139,7 +140,6 @@ export function createImportCardOrchestrator(deps: ImportCardOrchestratorDeps): 
       );
       nudgeGc('card-import');
 
-      // Pre-seed worldBookIdsByCharacter so CHARACTER_DELETED before any chat-open still has the world_book id for cleanup.
       if (result.createdWorldBookIds.length > 0) {
         const existing = worldBookIdsByCharacter.get(result.characterId) ?? [];
         const merged = [...existing];
@@ -202,6 +202,7 @@ export function createImportCardOrchestrator(deps: ImportCardOrchestratorDeps): 
           characterName: result.characterName,
           startedAt: Date.now(),
           ownerUserId: userId,
+          importId: currentImportId(),
         });
         log.info(
           `importCardFromBytes: deferring phase=done for char=${result.characterId} ` +

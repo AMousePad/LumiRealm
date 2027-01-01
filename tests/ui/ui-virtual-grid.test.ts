@@ -15,7 +15,6 @@ beforeEach(() => {
     .requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 0) as unknown as number;
   (globalThis as unknown as { cancelAnimationFrame: (id: number) => void })
     .cancelAnimationFrame = (id) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
-  // No ResizeObserver in tests, virtual-grid falls back to its rAF path.
   delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
 });
 
@@ -139,7 +138,6 @@ describe('createVirtualGrid', () => {
     document.body.appendChild(grid.host);
     setHostDimensions(grid.host, 400, 1000);
     grid.invalidate();
-    // 400/100=4 cols, 8/4=2 rows, height=200px.
     expect(grid.inner.style.height).toBe('200px');
     expect(grid.inner.children.length).toBe(8);
     const tile0 = grid.inner.children[0] as HTMLElement;

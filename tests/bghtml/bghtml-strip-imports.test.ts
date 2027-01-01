@@ -1,11 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { stripCssImports, splitCssImports } from "../../src/bghtml/strip-imports.js";
 
-// `CSSStyleSheet.replaceSync()` throws on any `@import` rule, so it must be
-// stripped before populating the constructed sheet that we adopt into
-// per-island shadow roots. The chat-scope `<style>` in `document.head`
-// still has the @imports, so font loading is unaffected.
-
 describe("stripCssImports", () => {
   test("empty / no @import → unchanged", () => {
     expect(stripCssImports("")).toBe("");
@@ -17,6 +12,10 @@ describe("stripCssImports", () => {
     const out = stripCssImports(css);
     expect(out).not.toContain("@import");
     expect(out).toContain(".foo");
+  });
+
+  test("minified @import without whitespace", () => {
+    expect(stripCssImports('@import"https://x.com/a.css";.bar { }')).toBe(".bar { }");
   });
 
   test("@import url('...') with quotes", () => {
@@ -48,7 +47,6 @@ describe("stripCssImports", () => {
       `.foo { color: red; }`;
     const out = stripCssImports(css);
     expect(out).not.toContain("@import");
-    // @font-face is allowed in replaceSync — preserved.
     expect(out).toContain("@font-face");
     expect(out).toContain('font-family: "X"');
     expect(out).toContain(".foo");
@@ -78,14 +76,7 @@ describe("stripCssImports", () => {
   });
 
   test("@import inside an at-rule body — also stripped (defensive: rare and risky)", () => {
-    // We only target top-level @import. CSS doesn't actually allow
-    // @import inside other at-rules in practice, so this is just
-    // defensive — the regex matches at any depth. Documented as a
-    // soft limitation, not a correctness issue.
     const css = `@media (max-width: 600px) { @import url(nope); .foo { } }`;
-    // Current regex DOES match inside @media — acceptable; @import
-    // inside @media isn't valid CSS anyway, so removing it isn't
-    // harmful.
     const out = stripCssImports(css);
     expect(out).not.toContain("@import");
     expect(out).toContain("@media");

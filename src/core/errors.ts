@@ -19,9 +19,16 @@ export class TranslationError extends Error {
   }
 }
 
-export type Result<T, E = TranslationError> =
-  | { ok: true; value: T }
-  | { ok: false; error: E };
+export class RisuCompatUnsupportedError extends Error {
+  override readonly name = 'RisuCompatUnsupportedError';
+  constructor(
+    readonly feature: string,
+    readonly reason: string,
+  ) {
+    super(`risu-compat: ${feature} is unsupported (${reason})`);
+  }
+}
 
-export const ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
-export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
+export class FrontendLuaUnavailableError extends Error {
+  constructor(message: string) { super(message); this.name = 'FrontendLuaUnavailableError'; }
+}

@@ -10,7 +10,6 @@ import { setupRealmBackend } from '../../src/realm/backend.js';
 
 const PRESET_NAME = 'Synthetic Preset';
 
-/** Neutral display/response rules. No card text, no third-party preset text. */
 export const SYNTHETIC_REGEX: ReadonlyArray<Record<string, unknown>> = [
   { comment: 'tag alpha', in: '<alpha>(.+?)</alpha>', out: '<b>$1</b>', type: 'editdisplay', ableFlag: true, flag: 'g' },
   { comment: 'tag beta', in: '<beta>(.+?)</beta>', out: '<i>$1</i>', type: 'editdisplay', ableFlag: true, flag: 'g' },
@@ -32,7 +31,6 @@ export function syntheticPresetRaw(
   };
 }
 
-/** The decoder accepts plain JSON, so the synthetic archive needs no container. */
 export function presetBytes(
   regex: ReadonlyArray<Record<string, unknown>> = SYNTHETIC_REGEX,
   name = PRESET_NAME,
@@ -40,7 +38,6 @@ export function presetBytes(
   return new TextEncoder().encode(JSON.stringify(syntheticPresetRaw(regex, name)));
 }
 
-/** A row as the current host projects it; the pinned types predate `preset_id`. */
 export type HostRegexRow = RegexScriptDTO & { preset_id: string | null };
 
 export interface StoredRegexRow {
@@ -50,26 +47,18 @@ export interface StoredRegexRow {
 
 export interface RegexStore {
   readonly calls: { list: number; create: number; update: number };
-  /** Every create input, in call order, for first-import shape assertions. */
   readonly creates: RegexScriptCreateDTO[];
   all(): readonly StoredRegexRow[];
   rowsFor(userId: string): HostRegexRow[];
-  /** The host's preset-delete cascade: every row bound to the preset goes with it. */
   deletePresetRows(presetId: string): void;
   api: Pick<SpindleAPI['regex_scripts'], 'list' | 'create' | 'update' | 'delete'>;
 }
 
 export interface RegexStoreOptions {
-  /** Runs as each create reaches the host, before the row exists; throwing rejects the create. */
   readonly beforeCreate?: (input: RegexScriptCreateDTO) => void;
-  /** Models a host that predates extension preset links and stores rows unbound. */
   readonly dropPresetLink?: boolean;
 }
 
-/**
- * Minimal host stand-in: rows are per user, `can_mutate` marks extension-owned
- * rows, and paging is honored so callers have to walk every page.
- */
 export function makeRegexStore(options: RegexStoreOptions = {}): RegexStore {
   let stored: StoredRegexRow[] = [];
   const calls = { list: 0, create: 0, update: 0 };
@@ -166,13 +155,9 @@ export function makeRegexStore(options: RegexStoreOptions = {}): RegexStore {
 
 export interface PresetBackendHarness {
   readonly backend: RealmBackendHandle;
-  /** Every preset-create input, in call order. */
   readonly creates: UserPresetCreateDTO[];
-  /** Ids of the presets created, in call order. */
   readonly presetIds: readonly string[];
-  /** Ids of the presets deleted, in call order. */
   readonly deletedPresetIds: readonly string[];
-  /** Every import_progress phase reported, in order. */
   readonly progress: readonly { readonly phase: string; readonly message: string }[];
 }
 

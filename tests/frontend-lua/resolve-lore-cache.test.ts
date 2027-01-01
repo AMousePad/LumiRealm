@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createFrontendLuaBackend, type FrontendLuaHostContract } from '../../src/frontend-lua/backend.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
-import { invalidateMacroInterceptorForChat } from '../../src/state/macro-interceptor-cache.js';
+import { invalidateMacroInterceptorForChat } from '../../src/state/chat/macro-interceptor-cache.js';
 import { invalidateCachedMessages } from '../../src/interpreter/messages-cache.js';
 import type { SpindleAPI } from 'lumiverse-spindle-types';
 

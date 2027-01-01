@@ -1,21 +1,10 @@
-/**
- * Dispatcher type-bypass for triggerlua / triggercode (Risu parity).
- *
- * Risu's `runTrigger` skips the type-vs-mode filter for triggerlua and
- * triggercode first effects: the same Lua body runs on every binding, and
- * the runtime picks the entry function (`onStart`, `onOutput`, etc) by
- * binding alone. Without this bypass, a `start`-typed trigger whose Lua
- * defines `onOutput` never fires when dispatched on the output binding,
- * pin this behavior via `triggerMatchesBinding`.
- */
-
 import { describe, test, expect } from 'bun:test';
 import {
   triggerMatchesBinding,
   type CompiledTriggerEntry,
 } from '../../src/interpreter/dispatcher.js';
 import type { TriggerScript } from '../../src/core/schemas/triggerscript.js';
-import type { RisuBinding } from '../../src/interpreter/runtime.js';
+import type { RisuBinding } from '../../src/interpreter/runtime/types.js';
 
 function entry(spec: {
   name?: string;
@@ -92,17 +81,12 @@ describe('triggerMatchesBinding: triggerlua/triggercode type-bypass (Risu parity
   });
 
   test('start-declared lua trigger with onOutput fires on GENERATION_ENDED (output)', () => {
-    // Canonical case: a start-typed trigger whose Lua defines `onOutput`
-    // for phase parsing. Pre-fix the strict filter rejected it on output
-    // binding, post-fix the type-bypass admits it and the runtime picks
-    // the `onOutput` entry function based on dispatch binding.
     const startTypedOnOutputTrigger = entry({
       name: 'start-onoutput-main',
       binding: 'start',
       firstEffectType: 'triggerlua',
     });
     expect(triggerMatchesBinding(startTypedOnOutputTrigger, 'output')).toBe(true);
-    // Sanity: same trigger also fires on its declared binding.
     expect(triggerMatchesBinding(startTypedOnOutputTrigger, 'start')).toBe(true);
   });
 });
@@ -122,7 +106,7 @@ describe('triggerMatchesBinding: manual libraries', () => {
 
 describe('triggerMatchesBinding: edge cases / hostile inputs', () => {
   test('empty effect array (no first effect): falls through to strict-type filter', () => {
-    const t = entry({ binding: 'start' }); // firstEffectType omitted → effect: []
+    const t = entry({ binding: 'start' });
     expect(triggerMatchesBinding(t, 'start')).toBe(true);
     expect(triggerMatchesBinding(t, 'output')).toBe(false);
   });

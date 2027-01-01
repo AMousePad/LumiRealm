@@ -1,4 +1,3 @@
-// Exact luaCodeWrapper excerpts from RisuAI e565563a, scriptings.ts:1259-1373 (GPL-3.0).
 export const risuSource = 'https://github.com/kwaroran/RisuAI/blob/e565563a288ebe4c65b6099a1645ba477d1c84b4/src/ts/process/scriptings.ts';
 export const risuJsonSha256 = 'a3c0a1693143a6a2aa4a55329733f55f7c1cff28bc3795b66623822c52a4d7a3';
 export const risuWrapperSlices: readonly (readonly [string, string])[] = [

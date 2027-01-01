@@ -1,7 +1,6 @@
 import type { TriggerEffect } from '../../core/schemas/triggerscript.js';
 import type { VarsApi } from './vars.js';
 
-// Risu runTrigger includes operand parsing and destination writes in each collection's catch boundary.
 export function runCollectionEffect(vars: VarsApi, effect: TriggerEffect): void {
   const e = effect as Record<string, string>;
   const { getVar, setVar } = vars;
@@ -75,7 +74,7 @@ export function runCollectionEffect(vars: VarsApi, effect: TriggerEffect): void 
         const array = JSON.parse(getVar(target));
         array[index] = item;
         setVar(target, JSON.stringify(array));
-      } catch { /* Risu leaves invalid storage unchanged for indexed assignment. */ }
+      } catch { }
       break;
     }
     case 'v2JoinArrayVar': {

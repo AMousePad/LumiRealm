@@ -31,7 +31,6 @@ describe('write-time message author routing', () => {
         get: async () => ({ id: 'character', world_book_ids: [] }),
         update: async () => {},
       },
-      // makeSpindleHost dereferences generate.raw eagerly (newest-host-only contract).
       generate: { raw: async () => ({ content: '' }) },
     };
 

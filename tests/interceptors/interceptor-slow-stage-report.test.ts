@@ -4,15 +4,10 @@ import {
   type CreateLumiInterceptorsDeps,
 } from '../../src/interceptors/lumi-hooks.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
-import type { StoredRisuCard } from '../../src/payload/types.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
-import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
+import type { StoredRisuCard } from '../../src/core/payload/types.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
+import { resetMacroInterceptorCache } from '../../src/state/chat/macro-interceptor-cache.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
-
-// Interceptor overrun report: the host abandons a whole interceptor once its
-// wall-clock budget passes and keeps the pre-interceptor messages, so an
-// overrun ships an un-mutated prompt behind one console error. These tests pin
-// the stage report that names which stage ate the budget.
 
 let interceptor: ((messages: unknown[], context: unknown) => Promise<unknown>) | null = null;
 

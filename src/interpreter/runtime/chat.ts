@@ -1,13 +1,10 @@
-// Risu triggers.ts,2364,2367. Chat-message accessors and mutators.
-// Reads from messagesCache; writes through host API.
-
-import { luaPlainTextEditOptions } from '../../util/lua-message-data.js';
+import { luaPlainTextEditOptions } from '../lua-message-data.js';
 import { toStr } from '../../util/coerce.js';
 import { risuRoleToLumi } from '../../util/role-coerce.js';
 import { unsupported } from './unsupported.js';
 import type { HostApi, HostMessage } from '../host.js';
 
-export class ChatMutationError extends Error {
+class ChatMutationError extends Error {
   constructor(cause: unknown) {
     super(`Could not cut chat: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = 'ChatMutationError';
@@ -20,8 +17,8 @@ export function retainedChatMessages(messages: readonly HostMessage[], start: un
 }
 
 export async function recoverFailedChatCut(api: HostApi, messages: HostMessage[], previous: readonly HostMessage[], cause: unknown): Promise<never> {
-  // Host rows commit individually; a rejected response can follow a successful deletion.
-  // Keep the original frame identities so a surviving assistant cannot become a new greeting.
+  // Host rows commit one by one, so a rejected reply can follow a successful delete. Keep the original frame
+  // identities so a surviving assistant cannot become the greeting.
   try {
     const current = await api.chat.getMessages();
     const knownIds = new Set([...previous, ...messages].map(message => message.id));
@@ -35,11 +32,8 @@ export async function recoverFailedChatCut(api: HostApi, messages: HostMessage[]
 export interface ChatState {
   readonly messagesCache: HostMessage[];
   readonly loopCounter: { value: number };
-  // Risu triggers.ts systemPrompt accumulator.
   readonly additionalSysPrompt: Record<'start' | 'historyend' | 'promptend', string>;
   readonly deferSystemPrompt?: boolean;
-  // Risu's `char.firstMessage`: the greeting, excluded from `chat.message[]`.
-  // Risu's getFirstMessage / getCharacterLastMessage fall back to it.
   readonly firstMessage?: string | undefined;
 }
 
@@ -92,16 +86,11 @@ export function makeChatApi(
     return missing;
   }
   function getFirstMessage(): string {
-    // Risu v2GetFirstMessage returns char.firstMessage (the greeting), which
-    // is excluded from chat.message[]. Fall back to messagesCache[0] only when
-    // no greeting was present (user-first chat).
     if (state.firstMessage !== undefined) return toStr(state.firstMessage);
     return toStr(state.messagesCache[0]?.content);
   }
 
   async function impersonate(role: unknown, value: unknown): Promise<void> {
-    // Risu V1 op + Lua impersonate API takes 'user' | 'char'. Accept Risu's
-    // 'bot' alias too (mirrors spindle-host LLM bridge's accepted aliases).
     const r = risuRoleToLumi(toStr(role));
     try {
       const res = await api.chat.sendMessage(toStr(value), { role: r });
@@ -110,7 +99,7 @@ export function makeChatApi(
         content: toStr(value),
         role: r,
       });
-    } catch { /* */ }
+    } catch { }
   }
 
   async function systemPrompt(location: unknown, value: unknown): Promise<void> {
@@ -125,7 +114,7 @@ export function makeChatApi(
         toStr(value),
         { mode: 'context', position: loc, role: 'system' },
       );
-    } catch { /* */ }
+    } catch { }
   }
 
   async function command(value: unknown): Promise<never> {
@@ -150,14 +139,13 @@ export function makeChatApi(
 
   async function modifyChat(index: unknown, value: unknown): Promise<void> {
     try {
-      const n = Number(index);
-      const realIdx = n >= 0 ? n : state.messagesCache.length + n;
+      const realIdx = Number(index);
       const pick = state.messagesCache[realIdx];
       if (pick) {
         await api.chat.editMessage(pick.id, toStr(value), luaPlainTextEditOptions(pick));
         state.messagesCache[realIdx] = { ...pick, content: toStr(value), luaData: undefined };
       }
-    } catch { /* */ }
+    } catch { }
   }
 
   async function updateGUI(): Promise<void> {

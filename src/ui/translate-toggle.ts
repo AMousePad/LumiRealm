@@ -49,7 +49,6 @@ export function setupTranslateToggle(opts: SetupTranslateToggleOpts): TranslateT
     return canUseFallback() ? 'in your browser, or with Google Translate for languages it does not have' : 'in your browser only';
   }
 
-  // Idempotent state-update path used by both click and settings_pushed.
   function applyEnabled(requested: boolean, source: 'click' | 'settings_pushed' | 'fallback'): void {
     const next = requested && apiAvailable;
     if (next === enabled && next === lastTranslateEnabled) return;
@@ -80,7 +79,6 @@ export function setupTranslateToggle(opts: SetupTranslateToggleOpts): TranslateT
     showToast('Translation rate-limited. Translator turned off.');
   });
 
-  // settings_pushed is source of truth on boot.
   opts.sendToBackend({ type: 'request_settings' });
 
   function handleBackendMessage(msg: BackendToFrontend): void {

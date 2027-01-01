@@ -3,9 +3,9 @@ import { makeSpindleHost } from '../../src/interpreter/spindle-host.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { loadGlobalVars } from '../../src/interpreter/runtime/chat-state.js';
 import { buildBackendPipelineInput } from '../../src/interceptors/prompt-regex-apply.js';
-import { createReadonlyResolver } from '../../src/state/readonly-resolver.js';
+import { createReadonlyResolver } from '../../src/state/chat/readonly-resolver.js';
 import { runPipeline } from '../../src/interpreter/evaluator/pipeline.js';
-import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
+import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/variables/preset-toggle-values.js';
 
 const deps = {
   activeCardByChat: new Map(),

@@ -3,11 +3,6 @@ import {
   computeEntrySourceHash,
 } from "../../src/core/mappers/lorebook-hash.js";
 
-// Pinned by the module-migration over-archival bug: backend.ts injected
-// `_risu_module_id` into extensions after the hash was stamped, so the
-// recomputed hash never matched the stored one. Both `_risu_source_hash`
-// and `_risu_module_id` must be stripped from the hash input.
-
 function baseEntry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     key: ["foo"],
@@ -91,9 +86,6 @@ describe("computeEntrySourceHash", () => {
   });
 
   test("strips _risu_array_index from extensions (v6 backfill must not break hash matching)", () => {
-    // Pinned by the v6 migration: existing entries lack _risu_array_index,
-    // new translator output writes it. Hash must match across both states or
-    // the source-hash → live-entry lookup in v6 silently breaks.
     const preBackfill = baseEntry({ extensions: { _risu_source_hash: "abc12345" } });
     const postBackfill = baseEntry({
       extensions: {

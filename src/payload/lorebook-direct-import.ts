@@ -1,14 +1,8 @@
-// Risu parity: parse a standalone lorebook JSON file (Risu native or CCSv3)
-// and project to Risu's loreBook[] shape. Mirrors Risu's importLoreBook and
-// convertExternalLorebook.
-
 import type { LoreBook } from '../core/schemas/lorebook.js';
 
 export interface DirectLorebookParse {
   readonly entries: readonly LoreBook[];
-  /** Entries the source file shipped that we couldn't map (bad shape, etc.). */
   readonly dropped: number;
-  /** Format detected from the file shape. */
   readonly format: 'risu' | 'ccsv3' | 'unknown';
 }
 
@@ -76,13 +70,6 @@ function convertCCSv3Entry(raw: CCLorebookEntry): LoreBook {
   };
 }
 
-/**
- * Parse a JSON string that's expected to be either:
- *   - Risu native: `{ type: 'risu', ver: 1, data: LoreBook[] }`
- *   - CCSv3 / TavernAI: `{ entries: Record<string, CCLorebookEntry> }`
- *
- * Returns extracted Risu-shape entries plus stats.
- */
 export function parseDirectLorebook(json: string): DirectLorebookParse {
   let parsed: unknown;
   try {
@@ -95,7 +82,6 @@ export function parseDirectLorebook(json: string): DirectLorebookParse {
   }
   const obj = parsed as Record<string, unknown>;
 
-  // Risu native shape (lorebook.svelte.ts:678)
   if (obj['type'] === 'risu' && Array.isArray(obj['data'])) {
     const out: LoreBook[] = [];
     let dropped = 0;
@@ -109,7 +95,6 @@ export function parseDirectLorebook(json: string): DirectLorebookParse {
     return { entries: out, dropped, format: 'risu' };
   }
 
-  // CCSv3 / TavernAI shape (lorebook.svelte.ts:684 , entries is an object map)
   if (obj['entries'] && typeof obj['entries'] === 'object' && !Array.isArray(obj['entries'])) {
     const entries = obj['entries'] as Record<string, unknown>;
     const out: LoreBook[] = [];
@@ -125,9 +110,7 @@ export function parseDirectLorebook(json: string): DirectLorebookParse {
     return { entries: out, dropped, format: 'ccsv3' };
   }
 
-  // Bare array (some exporters do `[entry, entry, ...]` directly).
   if (Array.isArray(obj)) {
-    // unreachable , array isn't object , defensive.
     return { entries: [], dropped: 0, format: 'unknown' };
   }
 

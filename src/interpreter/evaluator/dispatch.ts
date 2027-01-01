@@ -1,7 +1,4 @@
-// Handler dispatch table. Names normalised per Risu parser.svelte.ts.
-
-import "../../risu-compat/handlers/index.js";
-import { registry } from "../../risu-compat/registry.js";
+import { registry } from "../../risu-compat/index.js";
 import {
   normalizeMacroName,
   CatalogIndex,
@@ -41,12 +38,10 @@ function init(): void {
   if (initialised) return;
   initialised = true;
 
-  // 1. Risu-compat handlers use the exact names accepted by RisuAI.
   for (const reg of registry.entries()) {
     registerInto(reg.name, reg.handler, reg.scoped);
   }
 
-  // 2. Catalog aliases (Risu cbs.ts).
   try {
     const catalog = new CatalogIndex(parseCatalog(catalogJson as unknown));
     for (const entry of catalog.entries) {
@@ -60,10 +55,9 @@ function init(): void {
       }
     }
   } catch {
-    // Catalog parse failure; aliases won't resolve but primary names still work.
   }
 
-  // 3. Lumi-native mirrors (./builtins). Registered last; fills only unclaimed names.
+  // Registered last, so they fill only unclaimed names.
   registerBuiltins((name, handler, scoped) => {
     registerInto(name, handler, scoped);
   });
@@ -72,13 +66,4 @@ function init(): void {
 export function lookup(name: string): DispatchEntry | null {
   if (!initialised) init();
   return table.get(strip(name)) ?? null;
-}
-
-export function ensureInitialised(): void {
-  if (!initialised) init();
-}
-
-export function registeredCount(): number {
-  if (!initialised) init();
-  return table.size;
 }

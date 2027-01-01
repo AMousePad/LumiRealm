@@ -37,14 +37,12 @@ function isBrokenResume(err: unknown): boolean {
 }
 
 export interface UploadEvents {
-  /** Reports `total` of `total` only once the host has confirmed the whole file. */
   onProgress(sent: number, total: number): void;
   onDone(uploadId: string): void;
   onFail(message: string): void;
 }
 
 export interface UploadJob {
-  /** Ends the transfer without further events. Returns the upload URL when the host already created one. */
   stop(): string | null;
 }
 

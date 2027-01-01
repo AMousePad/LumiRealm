@@ -22,7 +22,6 @@ function harness(options: { failStandalone?: boolean } = {}): Harness {
   const data: Record<string, unknown> = {
     "lumirealm/migration-state.json": {
       ...EMPTY_MIGRATION_STATE,
-      // The earlier incomplete rollout marker must not suppress v2.
       macros_unprefixed: true,
     },
   };
@@ -159,7 +158,6 @@ async function runnerFor(h: Harness) {
     currentModuleSchemaVersion: 1,
     translatorMigrationChecked: new Set(),
     getMissingPermissions: () => [],
-    moduleStorage: () => ({}) as never,
     listModules: async () => [],
     readModuleEnvelope: async () => null,
     listLumirealmCharacters: async () => [

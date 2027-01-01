@@ -67,11 +67,10 @@ function* iterateGlobalAtRules(css: string): Generator<string> {
       continue;
     }
     const atStart = i;
-    i++; // past '@'
+    i++;
     const nameStart = i;
     while (i < len && isAtNameChar(css[i]!)) i++;
     const name = css.slice(nameStart, i).toLowerCase();
-    // Read prelude until `{` or `;`.
     while (i < len && css[i] !== "{" && css[i] !== ";") {
       if (css[i] === '"' || css[i] === "'") {
         i = skipString(css, i);
@@ -90,7 +89,7 @@ function* iterateGlobalAtRules(css: string): Generator<string> {
       i = end;
       continue;
     }
-    i++; // past `{`
+    i++;
     const blockEnd = skipMatchingBrace(css, i);
     const fullEnd = blockEnd < len && css[blockEnd] === "}" ? blockEnd + 1 : blockEnd;
     if (name === "font-face") yield css.slice(atStart, fullEnd);

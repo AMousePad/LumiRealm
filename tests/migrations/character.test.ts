@@ -11,11 +11,6 @@ import type {
   AssetIndexEntry,
 } from "../../src/core/payload/types.js";
 
-// Pinned by the user's broken-PNG-import scenario: a card imported under v4
-// (pre-`__asset:` strip / `ccdefault:` / data: URI / CCSv2 fallback fixes)
-// stored an empty asset_index. The migration rebuild path must repair the
-// index from the captured `source.path_to_image_id` without re-import.
-
 function makeDeps(overrides?: Partial<MigrationDeps>): MigrationDeps {
   return {
     extensionVersion: "0.1.0-test",
@@ -75,7 +70,7 @@ function makeEnvelope(opts: {
 }
 
 describe("migrateCharacterIfNeeded — asset_index rebuild", () => {
-  test("rebuilds empty asset_index for PNG card with __asset:N URIs (the user's broken-import case)", async () => {
+  test("rebuilds empty asset_index for PNG card with __asset:N URIs", async () => {
     const card = {
       spec: "chara_card_v3",
       spec_version: "3.0",
@@ -114,7 +109,7 @@ describe("migrateCharacterIfNeeded — asset_index rebuild", () => {
     expect(result.kind).toBe("migrated");
     if (result.kind !== "migrated") throw new Error("not migrated");
     expect(result.stepsApplied.map((s) => s.version)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
     ]);
     const v5Step = result.stepsApplied.find((s) => s.version === 5)!;
     expect(v5Step.notes.join(' ')).toContain('assets=2');
@@ -328,7 +323,6 @@ describe("character migration v21 — regex folders", () => {
         applyCharacterRegexRowPatch: async (_id, _uid, patch) => {
           patchPass += 1;
           if (patchPass > 1) return { scanned: 0, updated: 0, failed: 0 };
-          // Live rows carry array target/placement and parsed-object metadata.
           const row = (folder: string, risu: Record<string, unknown>) => ({
             folder, target: ["display"], placement: ["ai_output"], metadata: { _risu: risu },
           });
@@ -418,7 +412,7 @@ describe("character migration registry — targeted-step contract", () => {
     );
     expect(result.kind).toBe("migrated");
     if (result.kind !== "migrated") throw new Error("not migrated");
-    expect(result.stepsApplied.map((step) => step.version)).toEqual([15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]);
+    expect(result.stepsApplied.map((step) => step.version)).toEqual([15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
     expect(writtenVersion).toBe(CURRENT_CHARACTER_SCHEMA_VERSION);
   });
 
@@ -555,7 +549,6 @@ describe("character migration registry — targeted-step contract", () => {
         },
       }),
     );
-    // Pinned: writes match the per-step bumps, ending at CURRENT.
     expect(writes[writes.length - 1]).toBe(CURRENT_CHARACTER_SCHEMA_VERSION);
     expect(writes.length).toBeGreaterThanOrEqual(1);
   });
@@ -590,9 +583,6 @@ describe("migrateCharacterIfNeeded — v6 _risu_array_index backfill", () => {
     ]);
     const envelope = makeEnvelope({ card, pathToImageId: {}, storedVersion: 5 });
 
-    // Re-translate inline to compute the source hashes the migration will see.
-    // This mirrors what the runner does internally so tests don't depend on
-    // running the translator twice with different output shapes.
     const { translateFromStoredSource } = await import(
       "../../src/core/pipeline/translate.js"
     );
@@ -609,7 +599,6 @@ describe("migrateCharacterIfNeeded — v6 _risu_array_index backfill", () => {
       exclude_greeting: false,
       extensions: {
         _risu_source_hash: (e.extensions as Record<string, unknown>)['_risu_source_hash'],
-        // Strip _risu_array_index to simulate pre-v6 storage.
       } as Readonly<Record<string, unknown>>,
     }));
 

@@ -3,7 +3,7 @@ import { mapRegex } from '../../src/core/mappers/regex.js';
 import { projectCharacterRegexScripts } from '../../src/payload/character-regex-projection.js';
 import { createEmbeddedSourceRetirementPatch } from '../../src/migrations/embedded-sources.js';
 import { CHARACTER_MIGRATIONS, migrateCharacterIfNeeded, type CharacterMigrationStepArgs, type MigrationDeps } from '../../src/migrations/character.js';
-import type { LumirealmCharacterData } from '../../src/payload/types.js';
+import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
 
 type Row = Record<string, unknown>;
 function fixture(): Row {
@@ -100,7 +100,7 @@ test('existing imports retire unchanged rows before persisting aligned embedded 
   });
   const args = { envelope, characterId: 'character', characterName: 'Synthetic', userId: 'user' };
   expect((await migrateCharacterIfNeeded(args, deps)).kind).toBe('migrated');
-  expect(order).toEqual(['patch', 'persist']);
+  expect(order).toEqual(['patch', 'persist', 'persist']);
   expect(saved?.regex_scripts[0]?.disabled).toBe(true);
   expect(saved?.regex_scripts[1]?.disabled).toBe(false);
   expect(saved?.payload.triggers).toMatchObject([{ comment: 'Embedded' }]);

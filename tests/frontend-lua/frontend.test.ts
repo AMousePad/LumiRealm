@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
-import { luaMessageFields } from '../../src/util/lua-message-data.js';
+import { luaMessageFields } from '../../src/interpreter/lua-message-data.js';
 import { setupFrontendLua } from '../../src/frontend-lua/frontend.js';
 import { snapshot, context } from '../helpers/display-lua-fixture.js';
 import { createDisplayResolver } from '../../src/display/resolver.js';
 import { mapRegex } from '../../src/core/mappers/regex.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
 import { clearDisplaySnapshot, getDisplaySnapshot } from '../../src/display/snapshot.js';
 import { messageReloadDepKey } from '../../src/display/risu-button-click.js';
 import { getCurrentTriggerId } from '../../src/interpreter/current-trigger-id.js';
@@ -863,4 +863,35 @@ test('late display configuration cannot restore old Lua sources after a newer co
   await runtime.snapshot({ ...config, configVersion: 2 });
   await runtime.manual(config.chatId, { kind: 'button', value: '' });
   expect(getDisplaySnapshot(config.chatId)!.vars.local.source).toBe('new');
+});
+
+test('an output trigger that sends the AI prompt starts one reply, other bindings start none', async () => {
+  const sent: string[] = [];
+  const operation = (binding: 'output' | 'start' | 'input'): FrontendLuaOperation => ({ kind: 'binding', binding });
+  for (const binding of ['start', 'input', 'output'] as const) {
+    const { ctx, runtime, config, failures } = await fixture('');
+    (ctx as unknown as { composer: unknown }).composer = {
+      getState: () => ({ mounted: true, chatId: config.chatId, text: '' }),
+      send: async () => { sent.push(binding); },
+    };
+    const source = { type: binding, comment: '', conditions: [], lowLevelAccess: true, effect: [{ type: 'v2SendAIprompt', indent: 0 }] } as unknown as TriggerScript;
+    await runtime.snapshot({ ...config, configVersion: 2, luaTriggers: [{ source, luaCode: '' }] });
+    await runtime.manual(config.chatId, operation(binding));
+    await Bun.sleep(0);
+    expect(failures).toEqual([]);
+  }
+  expect(sent).toEqual(['output']);
+});
+
+test('a reply that cannot start is reported', async () => {
+  const { ctx, runtime, config, failures } = await fixture('');
+  (ctx as unknown as { composer: unknown }).composer = { getState: () => ({ mounted: false, chatId: null, text: '' }) };
+  const alerts: string[] = [];
+  (ctx as unknown as { ui: unknown }).ui = { showModal: () => { alerts.push('shown'); throw new Error('no document'); } };
+  const source = { type: 'output', comment: '', conditions: [], lowLevelAccess: true, effect: [{ type: 'v2SendAIprompt', indent: 0 }] } as unknown as TriggerScript;
+  await runtime.snapshot({ ...config, configVersion: 2, luaTriggers: [{ source, luaCode: '' }] });
+  await runtime.manual(config.chatId, { kind: 'binding', binding: 'output' });
+  await Bun.sleep(0);
+  expect(String(failures[0])).toContain('no longer open');
+  expect(alerts).toEqual(['shown']);
 });

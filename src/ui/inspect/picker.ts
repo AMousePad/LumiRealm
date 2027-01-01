@@ -15,7 +15,6 @@ export interface PickerDeps {
 
 export interface PickerState {
   readonly selected: ViewerSourceRef | null;
-  /** The open chat's character, or null when there is none. */
   readonly active: string | null;
   readonly unsaved: ReadonlySet<string>;
 }
@@ -23,7 +22,6 @@ export interface PickerState {
 export interface Picker {
   readonly root: HTMLElement;
   update(state: PickerState): void;
-  /** Asks for the names that have no cached translation yet. */
   translateNames(): void;
   destroy(): void;
 }

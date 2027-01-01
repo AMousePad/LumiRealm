@@ -34,14 +34,12 @@ export interface Harness {
   readonly win: Window;
   readonly sent: FrontendToBackend[];
   readonly opened: { book: string; entry?: string }[];
-  /** Makes the next World Book Editor calls wait for this promise. */
   openResult: Promise<void>;
   push(...messages: BackendToFrontend[]): void;
   data(source: ViewerSourceRef, more?: Partial<ViewerData>): void;
   cards(...list: CardSummary[]): void;
   modules(list: ModuleSummary[], attached?: Record<string, { id: string; name: string }[]>): void;
   ofType<T extends FrontendToBackend['type']>(type: T): Extract<FrontendToBackend, { type: T }>[];
-  /** A control by accessible name or visible text. Skips hidden ones. */
   control(name: string | RegExp, scope?: ParentNode): HTMLButtonElement;
   maybe(name: string | RegExp, scope?: ParentNode): HTMLButtonElement | null;
   section(label: string): void;
@@ -50,7 +48,6 @@ export interface Harness {
   pick(value: string): void;
   type(input: HTMLInputElement | HTMLTextAreaElement, text: string): void;
   key(target: Element, key: string, more?: object): void;
-  /** Opens a details element the way a click does. */
   expand(details: HTMLDetailsElement, open?: boolean): void;
   editor(): HTMLTextAreaElement;
   text(): string;

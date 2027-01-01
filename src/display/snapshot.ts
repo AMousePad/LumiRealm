@@ -1,11 +1,11 @@
 import type { LorebookEntry, Message } from '../core/cbs/index.js';
-import type { AssetIndexEntry } from '../payload/types.js';
+import type { AssetIndexEntry } from '../core/payload/types.js';
 import type { HostMessage, HostWorldInfoEntry } from '../interpreter/host.js';
 import type { RuntimeAtAtAction } from '../interpreter/at-actions-runtime.js';
 import type { CompiledTriggerEntry } from '../interpreter/dispatcher.js';
 import type { TriggerScript } from '../core/schemas/triggerscript.js';
 import { sameStateValue } from '../frontend-lua/ordered-state.js';
-import { luaMessageData } from '../util/lua-message-data.js';
+import { luaMessageData } from '../interpreter/lua-message-data.js';
 import type { CardOnboarding } from '../core/onboarding.js';
 
 export interface DisplayLuaTrigger {
@@ -13,7 +13,7 @@ export interface DisplayLuaTrigger {
   readonly luaCode: string;
 }
 
-export interface DisplaySnapshotCharacter {
+interface DisplaySnapshotCharacter {
   readonly description: string;
   readonly personality: string;
   readonly scenario: string;
@@ -34,7 +34,7 @@ export interface DisplaySnapshotCharacter {
   readonly imageId: string | null;
 }
 
-export interface DisplayChatAuthorsNote {
+interface DisplayChatAuthorsNote {
   readonly content: string;
   readonly depth?: number;
   readonly role?: string;
@@ -162,7 +162,5 @@ export function snapshotMessagesChanged(prev: DisplaySnapshot, next: DisplaySnap
 }
 
 export function isDisplayResolutionReady(chatId: string): boolean {
-  // Host decides ownership per-character from character.extensions.lumirealm.display_owner.
-  // ready() means a snapshot landed so we can resolve, else the host shows raw until invalidate.
   return snapshots.has(chatId);
 }

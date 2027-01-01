@@ -6,9 +6,6 @@ export interface CaptureUserIdDeps {
   readonly runMassCharacterMigrationIfNeeded: (userId: string) => Promise<void>;
   readonly runRetiredMacroMigrationIfNeeded: (userId: string) => Promise<void>;
   readonly runVarScopeMigrationIfNeeded: (userId: string) => Promise<void>;
-  // Sends the initial missing-permissions notification to the newly captured
-  // user. Without this, a user who connects after permissions finish loading
-  // never sees the modal until perms change at runtime.
   readonly notifyMissingPermsForUser: (userId: string) => void;
   readonly log: { readonly info: (m: string) => void; readonly warn: (m: string) => void };
   readonly errMsg: (e: unknown) => string;
@@ -18,7 +15,6 @@ const MASS_MIGRATION_DEFER_MS = 3000;
 
 export interface CaptureUser {
   captureUserId(userId: string | undefined, where: string): void;
-  /** Mass migrations need a live frontend to ack regex installs, so they hold until one speaks. */
   markFrontendReady(userId: string | undefined): void;
 }
 

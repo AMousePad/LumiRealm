@@ -3,8 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Misc utility macros. Risu citations inline.
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -15,7 +13,7 @@ describe("u / ue — hex→char (cbs.ts:1785, 1794)", () => {
   test("hex to character", () => {
     expect(call("u", ["41"])).toBe("A");
     expect(call("ue", ["41"])).toBe("A");
-    expect(call("u", ["2764"])).toBe("\u2764"); // ❤
+    expect(call("u", ["2764"])).toBe("\u2764");
   });
 });
 
@@ -25,7 +23,7 @@ describe("unicodeencode / unicodedecode (cbs.ts:1767, 1776)", () => {
     expect(call("unicodedecode", ["65"])).toBe("A");
   });
   test("unicodeencode with index", () => {
-    expect(call("unicodeencode", ["XYZ", "1"])).toBe("89"); // Y
+    expect(call("unicodeencode", ["XYZ", "1"])).toBe("89");
   });
 });
 
@@ -49,10 +47,6 @@ describe("crypt (cbs.ts:1973)", () => {
     expect(call("crypt", [enc, "-1000"])).toBe("hello");
   });
   test("surrogate-pair handling (Risu parity — shifts each UTF-16 unit)", () => {
-    // cbs.ts:1984 guards codes > 65535, but charCodeAt always returns 0-65535
-    // for a UTF-16 code unit, so the guard never fires. 😀 (surrogate pair)
-    // gets shifted unit-by-unit, producing mangled output. Round-trip still
-    // works with matching +/- shifts.
     const enc = call("crypt", ["😀", "100"]);
     expect(call("crypt", [enc, "-100"])).toBe("😀");
   });
@@ -100,7 +94,7 @@ describe("codeblock (cbs.ts:2159)", () => {
   test("two-arg → highlighted placeholder", () => {
     const out = call("codeblock", ["js", "console.log('x')"]);
     expect(out).toContain('<pre-hljs-placeholder lang="js">');
-    expect(out).toContain("console.log(&#39;x&#39;)"); // quote escaped
+    expect(out).toContain("console.log(&#39;x&#39;)");
   });
   test("special char escape", () => {
     expect(call("codeblock", ['<"&'])).toContain("&lt;&quot;&");
@@ -158,8 +152,6 @@ describe("button (cbs.ts:869)", () => {
     );
   });
   test("escapes quote in trigger attribute", () => {
-    // attribute injection guard — Lumi's sanitizer would clean this anyway,
-    // but emitting valid attribute syntax avoids parser surprises upstream.
     expect(call("button", ["x", 'a"b'])).toBe(
       '<button class="button-default x-risu-button-default" risu-trigger="a&quot;b">x</button>',
     );
@@ -173,7 +165,6 @@ describe("button (cbs.ts:869)", () => {
 
 describe("screenwidth / screenheight (cbs.ts:1366, 1375)", () => {
   test("reads from ctx.screenWidth / screenHeight", () => {
-    // Default mock ctx: 0 (matches Risu pre-browser-load)
     expect(call("screenwidth")).toBe("0");
     expect(call("screenheight")).toBe("0");
   });

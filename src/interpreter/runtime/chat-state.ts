@@ -2,13 +2,13 @@
 // rehydrates into env and preserves. Keys are $-prefixed in memory, bare on disk.
 
 import { toStr } from '../../util/coerce.js';
-import { rememberRecentFlush, getRecentFlush } from '../../state/recent-flush-cache.js';
-import { runChatMetadataExclusive } from '../../state/chat-metadata-queue.js';
+import { rememberRecentFlush, getRecentFlush } from '../../state/chat/recent-flush-cache.js';
+import { runChatMetadataExclusive } from '../../state/chat/chat-metadata-queue.js';
 import type { HostApi } from '../host.js';
 
 export const VAR_STORE_KEY = 'chat_variables';
 
-export class VariablePersistenceError extends Error {
+class VariablePersistenceError extends Error {
   constructor(operation: 'read' | 'write', key: string, cause: unknown) {
     super(`Could not ${operation} ${key}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = 'VariablePersistenceError';

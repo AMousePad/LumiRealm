@@ -1,7 +1,7 @@
 import type { FrontendToBackend } from '../types/messages.js';
-import type { ViewerPushDeps } from '../state/viewer-push.js';
-import { pushViewerData } from '../state/viewer-push.js';
-import type { Handler, HandlerCallCtx } from './types.js';
+import type { ViewerPushDeps } from '../state/viewer/viewer-push.js';
+import { pushViewerData } from '../state/viewer/viewer-push.js';
+import { REPAIR_IN_PROGRESS, type Handler, type HandlerCallCtx } from './types.js';
 
 type AssetMutationMessage =
   | Extract<FrontendToBackend, { type: 'add_assets' }>
@@ -19,23 +19,19 @@ export interface AssetsHandlerDeps {
   readonly errMsg: (e: unknown) => string;
 }
 
-async function runAssetMutation(
+export async function applyAssetMutation(
   msg: AssetMutationMessage,
-  ctx: HandlerCallCtx,
+  userId: string,
   deps: AssetsHandlerDeps,
-): Promise<void> {
-  if (deps.blockedByRepair(ctx.userId, msg.type)) return;
-  const result = await deps.mutateAssetIndex(msg, ctx.userId);
-  if (!result.ok) {
-    ctx.send({ type: 'error', message: `${msg.type}: ${result.reason ?? 'failed'}` }, ctx.userId);
-    return;
-  }
-  await pushViewerData({ source: msg.source, context: msg.type, userId: ctx.userId }, deps.viewerPushDeps);
+): Promise<{ ok: boolean; reason?: string }> {
+  const result = await deps.mutateAssetIndex(msg, userId);
+  if (!result.ok) return result;
+  await pushViewerData({ source: msg.source, context: msg.type, userId }, deps.viewerPushDeps);
   if (msg.source.kind === 'module') {
-    const attached = await deps.charactersAttachedTo(msg.source.moduleId, ctx.userId);
+    const attached = await deps.charactersAttachedTo(msg.source.moduleId, userId);
     for (const charId of attached) {
-      deps.invalidateActiveForCharacter(charId, ctx.userId);
-      await deps.refreshRisuAssetMap(charId, ctx.userId).catch((err) => {
+      deps.invalidateActiveForCharacter(charId, userId);
+      await deps.refreshRisuAssetMap(charId, userId).catch((err) => {
         deps.log.warn(`${msg.type}: refreshRisuAssetMap failed char=${charId}: ${deps.errMsg(err)}`);
       });
     }
@@ -45,10 +41,23 @@ async function runAssetMutation(
       );
     }
   } else {
-    deps.invalidateActiveForCharacter(msg.source.characterId, ctx.userId);
-    await deps.refreshRisuAssetMap(msg.source.characterId, ctx.userId).catch((err) => {
+    deps.invalidateActiveForCharacter(msg.source.characterId, userId);
+    await deps.refreshRisuAssetMap(msg.source.characterId, userId).catch((err) => {
       deps.log.warn(`${msg.type}: refreshRisuAssetMap failed char=${msg.source.kind === 'character' ? msg.source.characterId : '?'}: ${deps.errMsg(err)}`);
     });
+  }
+  return result;
+}
+
+async function runAssetMutation(
+  msg: AssetMutationMessage,
+  ctx: HandlerCallCtx,
+  deps: AssetsHandlerDeps,
+): Promise<void> {
+  if (deps.blockedByRepair(ctx.userId, msg.type)) throw new Error(REPAIR_IN_PROGRESS);
+  const result = await applyAssetMutation(msg, ctx.userId, deps);
+  if (!result.ok) {
+    ctx.send({ type: 'error', message: `${msg.type}: ${result.reason ?? 'failed'}` }, ctx.userId);
   }
 }
 

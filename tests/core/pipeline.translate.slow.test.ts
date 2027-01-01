@@ -12,7 +12,6 @@ let uuidCounter = 0;
 const fakeUuid = () => `uuid-${++uuidCounter}`;
 const fakeNow = () => 1_700_000_000_000;
 
-/** Build a minimal .charx (ZIP only, no module) with the given card.json. */
 function makeCharx(card: object, extra: Record<string, Uint8Array> = {}): Uint8Array {
   return zipSync({
     "card.json": strToU8(JSON.stringify(card)),
@@ -113,7 +112,7 @@ describe("translateCharx — minimal synthetic inputs", () => {
 
   test("binary assets preserved in bundle", () => {
     uuidCounter = 0;
-    const imgBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]); // PNG header
+    const imgBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
     const charx = makeCharx(
       { spec: "chara_card_v3", spec_version: "3.0", data: { name: "E" } },
       { "assets/icon/main.png": imgBytes },
@@ -161,8 +160,6 @@ describe("translateCharx — raw CBS preservation", () => {
     expect(bundle.character.first_mes).toBe("Hello {{user}}!");
   });
 });
-
-// ─── M10 / M11 / M14 integration ──────────────────────────────────────────
 
 describe("translateCharx — M10/M11/M14 wiring", () => {
   test("char-level regex flows into bundle.regexScripts", () => {
@@ -265,9 +262,7 @@ describe("translateCharx — M10/M11/M14 wiring", () => {
       },
     });
     const bundle = translateCharx(charx, { uuid: fakeUuid, now: fakeNow });
-    // 2 regex scripts → 1 regex row + 1 skipped → all accounted for, so untranslated=0.
     expect(bundle.manifest.untranslated.character_level_regex).toBe(0);
-    // 1 trigger compiled, so untranslated=0.
     expect(bundle.manifest.untranslated.character_level_triggers).toBe(0);
   });
 
@@ -287,12 +282,9 @@ describe("translateCharx — M10/M11/M14 wiring", () => {
     });
     const bundle = translateCharx(charx, { uuid: fakeUuid, now: fakeNow });
     expect(bundle.manifest.untranslated.regex_unknown_types).toBe(1);
-    // Row still emitted, just disabled.
     expect(bundle.regexScripts[0]!.disabled).toBe(true);
   });
 });
-
-// ─── corpus sweep ──────────────────────────────────────────────────────────
 
 describe("translateCharx — corpus", () => {
   const charxs = listCharxs();
@@ -307,9 +299,6 @@ describe("translateCharx — corpus", () => {
     withWorldBook: number;
     totalLorebookEntries: number;
     totalAssets: number;
-    // Corpus composition (present in the input, regardless of translation success).
-    // Read from post-Step-3 bundle fields, NOT from `manifest.untranslated.*`
-    // (those are residuals and go to 0 as soon as M14 ships).
     withMacrosInText: number;
     withBackgroundHtml: number;
     withBackgroundEmbedding: number;
@@ -321,8 +310,6 @@ describe("translateCharx — corpus", () => {
     totalLuaTriggers: number;
     totalAtActions: number;
     totalRegexRows: number;
-    // Translation residuals — what the translator couldn't handle. Expected 0
-    // for well-covered surfaces; >0 here means something regressed.
     untranslatedModuleRegex: number;
     untranslatedModuleTriggers: number;
     untranslatedCharLevelRegex: number;
@@ -353,13 +340,10 @@ describe("translateCharx — corpus", () => {
       if (bundle.manifest.untranslated.macros_in_text) stats.withMacrosInText++;
       if (bundle.manifest.untranslated.background_embedding) stats.withBackgroundEmbedding++;
       if (bundle.manifest.untranslated.module_cjs) stats.withModuleCjs++;
-      // Residuals — sane to watch for regressions, not for composition.
       stats.untranslatedModuleRegex += bundle.manifest.untranslated.module_regex;
       stats.untranslatedModuleTriggers += bundle.manifest.untranslated.module_triggers;
       stats.untranslatedCharLevelRegex += bundle.manifest.untranslated.character_level_regex;
       stats.untranslatedCharLevelTriggers += bundle.manifest.untranslated.character_level_triggers;
-      // Actual corpus composition — read from the Step-3 payload + the
-      // already-emitted bundle fields. These are what's IN the corpus.
       stats.totalRegexRows += bundle.regexScripts.length;
       const p = bundle.risuPayload;
       if (p) {
@@ -407,11 +391,6 @@ describe("translateCharx — corpus", () => {
     console.log(`  untranslated char-lvl regex: ${stats.untranslatedCharLevelRegex}`);
     console.log(`  untranslated char-lvl triggers:${stats.untranslatedCharLevelTriggers}`);
     expect(stats.total).toBeGreaterThan(0);
-    // Regression guard: the four surfaces M14 is expected to translate cleanly.
-    // Trigger side should stay at 0; regex has a known pre-existing residual
-    // from module.regex rows whose `type` value isn't in the phase map (they
-    // get surfaced via mapper issues, not translated). Cap at current level
-    // so a new drop would fail the test.
     expect(stats.untranslatedModuleTriggers).toBe(0);
     expect(stats.untranslatedCharLevelRegex).toBe(0);
     expect(stats.untranslatedCharLevelTriggers).toBe(0);

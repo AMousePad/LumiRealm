@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildEvaluatorContext } from "../../src/interpreter/evaluator/context.js";
-import type { AssetIndexEntry } from "../../src/payload/types.js";
+import type { AssetIndexEntry } from "../../src/core/payload/types.js";
 
 function contextWithAssets(
   additionalAssets: Readonly<Record<string, AssetIndexEntry>> = {},

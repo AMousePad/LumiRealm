@@ -13,7 +13,6 @@ export async function buildFixture(): Promise<void> {
   script = await built.outputs[0]!.text();
 }
 
-/** Opens the sidebar in a host-like drawer. `errors` collects page errors and console errors. */
 export async function openSidebar(browser: Browser, width: number, options: { height?: number; theme?: keyof typeof THEMES } = {}): Promise<{ page: Page; errors: string[] }> {
   const height = options.height ?? 860;
   const page = await browser.newPage({ viewport: { width, height } });

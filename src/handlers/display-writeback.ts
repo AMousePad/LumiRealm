@@ -1,9 +1,9 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { Handler } from './types.js';
-import { expectChatChange } from '../state/own-chat-change.js';
-import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
-import { runChatMetadataExclusive } from '../state/chat-metadata-queue.js';
+import { expectChatChange } from '../state/chat/own-chat-change.js';
+import { invalidateRecentFlush } from '../state/chat/recent-flush-cache.js';
+import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
 
 export function createDisplayWritebackHandlers(): { display_writeback: Handler<'display_writeback'> } {
   return {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { translateFromStoredSource } from '../../src/core/pipeline/translate.js';
-import type { LumirealmCharacterData } from '../../src/payload/types.js';
+import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
 import { CHARACTER_MIGRATIONS, type MigrationDeps } from '../../src/migrations/character.js';
 
 describe('character regex folder migration', () => {

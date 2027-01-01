@@ -7,7 +7,6 @@ import { setText } from './dom.js';
 export interface RenameState {
   readonly oldName: string;
   text: string;
-  /** The name sent to the backend, until a push shows the result. */
   sent: string | null;
   error: string | null;
 }

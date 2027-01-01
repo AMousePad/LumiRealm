@@ -1,21 +1,20 @@
 import { z } from "zod";
 
-export const loreBookModeSchema = z.enum([
+const loreBookModeSchema = z.enum([
   "multiple",
   "constant",
   "normal",
   "child",
   "folder",
 ]);
-export type LoreBookMode = z.infer<typeof loreBookModeSchema>;
 
-export const loreBookExtentionsSchema = z
+const loreBookExtentionsSchema = z
   .object({
     risu_case_sensitive: z.boolean().optional(),
   })
   .passthrough();
 
-export const loreCacheSchema = z
+const loreCacheSchema = z
   .object({
     key: z.string(),
     data: z.array(z.string()),
@@ -68,9 +67,6 @@ export const loreBookSchema = z
     selective: boolWithDefault(false),
     extentions: loreBookExtentionsSchema.nullish().transform((v) => v ?? undefined),
     activationPercent: nullishNumber,
-    // Risu's runtime activation cache. Types declare {key, data[]} but modules
-    // in the wild ship a bare string, so tolerate any shape and keep only a
-    // valid object (we don't consume it, just preserve provenance).
     loreCache: z.unknown().transform((v) => {
       const parsed = loreCacheSchema.safeParse(v);
       return parsed.success ? parsed.data : undefined;

@@ -8,7 +8,6 @@ let win: Window;
 let manager: ReturnType<typeof setupIslandStyles>;
 const saved = new Map<string, PropertyDescriptor | undefined>();
 
-// Happy DOM weakly holds mutation callbacks; retain them for the fixture lifetime.
 class FixtureWeakRef<T extends object> {
   constructor(private readonly value: T) {}
   deref(): T { return this.value; }
@@ -194,7 +193,6 @@ describe('native island compatibility styles', () => {
     const css = rescopeRisuEnvironment('.prose h1{font-size:2.25em}.chattext p{color:red}');
     expect(css).toContain(':host h1{font-size:2.25em}');
     expect(css).toContain('font-size:inherit');
-    // Inheriting the host's unitless value makes line boxes grow with each element's font size, which moves absolute card layouts.
     expect(css).toContain('line-height:calc(20px * var(--lumiverse-font-scale,1))');
     expect(css).not.toContain('line-height:inherit');
     expect(css).not.toContain('.chattext');

@@ -18,7 +18,6 @@ export class RuntimeStateEpochError extends Error {
   constructor() { super('The runtime state belongs to a previous host connection'); this.name = 'RuntimeStateEpochError'; }
 }
 
-/** Persistence acknowledgements only retire their own optimistic mutation. */
 export class OrderedRuntimeState {
   private readonly confirmed = new Map<string, unknown>();
   private readonly visible = new Map<string, unknown>();
@@ -52,7 +51,6 @@ export class OrderedRuntimeState {
       let value = this.confirmed.get(key);
       const pending = this.pendingByKey.get(key);
       if (pending?.last) value = pending.last.value;
-      // Host JSON replies recreate objects even when their stored values have not changed.
       if (!sameStateValue(this.visible.get(key), value)) { this.visible.set(key, value); changed.push(key); }
     }
     if (changed.length) this.changed(changed);

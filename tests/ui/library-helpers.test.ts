@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { moduleItems, paintTranslated, timeAgo } from '../../src/ui/library/names.js';
-import { visibleTimeout } from '../../src/ui/library/visible-timeout.js';
+import { visibleTimeout } from '../../src/ui/visible-timeout.js';
 import { browser, closeBrowser, mod, openBrowser, tick } from './library-dom.js';
 
 beforeEach(openBrowser);

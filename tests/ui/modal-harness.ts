@@ -10,9 +10,7 @@ export interface ModalHarness {
   readonly sendToBackend: (msg: FrontendToBackend) => void;
   readonly sent: FrontendToBackend[];
   readonly errors: unknown[][];
-  /** Options of every successful showModal call. */
   readonly options: SpindleModalOptions[];
-  /** Roots of the modals on screen, oldest first. */
   roots(): HTMLElement[];
   dismiss(root: HTMLElement): void;
   button(text: string): HTMLButtonElement;
@@ -20,7 +18,6 @@ export interface ModalHarness {
   dispose(): Promise<void>;
 }
 
-/** A document and a host that allows two open modals, like Lumiverse. */
 export function createModalHarness(): ModalHarness {
   const win = new Window({ url: 'https://lumiverse.test/' });
   const globals = new Map<string, PropertyDescriptor | undefined>();

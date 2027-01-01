@@ -1,8 +1,3 @@
-// Per-character scriptstate defaults cache. Written by backend.ts on
-// ensureActiveCardForChat; read by macro + trigger runtime.
-// Keyed by characterId; secondary index by chatId for callers that only have chatId.
-// Risu chatVar.svelte.ts consults these on getChatVar miss before returning "null".
-
 const byCharacter = new Map<string, Readonly<Record<string, string>>>();
 const chatToCharacter = new Map<string, string>();
 
@@ -33,13 +28,6 @@ export function getScriptstateDefaultsByCharacter(
 ): Readonly<Record<string, string>> | null {
   if (!characterId) return null;
   return byCharacter.get(characterId) ?? null;
-}
-
-export function getCharacterIdForChat(
-  chatId: string | null | undefined,
-): string | null {
-  if (!chatId) return null;
-  return chatToCharacter.get(chatId) ?? null;
 }
 
 export function resetAllScriptstateDefaults(): void {

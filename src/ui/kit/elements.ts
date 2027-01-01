@@ -83,7 +83,6 @@ export function skeleton(rows = 3, label = 'Loading'): HTMLDivElement {
   return node;
 }
 
-/** Titled block of related controls. */
 export function group(title: string, hint: string | null, ...children: Child[]): HTMLElement {
   const node = el('section', 'lr-group', el('header', 'lr-group-head', el('h3', '', title), hint ? el('p', 'lr-muted', hint) : null), ...children);
   node.setAttribute('aria-label', title);
@@ -92,7 +91,6 @@ export function group(title: string, hint: string | null, ...children: Child[]):
 
 let fieldId = 0;
 
-/** Label and hint beside a control, stacked when the drawer is narrow. */
 export function field(label: string, hint: string | null, control: HTMLElement, className = ''): HTMLDivElement {
   const title = el('span', 'lr-field-label', label);
   const target = control.matches('input,select,textarea,button') ? control : control.querySelector('input,select,textarea,button');
@@ -176,7 +174,6 @@ export interface SegmentsHandle<T extends string> {
   button(id: T): HTMLButtonElement;
 }
 
-/** Tab list with roving focus. `tabs` is the drawer's main bar and `pills` switches views inside a page. */
 export function segments<T extends string>(
   kind: 'tabs' | 'pills', label: string, items: readonly SegmentItem<T>[], onSelect: (id: T) => void,
 ): SegmentsHandle<T> {
@@ -217,7 +214,6 @@ export function segments<T extends string>(
         node.setAttribute('aria-selected', String(key === id));
         node.tabIndex = key === id ? 0 : -1;
       }
-      // With nothing selected the list still needs one tab stop.
       if (id === null) { const node = first(); if (node) node.tabIndex = 0; }
     },
     setCount(id, count) {

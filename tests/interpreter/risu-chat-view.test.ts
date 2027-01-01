@@ -1,10 +1,3 @@
-/**
- * Risu chat-shape adapter — pins the contract for trigger-time chat shape
- * to concrete scenarios. When a future Lumi optimization shifts chat shape
- * in a new way, adding a new adjustment HERE (with a test case) is the
- * intended workflow — vs. discovering the bug at runtime.
- */
-
 import { describe, test, expect } from 'bun:test';
 import { buildRisuChatView } from '../../src/interpreter/risu-chat-view.js';
 import type { HostMessage } from '../../src/interpreter/host.js';

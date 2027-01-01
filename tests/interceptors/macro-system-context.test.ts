@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createLumiInterceptors } from '../../src/interceptors/lumi-hooks.js';
-import { invalidateLocalLore } from '../../src/state/local-lore.js';
+import { invalidateLocalLore } from '../../src/state/lorebook/local-lore.js';
 
 describe('macro interceptor system context', () => {
   afterEach(() => {

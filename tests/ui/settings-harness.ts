@@ -2,7 +2,7 @@ import { afterEach, beforeEach } from 'bun:test';
 import { Window } from 'happy-dom';
 import { mountSettings, type SettingsPanel } from '../../src/ui/settings/index.js';
 import { currentTask, finishTask } from '../../src/ui/busy.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
 import type { Settings } from '../../src/ui/settings/store.js';
 import type { BackendToFrontend, FrontendToBackend } from '../../src/types/messages.js';
 
@@ -10,7 +10,6 @@ export const quietLog = { info() {}, warn() {}, error() {}, debug() {}, trace() 
 export const confirms: string[] = [];
 export const answer = { confirm: true };
 
-/** Installs a page with only the globals the panel is allowed to rely on. */
 export function usePage(): void {
   const saved = new Map<string, PropertyDescriptor | undefined>();
   let win: Window;

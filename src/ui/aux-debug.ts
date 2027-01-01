@@ -144,7 +144,7 @@ async function copyText(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     }
-  } catch { /* The legacy path below still works without clipboard permission. */ }
+  } catch { }
   const focused = document.activeElement as HTMLElement | null;
   const area = el('textarea', 'lr-capture-copy', text);
   area.value = text;

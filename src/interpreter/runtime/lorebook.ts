@@ -1,5 +1,3 @@
-// Lorebook read/write helpers. Preloaded at runtime construction; mutations kept in sync.
-
 import { toStr } from '../../util/coerce.js';
 import type { HostApi, HostWorldInfoEntry } from '../host.js';
 import { unsupported } from './unsupported.js';
@@ -27,7 +25,7 @@ export function moduleLorebookSources(
   const emittedBooks = new Set<string>();
   const moduleEntries: HostWorldInfoEntry[] = [];
   for (const row of rows) {
-    // Risu's getModuleLorebooks preserves library order; live attached books also own deletions.
+    // Risu keeps its library order here, and a deleted live book stays deleted.
     if (typeof row.worldBookId === 'string' && loadedBooks.has(row.worldBookId)) {
       if (!emittedBooks.has(row.worldBookId)) {
         for (const entry of liveModuleBooks.get(row.worldBookId) ?? []) moduleEntries.push(entry);
@@ -70,7 +68,7 @@ export interface LorebookApi {
   setLorebookAlwaysActive(index: unknown, value: boolean): Promise<void>;
 }
 
-export function keyToArray(k: unknown): string[] {
+function keyToArray(k: unknown): string[] {
   if (Array.isArray(k)) return k.map(toStr).filter(Boolean);
   const s = toStr(k);
   return s ? s.split(',').map((p) => p.trim()).filter(Boolean) : [];
@@ -171,7 +169,7 @@ export function makeLorebookApi(api: HostApi, lorebook: LorebookCache, afterChar
               key: keys, content: toStr(value), comment: toStr(e.comment),
             });
             replaceEntry(e, updated);
-          } catch { /* */ }
+          } catch { }
           return;
         }
       }

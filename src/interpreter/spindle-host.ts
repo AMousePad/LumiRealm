@@ -1,5 +1,3 @@
-// Spindle -> HostApi adapter. Thin remapping; no interpreter logic.
-
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type {
@@ -15,23 +13,24 @@ import type {
   InjectOpts,
   HostCorsResponse,
 } from './host.js';
-import { RisuCompatUnsupportedError } from './host.js';
-import { readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { createCharacterLoreEntry } from '../state/character-lorebook.js';
-import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/local-lore.js';
-import { baseToggleValues } from '../state/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/local-toggles.js';
+import { RisuCompatUnsupportedError } from '../core/errors.js';
+import { readEffectiveGlobals } from '../state/variables/toggle-preferences.js';
+import { createCharacterLoreEntry } from '../state/lorebook/character-lorebook.js';
+import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/lorebook/local-lore.js';
+import { baseToggleValues } from '../state/variables/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/variables/local-toggles.js';
 import { toStr } from '../util/coerce.js';
-import { expectChatChange } from '../state/own-chat-change.js';
-import { expectCharacterEdit } from '../state/own-character-edit.js';
-import { makeSafeLogger } from '../util/safe-log.js';
-import { filterSamplerParamsForProvider } from '../util/samplers-wire.js';
+import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
+import { expectChatChange } from '../state/chat/own-chat-change.js';
+import { expectCharacterEdit } from '../state/characters/own-character-edit.js';
+import { makeSafeLogger } from '../log/safe-log.js';
+import { filterSamplerParamsForProvider } from './runtime/samplers-wire.js';
 import { awaitAlertDismissal } from './alert-bridge.js';
 import { awaitPickResolution } from './pick-bridge.js';
 import { withSavedOverride } from './runtime/nai-characters.js';
 import { backendLuaStateScope, hostCharacterState } from './runtime/lua-state.js';
-import { hostMessageTime } from '../util/message-time.js';
-import { hostLuaMessageData, luaOwnMetadata } from '../util/lua-message-data.js';
+import { hostMessageTime } from './message-time.js';
+import { hostLuaMessageData, luaOwnMetadata } from './lua-message-data.js';
 import type { RuntimeStateCommand } from '../frontend-lua/state-contract.js';
 
 const log = makeSafeLogger('spindle-host.llm.generate');
@@ -65,8 +64,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     return runtime.write(chatId, command, uid);
   }
   async function sendMessage(content: string, opts?: Parameters<HostApi['chat']['sendMessage']>[1]): Promise<{ id: string }> {
-    // Defensive: accept Risu aliases ('char'/'bot' → assistant, 'sys' → system)
-    // alongside Lumi shape so internal callers can't silently land on the wrong role.
     const roleRaw = opts?.role ?? 'user';
     const role: 'system' | 'user' | 'assistant' =
       roleRaw === 'system' || roleRaw === 'sys' ? 'system'
@@ -102,6 +99,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     return meta[key];
   }
 
+  /** Replaces the whole metadata, so callers hold the chat's metadata queue. */
   async function setMetadata(key: string, value: unknown): Promise<void> {
     const chat = await spindle.chats.get(chatId, uid);
     const currentMeta = (chat?.metadata ?? {}) as Record<string, unknown>;
@@ -112,16 +110,18 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
   }
 
   async function inject(id: string, content: string, opts?: InjectOpts): Promise<void> {
-    const chat = await spindle.chats.get(chatId, uid);
-    const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-    const pending = Array.isArray(meta['_risu_pending_injections'])
-      ? [...(meta['_risu_pending_injections'] as unknown[])]
-      : [];
-    pending.push({ id, content, opts });
-    expectChatChange(chatId);
-    await spindle.chats.update(chatId, {
-      metadata: { ...meta, _risu_pending_injections: pending },
-    }, uid);
+    await runChatMetadataExclusive(chatId, async () => {
+      const chat = await spindle.chats.get(chatId, uid);
+      const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
+      const pending = Array.isArray(meta['_risu_pending_injections'])
+        ? [...(meta['_risu_pending_injections'] as unknown[])]
+        : [];
+      pending.push({ id, content, opts });
+      expectChatChange(chatId);
+      await spindle.chats.update(chatId, {
+        metadata: { ...meta, _risu_pending_injections: pending },
+      }, uid);
+    });
   }
 
   async function charGet(id: string): Promise<HostCharacter> {
@@ -135,7 +135,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     if (typeof patch.name === 'string') p['name'] = patch.name;
     if (typeof patch.description === 'string') p['description'] = patch.description;
     if (typeof patch.firstMessage === 'string') p['first_mes'] = patch.firstMessage;
-    // Suppress CHARACTER_EDITED echo; dispatch does its own fan-out at end.
     expectCharacterEdit(id);
     await spindle.characters.update(id, p, uid);
   }
@@ -271,8 +270,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
           return !!res?.confirmed;
         } catch { return false; }
       },
-      // Risu alertNormal/alertError port: FE owns the modal, BE awaits
-      // `alert_dismissed`.
       alert: async (message: string, kind?: 'info' | 'error' | 'warning' | 'success'): Promise<void> => {
         if (userId === undefined) {
           log.warn(`alert: no userId in dispatch ctx, skipping (would broadcast)`);
@@ -283,7 +280,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
         try {
           spindle.sendToFrontend({ type: 'request_alert', requestId, message, kind: wireKind }, userId);
           await awaitAlertDismissal(requestId, userId);
-        } catch { /* swallow */ }
+        } catch { }
       },
       pick: async (title: string, options: readonly string[]): Promise<string | null> => {
         if (options.length === 0 || userId === undefined) {
@@ -314,7 +311,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     userId?: string;
   };
   const rawGenerate = spindle.generate.raw as unknown as (input: RawGenerationInput) => Promise<unknown>;
-  // spindle.generate.raw requires connection_id and model at top level; resolve before dispatch.
+  // spindle.generate.raw needs connection_id and model at the top level, so resolve them before dispatch.
   type Resolution =
     | { ok: true; value: { id: string; model: string | undefined; provider: string } }
     | { ok: false; error: string };
@@ -380,7 +377,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
         { ...(req.parameters ?? {}), ...(effectiveModel ? { model: effectiveModel } : {}) },
         provider,
       );
-      // Coerce Risu role aliases ('sys' / 'bot' / 'char') to OpenAI shape.
       const messages = req.messages.map((m) => ({
         role:
           m.role === 'sys' ? 'system'
@@ -389,10 +385,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
           : 'user',
         content: m.content,
       }));
-      // Prefill-compatibility (opt-in per channel via Settings → Aux/Sub):
-      // models that reject an assistant-ending conversation get the trailing
-      // assistant prefill folded into a user instruction that preserves the
-      // steer ("Begin your response with: …").
       const toUserInstruction = (
         msgs: readonly { role: string; content: string }[],
       ): { role: string; content: string }[] => {
@@ -499,6 +491,5 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     };
   }
 
-  void characterId; // surfaced via ctx for future expansion
   return host;
 }

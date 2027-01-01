@@ -1,4 +1,3 @@
-// Risu triggers.ts.
 
 import { toStr } from '../../util/coerce.js';
 
@@ -39,7 +38,6 @@ export function compareValues(a: unknown, b: unknown, op: string): boolean {
   }
 }
 
-// Trigger-level conditions use strict strings and negated numeric comparisons in Risu.
 export function compareTriggerCondition(source: string, target: string, operator: string): boolean {
   switch (operator) {
     case 'true': return source === 'true' || source === '1';

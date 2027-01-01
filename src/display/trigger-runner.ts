@@ -5,7 +5,7 @@ import {
   interpretTrigger,
   type InterpConsole,
 } from '../interpreter/trigger-interpreter.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 import { buildPreloaded } from './host-shim.js';
 import type { DisplaySnapshot } from './snapshot.js';
 import { getDisplayLuaEnvironment } from './lua-runner.js';

@@ -25,7 +25,8 @@ export function setupPickModal(opts: {
     let closed = false;
     const close = openOwnedModal({
       ctx, log, name: 'pick-modal', waitMs: WAIT_MS,
-      options: { title: title || '', width: 420 },
+      options: { title: title || '', width: 420, persistent: true },
+      expired: 'The card stopped waiting for your choice. Nothing was chosen.',
       label: title || 'Choose an option',
       failure: 'A card asked you to choose an option, but the dialog could not open. Nothing was chosen.',
       build(dismiss) {

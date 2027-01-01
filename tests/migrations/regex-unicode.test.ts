@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { mapRegex } from '../../src/core/mappers/regex.js';
-import { projectModuleRegexEntries } from '../../src/state/module-artifact-project.js';
+import { projectModuleRegexEntries } from '../../src/state/modules/module-artifact-project.js';
 import { hostRegexCompileError, projectCharacterRegexScripts } from '../../src/payload/character-regex-projection.js';
 import { unicodeRegexPatch } from '../../src/migrations/regex-unicode.js';
 import { CHARACTER_MIGRATIONS, type CharacterMigrationStepArgs, type MigrationDeps } from '../../src/migrations/character.js';

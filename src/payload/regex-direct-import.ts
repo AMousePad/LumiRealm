@@ -1,12 +1,7 @@
-// Risu parity: parse a standalone regex export file and project to Risu's
-// customscript[] shape. Mirrors Risu's importRegex (process/scripts.ts) +
-// the module-import regex branch (process/modules.ts).
-
 import { customscriptSchema, type CustomScript } from '../core/schemas/customscript.js';
 
 export interface DirectRegexParse {
   readonly scripts: readonly CustomScript[];
-  // Elements the source shipped that we couldn't coerce to a customscript.
   readonly dropped: number;
   readonly format: 'risu' | 'array' | 'unknown';
 }
@@ -22,12 +17,6 @@ function coerceList(raw: unknown[]): { scripts: CustomScript[]; dropped: number 
   return { scripts, dropped };
 }
 
-/**
- * Parse a JSON string expected to be one of:
- *   - Risu native: `{ type: 'regex', data: customscript[] }` (exportRegex)
- *   - bare array: `[customscript, ...]`
- *   - `{ regex: [...] }` (module-shaped export)
- */
 export function parseDirectRegex(json: string): DirectRegexParse {
   let parsed: unknown;
   try {
@@ -46,13 +35,11 @@ export function parseDirectRegex(json: string): DirectRegexParse {
   }
   const obj = parsed as Record<string, unknown>;
 
-  // Risu native shape.
   if (obj['type'] === 'regex' && Array.isArray(obj['data'])) {
     const { scripts, dropped } = coerceList(obj['data'] as unknown[]);
     return { scripts, dropped, format: 'risu' };
   }
 
-  // Module-shaped export carrying a regex array.
   if (Array.isArray(obj['regex'])) {
     const { scripts, dropped } = coerceList(obj['regex'] as unknown[]);
     return { scripts, dropped, format: 'risu' };

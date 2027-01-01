@@ -7,10 +7,6 @@ import {
   serializeDecorator,
   type ParsedDecorator,
 } from "./lorebook-decorators.js";
-export {
-  ENTRY_HASH_FIELDS,
-  computeEntrySourceHash,
-} from "./lorebook-hash.js";
 import { computeEntrySourceHash } from "./lorebook-hash.js";
 
 
@@ -20,18 +16,11 @@ export interface MapLorebookOptions {
   readonly uuid?: () => string;
 }
 
-/** Aggregate stats from one mapLoreBook call — surfaced by the importer for
- *  a single deliberate log line so we don't burn log lines per-entry. */
-export interface DecoratorStats {
-  /** Entries whose content carried at least one `@@`-prefixed decorator. */
+interface DecoratorStats {
   readonly entries_with_decorators: number;
-  /** Total decorators parsed across all entries. */
   readonly decorators_seen: number;
-  /** Decorators that mapped to a Lumi field (Tier 1). */
   readonly mapped: number;
-  /** Decorators stashed on `extensions._risu_decorators` for runtime intercept. */
   readonly stashed: number;
-  /** Decorators that Risu would have suspended on (bad args, unknown name). */
   readonly dropped: number;
 }
 
@@ -57,13 +46,12 @@ function mapMode(e: LoreBook): { constant: boolean; disabled: boolean; position:
   if (e.mode === "folder") {
     return { constant: false, disabled: true, position: 0 };
   }
-  const constant = e.mode === "constant" || !!e.alwaysActive;
+  const constant = !!e.alwaysActive;
   return { constant, disabled: false, position: 0 };
 }
 
 function buildExtensions(e: LoreBook, idx: number): Record<string, unknown> {
   const ext: Record<string, unknown> = {};
-  // Risu spells it "extentions", preserve as-is.
   if (e.extentions !== undefined) ext["risu_extentions"] = e.extentions;
   if (e.loreCache !== undefined) ext["risu_lore_cache"] = e.loreCache;
   if (e.bookVersion !== undefined) ext["risu_book_version"] = e.bookVersion;
@@ -76,10 +64,8 @@ function buildExtensions(e: LoreBook, idx: number): Record<string, unknown> {
   return ext;
 }
 
-// Keep Tier 2/3 decorators inline so the runtime worldInfoInterceptor re-parses
-// them on every activation and users can edit them via Lumi's content editor.
-// `@@@`-fallback chains preserve the full block (dropping middle items shifts
-// suspend semantics).
+// Tier 2/3 decorators stay inline because they are parsed again on every activation. A @@@ chain keeps its
+// whole block, since dropping middle items changes which fallback fires.
 function rebuildContentWithStashedDecorators(
   rawContent: string,
   decorators: readonly ParsedDecorator[],
@@ -90,7 +76,7 @@ function rebuildContentWithStashedDecorators(
   if (hasFallback) return rawContent;
   const appliedSet = new Set(applied);
   const kept = decorators.filter((d) => !appliedSet.has(d));
-  const lines = rawContent.split("\n");
+  const lines = rawContent.trim().split("\n");
   let cutoff = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? "").trim();
@@ -108,16 +94,14 @@ function rebuildContentWithStashedDecorators(
 export interface MappedLoreBookEntry {
   readonly entry: LumiWorldBookEntry;
   readonly stats: {
-    /** Decorator lines parsed at the top of `content`. */
     readonly decoratorsSeen: number;
-    /** Decorators applied via Tier 1 mapping. */
     readonly mapped: number;
-    /** Decorators stashed on `extensions._risu_decorators`. */
     readonly stashed: number;
-    /** Decorators Risu would have suspended on (bad args, unknown). */
     readonly dropped: number;
   };
 }
+
+export const ANY_SECONDARY_KEY = 2;
 
 export function mapLoreBookEntry(
   entry: LoreBook,
@@ -148,13 +132,11 @@ export function mapLoreBookEntryWithStats(
 
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
 
-  // Decorators live at the top of content. First non-@@ line ends the block.
   const parsed = parseDecorators(entry.content);
   const draftKey = splitKeywords(entry.key);
   const draftExt = buildExtensions(entry, idx);
   const applied = applyDecoratorsToEntry({ key: draftKey, extensions: draftExt }, parsed.decorators);
 
-  // Decorator patch wins over Risu mode/extension defaults for Tier 1 fields.
   const finalKey = applied.patch.key ?? draftKey;
   const finalExtensions = applied.patch.extensions ?? draftExt;
   const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
@@ -166,12 +148,13 @@ export function mapLoreBookEntryWithStats(
     dropped: applied.dropped.length,
   };
 
+  const secondaryKeys = splitKeywords(entry.secondkey);
   const built: LumiWorldBookEntry = {
     id: uuid(),
     world_book_id: worldBookId,
     uid: entry.id ?? uuid(),
     key: finalKey,
-    keysecondary: splitKeywords(entry.secondkey),
+    keysecondary: secondaryKeys,
 
     content: finalContent,
     comment: entry.comment,
@@ -207,7 +190,7 @@ export function mapLoreBookEntryWithStats(
     sticky: 0,
     cooldown: 0,
     delay: 0,
-    selective_logic: 0,
+    selective_logic: entry.selective && secondaryKeys.length > 0 ? ANY_SECONDARY_KEY : 0,
     use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
 
     vectorized: false,
@@ -230,7 +213,6 @@ export function mapLoreBookEntryWithStats(
 }
 
 
-/** Map a list of lore entries plus aggregate decorator stats. */
 export interface MapLoreBookResult {
   readonly entries: readonly LumiWorldBookEntry[];
   readonly decoratorStats: DecoratorStats;

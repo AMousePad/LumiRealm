@@ -1,5 +1,5 @@
 import type { SpindleDOMHelper } from 'lumiverse-spindle-types';
-import { rewriteCss, unprefixCssClassSelectors, unprefixHtmlClasses } from '../bghtml/rewriter.js';
+import { rewriteCss, unprefixCssClassSelectors, unprefixHtmlClasses } from '../core/mappers/html-classes.js';
 import { splitCssImports } from '../bghtml/strip-imports.js';
 import { extractGlobalFontDeclarations } from '../core/mappers/font-hoist.js';
 
@@ -27,7 +27,6 @@ function carryRisuMarkup(body: HTMLElement): void {
   }
 }
 
-// Risu's DOMPurify attribute hook keeps only http links and opens them in a new tab.
 function restrictLinks(root: ParentNode): void {
   for (const link of Array.from(root.querySelectorAll('[href]'))) {
     if (!/^https?:\/\//.test(link.getAttribute('href') ?? '')) { link.removeAttribute('href'); continue; }

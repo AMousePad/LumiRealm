@@ -1,22 +1,20 @@
 import type { BackendToFrontend } from '../types/messages.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { RisuBinding } from '../interpreter/runtime.js';
-import type { OrphanDetectDeps } from '../state/orphan-detect.js';
-import type { JournalStorage, ImageJournalFile } from '../state/image-journal.js';
-import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
+import type { RisuBinding } from '../interpreter/runtime/types.js';
+import type { OrphanDetectDeps } from '../state/maintenance/orphan-detect.js';
+import type { JournalStorage, ImageJournalFile } from '../state/images/image-journal.js';
+import { invalidateRecentFlush } from '../state/chat/recent-flush-cache.js';
 import { backendLuaStateScope, observeLuaHostState } from '../interpreter/runtime/lua-state.js';
 
 type EventHandler = (raw: unknown, userId: string | undefined) => Promise<void>;
 
-export type OperationPhase = 'started' | 'progress' | 'done' | 'error';
+type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
 export interface LifecycleEventHandlerDeps {
-  // Per-user attribution + bookkeeping
   readonly captureUserId: (userId: string | undefined, where: string) => void;
   readonly extractIds: (payload: unknown) => { chatId: string | null; characterId: string | null };
   readonly dumpPayload: (raw: unknown) => string;
 
-  // Module-state maps (passed by reference, mutated by handlers)
   readonly activeCardByChat: Map<string, ActiveCard>;
   readonly lastActiveChatByUser: Map<string, string>;
   readonly lastSentBgHtmlByChat: Map<string, string>;
@@ -25,7 +23,6 @@ export interface LifecycleEventHandlerDeps {
   readonly variableState: { clearChat: (chatId: string) => void };
   readonly toggleState: { clearChat: (chatId: string) => void };
 
-  // Active-card / cache helpers
   readonly ensureActiveCardForChat: (
     chatId: string,
     characterId: string | null,
@@ -43,7 +40,6 @@ export interface LifecycleEventHandlerDeps {
   readonly clearActiveLorebook: (chatId: string) => void;
   readonly clearVarOverlay: (chatId: string) => void;
 
-  // Refresh / dispatch
   readonly refreshPersonaImage: (userId: string) => Promise<void>;
   readonly refreshBgHtml: (
     active: ActiveCard,
@@ -70,18 +66,14 @@ export interface LifecycleEventHandlerDeps {
     userId: string | undefined,
     frontendSessionId?: string,
   ) => Promise<{ stopSending: boolean }>;
-  // Risu runVar pass: strip + persist message-text setvar (see message-var-pass.ts).
   readonly runMessageVarPass: (chatId: string, characterId: string, userId: string) => Promise<void>;
   readonly generationEndedBindings: readonly RisuBinding[];
 
-  // Self-echo gates
   readonly consumeOwnChatChange: (chatId: string) => boolean;
   readonly consumeOwnCharacterEdit: (characterId: string) => boolean;
-  /** Rebuild compiled payload fields after a write that bypassed the UI handler. */
   readonly recompileDerivedPayload: (characterId: string, userId: string | undefined) => Promise<void>;
   readonly consumeIfOurWrite: (chatId: string, messageId: string, content: string) => boolean;
 
-  // Drawer / FE messaging
   readonly send: (msg: BackendToFrontend, userId: string | undefined) => void;
   readonly sendSetActiveChat: (
     activeChatId: string | null,
@@ -96,12 +88,12 @@ export interface LifecycleEventHandlerDeps {
   readonly listCards: (userId: string | undefined) => Promise<readonly import('../types/messages.js').CardSummary[]>;
   readonly pushCards: (cards: readonly import('../types/messages.js').CardSummary[], userId: string | undefined) => void;
 
-  // CHARACTER_DELETED cleanup
   readonly deleteCardByChar: (
     characterId: string,
     userId: string | undefined,
     mode: 'soft' | 'cascade',
   ) => Promise<void>;
+  readonly isCharacterOwnedWorldBook: (worldBookId: string, characterId: string, userId: string) => Promise<boolean>;
   readonly journalStorage: () => JournalStorage;
   readonly readImageJournalFile: (
     storage: JournalStorage,
@@ -127,7 +119,6 @@ export interface LifecycleEventHandlerDeps {
     error?: string,
   ) => void;
 
-  // Spindle wrappers
   readonly chatsGet: (chatId: string, userId: string | undefined) => Promise<{ character_id?: string } | null>;
 
   readonly log: {
@@ -160,7 +151,8 @@ export interface LifecycleEventHandlers {
   readonly WORLD_BOOK_ENTRY_DELETED: EventHandler;
 }
 
-// Allow-list for paths warranting refresh on external CHAT_CHANGED, non-var writes are skipped. ADD a prefix here if a handler ever reads a new chat.metadata.X path or refresh silently breaks under burst writes.
+// Other external metadata writes do not refresh. A handler that reads a new metadata path must add its prefix
+// here.
 const REFRESH_FIELD_PREFIXES = [
   'metadata.macro_variables',
   'metadata.chat_variables',
@@ -199,7 +191,6 @@ const CHAT_CHANGED_DEBOUNCE_MS = 50;
 
 export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): LifecycleEventHandlers {
   const chatSwitchTokens = new Map<string, symbol>();
-  // Per-chat coalescing for external CHAT_CHANGED bursts (50ms debounce).
   const chatChangedDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const chatChangedCoalescedCount = new Map<string, number>();
   const chatChangedCoalescedFields = new Map<string, Set<string> | 'unknown'>();
@@ -244,7 +235,6 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
           return;
         }
         if (!requiresRefresh) return;
-        // Snapshot before bg-html (see SETTINGS_UPDATED activeChatId rationale).
         await deps.refreshVariables(active, chatId, userId, { force: true });
         await deps.refreshBgHtml(active, chatId, userId);
       } catch (err) {
@@ -257,15 +247,7 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
     chatChangedDebounceTimers.set(chatId, timer);
   }
 
-  // World-book entry edits via Lumi's UI emit no character/chat event, so
-  // cached {{lorebook}} would go stale. Edits are rare, so coarse per-user
-  // invalidation (drop derived caches + reactivate, which repopulates the
-  // lorebook cache via ensureActiveCardForChat) is sufficient and dodges the
-  // worldBookId→character mapping gap for module-shared books.
-  // Module installs create hundreds of entries back-to-back and each emits an
-  // event. Coalesce to one trailing invalidation per user: the per-event card
-  // re-activation + bg-html re-render fan-out starves the worker and floods the
-  // FE (observed wedging a 282-entry module upload at the world-book sync stage).
+  // World-book entry edits emit no character or chat event, so every derived cache of the user is dropped.
   const worldBookMutationTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const WORLD_BOOK_MUTATION_DEBOUNCE_MS = 500;
 
@@ -293,7 +275,6 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
   }
 
   const personaChangedTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  // Folder renames emit one PERSONA_CHANGED per persona, coalesce the burst.
   const PERSONA_CHANGED_DEBOUNCE_MS = 300;
 
   async function runPersonaRefresh(userId: string): Promise<void> {
@@ -328,7 +309,6 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
     SETTINGS_UPDATED: async (raw, userId) => {
       deps.captureUserId(userId, 'SETTINGS_UPDATED');
       const p = raw as { key?: string; keys?: string[] };
-      // Active-persona swap is a settings write, batch puts carry keys[] with no values.
       if (p.key === 'activePersonaId' || (Array.isArray(p.keys) && p.keys.includes('activePersonaId'))) {
         onPersonaChanged(userId, 'SETTINGS_UPDATED activePersonaId');
       }
@@ -343,7 +323,6 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       const chatId = typeof p.chatId === 'string' && p.chatId.length > 0 ? p.chatId : null;
       deps.log.info(`event CHAT_SWITCHED chatId=${chatId ?? '<cleared>'} payload=${deps.dumpPayload(raw)}`);
       const prevChat = userId ? deps.lastActiveChatByUser.get(userId) : undefined;
-      // FE dismounts on any render/clear for a different chat, both prev and new memos are stale at the moment of transition.
       if (prevChat !== chatId) {
         if (prevChat) deps.lastSentBgHtmlByChat.delete(prevChat);
         if (chatId) deps.lastSentBgHtmlByChat.delete(chatId);
@@ -377,23 +356,17 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       deps.log.info(`CHAT_SWITCHED: active=${active ? `characterId=${active.card.character_id} hasBgHtml=${!!active.card.risuPayload.background_html} triggers=${active.card.risuPayload.triggers?.length ?? 0}` : '<none>'}`);
       deps.sendSetActiveChat(active ? chatId : null, active ? active.card.character_id : null, userId);
       if (!active) {
-        try { deps.send({ type: 'clear_bg_html', chatId }, userId); } catch { /* */ }
+        try { deps.send({ type: 'clear_bg_html', chatId }, userId); } catch { }
         return;
       }
-      // Card-authored position:fixed needs viewport scope, opt the chat out of
-      // Lumi's bubble-CB sandbox. Gated by app_manipulation per Lumi side.
       deps.setChatStyleMode(chatId, 'extension-relaxed', userId);
-      // A push made while this chat was in the background may have been
-      // discarded by the renderer, so the send-dedupe signature can claim
-      // content the frontend never mounted. Drop it and always re-push on the
-      // way in.
+      // The renderer discards pushes for background chats, so the signature can claim content that was never
+      // mounted.
       deps.lastSentBgHtmlByChat.delete(chatId);
       deps.invalidateMacroInterceptorForChat(chatId);
       void deps.refreshMessagesCache(chatId, userId);
-      // Push the display snapshot FIRST: the FE resolver needs it to render and
-      // waits on it. bg-html is only styling and can take seconds — running it
-      // first (as it used to) queued the snapshot behind it, so the FE sat on a
-      // not-ready resolver for ~5s. Snapshot before bg-html.
+      // The resolver cannot render without the snapshot, and the background can take seconds. Keep the
+      // snapshot first.
       await deps.refreshVariables(active, chatId, userId, { force: true });
       if (!isCurrent()) return;
       await deps.refreshToggleDefinitions(active, chatId, userId, { force: true });
@@ -472,7 +445,6 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       if (!chatId) return;
       const active = await deps.ensureActiveCardForChat(chatId, characterId, userId);
       if (!active) return;
-      // Risu sendChat exits on request failure before stored writes and output triggers.
       const payload = raw as { error?: string; frontendSessionId?: string };
       if (typeof payload.error !== 'string') {
         if (userId !== undefined) await deps.runMessageVarPass(chatId, active.card.character_id, userId);
@@ -513,8 +485,6 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       void deps.refreshMessagesCache(chatId, userId);
       const active = await deps.ensureActiveCardForChat(chatId, null, userId);
       if (!active) return;
-      // No output/display bindings on swipe, Risu fires output triggers
-      // inside sendChat, not on the swipe primitive itself.
       await deps.refreshBgHtml(active, chatId, userId);
       await deps.refreshVariables(active, chatId, userId);
     },
@@ -549,7 +519,6 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       await deps.refreshMessagesCache(chatId, userId);
       const active = await deps.ensureActiveCardForChat(chatId, null, userId);
       if (!active) return;
-      // No bindings fire here, Risu has no binding-firing analogue for deletes.
       await deps.refreshBgHtml(active, chatId, userId);
       await deps.refreshVariables(active, chatId, userId);
     },
@@ -587,8 +556,16 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       deps.log.info(`event CHARACTER_DELETED characterId=${characterId ?? '?'}`);
       if (!characterId) return;
       deps.compiledByCharacter.delete(characterId);
-      const cachedWorldBookIds = deps.worldBookIdsByCharacter.get(characterId) ?? [];
+      const linkedWorldBookIds = deps.worldBookIdsByCharacter.get(characterId) ?? [];
       deps.worldBookIdsByCharacter.delete(characterId);
+      const ownedWorldBookIds: string[] = [];
+      for (const id of linkedWorldBookIds) {
+        try {
+          if (uid && await deps.isCharacterOwnedWorldBook(id, characterId, uid)) ownedWorldBookIds.push(id);
+        } catch (err) {
+          deps.log.warn(`CHARACTER_DELETED: world book ${id} kept, ownership check failed: ${deps.errMsg(err)}`);
+        }
+      }
       await deps.deleteCardByChar(characterId, uid, 'cascade');
 
       if (uid) {
@@ -674,15 +651,14 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
         } catch (err) {
           deps.log.warn(`CHARACTER_DELETED cleanup threw char=${characterId}: ${deps.errMsg(err)}`);
           deps.emitOperationProgress(uid, opId, 'error', opTitle, '', null, deps.errMsg(err));
-          // Best-effort journal clear so the boot detector doesn't keep flagging.
-          await deps.clearImageJournal(deps.journalStorage(), uid, characterId).catch(() => { /* */ });
+          await deps.clearImageJournal(deps.journalStorage(), uid, characterId).catch(() => { });
         }
       }
 
       deps.send({
         type: 'cleanup_character_artifacts',
         characterId,
-        worldBookIds: cachedWorldBookIds,
+        worldBookIds: ownedWorldBookIds,
       }, uid);
     },
 

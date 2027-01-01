@@ -4,8 +4,6 @@ import { registry } from "../../src/risu-compat/index.js";
 import { runPipeline } from "../../src/interpreter/evaluator/pipeline.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Array / dict helpers. Risu source: cbs.ts:1064-1294 + 1639-1665.
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -59,7 +57,7 @@ describe("arrayassert (cbs.ts:1280)", () => {
 describe("arrayelement (cbs.ts:1178)", () => {
   test("positive and negative indices", () => {
     expect(call("arrayelement", ['["a","b","c"]', "1"])).toBe("b");
-    expect(call("arrayelement", ['["a","b","c"]', "-1"])).toBe("c"); // .at() supports negatives
+    expect(call("arrayelement", ['["a","b","c"]', "-1"])).toBe("c");
   });
   test("out-of-bounds returns 'null'", () => {
     expect(call("arrayelement", ['["a"]', "99"])).toBe("null");
@@ -89,9 +87,6 @@ describe("objectassert (cbs.ts:1198)", () => {
 
 describe("element (cbs.ts:1211)", () => {
   test("single-level step", () => {
-    // Risu parses JSON at each step, so a nested object is returned as an
-    // object and the next JSON.parse fails in the try/catch — 'null'. Only
-    // flat or string-nested structures walk cleanly.
     const out = call("element", ['{"name":"John"}', "name"]);
     expect(out).toBe("John");
   });
@@ -103,8 +98,6 @@ describe("element (cbs.ts:1211)", () => {
     expect(call("element", ["not json", "a"])).toBe("null");
   });
   test("deep walk fails gracefully (Risu parity)", () => {
-    // Nested object: first step returns an object, second JSON.parse throws
-    // → caught and returns 'null'. Matches Risu cbs.ts:1228.
     expect(call("element", ['{"user":{"name":"John"}}', "user", "name"])).toBe("null");
   });
 });

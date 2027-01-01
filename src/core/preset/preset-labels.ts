@@ -1,13 +1,5 @@
-// Display-label translation for imported presets. Only the strings the host
-// renders as UI labels are rewritten: a category block's name, a variable's
-// label, and a select option's label. Variable names, ids, option values,
-// defaults and block content are carried through untouched so prompt behavior
-// and the user's stored choices are unaffected.
-
 import type { UserPresetCreateDTO } from 'lumiverse-spindle-types';
 
-// A label is translated only when it carries a non-ASCII letter, so emoji
-// decoration and labels the author already wrote in Latin stay untouched.
 const LETTER = /\p{L}/u;
 
 function needsTranslation(text: string): boolean {
@@ -22,7 +14,7 @@ export interface PresetLabelPrompt {
   readonly user: string;
 }
 
-export interface PresetLabelGenerateRequest {
+interface PresetLabelGenerateRequest {
   readonly system: string;
   readonly user: string;
   readonly connectionId: string;
@@ -30,7 +22,6 @@ export interface PresetLabelGenerateRequest {
 }
 
 export interface PresetLabelTranslateDeps {
-  /** Runs one completion on the selected connection profile. */
   readonly generate: (request: PresetLabelGenerateRequest) => Promise<string>;
 }
 
@@ -38,12 +29,6 @@ function label(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-/**
- * Every display label the host renders for a preset's toggle categories, in
- * document order and without duplicates. Only labels written in a non-Latin
- * script are returned: the translation targets imported Korean text and must
- * never rewrite labels that are already Latin.
- */
 export function collectPresetLabels(preset: UserPresetCreateDTO): string[] {
   const labels: string[] = [];
   const seen = new Set<string>();
@@ -78,7 +63,6 @@ export function buildPresetLabelPrompt(labels: readonly string[]): PresetLabelPr
   };
 }
 
-/** Parses the model reply. Every requested label must come back non-empty. */
 export function parsePresetLabelResponse(raw: string, labels: readonly string[]): Map<string, string> {
   const start = raw.indexOf('{');
   const end = raw.lastIndexOf('}');
@@ -113,7 +97,6 @@ export function parsePresetLabelResponse(raw: string, labels: readonly string[])
   return translations;
 }
 
-/** Rewrites label fields only, by exact source-label match. */
 export function applyPresetLabelTranslations(
   preset: UserPresetCreateDTO,
   translations: ReadonlyMap<string, string>,
@@ -157,11 +140,6 @@ export function applyPresetLabelTranslations(
   return changed ? { ...preset, prompt_order } : preset;
 }
 
-/**
- * Translates a preset's display labels through the selected connection. Returns
- * the preset unchanged when it carries no non-ASCII label, and throws when the
- * reply cannot be applied, so a failed translation never imports half a preset.
- */
 export async function translatePresetLabels(
   preset: UserPresetCreateDTO,
   opts: { readonly connectionId: string; readonly userId: string },

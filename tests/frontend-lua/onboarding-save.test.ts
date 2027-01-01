@@ -5,7 +5,7 @@ import { renderOnboardingTemplate } from '../../src/display/resolver.js';
 import { clearDisplaySnapshot, getDisplaySnapshot, subscribeDisplaySnapshots } from '../../src/display/snapshot.js';
 import { setupFrontendLua } from '../../src/frontend-lua/frontend.js';
 import type { RuntimeServiceCall } from '../../src/frontend-lua/services.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
 import { chatId, snapshot } from '../helpers/display-lua-fixture.js';
 
 const cleanups: (() => void)[] = [];

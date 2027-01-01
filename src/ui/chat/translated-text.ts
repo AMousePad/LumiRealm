@@ -3,11 +3,9 @@ import { getTranslateEnabled } from '../translate-toggle.js';
 export interface TextSource {
   readonly original: string;
   readonly cached?: string | undefined;
-  /** Asks for a translation, or null when the text has no module to cache it under. */
   readonly request: (() => Promise<string>) | null;
 }
 
-/** Shows the original or its translation, and swaps in a late translation unless the text changed meanwhile. */
 export class TranslatedText {
   #source: TextSource | null = null;
   #version = 0;

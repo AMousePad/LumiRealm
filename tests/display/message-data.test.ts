@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { withCurrentDisplayMessage } from '../../src/display/host-shim.js';
 import { snapshotMessagesChanged } from '../../src/display/snapshot.js';
-import { luaMessageData, luaMessageFields } from '../../src/util/lua-message-data.js';
+import { luaMessageData, luaMessageFields } from '../../src/interpreter/lua-message-data.js';
 import { frontendRuntime } from '../helpers/frontend-mutation-runtime.js';
 import { snapshot } from '../helpers/display-lua-fixture.js';
 

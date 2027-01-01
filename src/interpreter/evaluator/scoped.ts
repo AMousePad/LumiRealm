@@ -1,12 +1,10 @@
-// Risu parser.svelte.ts blockStartMatcher / blockEndMatcher / trimLines / risuEscape.
-
 import type { BlockMatch, EvaluatorCtx, BlockKind } from "./types.js";
 
 function isTruthy(s: string | undefined): boolean {
   return s === "true" || s === "1";
 }
 
-export function trimLines(p1: string): string {
+function trimLines(p1: string): string {
   return p1.split("\n").map((v) => v.trimStart()).join("\n").trim();
 }
 
@@ -177,7 +175,6 @@ export function blockStartMatcher(input: string, ctx: EvaluatorCtx): BlockMatch 
   return { type: "nothing" };
 }
 
-// parser.svelte.ts.
 export function blockEndMatcher(
   p1: string,
   type: { type: BlockKind; type2?: string; mode?: string },
@@ -243,7 +240,6 @@ export function blockEndMatcher(
             case "b": return "\b";
             case "f": return "\f";
             case "v": return "\v";
-            case "a": return "\x07";
             case "x": return "\x00";
             default: return p;
           }

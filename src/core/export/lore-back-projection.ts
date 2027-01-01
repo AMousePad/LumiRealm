@@ -1,11 +1,3 @@
-// Inverse of `mapLoreBookEntryWithStats`, used only by the exporter.
-//
-// Strategy is recompute-and-diff rather than a blind field-by-field inverse:
-// re-run the importer over the stored source entry and compare against the live
-// row. An untouched row emits its source verbatim, which preserves decorator
-// lines, argument spelling and ordering that the forward mapping folds into
-// Lumi fields and cannot reconstruct faithfully.
-
 import { mapLoreBookEntryWithStats } from "../mappers/lorebook.js";
 import { serializeDecorator, type ParsedDecorator } from "../mappers/lorebook-decorators.js";
 import type { LoreBook } from "../schemas/lorebook.js";
@@ -44,18 +36,14 @@ function strArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
-/** Source array position stamped by the forward mapping. The join key between a
- *  stored source entry and its live row. */
-export function sourceIndexOf(entry: LiveLoreEntry): number | null {
+function sourceIndexOf(entry: LiveLoreEntry): number | null {
   const idx = ext(entry)["_risu_array_index"];
   return typeof idx === "number" ? idx : null;
 }
 
-/** Leading `@@` block. The forward mapping only ever strips from the top, so
- *  everything above the first non-decorator line is the decorator set. */
 function leadingDecoratorLines(content: string): string[] {
   const out: string[] = [];
-  for (const line of content.split("\n")) {
+  for (const line of content.trim().split("\n")) {
     const t = line.trim();
     if (!t.startsWith("@@")) break;
     out.push(t);
@@ -63,14 +51,9 @@ function leadingDecoratorLines(content: string): string[] {
   return out;
 }
 
-/** Every Tier-1 field, its default after projection, and how to spell it as a
- *  decorator. Fields absent from Lumi's schema are not listed: those stay in
- *  whatever the source said. */
 interface Tier1Field {
   readonly key: keyof LiveLoreEntry;
-  /** Value the forward mapping produces when no decorator set it. */
   readonly dflt: unknown;
-  /** Decorator names that set this field, so a stale one can be dropped. */
   readonly owns: readonly string[];
   readonly emit: (v: unknown, entry: LiveLoreEntry) => string[] | null;
 }
@@ -78,8 +61,6 @@ interface Tier1Field {
 const TIER1_FIELDS: readonly Tier1Field[] = [
   {
     key: "depth", dflt: 0, owns: ["depth", "reverse_depth", "end", "position"],
-    // position=4 is what @@depth/@@end produce; anything else is a position
-    // decorator's doing and is handled by the position field below.
     emit: (v, e) => (typeof v === "number" && e.position === 4 ? ["depth", String(v)] : null),
   },
   {
@@ -110,14 +91,6 @@ function decoratorName(line: string): string {
   return (sp < 0 ? body : body.slice(0, sp)).trim();
 }
 
-/** Rebuilds the Tier-1 decorator block the forward mapping stripped out.
- *
- *  Live values win on every field, so a Lumiverse edit to depth / role /
- *  probability / recursion survives the export. A field the user left alone
- *  re-emits its source line verbatim, which keeps argument spelling
- *  (`@@reverse_depth`, `@@ignore_on_max_context`) that a canonical re-derive
- *  would flatten. `match_whole_words: false` is the post-projection default on
- *  every entry, so it only emits when the source said so explicitly. */
 function tier1Decorators(entry: LiveLoreEntry, source: LoreBook | null, projected: Record<string, unknown> | null): string[] {
   const sourceLines = source
     ? leadingDecoratorLines(typeof source.content === "string" ? source.content : "")
@@ -137,7 +110,6 @@ function tier1Decorators(entry: LiveLoreEntry, source: LoreBook | null, projecte
     const unchanged = projected !== null && sameField(liveVal, projVal);
     for (const n of f.owns) consumed.add(n);
     if (unchanged) {
-      // Re-emit whatever the source spelled for this field.
       out.push(...stripped.filter((l) => f.owns.includes(decoratorName(l))));
       continue;
     }
@@ -148,17 +120,13 @@ function tier1Decorators(entry: LiveLoreEntry, source: LoreBook | null, projecte
       out.push(serializeDecorator({ name: name!, args, isFallback: false, lineIndex: 0 } as ParsedDecorator));
     }
   }
-  // Stripped decorators for fields Lumi never modelled (additional_keys, the
-  // constant-setting @@activate, ...) pass through untouched.
   for (const l of stripped) {
     if (!consumed.has(decoratorName(l)) && !out.includes(l)) out.push(l);
   }
   return [...new Set(out)];
 }
 
-/** Project a live Lumi row back to Risu's LoreBook shape. `source` supplies the
- *  fields Lumi has no column for (mode, folder, entry id, lore cache). */
-export function liveEntryToRisuLore(
+function liveEntryToRisuLore(
   entry: LiveLoreEntry,
   source: LoreBook | null,
   projected: Record<string, unknown> | null = null,
@@ -196,7 +164,8 @@ export function liveEntryToRisuLore(
     extentions,
     useRegex: entry.use_regex === true,
   };
-  if (entry.use_probability === true && typeof entry.probability === "number") {
+  if (entry.use_probability === true && typeof entry.probability === "number"
+    && !decorators.some((line) => decoratorName(line) === "probability")) {
     built["activationPercent"] = entry.probability;
   }
   if (typeof e["risu_entry_id"] === "string") built["id"] = e["risu_entry_id"];
@@ -212,16 +181,11 @@ export function liveEntryToRisuLore(
 
 export interface LoreReconcileResult {
   readonly entries: readonly LoreBook[];
-  /** Live rows with no stored source counterpart. */
   readonly added: number;
-  /** Source entries whose live row was deleted. */
   readonly removed: number;
-  /** Live rows that diverged from what the source re-projects to. */
   readonly edited: number;
 }
 
-/** Fields the forward mapping derives from source. A difference in any of them
- *  means the user touched the row, so its source copy is no longer authoritative. */
 const COMPARED_FIELDS: readonly (keyof LumiWorldBookEntry)[] = [
   "key", "keysecondary", "content", "comment", "order_value",
   "constant", "selective", "probability", "use_probability",

@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, test } from 'bun:test';
 import {
   pendingOwnChatChanges,
   resetOwnChatChangeTracking,
-} from '../../src/state/own-chat-change.js';
+} from '../../src/state/chat/own-chat-change.js';
 import { makeSpindleHost } from '../../src/interpreter/spindle-host.js';
 
 function harness(

@@ -8,8 +8,6 @@ import {
 } from '../../src/interpreter/at-actions-runtime.js';
 import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
 
-// Risu source: `processScriptFull` per-action switch case, Risu's scripts.ts:160-289.
-
 interface MockApiState {
   expressionsSet: string[];
   messages: HostMessage[];
@@ -58,7 +56,7 @@ describe('runAtActionsForPhase: empty / no-match', () => {
     ];
     const out = await runAtActionsForPhase(actions, 'editoutput', 'happy day', { api, chatIndex: 0 });
     expect(out).toBe('happy day');
-    expect(state.expressionsSet).toEqual([]); // editinput action didn't fire
+    expect(state.expressionsSet).toEqual([]);
   });
 });
 
@@ -70,7 +68,7 @@ describe('@@emo', () => {
     ];
     const out = await runAtActionsForPhase(actions, 'editoutput', 'I am happy', { api, chatIndex: 0 });
     expect(state.expressionsSet).toEqual(['joyful']);
-    expect(out).toBe('I am happy'); // emo doesn't mutate text
+    expect(out).toBe('I am happy');
   });
 
   test('no match → no setExpression call', async () => {
@@ -100,16 +98,12 @@ describe('@@repeat_back', () => {
         order: 0,
       },
     ];
-    // chatIndex=1 means we're processing assistant m2 (Risu frame:
-    // greeting at -1, user m1 at 0, assistant m2 at 1).
     const out = await runAtActionsForPhase(
       actions,
       'editoutput',
       'no token here',
       { api, chatIndex: 1, role: 'assistant' },
     );
-    // Walked back through user m1 (skipped, role mismatch) → assistant
-    // m0 (greeting) which has [TOKEN: alpha]. Appended.
     expect(out).toBe('no token here[TOKEN: alpha]');
   });
 
@@ -411,13 +405,11 @@ describe('per-action isolation', () => {
   test('one bad regex does not abort siblings', async () => {
     const { api, state } = makeMockApi();
     const actions: RuntimeAtAtAction[] = [
-      // Invalid regex — will throw during compile.
       { action: 'emo', findRegex: '[invalid(', flag: '', out: '@@emo bad', phase: 'editoutput', order: 0 },
-      // Valid — should still fire.
       { action: 'emo', findRegex: 'happy', flag: '', out: '@@emo joy', phase: 'editoutput', order: 1 },
     ];
     await runAtActionsForPhase(actions, 'editoutput', 'happy', { api, chatIndex: 0 });
-    expect(state.expressionsSet).toEqual(['joy']); // bad regex skipped, joy fired
+    expect(state.expressionsSet).toEqual(['joy']);
   });
 });
 
@@ -427,7 +419,7 @@ describe('coerceAtActions', () => {
       null,
       { action: 'unknown' as unknown },
       { action: 'emo', script: { in: 'x', out: '@@emo y' }, flag: '', phase: 'editoutput', order: 0 },
-      { action: 'emo', script: {}, flag: '', phase: 'editoutput', order: 0 }, // no `in`
+      { action: 'emo', script: {}, flag: '', phase: 'editoutput', order: 0 },
     ]);
     expect(out).toHaveLength(1);
     expect(out[0]!.action).toBe('emo');

@@ -1,4 +1,3 @@
-// Set SIDEBAR_SHOTS to a directory to keep a screenshot of each section.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,7 +25,6 @@ await Promise.all([chromium, firefox].map(async engine => {
         for (const section of sections) {
           const where = `${engine.name()} ${width} ${view} ${section}`;
           await page.locator('.lr-view:not([hidden]) [role=tab]', { hasText: section }).first().click();
-          // Opening every row shows the widest content a section can hold.
           await page.evaluate(() => { for (const row of document.querySelectorAll('.lr-view:not([hidden]) details')) (row as HTMLDetailsElement).open = true; });
           await page.waitForTimeout(150);
           const state = await page.evaluate(() => {

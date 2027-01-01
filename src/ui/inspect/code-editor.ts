@@ -13,7 +13,6 @@ export interface CodeEditorOptions {
   readonly saveTitle: string;
   readonly revertLabel: string;
   readonly revertTitle: string;
-  /** Cancel closes the editor, so it works without edits too. */
   readonly revertAlways?: boolean;
   readonly actions?: readonly HTMLElement[];
   onInput(text: string): void;
@@ -24,7 +23,6 @@ export interface CodeEditorOptions {
 export interface CodeEditorHandle {
   readonly root: HTMLDivElement;
   readonly input: HTMLTextAreaElement;
-  /** `idle` is the state text when there is nothing to save. */
   update(stored: string, draft: Draft | null, idle: string): void;
 }
 

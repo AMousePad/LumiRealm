@@ -1,4 +1,5 @@
-import { FrontendLuaUnavailableError, type FrontendLuaCall, type FrontendLuaReply } from './protocol.js';
+import type { FrontendLuaCall, FrontendLuaReply } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 
 export function createFrontendLuaReceiver(
   sessionId: string,

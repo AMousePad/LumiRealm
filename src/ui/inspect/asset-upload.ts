@@ -13,11 +13,9 @@ type NewAsset = Extract<FrontendToBackend, { type: 'add_assets' }>['entries'][nu
 export interface UploadOutcome {
   readonly entries: readonly NewAsset[];
   readonly failures: readonly UploadFailure[];
-  /** False when every file was over the size limit. */
   readonly attempted: boolean;
 }
 
-/** Resolves with no files when the picker is cancelled. */
 export function pickMediaFiles(signal: AbortSignal): Promise<readonly File[]> {
   return new Promise(resolve => {
     const input = document.createElement('input');

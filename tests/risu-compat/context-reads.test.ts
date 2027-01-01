@@ -3,9 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Diff tests for the context-reads batch. We invoke each handler by name
-// via the registry and assert the Risu-cited behavior.
-
 function call(name: string, ctx = makeMockContext(), args: string[] = [], raw = ""): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -90,18 +87,15 @@ describe("time macros", () => {
   });
   test("time is H:M:S unpadded", () => {
     const ctx = makeMockContext({ now: new Date(2024, 5, 1, 3, 5, 9).getTime() });
-    // Local time depends on host TZ; just check format shape.
     const out = call("time", ctx);
     expect(out).toMatch(/^\d{1,2}:\d{1,2}:\d{1,2}$/);
   });
   test("isotime matches UTC H:M:S", () => {
-    // 2024-06-01T12:34:56Z
     const ctx = makeMockContext({ now: Date.UTC(2024, 5, 1, 12, 34, 56) });
     expect(call("isotime", ctx)).toBe("12:34:56");
   });
   test("isodate returns unpadded UTC YYYY-M-D", () => {
     const ctx = makeMockContext({ now: Date.UTC(2024, 5, 9, 0, 0, 0) });
-    // Month 5 (JS) = June = 6. Day = 9. Matches Risu's direct +1/non-pad.
     expect(call("isodate", ctx)).toBe("2024-6-9");
   });
 });
@@ -119,8 +113,6 @@ describe("message-time macros", () => {
     expect(call("messageunixtimearray", ctx)).toBe('["100","200"]');
   });
   test("idleduration HH:MM:SS", () => {
-    // Risu treats time=0 as "missing" via falsy check, so use createdAt: 1
-    // for a proper duration calc.
     const ctx = makeMockContext({
       now: 3_600_001,
       messages: [{ role: "user", content: "a", createdAt: 1 }],
@@ -136,10 +128,9 @@ describe("message-time macros", () => {
       messages: [
         { role: "user", content: "a", createdAt: 1000 },
         { role: "assistant", content: "b", createdAt: 5000 },
-        { role: "user", content: "c", createdAt: 11000 }, // index 2
+        { role: "user", content: "c", createdAt: 11000 },
       ],
     });
-    // (11000 - 1000) ms = 10s
     expect(call("messageidleduration", ctx)).toBe("0:00:10");
   });
 });

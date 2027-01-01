@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { SpindleAPI } from 'lumiverse-spindle-types';
 import { createFrontendLuaBackend, type FrontendLuaHostContract } from '../../src/frontend-lua/backend';
-import { FrontendLuaUnavailableError } from '../../src/frontend-lua/protocol';
+import { FrontendLuaUnavailableError } from '../../src/core/errors';
 import type { RuntimeBootstrap } from '../../src/frontend-lua/state-contract';
 
 const savedSpindle = (globalThis as any).spindle;

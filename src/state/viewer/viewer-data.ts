@@ -1,0 +1,401 @@
+import type {
+  ViewerAssetEntry,
+  ViewerData,
+  ViewerLorebookEntry,
+  ViewerLorebookGroup,
+  ViewerRegexEntry,
+  ViewerTriggerEffectSummary,
+  ViewerTriggerEntry,
+} from '../../types/messages.js';
+import type { LumirealmCharacterData } from '../../core/payload/types.js';
+import type { ModuleEnvelope } from '../modules/modules-store.js';
+import { imageUrlFromId } from '../../interpreter/image-cache.js';
+import { extractCardSideBackgroundHtml } from '../../core/mappers/background-html.js';
+import { summarizeEffect } from './viewer-effects.js';
+import { loreBookSchema } from '../../core/schemas/lorebook.js';
+import { mapLoreBookWithStats } from '../../core/mappers/lorebook.js';
+
+const imageUrl = (imageId: string) => imageUrlFromId(imageId);
+
+function pickBackgroundHtmlForViewer(data: LumirealmCharacterData): string | null {
+  const userRaw = data.payload.background_html_source;
+  if (typeof userRaw === 'string') return userRaw.length > 0 ? userRaw : null;
+  const cardSideRaw = extractCardSideBackgroundHtml(data);
+  if (cardSideRaw !== null) return cardSideRaw;
+  const translated = data.payload.background_html;
+  return typeof translated === 'string' && translated.length > 0 ? translated : null;
+}
+
+
+function serializeDefaultsToText(rec: Readonly<Record<string, string>>): string {
+  const keys = Object.keys(rec).sort((a, b) => a.localeCompare(b));
+  return keys.map((k) => `${k}=${rec[k] ?? ''}`).join('\n');
+}
+
+function computeDefaultsText(
+  cardDefaults: Readonly<Record<string, string>>,
+  masterText: string | undefined,
+  legacyOverrides: Readonly<Record<string, string>> | undefined,
+): { defaultVariablesText: string; defaultVariablesUserEdited: boolean } {
+  if (typeof masterText === 'string') {
+    return { defaultVariablesText: masterText, defaultVariablesUserEdited: true };
+  }
+  if (legacyOverrides && Object.keys(legacyOverrides).length > 0) {
+    const merged: Record<string, string> = { ...cardDefaults, ...legacyOverrides };
+    return { defaultVariablesText: serializeDefaultsToText(merged), defaultVariablesUserEdited: true };
+  }
+  return { defaultVariablesText: serializeDefaultsToText(cardDefaults), defaultVariablesUserEdited: false };
+}
+
+
+export interface FetchedWorldBook {
+  readonly id: string;
+  readonly name: string;
+  readonly entries: readonly FetchedWorldBookEntry[];
+}
+
+export interface FetchedWorldBookEntry {
+  readonly id: string;
+  readonly key: readonly string[];
+  readonly content: string;
+  readonly comment?: string;
+  readonly disabled?: boolean;
+  readonly constant?: boolean;
+  readonly orderValue?: number;
+  readonly priority?: number;
+  readonly position?: number;
+  readonly depth?: number;
+  readonly extensions?: Readonly<Record<string, unknown>> | null;
+}
+
+export function readWorldBookEntry(raw: Readonly<Record<string, unknown>>): FetchedWorldBookEntry | null {
+  const { id, key, content, comment, disabled, constant, order_value: orderValue, priority, position, depth, extensions } = raw;
+  if (typeof id !== 'string') return null;
+  return {
+    id,
+    key: (Array.isArray(key) ? key : [key]).filter((x): x is string => typeof x === 'string'),
+    content: typeof content === 'string' ? content : '',
+    ...(typeof comment === 'string' ? { comment } : {}),
+    ...(typeof disabled === 'boolean' ? { disabled } : {}),
+    ...(typeof constant === 'boolean' ? { constant } : {}),
+    ...(typeof orderValue === 'number' ? { orderValue } : {}),
+    ...(typeof priority === 'number' ? { priority } : {}),
+    ...(typeof position === 'number' ? { position } : {}),
+    ...(typeof depth === 'number' ? { depth } : {}),
+    extensions: extensions && typeof extensions === 'object' && !Array.isArray(extensions)
+      ? extensions as Record<string, unknown>
+      : null,
+  };
+}
+
+function toViewerLoreEntry(
+  { extensions, ...entry }: FetchedWorldBookEntry,
+  translate: (sourceHash: string) => string | undefined,
+): ViewerLorebookEntry {
+  const ext = extensions ?? {};
+  const arrayIndex = ext['_risu_array_index'];
+  const risuMode = ext['risu_mode'];
+  const folder = ext['risu_folder'];
+  const sourceHash = ext['_risu_source_hash'];
+  const translatedComment = typeof sourceHash === 'string' ? translate(sourceHash) : undefined;
+  return {
+    ...entry,
+    arrayIndex: typeof arrayIndex === 'number' ? arrayIndex : null,
+    fromRisu: typeof sourceHash === 'string',
+    ...(typeof risuMode === 'string' ? { risuMode } : {}),
+    ...(risuMode === 'folder' && entry.key[0] ? { risuFolderKey: entry.key[0] } : {}),
+    ...(typeof folder === 'string' && folder.length > 0 ? { risuFolderRef: folder } : {}),
+    ...(typeof sourceHash === 'string' ? { sourceHash } : {}),
+    ...(translatedComment !== undefined ? { translatedComment } : {}),
+  };
+}
+
+export function buildCharacterViewerData(input: {
+  characterId: string;
+  characterName: string;
+  data: LumirealmCharacterData;
+  creatorNotes?: string;
+  worldBooks?: readonly FetchedWorldBook[];
+  extraCharacterRegex?: readonly LumiSideRegex[];
+  fetchWarnings?: readonly string[];
+  ts?: number;
+  translatedCommentBySourceHash?: ReadonlyMap<string, string>;
+  translatedGroupNameByWbId?: ReadonlyMap<string, string>;
+  moduleIdByWbId?: ReadonlyMap<string, string>;
+}): ViewerData {
+  const triggers: ViewerTriggerEntry[] = [];
+  const trArr = input.data.payload.triggers;
+  const luArr = input.data.payload.lua_scripts;
+  for (let i = 0; i < trArr.length; i++) {
+    triggers.push(toViewerTrigger(`char-trig-${i}`, trArr[i], luArr[i] ?? '', i));
+  }
+
+  const assets: ViewerAssetEntry[] = [];
+  for (const [name, entry] of Object.entries(input.data.asset_index)) {
+    const ids = entry.imageIds;
+    if (ids.length === 0) continue;
+    assets.push({
+      name,
+      url: imageUrl(ids[0]!),
+      multi: ids.length > 1,
+      ...(entry.ext !== undefined ? { ext: entry.ext } : {}),
+    });
+  }
+  assets.sort((a, b) => a.name.localeCompare(b.name));
+
+  const backgroundHtml = pickBackgroundHtmlForViewer(input.data);
+
+  const cardDefaults = input.data.payload.scriptstate_defaults ?? {};
+  const masterText = input.data.user_overrides.default_variables_text;
+  const legacyOverrides = input.data.user_overrides.default_variables_overrides;
+  const { defaultVariablesText, defaultVariablesUserEdited } = computeDefaultsText(
+    cardDefaults,
+    masterText,
+    legacyOverrides,
+  );
+
+  const lorebook: ViewerLorebookGroup[] = [];
+  for (const wb of input.worldBooks ?? []) {
+    if (wb.entries.length === 0) continue;
+    const entries = wb.entries.map((e) => toViewerLoreEntry(e, (hash) => input.translatedCommentBySourceHash?.get(hash)));
+    sortLorebookEntries(entries);
+    const tx = input.translatedGroupNameByWbId?.get(wb.id);
+    const moduleId = input.moduleIdByWbId?.get(wb.id);
+    lorebook.push({
+      groupName: wb.name,
+      ...(tx !== undefined ? { translatedGroupName: tx } : {}),
+      groupId: wb.id,
+      ...(moduleId !== undefined ? { moduleId } : {}),
+      entries,
+    });
+  }
+
+  return {
+    source: { kind: 'character', characterId: input.characterId, name: input.characterName },
+    lorebook,
+    regex: [],
+    triggers,
+    assets,
+    cjs: null,
+    backgroundHtml,
+    defaultVariablesText,
+    defaultVariablesUserEdited,
+    ts: input.ts ?? Date.now(),
+    fetchWarnings: input.fetchWarnings ?? [],
+    ...(input.data.source === undefined ? { lorebookNeedsReimport: true } : {}),
+    ...(input.creatorNotes && input.creatorNotes.length > 0
+      ? { creatorNotes: input.creatorNotes }
+      : {}),
+  };
+}
+
+function sortLorebookEntries(entries: ViewerLorebookEntry[]): void {
+  entries.sort((a, b) => {
+    const ai = a.arrayIndex;
+    const bi = b.arrayIndex;
+    if (ai != null && bi != null) {
+      if (ai !== bi) return ai - bi;
+    } else if (ai != null) {
+      return -1;
+    } else if (bi != null) {
+      return 1;
+    }
+    const ao = a.orderValue ?? 0;
+    const bo = b.orderValue ?? 0;
+    return ao - bo;
+  });
+}
+
+export interface LumiSideRegex {
+  readonly id: string;
+  readonly name?: string;
+  readonly find_regex: string;
+  readonly replace_string: string;
+  readonly placement?: readonly string[];
+  readonly target?: string;
+  readonly disabled?: boolean;
+  readonly metadata?: Record<string, unknown>;
+}
+
+function toViewerTrigger(
+  fallbackId: string,
+  rawTrigger: unknown,
+  lua: string,
+  idx: number,
+): ViewerTriggerEntry {
+  const t = (rawTrigger ?? {}) as {
+    comment?: unknown;
+    type?: unknown;
+    effect?: unknown[];
+  };
+  const name = typeof t.comment === 'string' && t.comment.length > 0
+    ? t.comment
+    : `trigger #${idx + 1}`;
+  const bindingType = typeof t.type === 'string' ? t.type : 'unknown';
+  const effects: ViewerTriggerEffectSummary[] = [];
+  if (Array.isArray(t.effect)) {
+    for (const e of t.effect) {
+      if (e && typeof e === 'object' && (e as { type?: unknown }).type === 'triggerlua') continue;
+      effects.push(summarizeEffect(e));
+    }
+  }
+  return {
+    id: fallbackId,
+    name,
+    bindingType,
+    lua: lua.length > 0 ? lua : null,
+    effectCount: Array.isArray(t.effect) ? t.effect.length : 0,
+    effects,
+  };
+}
+
+
+export function buildModuleViewerData(input: {
+  envelope: ModuleEnvelope;
+  worldBook?: FetchedWorldBook;
+  ts?: number;
+}): ViewerData {
+  const env = input.envelope;
+  const m = env.module as {
+    name?: unknown;
+    lorebook?: readonly unknown[];
+    regex?: readonly unknown[];
+    trigger?: readonly unknown[];
+    cjs?: unknown;
+    backgroundEmbedding?: unknown;
+  };
+  const moduleName = typeof m.name === 'string' && m.name.length > 0
+    ? m.name
+    : env.id;
+
+  const lang = 'en';
+  const moduleLore = env.translations?.[lang]?.lorebook;
+  const translatedComment = (sourceHash: string): string | undefined => moduleLore?.[sourceHash]?.comment;
+  const lorebookEntries: ViewerLorebookEntry[] = [];
+
+  if (input.worldBook && input.worldBook.entries.length > 0) {
+    lorebookEntries.push(...input.worldBook.entries.map((e) => toViewerLoreEntry(e, translatedComment)));
+    sortLorebookEntries(lorebookEntries);
+  } else if (Array.isArray(m.lorebook)) {
+    const projectedByIndex = new Map<number, ViewerLorebookEntry>();
+    const valid: import('../../core/schemas/lorebook.js').LoreBook[] = [];
+    const validIndexes: number[] = [];
+    for (let i = 0; i < m.lorebook.length; i++) {
+      const parsed = loreBookSchema.safeParse(m.lorebook[i]);
+      if (!parsed.success) continue;
+      const lb = parsed.data;
+      if (lb.key.length === 0 && lb.content.length === 0) continue;
+      valid.push(lb);
+      validIndexes.push(i);
+    }
+    if (valid.length > 0) {
+      const projected = mapLoreBookWithStats(valid, { worldBookId: 'module-viewer' }).entries;
+      for (const [j, entry] of projected.entries()) {
+        const index = validIndexes[j]!;
+        const fetched = readWorldBookEntry({ ...entry, id: `mod-lore-${index}` });
+        if (fetched) projectedByIndex.set(index, toViewerLoreEntry(fetched, translatedComment));
+      }
+    }
+    for (let i = 0; i < m.lorebook.length; i++) {
+      const e = m.lorebook[i];
+      if (!e || typeof e !== 'object') continue;
+      const projected = projectedByIndex.get(i);
+      if (projected) { lorebookEntries.push(projected); continue; }
+      const { extensions: _, ...fields } = readWorldBookEntry({ ...e, id: `mod-lore-${i}` })!;
+      lorebookEntries.push(fields);
+    }
+  }
+  const translatedModuleName = env.translations?.[lang]?.name;
+  const lorebook: ViewerLorebookGroup[] = lorebookEntries.length > 0
+    ? [{
+        groupName: moduleName,
+        ...(translatedModuleName !== undefined && translatedModuleName !== moduleName
+          ? { translatedGroupName: translatedModuleName }
+          : {}),
+        groupId: input.worldBook?.id ?? 'module',
+        moduleId: env.id,
+        entries: lorebookEntries,
+      }]
+    : [];
+
+  const regex: ViewerRegexEntry[] = [];
+  if (Array.isArray(m.regex)) {
+    for (let i = 0; i < m.regex.length; i++) {
+      const r = m.regex[i];
+      if (!r || typeof r !== 'object') continue;
+      const ro = r as Record<string, unknown>;
+      const find = typeof ro['in'] === 'string' ? ro['in'] : '';
+      const replace = typeof ro['out'] === 'string' ? ro['out'] : '';
+      const comment = typeof ro['comment'] === 'string' ? ro['comment'] : '';
+      if (find.length === 0) {
+        if (comment.length === 0) continue;
+        regex.push({
+          id: `mod-regex-${i}`,
+          name: comment,
+          find: '',
+          replace: '',
+          placement: '',
+          target: '',
+          disabled: false,
+          moduleId: env.id,
+          divider: true,
+        });
+        continue;
+      }
+      const ruleType = typeof ro['type'] === 'string' ? ro['type'] : 'editdisplay';
+      regex.push({
+        id: `mod-regex-${i}`,
+        name: comment.length > 0 ? comment : `rule_${i + 1}`,
+        find,
+        replace,
+        placement: '(see attach)',
+        target: ruleType,
+        disabled: ruleType === 'disabled',
+        moduleId: env.id,
+      });
+    }
+  }
+
+  const triggers: ViewerTriggerEntry[] = [];
+  if (Array.isArray(m.trigger)) {
+    for (let i = 0; i < m.trigger.length; i++) {
+      const t = m.trigger[i];
+      const tEff = (t as { effect?: readonly unknown[] }).effect ?? [];
+      const luaParts: string[] = [];
+      for (const e of tEff) {
+        const eo = e as { type?: string; code?: string };
+        if (eo.type === 'triggerlua' && typeof eo.code === 'string') {
+          luaParts.push(eo.code);
+        }
+      }
+      triggers.push(toViewerTrigger(`mod-trig-${i}`, t, luaParts.join('\n'), i));
+    }
+  }
+
+  const assets: ViewerAssetEntry[] = [];
+  for (const [name, ref] of Object.entries(env.asset_index)) {
+    assets.push({
+      name,
+      url: imageUrl(ref.imageId),
+      multi: false,
+      ...(ref.ext !== undefined ? { ext: ref.ext } : {}),
+    });
+  }
+  assets.sort((a, b) => a.name.localeCompare(b.name));
+
+  return {
+    source: { kind: 'module', moduleId: env.id, name: moduleName },
+    lorebook,
+    regex,
+    triggers,
+    assets,
+    cjs: typeof m.cjs === 'string' && m.cjs.length > 0 ? m.cjs : null,
+    backgroundHtml: typeof m.backgroundEmbedding === 'string' && m.backgroundEmbedding.length > 0
+      ? m.backgroundEmbedding
+      : null,
+    defaultVariablesText: '',
+    defaultVariablesUserEdited: false,
+    ts: input.ts ?? Date.now(),
+    fetchWarnings: [],
+  };
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { DEFAULT_NAI_SETTINGS, DEFAULT_SAMPLERS } from '../../src/state/settings-store.js';
+import { DEFAULT_NAI_SETTINGS, DEFAULT_SAMPLERS } from '../../src/state/settings/settings-store.js';
 import { answer, confirms, fire, mount, press, settingsWith, usePage, type Harness } from './settings-harness.js';
 
 usePage();
@@ -34,7 +34,7 @@ describe('loading', () => {
 
   test('a failed load is reported and can be retried', () => {
     const page = mount();
-    page.push({ type: 'error', message: 'storage unavailable' });
+    page.push({ type: 'error', request: 'request_settings', message: 'storage unavailable' });
     expect(notice(page)).toContain('storage unavailable.');
     page.button('Try again').click();
     expect(page.of('request_settings')).toHaveLength(2);
@@ -58,6 +58,23 @@ describe('connections', () => {
     options(aux)[0]!.click();
     expect(patches(page)).toEqual([{ auxConnectionId: 'connection-one' }, { auxConnectionId: '' }]);
     expect(options(picker(page, 'Connection', 1))[0]!.textContent).toBe('Inherit from Aux Model');
+  });
+
+  test('a list that could not be read says why and keeps what was known', () => {
+    const page = mount();
+    page.settings({ auxConnectionId: 'connection-one' });
+    page.push({ type: 'connections_list_pushed', connections: [], error: 'permission denied' });
+    expect(page.root.querySelector('[role=alert]')!.textContent).toBe('Could not load connections: permission denied.');
+    expect(picker(page, 'Connection').textContent).toBe('Could not load connections');
+    page.push({ type: 'connections_list_pushed', connections: CONNECTIONS });
+    expect(page.root.querySelector('[role=alert]')).toBeNull();
+    const refresh = page.button('Refresh connections');
+    refresh.click();
+    page.push({ type: 'connections_list_pushed', connections: [], error: 'offline' });
+    expect(refresh.getAttribute('aria-busy')).toBe('false');
+    expect(picker(page, 'Connection').textContent).toBe('Helper');
+    page.push({ type: 'image_connections_list_pushed', connections: [], error: 'no images' });
+    expect(page.root.textContent).toContain('Could not load image connections: no images.');
   });
 
   test('an empty list says so, and refreshing keeps the old list until the reply', () => {
@@ -142,13 +159,13 @@ describe('model override', () => {
     expect(document.activeElement).toBe(field);
   });
 
-  test('a save blamed for an unrelated error clears its failure once the value is confirmed', () => {
+  test('a save that arrived in spite of its error clears its failure once the value is confirmed', () => {
     const page = mount();
     page.settings();
     const field = page.input('Model override');
     page.type(field, ' vendor/x ');
     field.blur();
-    page.push({ type: 'error', message: 'Viewer assembly failed' });
+    page.push({ type: 'error', request: 'update_settings', message: 'Storage is slow' });
     expect(field.getAttribute('aria-invalid')).toBe('true');
     page.settings({ auxModelOverride: 'vendor/x' });
     expect(notice(page)).toBeNull();
@@ -175,9 +192,9 @@ describe('model override', () => {
     press(field, 'Enter');
     const prefill = page.input('Prefill compatibility');
     prefill.click();
-    page.push({ type: 'error', message: 'Upload failed', sessionId: 'upload' });
+    page.push({ type: 'error', request: 'request_viewer_data', message: 'Viewer assembly failed' });
     expect(notice(page)).toBeNull();
-    page.push({ type: 'error', message: 'Storage is full.' });
+    page.push({ type: 'error', request: 'update_settings', message: 'Storage is full.' });
     expect(notice(page)).toContain('Storage is full. Try again.');
     expect(field.value).toBe('vendor/x');
     expect(field.getAttribute('aria-invalid')).toBe('true');

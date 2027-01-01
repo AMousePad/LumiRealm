@@ -1,15 +1,3 @@
-/**
- * Import pipeline end-to-end with mock spindle + mock userStorage.
- * Proves the translator → characters.create → spindle.characters.update
- * (extensions['lumirealm']) path lands a LumirealmCharacterData blob
- * with the right shape + surfaces pending assets for frontend upload.
- *
- * Updated for the lumirealm storage refactor: storage moved from
- * `risu-compat/characters/<id>.json` userStorage to
- * `character.extensions['lumirealm']` blob persisted via
- * spindle.characters.{create,update}.
- */
-
 import { describe, test, expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { zipSync, strToU8 } from 'fflate';
@@ -17,11 +5,8 @@ import { translateCharx } from '../../src/core/pipeline/translate.js';
 import { listLibraryCards } from '../helpers/local-library.js';
 import { importCard, type SpindleImportApi } from '../../src/payload/import.js';
 import type { UserStorageLike } from '../../src/payload/installer.js';
-import { LUMIREALM_EXT_KEY, type LumirealmCharacterData } from '../../src/payload/types.js';
+import { LUMIREALM_EXT_KEY, type LumirealmCharacterData } from '../../src/core/payload/types.js';
 import { isLumirealmData, RisuConsentDeclinedError } from '../../src/payload/codec.js';
-
-// ─── Mock userStorage (kept for legacy importer surface; lumirealm now
-//     persists to character.extensions, but the type still requires it) ──
 
 function makeMockStorage(): UserStorageLike & { _store: Map<string, unknown> } {
   const store = new Map<string, unknown>();
@@ -92,7 +77,6 @@ function makeMockSpindle(): SpindleImportApi & {
         return { id };
       },
       async update(_worldBookId: string, _input: Record<string, unknown>) {
-        // No-op for test purposes — caller doesn't read the response.
         return undefined;
       },
       entries: {
@@ -118,8 +102,6 @@ function makeMockSpindle(): SpindleImportApi & {
     },
   };
 }
-
-// ─── Fixture: pick a real corpus card ────────────────────────────────────────
 
 function pickCorpusCard(): string | null {
   const cards = listLibraryCards();
@@ -203,7 +185,6 @@ describe('import_card — full pipeline (lumirealm storage)', () => {
       userStorage: storage,
     });
     expect(modalCalls).toBe(0);
-    // user_overrides empty when no consent flow ran.
     expect(result.lumirealm.user_overrides).toEqual({});
   });
 
@@ -242,19 +223,6 @@ describe('import_card — full pipeline (lumirealm storage)', () => {
     ).rejects.toThrow(/simulated downstream failure/);
   });
 });
-
-// ─── P0.3 — low-level access consent flow ───────────────────────────────
-//
-// Mirrors Risu's import-time `alertConfirm(language.lowLevelAccessConfirm)`
-// in Risu's card import flow.
-// When `requires.lowLevelAccess === true`, the importer prompts via
-// `spindle.modal.confirm` and:
-//   - decline → throws RisuConsentDeclinedError, no character row created
-//   - accept → user_overrides.low_level_access_granted = true,
-//              consent_acknowledged_at = ms-since-epoch
-//
-// Fixture: any library card whose translation declares lowLevelAccess.
-// Skips when the library has no such card.
 
 function pickLowLevelCorpusCard(): string | null {
   for (const p of listLibraryCards().slice(0, 300)) {
@@ -304,7 +272,6 @@ describe('import_card — P0.3 low-level access consent', () => {
       }),
     ).rejects.toBeInstanceOf(RisuConsentDeclinedError);
     expect(modalCalls).toBe(1);
-    // No character row was created — abort happened before (4b).
     expect(Object.keys(spindle._characters)).toHaveLength(0);
   });
 
@@ -323,17 +290,12 @@ describe('import_card — P0.3 low-level access consent', () => {
       spindle: spindleWithModal,
       userStorage: storage,
     });
-    // Character row landed.
     expect(spindle._characters[result.characterId]).toBeDefined();
-    // Consent recorded in user_overrides.
     expect(result.lumirealm.user_overrides.low_level_access_granted).toBe(true);
     expect(result.lumirealm.user_overrides.consent_acknowledged_at).toBeGreaterThan(0);
   });
 
   test('refuses by default when no modal surface is available', async () => {
-    // No `modal` field on the spindle — refuse rather than silently
-    // grant. The default-deny stance is the safer fallback for hosts
-    // that don't expose `spindle.modal.confirm`.
     const storage = makeMockStorage();
     const spindle = makeMockSpindle();
     await expect(
@@ -342,7 +304,7 @@ describe('import_card — P0.3 low-level access consent', () => {
         fileName: 'low-level.charx',
         extensionVersion: '0.1.0-test',
         userId: 'test-uid',
-        spindle, // no modal
+        spindle,
         userStorage: storage,
       }),
     ).rejects.toBeInstanceOf(RisuConsentDeclinedError);

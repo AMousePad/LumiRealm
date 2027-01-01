@@ -18,7 +18,6 @@ for (const engine of [chromium, firefox]) {
         body: route.request().url().endsWith('.js') ? script : '<!doctype html><html><head></head><body></body></html>',
       }));
       await page.goto('http://module-selector.test/');
-      // Lumiverse's viewport drawer sits at 9992; body-mounted menus must clear it.
       await page.setContent('<div id="drawer" style="position:fixed;inset:0 0 0 auto;width:min(380px,100vw);z-index:9992;background:#222;padding-top:100px"></div>');
       await page.addStyleTag({ content: styles });
       await page.addScriptTag({ type: 'module', content: `

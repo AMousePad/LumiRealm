@@ -33,7 +33,6 @@ const KNOWN_RISUAI_FIELDS = new Set<string>([
 const EMBEDED_PREFIX = "embeded://";
 const ASSET_PREFIX = "__asset:";
 
-// PNG-export cards use `__asset:N`, .charx ZIP-export uses `embeded://`.
 function stripAssetUriPrefix(uri: string): string {
   if (uri.startsWith(EMBEDED_PREFIX)) return uri.slice(EMBEDED_PREFIX.length);
   if (uri.startsWith(ASSET_PREFIX)) return uri.slice(ASSET_PREFIX.length);
@@ -67,9 +66,7 @@ export function extractAdditionalAssets(
   return out;
 }
 
-// CCSv3 cards put emotion images inline in `data.assets[]` with `type:emotion`.
-// Risu's reader emits these into the same emotion store as v2's risuai.emotions.
-export function extractV3EmotionAssets(
+function extractV3EmotionAssets(
   assets: readonly unknown[],
 ): RisuAsset[] {
   const out: RisuAsset[] = [];
@@ -98,7 +95,6 @@ export function extractEmotionImages(
   const out: RisuAsset[] = [];
   for (const raw of emotions as unknown[]) {
     if (Array.isArray(raw)) {
-      // Risu rpack.ts legacy tuple form [name, src, ext?]
       const [n, s, e] = raw as unknown[];
       const name = typeof n === "string" ? n : "";
       const rawSrc = typeof s === "string" ? s : "";
@@ -139,6 +135,7 @@ export function parseScriptstateDefaults(
     if (!key) continue;
     let value = line.slice(eq + 1);
     if (value.endsWith("\r")) value = value.slice(0, -1);
+    if (!value || Object.hasOwn(out, key)) continue;
     out[key] = value;
   }
   return out;
@@ -173,10 +170,6 @@ export function extractRisuaiExtra(
 }
 
 export function buildRisuPayload(input: BuildRisuPayloadInput): RisuPayload {
-  // Seed background_html_source at import so the agent's authoring surface is
-  // never missing. Without this, _source is undefined until the user clicks
-  // save in Viewer -> HTML, and agent path-edits to _source silently land on a
-  // non-existent leaf.
   const bgHtml = input.extracted.backgroundHTML;
   const payload: RisuPayload = {
     triggers: input.triggers,

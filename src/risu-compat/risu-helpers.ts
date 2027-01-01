@@ -1,17 +1,15 @@
-// Risu source: parser.svelte.ts (parseArray) and 1128-1134 (makeArray).
-
 export function parseArray(s: string): unknown[] {
   try {
     const arr = JSON.parse(s);
     if (Array.isArray(arr)) return arr;
-  } catch { /* fall through */ }
+  } catch { }
   return s.split("§");
 }
 
 export function parseDict(s: string): Record<string, unknown> {
   try {
     return JSON.parse(s);
-  } catch { /* fall through */ }
+  } catch { }
   return {};
 }
 
@@ -22,9 +20,7 @@ export function makeArray(arr: readonly unknown[]): string {
   }));
 }
 
-// Risu source: util.ts (sfc32) and 1101-1115 (pickHashRand).
-
-export function sfc32(a: number, b: number, c: number, d: number): () => number {
+function sfc32(a: number, b: number, c: number, d: number): () => number {
   return function () {
     a |= 0; b |= 0; c |= 0; d |= 0;
     const t = ((a + b) | 0) + d | 0;
@@ -51,7 +47,6 @@ export function pickHashRand(cid: number, word: string): number {
   return randF();
 }
 
-// Risu source: parser.svelte.ts.
 
 export function dateTimeFormat(main: string, time = 0, now: () => number = Date.now): string {
   const date = new Date(time === 0 ? now() : time);
@@ -83,8 +78,6 @@ export function formatDateTimeArgs(args: readonly string[], now: () => number): 
   const time = args[1] ? Number(args[1]) / 1000 : 0;
   return dateTimeFormat(args[0] ?? '', Number.isNaN(time) ? 0 : time, now);
 }
-
-// Risu source: process/infunctions.ts (toRPN + calculateRPN + executeRPNCalculation + calcString).
 
 type VarReader = (name: string) => string;
 

@@ -1,15 +1,3 @@
-// Inverse of `mapRegex`, used only by the exporter.
-//
-// The forward mapping is not invertible: one Risu script can expand to three
-// Lumi rows (the `@@inject` sentinel triple), `@@emo` / `@@repeat_back` emit no
-// rows at all, and display-target replacements pass through island-merge,
-// iframe policy, sanitizer normalisation and SVG placeholder substitution.
-//
-// So the source script stays authoritative and only edits that survive the
-// round trip are overlaid. Anything else is reported, never silently dropped:
-// `lumirealm.json` carries the live rows verbatim, so our own reimport is
-// lossless regardless of what card.json can express.
-
 import { mapRegex, TRANSFORMED_FLAG } from "../mappers/regex.js";
 import { SvgIndexer, extractAndReplaceSvgs } from "../svg-rasterize.js";
 import type { CustomScript } from "../schemas/customscript.js";
@@ -29,6 +17,8 @@ interface RisuMeta {
   readonly origin?: unknown;
   readonly order_index?: unknown;
   readonly at_action?: unknown;
+  readonly flag_actions?: unknown;
+  readonly order_flag?: unknown;
   readonly source_type?: unknown;
   readonly module_id?: unknown;
   readonly imported_regex?: unknown;
@@ -52,13 +42,11 @@ function risuMeta(row: LiveRegexRow): RisuMeta | null {
   return r as RisuMeta;
 }
 
-export function regexSourceIndex(row: LiveRegexRow): number | null {
+function regexSourceIndex(row: LiveRegexRow): number | null {
   const idx = risuMeta(row)?.order_index;
   return typeof idx === "number" ? idx : null;
 }
 
-/** Rows the forward mapping synthesized alongside a primary row. They carry the
- *  same order_index but must never be projected back as their own script. */
 function isSynthetic(row: LiveRegexRow): boolean {
   const name = typeof row.name === "string" ? row.name : "";
   return name.endsWith("__display_strip")
@@ -67,7 +55,7 @@ function isSynthetic(row: LiveRegexRow): boolean {
     || name.endsWith("__move_bottom_apply");
 }
 
-export interface RegexDivergence {
+interface RegexDivergence {
   readonly sourceIndex: number;
   readonly comment: string;
   readonly reason: string;
@@ -77,9 +65,7 @@ export interface RegexReconcileResult {
   readonly scripts: readonly CustomScript[];
   readonly removed: number;
   readonly edited: number;
-  /** Standalone-imported rows appended after the card's own scripts. */
   readonly imported: number;
-  /** Edits that card.json / module.risum cannot represent. Sidecar-only. */
   readonly divergences: readonly RegexDivergence[];
 }
 
@@ -93,12 +79,17 @@ function isStandaloneImport(row: LiveRegexRow): boolean {
 function toCustomScript(row: LiveRegexRow): CustomScript {
   const meta = risuMeta(row);
   const phase = typeof meta?.phase === "string" ? meta.phase : "editdisplay";
+  const moves = meta?.at_action === "move_top" || meta?.at_action === "move_bottom";
+  const tags = [
+    ...(Array.isArray(meta?.flag_actions) ? meta.flag_actions : []),
+    ...(typeof meta?.order_flag === "number" ? [`order ${meta.order_flag}`] : []),
+  ];
   return {
     comment: typeof row.name === "string" ? row.name : "",
     in: String(row.find_regex ?? ""),
-    out: String(row.replace_string ?? ""),
+    out: `${moves ? `@@${meta.at_action} ` : ""}${String(row.replace_string ?? "")}`,
     type: row.disabled === true ? "disabled" : phase,
-    flag: typeof row.flags === "string" ? row.flags : "g",
+    flag: `${tags.length > 0 ? `<${tags.join(",")}>` : ""}${typeof row.flags === "string" ? row.flags : "g"}`,
     ableFlag: true,
   } as unknown as CustomScript;
 }
@@ -148,8 +139,6 @@ export function reconcileRegexScripts(
     liveByIndex.set(idx, list);
   }
 
-  // @@emo / @@repeat_back run from payload.at_actions and never produce a Lumi
-  // row, so absence is expected rather than a user deletion.
   const runtimeOnly = new Set<number>();
   for (const skipped of projected.skipped) runtimeOnly.add(skipped.index);
 
@@ -196,20 +185,18 @@ export function reconcileRegexScripts(
 
     const next: Record<string, unknown> = { ...source };
     if (findChanged) next["in"] = liveFind;
-    // Live wins unconditionally. The import transform is not reversible for
-    // display targets, so the exported `out` can carry island wrappers and
-    // resolved asset URLs, but keeping the stale source would silently discard
-    // the user's edit, which is the whole point of exporting.
+    // The stored text can carry import rewrites that cannot be undone, but falling back to the source would
+    // silently discard the user's edit.
     if (replaceChanged) {
-      // An @@-action's prefix lives in the source `out`, not in the live row.
-      // Reuse the source's exact prefix: mapRegex strips the whitespace after
-      // `@@action`, so re-synthesising it would change the separator.
-      const prefix = /^@@[a-z_]+\s*/i.exec(String(source.out ?? ""))?.[0];
+      const prefix = /^@@move_(?:top|bottom) /.exec(String(source.out ?? ""))?.[0];
       next["out"] = prefix ? `${prefix}${liveRepl}` : liveRepl;
-      // Marks the value as post-transform so reimport does not rewrite it again.
       next[TRANSFORMED_FLAG] = true;
     }
-    if (flagsChanged) next["flag"] = String(primaryLive.flags ?? "");
+    if (flagsChanged) {
+      const meta = source.ableFlag ? String(source.flag ?? "").match(/<[^>]*>/g)?.join("") ?? "" : "";
+      next["flag"] = `${meta}${String(primaryLive.flags ?? "")}`;
+      next["ableFlag"] = true;
+    }
     if (nameChanged) next["comment"] = String(primaryLive.name ?? "");
 
     const meta = risuMeta(primaryLive);
@@ -233,7 +220,6 @@ export function reconcileRegexScripts(
     out.push(next as unknown as CustomScript);
   }
 
-  // Appended, never interleaved: they have no source position to sort against.
   for (const row of standalone) {
     if (isSynthetic(row)) continue;
     out.push(toCustomScript(row));

@@ -1,12 +1,9 @@
-// Port of Risu's per-character NovelAI prompt options for Lua generateImage.
-
 interface NaiCharacterPrompt { readonly prompt?: string; readonly negative?: string; readonly x?: unknown; readonly y?: unknown }
 
 // NovelAI accepts centers up to 0.9 and reads (0, 0) as automatic placement.
 const position = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(0.9, Math.max(0, value)) : 0;
 
-// Stable Diffusion emphasis becomes NovelAI emphasis, while escaped parentheses stay literal.
 const emphasis = (text: string): string => text.replace(/\\([()])|[()]/g, (token, escaped?: string) => escaped ?? (token === '(' ? '{' : '}'));
 
 // An empty Lua table arrives as {}, while gaps or named keys make a non-empty object.
@@ -15,7 +12,6 @@ export function isNaiCharacterList(value: unknown): boolean {
     || (typeof value === 'object' && value !== null && Object.keys(value).length === 0);
 }
 
-/** NovelAI request fields for the characters, or undefined when there are none. */
 export function naiCharacterRequest(options: { readonly characters?: unknown; readonly use_coords?: unknown }): Record<string, unknown> | undefined {
   const characters = (Array.isArray(options.characters) ? options.characters : []) as (NaiCharacterPrompt | null)[];
   if (characters.length === 0) return undefined;
@@ -48,11 +44,9 @@ export function withSavedOverride(request: Record<string, unknown>, saved: unkno
   if (typeof saved !== 'string' || !saved.trim()) return JSON.stringify(request);
   let fields: unknown;
   try { fields = JSON.parse(saved); } catch { return saved; }
-  // The host reports an invalid saved override itself.
   return isRecord(fields) ? JSON.stringify(merged(request, fields)) : saved;
 }
 
-/** Puts the longer edge of a WxH resolution on the width for landscape and on the height for portrait. */
 export function orientResolution(resolution: unknown, orientation: 'landscape' | 'portrait'): unknown {
   const edges = typeof resolution === 'string' ? /^(\d+)x(\d+)$/.exec(resolution.trim()) : null;
   if (!edges) return resolution;

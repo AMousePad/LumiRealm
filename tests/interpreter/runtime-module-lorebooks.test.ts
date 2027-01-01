@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
-import type { HostApi, ScriptNS } from '../../src/interpreter/host.js';
+import type { HostApi } from '../../src/interpreter/host.js';
+import type { ScriptNS } from '../../src/interpreter/runtime/types.js';
 import { makeLuaDivergenceHost } from '../helpers/lua-risu-divergence.js';
 
 function scriptNs(): ScriptNS {

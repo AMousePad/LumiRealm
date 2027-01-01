@@ -1,5 +1,5 @@
 import type { Handler } from './types.js';
-import type { RisuCompatSettings } from '../state/settings-store.js';
+import type { RisuCompatSettings } from '../state/settings/settings-store.js';
 
 export interface SettingsHandlerDeps {
   readonly getSettingsForUser: (userId: string) => Promise<RisuCompatSettings>;

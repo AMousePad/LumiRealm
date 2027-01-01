@@ -32,7 +32,6 @@ function replaceAssets(body: string, getContext: () => EvaluatorCtx): string {
 export function displayAssetBaseline(body: string): string | undefined {
   if (!body.includes('{{')) return undefined;
   const end = body.lastIndexOf('}}') + 2;
-  // Initial asset removal can form a new token; Risu skips it when later stages leave the text unchanged.
   return end >= 2 && body.slice(0, end).search(assetPattern) >= 0 ? body : undefined;
 }
 
@@ -49,7 +48,6 @@ export function parseDisplayCaller(input: RunPipelineInput, recorder: VarReadRec
     reparseMacroResults: false,
     resolveLeaf: deferCallerAssets,
   });
-  // Risu displaya parses once; ParseMarkdown resolves assets before editDisplay.
   const body = evaluate(input.template, context);
   return replaceAssets(body, () => context);
 }

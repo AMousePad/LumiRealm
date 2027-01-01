@@ -54,6 +54,7 @@ function makeDeps(log: CallLog): LifecycleEventHandlerDeps {
     listCards: async () => [],
     pushCards: () => {},
     deleteCardByChar: async () => {},
+    isCharacterOwnedWorldBook: async () => false,
     journalStorage: () => ({} as unknown as ReturnType<LifecycleEventHandlerDeps["journalStorage"]>),
     readImageJournalFile: async () => null,
     clearImageJournal: async () => {},
@@ -177,7 +178,6 @@ describe("lifecycle — world-book mutation burst coalescing", () => {
     for (let i = 0; i < 50; i++) {
       await h.WORLD_BOOK_ENTRY_CHANGED({ id: `e${i}`, worldBookId: "wb1" }, "u1");
     }
-    // Inside the debounce window nothing fires.
     expect(invalidated).toEqual([]);
     await new Promise((r) => setTimeout(r, 700));
     expect(invalidated).toEqual(["ch1"]);

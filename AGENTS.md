@@ -18,6 +18,7 @@ bun run build           # typecheck + bundles into dist/ + sandbox patches + saf
 bun run test            # fast suite; must pass before any commit
 bun run test:slow       # corpus sweeps; no-op without tests/local_library data
 bun run typecheck:all   # whole-tree typecheck including tests
+bun run check:dead-code # unused files, exports and dependencies
 ```
 
 `dist/` is committed. Any change to `src/` must be followed by `bun run build` and the rebuilt `dist/` included in the same commit.
@@ -64,5 +65,23 @@ Sources:
 
 ## Layout
 
-- `src/core/` translator (charx reader, mappers, triggers compiler) · `src/interpreter/` CBS evaluator + Lua runtime + dispatch · `src/risu-compat/` CBS macro handlers · `src/display/` frontend display resolver · `src/state/` stores and caches · `src/bghtml/` background-HTML pipeline · `src/ui/` drawer panels · `src/payload/` import pipeline.
+One package ships three bundles: the worker (`src/host-backend.ts`), the browser frontend (`src/host-frontend.ts`) and the regex subprocess (`src/regex-runner.ts`).
+
+- `src/backend.ts` composes the worker's services. Its helpers live in `src/backend/` and frontend message handlers in `src/handlers/`. `src/backend/stores.ts` binds the host stores they share.
+- `src/state/<feature>/` holds worker services by feature: `characters`, `chat`, `display`, `images`, `lorebook`, `maintenance`, `modules`, `regex`, `settings`, `variables`, `viewer`.
+- `src/interceptors/` has one file per host hook · `src/events/` host lifecycle events · `src/migrations/` stored-data upgrades · `src/payload/` import pipeline · `src/lumiagent/` LumiAgent bridge.
+- `src/interpreter/` CBS evaluator, trigger and Lua runtime · `src/risu-compat/` CBS macro handlers · `src/frontend-lua/` Lua execution in the browser.
+- `src/display/` display resolver · `src/bghtml/` background HTML · `src/ui/` drawer panels · `src/host-guard/` host version check.
+- `src/core/` (card translation, regex engine, import formats, schemas), `src/util/` and `src/log/` sit at the bottom and never import from the folders above. The one exception is the trigger mapper, which reads the interpreter's opcode table.
+
+Import rules checked by `bun run check:architecture` during the build and the fast suite:
+
+- No import cycles, type imports included. Put shared contracts in a light `types.ts`, not in the implementation file.
+- Worker-only code never reaches the browser bundle, and UI code never reaches the worker. Files in `src/state/` that the browser also runs are listed in the script.
+
+Import rules for review:
+
+- Import from the defining file. Do not add new barrel files.
+- When you pass a service to a factory, forward every argument its dependency type declares. A wrapper with fewer parameters still typechecks and silently drops them.
+
 - Discipline gates: `bun test tests/risu-compat/registry.test.ts` (handler/catalog alignment), `RISUAI_DIR=<risu checkout> bun tools/audit-handler-parity.ts` (stub detection; requires the RisuAI checkout path).

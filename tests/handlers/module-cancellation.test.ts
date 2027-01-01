@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createModuleHandlers, type ModuleHandlerDeps } from '../../src/handlers/module.js';
 import type { HandlerCallCtx } from '../../src/handlers/types.js';
-import type { ModuleUploadControl } from '../../src/state/module-upload.js';
+import type { ModuleUploadControl } from '../../src/state/modules/module-upload.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 
 function fixture() {
@@ -76,4 +76,17 @@ test('staged upload cancellation deletes and acknowledges the upload without pro
   await f.handlers.cancel_module_import({ type: 'cancel_module_import', uploadId: 'upload', stagedUpload: true }, f.ctx);
   expect(f.deleted()).toBe(1);
   expect(f.messages.at(-1)).toMatchObject({ type: 'import_progress', phase: 'done', cancelled: true });
+});
+
+test('another running import blocks neither the cancel of a staged upload nor the refusal of a second one', async () => {
+  const f = fixture();
+  const run = f.handlers.process_module_from_upload({ type: 'process_module_from_upload', uploadId: 'first', fileName: 'module.risum' }, f.ctx);
+  const control = await f.started.promise;
+  await f.handlers.cancel_module_import({ type: 'cancel_module_import', uploadId: 'staged', stagedUpload: true }, f.ctx);
+  expect(f.messages.at(-1)).toMatchObject({ type: 'import_progress', phase: 'done', cancelled: true });
+  await f.handlers.process_module_from_upload({ type: 'process_module_from_upload', uploadId: 'second', fileName: 'module.risum' }, f.ctx);
+  expect(f.messages.at(-1)).toMatchObject({ type: 'import_progress', phase: 'error', error: expect.stringContaining('still running') });
+  expect(f.deleted()).toBe(2);
+  expect(control.signal.aborted).toBe(false);
+  f.gate.resolve(); await run;
 });

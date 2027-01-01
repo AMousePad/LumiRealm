@@ -6,7 +6,6 @@ import { createLuaTemplateParser } from '../../src/interpreter/runtime/template.
 const input = { template: '', phase: 'display' as const, reparseMacroResults: false,
   chatId: '', userName: 'User', charName: 'Character', character: {}, chat: {}, variables: {} };
 const names = ['min', 'max', 'sum', 'average', 'all', 'any'];
-// Risu passes parsed JSON values directly to Number or strict string comparison.
 const cases: readonly (readonly [string, readonly string[]])[] = [
   ['', ['0', '0', '0', '0', '0', '0']],
   ['[]', ['Infinity', '-Infinity', '0', 'NaN', '1', '0']],

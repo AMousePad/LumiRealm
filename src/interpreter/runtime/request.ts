@@ -1,42 +1,29 @@
-// Risu parity: scriptings.ts `declareAPI('request', ...)`.
-//
-// https-only GET through the host's permission-gated CORS proxy
-// (`spindle.cors`, declared as `cors_proxy` in spindle.json). Every outcome —
-// guardrail, transport failure, or success — resolves a JSON string. Nothing
-// here rejects, so a bad URL can never kill the trigger.
+// Risu's request API always resolves, so nothing here may reject: one bad URL would kill the trigger.
 
 import { toStr } from '../../util/coerce.js';
-import { makeSafeLogger } from '../../util/safe-log.js';
+import { makeSafeLogger } from '../../log/safe-log.js';
 import type { HostCorsFetch, HostCorsResponse } from '../host.js';
 
 const _logRequest = makeSafeLogger('runtime.lua.request');
 
-/** Upstream: "only get request in 120 char is allowed". */
-export const REQUEST_URL_MAX_LENGTH = 120;
-/** Upstream message: "you can request 5 times per minute". */
-export const REQUEST_RATE_LIMIT = 5;
-export const REQUEST_RATE_WINDOW_MS = 60_000;
-/** Upstream `bannedURL` — Risu's own infrastructure hosts. */
-export const REQUEST_BANNED_PREFIXES: readonly string[] = [
+const REQUEST_URL_MAX_LENGTH = 120;
+const REQUEST_RATE_LIMIT = 5;
+const REQUEST_RATE_WINDOW_MS = 60_000;
+const REQUEST_BANNED_PREFIXES: readonly string[] = [
   'https://realm.risuai.net',
   'https://risuai.net',
   'https://risuai.xyz',
 ];
 
-// Module-scoped counter and window, mirroring Risu's module-level
-// lastRequestsCount / lastRequestResetTime: the budget is per process, shared
-// by every trigger, and the window restarts on the first request after 60s.
 let _requestsInWindow = 0;
 let _windowStartMs = 0;
 let _clock: () => number = Date.now;
 
-/** Test seam: clear the rolling window. */
 export function resetRequestRateLimit(): void {
   _requestsInWindow = 0;
   _windowStartMs = 0;
 }
 
-/** Test seam: override the clock (`null` restores `Date.now`). */
 export function setRequestClock(fn: (() => number) | null): void {
   _clock = fn ?? Date.now;
 }
@@ -46,20 +33,13 @@ function payload(status: number, data: string): string {
 }
 
 export interface LuaRequestDeps {
-  /** Host CORS proxy (`spindle.cors`). Absent on hosts without a proxy
-   *  (browser display snapshot); that is reported as a transport failure. */
   readonly corsFetch?: HostCorsFetch | undefined;
 }
 
-/**
- * Builds the body of the Lua `request(url)` global. Upstream order is
- * preserved: rate limit first (guardrail rejections still consume quota), then
- * the length / scheme / banned-host checks, then the GET.
- */
+// Checked in Risu's order: rejected requests still use up the rate limit.
 export function makeLuaRequest(deps: LuaRequestDeps): (url: unknown) => Promise<string> {
   let warnedNoTransport = false;
   return async function luaRequest(urlVal: unknown): Promise<string> {
-    // Upstream: `if(lastRequestResetTime + 60000 < Date.now())` restarts the window.
     const nowMs = _clock();
     if (_windowStartMs + REQUEST_RATE_WINDOW_MS < nowMs) {
       _requestsInWindow = 0;
@@ -93,7 +73,6 @@ export function makeLuaRequest(deps: LuaRequestDeps): (url: unknown) => Promise<
     }
 
     try {
-      // Upstream: fetchNative(url, { method: 'GET' }) — no headers, no body.
       const res: HostCorsResponse | null | undefined = await corsFetch(url, { method: 'GET' });
       const status = typeof res?.status === 'number' ? res.status : 200;
       const text = res && typeof res.text === 'function'

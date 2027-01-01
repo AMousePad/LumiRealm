@@ -1,8 +1,9 @@
 import type { BackendToFrontend } from '../../types/messages.js';
+import { CHARACTER_TOGGLE_OWNER } from '../../core/toggle-syntax.js';
 import { el, emptyState, skeleton, switchField } from '../kit/elements.js';
 import { icon } from '../kit/icons.js';
 import { dominantScriptLang } from '../browser-translator.js';
-import { setModuleScopeLang, translateModuleName } from '../translate-orchestrator.js';
+import { setToggleOwnerLang, translateToggleOwner } from '../translate-orchestrator.js';
 import { subscribeTranslateEnabled } from '../translate-toggle.js';
 import { keepFocus, place, uniqueId } from './dom.js';
 import { Edits } from './edits.js';
@@ -16,12 +17,9 @@ type Values = Readonly<Record<string, string | null>>;
 
 export type LocalToggles = NonNullable<Extract<BackendToFrontend, { type: 'set_variables' }>['localToggles']>;
 
-const FAILURE_PREFIX = 'set toggle failed: ';
 const NO_LOCAL: LocalToggles = { enabled: false, pinned: [] };
-// Local Toggles and its pins are saved, confirmed and resent like toggle values, under keys no toggle can have.
 const LOCAL = '\0local';
 const PIN = '\0pin:';
-const pinKey = (key: string): string => `${PIN}${key.trim()}`;
 
 export interface TogglesActions {
   readonly set: (key: string, value: string) => void;
@@ -34,9 +32,7 @@ export interface TogglesView {
   readonly root: HTMLElement;
   setDefinitions(definitions: Definitions | null): void;
   setValues(values: Values, local?: LocalToggles): void;
-  /** Drops everything that belongs to the previous chat. */
   reset(): void;
-  /** Returns whether the message was about a toggle written here in this chat. */
   handleError(message: string): boolean;
   resend(): void;
   destroy(): void;
@@ -60,7 +56,7 @@ function sourceLabel(tag: 'h3' | 'p'): SourceView {
   return {
     node, name,
     update(moduleId, attribution) {
-      glyph.replaceChildren(icon(moduleId?.startsWith('character:') ? 'person' : 'module'));
+      glyph.replaceChildren(icon(moduleId?.startsWith(CHARACTER_TOGGLE_OWNER) ? 'person' : 'module'));
       name.set(nameSource(moduleId, attribution));
     },
   };
@@ -69,10 +65,9 @@ function sourceLabel(tag: 'h3' | 'p'): SourceView {
 function nameSource(moduleId: string | null, attribution: Attribution) {
   const entry = Object.values(attribution).find(item => item.moduleId === moduleId);
   return {
-    // A module whose toggles were all defined earlier by another one arrives without its name.
     original: entry?.name ?? 'Another module',
     cached: entry?.translatedName,
-    request: entry ? () => translateModuleName(entry.moduleId, entry.name) : null,
+    request: entry ? () => translateToggleOwner(entry.moduleId, entry.name) : null,
   };
 }
 
@@ -96,9 +91,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     },
     onUnconfirmed: () => showUnsaved(NO_ANSWER),
     keepsText: isText,
-    // The backend stores the trimmed key, so a padded one never reads back as saved.
-    confirmable: key => key === key.trim(),
-    // An empty local value counts as absent, so the shared one shows through.
     yields: (_key, value) => local.enabled && (value === '' || value === 'null'),
   });
 
@@ -108,9 +100,9 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
   const syncKey = (key: string): void => { for (const row of rows.values()) if (row.key === key) row.view.sync(); };
   const context: RowContext = {
     edits, syncKey,
-    isPinned: key => edits.saved(pinKey(key)) === '1',
+    isPinned: key => edits.saved(PIN + key) === '1',
     unpin(key) {
-      edits.write(pinKey(key), '0');
+      edits.write(PIN + key, '0');
       syncAll();
     },
   };
@@ -138,7 +130,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     localSwitch.input.checked = on;
     localSwitch.input.disabled = !loaded;
     localHint.textContent = on ? 'Changes stay in this chat and are marked with a pin.' : 'Changes apply in every chat.';
-    // Without toggles there is nothing to keep local, but a switch that is on must stay reachable.
     localRow.hidden = !current?.toggles.some(isInteractive) && !on;
   }
 
@@ -185,7 +176,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     from.hidden = several;
   }
 
-  /** Each module is classified from all its own texts, which is more reliable than one short label. */
   function pinLanguages(definitions: Definitions): void {
     const texts = new Map<string, string[]>();
     for (const toggle of definitions.toggles) {
@@ -195,7 +185,7 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
       if (toggle.value) list.push(toggle.value);
       if (toggle.type === 'select') list.push(...toggle.options);
     }
-    for (const [moduleId, list] of texts) setModuleScopeLang(moduleId, dominantScriptLang(list));
+    for (const [moduleId, list] of texts) setToggleOwnerLang(moduleId, dominantScriptLang(list));
   }
 
   function setDefinitions(definitions: Definitions | null): void {
@@ -265,11 +255,10 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
       setDefinitions(null);
     },
     handleError(message) {
-      if (!message.startsWith(FAILURE_PREFIX) || edits.sentKeys().length === 0) return false;
-      // The message does not say which toggle it is about.
+      if (edits.sentKeys().length === 0) return false;
       const pending = edits.pendingKeys();
       for (const key of pending.length ? pending : edits.sentKeys()) edits.fail(key);
-      showUnsaved(`${message.slice(FAILURE_PREFIX.length)}.`);
+      showUnsaved(`${message}.`);
       return true;
     },
     resend: () => edits.resend(),

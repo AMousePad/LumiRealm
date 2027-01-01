@@ -1,4 +1,4 @@
-import type { LorebookImporter } from '../state/lorebook-import.js';
+import type { LorebookImporter } from '../state/lorebook/lorebook-import.js';
 import type { Handler } from './types.js';
 
 export interface LorebookHandlerDeps {

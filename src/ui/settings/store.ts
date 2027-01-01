@@ -1,5 +1,5 @@
 import type { BackendToFrontend, FrontendToBackend } from '../../types/messages.js';
-import { normalizeSettingsPatch } from '../../state/settings-store.js';
+import { normalizeSettingsPatch } from '../../state/settings/settings-store.js';
 import { createPendingState, type PendingState } from './pending.js';
 
 export type Settings = Extract<BackendToFrontend, { type: 'settings_pushed' }>['settings'];
@@ -8,7 +8,6 @@ export type Connection = Extract<BackendToFrontend, { type: 'connections_list_pu
 
 export interface SettingsStore extends Omit<PendingState<Settings>, 'edit' | 'renew'> {
   save(patch: SettingsPatch): void;
-  /** Sends saves again that the connection may have lost. */
   resend(): void;
   subscribe(listener: () => void): void;
   close(): void;

@@ -2,7 +2,7 @@ import { FrontendRuntimeState } from '../../src/frontend-lua/state.js';
 import { createFrontendHost } from '../../src/frontend-lua/host.js';
 import { runFrontendLuaOperation } from '../../src/frontend-lua/executor.js';
 import { runtimeDisplaySnapshot } from '../../src/frontend-lua/snapshot.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
 import { snapshot } from './display-lua-fixture.js';
 import { prepareTriggerSources } from '../../src/interpreter/dispatcher.js';
 import type { RuntimeStateDto, RuntimeStateCommand, RuntimeStatePatch } from '../../src/frontend-lua/state-contract.js';

@@ -1,12 +1,3 @@
-/**
- * Step 3 — RisuPayload builder + pipeline-integration tests.
- *
- * The payload is the product-facing handoff to the `risu-compat` extension's
- * interpreter. These tests assert the *shape* of the handoff
- * — every field that downstream code reads must be populated from the right
- * upstream source.
- */
-
 import { describe, test, expect } from "bun:test";
 import {
   buildRisuPayload,
@@ -34,6 +25,14 @@ describe("parseScriptstateDefaults", () => {
     expect(parseScriptstateDefaults("url=https://example.com?k=v&q=r")).toEqual({
       url: "https://example.com?k=v&q=r",
     });
+  });
+
+  test("the first of two duplicate names wins", () => {
+    expect(parseScriptstateDefaults("hp=100\nhp=5")).toEqual({ hp: "100" });
+  });
+
+  test("a name without a value has no default", () => {
+    expect(parseScriptstateDefaults("hp=\nmp=3")).toEqual({ mp: "3" });
   });
 
   test("null / empty / non-string returns {}", () => {
@@ -93,8 +92,6 @@ describe("extractRisuaiExtra", () => {
         virtualscript: "",
         defaultVariables: "a=1",
         utilityBot: false,
-        // Unknown pass-throughs — translator hasn't modeled these, extension
-        // may learn about them later.
         future_risu_flag: "keep me",
         image_exclude: ["a.png", "b.png"],
         emotion_map: { happy: "happy.png" },
@@ -166,11 +163,8 @@ describe("buildRisuPayload — full assembly", () => {
       untranslated: { utility_bot: true },
     });
 
-    // Triggers pass through verbatim (identity preserved for the extension to
-    // walk — no transformation happens at translate time).
     expect(payload.triggers).toBe(triggers);
 
-    // Lua scripts aligned with triggers.
     expect(payload.lua_scripts).toEqual(["setChatVar('x', 1)", ""]);
 
     expect(payload.at_actions).toHaveLength(1);

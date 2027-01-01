@@ -1,6 +1,3 @@
-// Source-hash stamping for world_book entries. Lets migration paths detect
-// whether a stored entry was edited by the user since we projected it.
-
 export const LEGACY_ENTRY_HASH_FIELDS_V1: readonly string[] = [
   'key', 'keysecondary', 'content', 'comment',
   'position', 'depth', 'role', 'order_value',
@@ -13,7 +10,7 @@ export const LEGACY_ENTRY_HASH_FIELDS_V1: readonly string[] = [
   'selective_logic', 'use_probability',
 ];
 
-export const ENTRY_HASH_FIELDS: readonly string[] = [
+const ENTRY_HASH_FIELDS: readonly string[] = [
   ...LEGACY_ENTRY_HASH_FIELDS_V1,
   'exclude_greeting',
 ];
@@ -35,10 +32,8 @@ function stableStringify(value: unknown): string {
   return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(obj[k])).join(',') + '}';
 }
 
-// System-managed keys injected post-stamp. `_risu_decorators` stays in the
-// hash because it's translator output, not system metadata.
-// `_risu_array_index` is excluded so adding it later doesn't invalidate the
-// stored hash on existing entries (v6 migration backfills it).
+// Added to entries after the hash was stamped, so hashing them would invalidate every stored hash.
+// _risu_decorators is translator output and stays in.
 const SYSTEM_MANAGED_EXTENSION_KEYS: readonly string[] = [
   '_risu_source_hash',
   '_risu_module_id',
@@ -47,8 +42,6 @@ const SYSTEM_MANAGED_EXTENSION_KEYS: readonly string[] = [
   '_risu_state_id',
 ];
 
-// Excludes id/uid/world_book_id (auto-generated), timestamps/vector_*
-// (Lumi-managed), and the system-managed extension keys above.
 export function computeEntrySourceHashWithFields(
   entry: Record<string, unknown>,
   hashFields: readonly string[],

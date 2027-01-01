@@ -6,11 +6,12 @@ import {
   type CreateLumiInterceptorsDeps,
 } from '../../src/interceptors/lumi-hooks.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
-import type { StoredRisuCard } from '../../src/payload/types.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
-import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
+import type { StoredRisuCard } from '../../src/core/payload/types.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
+import { resetMacroInterceptorCache } from '../../src/state/chat/macro-interceptor-cache.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
-import { invalidateLocalLore } from '../../src/state/local-lore.js';
+import { invalidateLocalLore } from '../../src/state/lorebook/local-lore.js';
+import { clearDecoratorBuffers, setDecoratorBuffers } from '../../src/interpreter/decorator-buffers.js';
 
 interface CapturedHandlers {
   macroInterceptor: ((ctx: unknown) => Promise<unknown>) | null;
@@ -455,6 +456,32 @@ describe('createLumiInterceptors', () => {
 
     expect(userResult).toBeUndefined();
     expect(assistantResult).toEqual({ content: 'freshTOKEN' });
+  });
+
+  test('interceptor: inject_at content has its macros evaluated', async () => {
+    setupSpindle(stub, captured);
+    Object.assign((globalThis as unknown as { spindle: object }).spindle, {
+      characters: { get: async () => ({ description: 'DESC' }) },
+      personas: { getActive: async () => null },
+    });
+    const { deps } = makeMockDeps({
+      resolveReadonlyMany: async (templates) => templates.map((text) => text.replaceAll('{{char}}', 'X')),
+    });
+    deps.activeCardByChat.set('chat-1', makeStubActiveCard());
+    createLumiInterceptors(deps).registerAll();
+    setDecoratorBuffers('chat-1', {
+      injectAt: [{ entryId: 'e', loc: 'description', operation: 'append', content: 'about {{char}}', param: '' }],
+      positionPt: {},
+    });
+    try {
+      const result = await captured.interceptor!(
+        [{ role: 'system', content: 'DESC' }],
+        { chatId: 'chat-1', characterId: 'char-1', userId: 'user-1', generationType: 'normal' },
+      );
+      expect(result).toEqual([{ role: 'system', content: 'DESC about X' }]);
+    } finally {
+      clearDecoratorBuffers('chat-1');
+    }
   });
 
   test('interceptor: passthrough when chatId missing', async () => {

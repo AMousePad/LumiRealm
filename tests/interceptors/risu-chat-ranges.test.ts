@@ -7,7 +7,6 @@ import { applyRisuChatRanges } from '../../src/interceptors/risu-chat-ranges.js'
 
 type RisuChat = { rangeStart: number; rangeEnd: number | 'end' };
 
-// Port of Risu's sendChat 'chat' case over the host history, which has no example or separator prefix.
 function risuSlice({ rangeStart, rangeEnd }: RisuChat, length: number): number[] {
   let start = rangeStart;
   let end = rangeEnd === 'end' ? length : rangeEnd;
@@ -125,7 +124,6 @@ test('trims chat history in the prompt interceptor for card and non-card chats',
     .toEqual(['main', 'note0', 'note1', 'm2', 'note2', 'm3', 'note3']);
 
   const sent = await interceptor!(history(4), context('card-chat')) as LlmMessageDTO[];
-  // Risu runs prompt regex over the whole chat list and editRequest triggers on the sliced request.
   expect(regexInput).toEqual([contents(history(4))]);
   expect(luaInput).toEqual([['MAIN', 'NOTE0', 'NOTE1', 'M2', 'NOTE2', 'M3', 'NOTE3']]);
   expect(contents(sent)).toEqual(luaInput[0]!);

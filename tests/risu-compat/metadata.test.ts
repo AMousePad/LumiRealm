@@ -3,9 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Risu character asset queries: cbs.ts:1324 (emotionlist), 1340 (assetlist),
-// 1356 (prefillsupported), 1487 (chardisplayasset).
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);

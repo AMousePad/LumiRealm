@@ -1,7 +1,7 @@
 import type { HostApi, HostMessage, HostCharacter, HostPersona, HostDomHandle } from '../../src/interpreter/host.js';
 import { getDisplaySnapshot, type DisplaySnapshot } from '../../src/display/snapshot.js';
 import type { DisplayVarWriteback } from '../../src/display/host-shim.js';
-import { makeSafeLogger } from '../../src/util/safe-log.js';
+import { makeSafeLogger } from '../../src/log/safe-log.js';
 const log = makeSafeLogger('display-shim');
 
 export function makeSnapshotHostApi(
@@ -9,7 +9,7 @@ export function makeSnapshotHostApi(
   onVarWrite?: DisplayVarWriteback,
   onEffect?: DisplayRuntimeEffectSink,
 ): HostApi {
-  const noWrite = async (): Promise<void> => { /* read-only display surfaces */ };
+  const noWrite = async (): Promise<void> => { };
   const emitEffect = async (effect: DisplayRuntimeEffect): Promise<void> => {
     await onEffect?.(effect);
   };

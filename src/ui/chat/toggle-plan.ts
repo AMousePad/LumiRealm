@@ -4,7 +4,6 @@ export type Attribution = Readonly<Record<string, AttributionWire>>;
 export type ToggleDef = Exclude<SidebarToggleWire, { type: 'groupEnd' }>;
 
 export interface RowPlan {
-  /** Stable across pushes, so a row keeps its element while the list around it changes. */
   readonly id: string;
   readonly def: ToggleDef;
   readonly moduleId: string | null;
@@ -29,10 +28,7 @@ export function isInteractive(def: SidebarToggleWire): boolean {
   return def.type === 'checkbox' || def.type === 'select' || def.type === 'text' || def.type === 'textarea';
 }
 
-/**
- * Keeps the definitions in their exact order. Modules are concatenated before they reach the UI,
- * so an unclosed group also holds the rows of the modules after it.
- */
+// Keep the exact order: an unclosed group also holds the rows of the modules after it.
 export function planToggles(toggles: readonly SidebarToggleWire[], attribution: Attribution): BlockPlan[] {
   const blocks: BlockPlan[] = [];
   const seen = new Map<string, number>();

@@ -7,7 +7,6 @@ import { installDom, LOG } from './chat-harness.js';
 type Translation = typeof import('./translate-entry.js');
 type Reply = { status: number; body: string } | 'offline';
 
-// The translator remembers failures and rate limits for the whole page, so each test loads its own copy.
 let bundle: string;
 beforeAll(async () => {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'translate-entry.ts')], target: 'bun' });
@@ -55,7 +54,7 @@ function stubBrowser(name: 'Translator' | 'LanguageDetector', value: unknown): v
 test('shares one request per text and writes results back in one batch', async () => {
   const { api, asked, sent, init } = await load();
   const orchestrator = init();
-  const results = await Promise.all([api.translateModuleName('m', '상태창'), api.translateModuleName('m', '상태창'), api.translateModuleToggleText('m', '표시')]);
+  const results = await Promise.all([api.translateModuleName('m', '상태창'), api.translateModuleName('m', '상태창'), api.translateToggleText('m', '표시')]);
   expect(results).toEqual(['en:상태창', 'en:상태창', 'en:표시']);
   expect(asked.length).toBe(2);
   orchestrator.flush();
@@ -66,7 +65,7 @@ test('a scope classified as English by one panel still translates Korean text fr
   const { api, asked, init } = await load();
   init();
   api.setModuleScopeLang('m', null);
-  expect(await api.translateModuleToggleText('m', '표시 방식')).toBe('en:표시 방식');
+  expect(await api.translateToggleText('m', '표시 방식')).toBe('en:표시 방식');
   expect(await api.translateModuleName('m', 'Weather Toolkit')).toBe('Weather Toolkit');
   api.setModuleScopeLang('n', 'ja');
   api.setModuleScopeLang('n', null);
@@ -100,6 +99,26 @@ test('a failed translation is not repeated until the switch is turned off and on
   expect(await api.translateModuleName('m', '상태창')).toBe('en:상태창');
   await api.translateModuleName('m', '상태창');
   expect(asked.length).toBe(2);
+});
+
+test('toggles and the name of a character are cached for that character', async () => {
+  const { api, sent, init } = await load();
+  const orchestrator = init();
+  api.setToggleOwnerLang('character:c1', 'ko');
+  expect(await api.translateToggleText('character:c1', '표시')).toBe('en:표시');
+  expect(await api.translateToggleOwner('character:c1', '이름')).toBe('en:이름');
+  orchestrator.flush();
+  expect(sent).toEqual([{ type: 'cache_character_translation', characterId: 'c1', lang: 'en', name: 'en:이름', toggles: [{ original: '표시', translated: 'en:표시' }] }]);
+});
+
+test('text in an unknown language is left to the detection of the fallback', async () => {
+  const { api, asked, init } = await load();
+  const pairs: unknown[] = [];
+  stubBrowser('Translator', { create: async (pair: unknown) => { pairs.push(pair); return { translate: async (text: string) => text }; } });
+  init();
+  expect(await api.translateModuleName('m', 'Погода')).toBe('en:Погода');
+  expect(asked.map(item => item.source)).toEqual(['auto']);
+  expect(pairs).toEqual([]);
 });
 
 test('text detected as English is not sent out', async () => {

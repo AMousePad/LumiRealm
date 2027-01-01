@@ -6,10 +6,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { SpindleAPI, SpindleFileRef } from 'lumiverse-spindle-types';
 import { stageBytes, readStagedBytes } from '../../src/host-services/files.js';
-import { withStagedCard } from '../../src/core/charx/staged-reader.js';
+import { withStagedCard } from '../../src/payload/staged-reader.js';
 import { readCharx } from '../../src/core/charx/reader.js';
 
-// Run separately against a current Lumiverse checkout; never use its application data.
 const root = resolve(process.env.LUMIVERSE_DIR ?? '../Lumiverse');
 const load = (path: string) => import(pathToFileURL(join(root, path)).href);
 const { env } = await load('src/env.ts');

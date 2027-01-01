@@ -1,6 +1,6 @@
 import { disclosure, el, iconButton, rowCopy } from '../kit/elements.js';
 import { parseNumber } from './controls.js';
-import { SAMPLER_KEYS, type AuxSamplerOverrides } from '../../state/settings-store.js';
+import { SAMPLER_KEYS, type AuxSamplerOverrides } from '../../state/settings/settings-store.js';
 
 type SamplerKey = keyof AuxSamplerOverrides;
 
@@ -9,7 +9,6 @@ interface SamplerSpec {
   readonly int: boolean;
   readonly min: number;
   readonly max: number;
-  /** Shown while unset. Never sent. */
   readonly hint: number;
 }
 

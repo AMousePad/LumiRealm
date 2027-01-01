@@ -5602,7 +5602,6 @@ async function executeWasmoon(code, globals, opts) {
   return run;
 }
 
-// local/tests/browser/wasmoon-lifecycle-harness.ts
 var mode = "editDisplay-browser-test";
 var sourceA = `
   counter = counter or 0

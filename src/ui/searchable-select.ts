@@ -7,8 +7,6 @@ export interface SearchableSelectItem {
   readonly group?: string;
   readonly disabled?: boolean;
   readonly title?: string;
-  /** Extra strings the filter matches against beyond label/secondary/group/value.
-   *  Use for synonyms or alternate-language forms that aren't always rendered. */
   readonly searchTerms?: readonly string[];
 }
 

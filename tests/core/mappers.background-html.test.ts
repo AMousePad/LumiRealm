@@ -21,9 +21,9 @@ describe("expandShorthand — {name} → {{getvar::name}}", () => {
   });
 
   test("ignores non-ident content", () => {
-    expect(expandShorthand("{123}")).toBe("{123}"); // digits can't start ident
-    expect(expandShorthand("{a b}")).toBe("{a b}");  // whitespace in body
-    expect(expandShorthand("{}")).toBe("{}");        // empty
+    expect(expandShorthand("{123}")).toBe("{123}");
+    expect(expandShorthand("{a b}")).toBe("{a b}");
+    expect(expandShorthand("{}")).toBe("{}");
   });
 
   test("allows underscore and digit chars after first ident char", () => {

@@ -7,11 +7,6 @@ import {
 import { mapCharacter } from "../../src/core/mappers/character.js";
 import { translateFromCharxBundle } from "../../src/core/pipeline/translate.js";
 
-// Translator asset-extraction unit tests. Pairs with the broader asset-macro
-// parity chain — anchors the shape contract between translator output and
-// the extension's `StoredRisuCard.asset_index` builder. Risu oracle
-// citations inline on each case.
-
 describe("extractAdditionalAssets (card.data.assets → RisuAsset[])", () => {
   test("returns [] for empty input", () => {
     expect(extractAdditionalAssets([])).toEqual([]);
@@ -57,8 +52,8 @@ describe("extractAdditionalAssets (card.data.assets → RisuAsset[])", () => {
 
   test("drops malformed entries missing name or uri", () => {
     const out = extractAdditionalAssets([
-      { type: "x-risu-asset", uri: "embeded://assets/x.png", ext: "png" }, // no name
-      { type: "x-risu-asset", name: "y", ext: "png" }, // no uri
+      { type: "x-risu-asset", uri: "embeded://assets/x.png", ext: "png" },
+      { type: "x-risu-asset", name: "y", ext: "png" },
       { type: "x-risu-asset", uri: "embeded://assets/z.png", name: "z", ext: "png" },
     ]);
     expect(out).toHaveLength(1);
@@ -68,7 +63,7 @@ describe("extractAdditionalAssets (card.data.assets → RisuAsset[])", () => {
   test("derives ext from path when not explicitly set", () => {
     const out = extractAdditionalAssets([
       { type: "x-risu-asset", uri: "embeded://assets/foo.jpg", name: "foo" },
-      { type: "x-risu-asset", uri: "embeded://assets/bar", name: "bar" }, // no ext anywhere
+      { type: "x-risu-asset", uri: "embeded://assets/bar", name: "bar" },
     ]);
     expect(out[0]!.ext).toBe("jpg");
     expect(out[1]!.ext).toBeUndefined();
@@ -78,7 +73,7 @@ describe("extractAdditionalAssets (card.data.assets → RisuAsset[])", () => {
     const out = extractAdditionalAssets([
       { type: "x-risu-asset", uri: "embeded://assets/img.png", name: "x", ext: "WEBP" },
     ]);
-    expect(out[0]!.ext).toBe("webp"); // lowercased
+    expect(out[0]!.ext).toBe("webp");
   });
 
   test("passes through uris without embeded:// prefix (uncommon but legal)", () => {
@@ -89,7 +84,6 @@ describe("extractAdditionalAssets (card.data.assets → RisuAsset[])", () => {
   });
 
   test("strips __asset:N prefix (Risu PNG-export scheme)", () => {
-    // PNG-export cards key assets by chunk index, not zip path.
     const out = extractAdditionalAssets([
       { type: "x-risu-asset", uri: "__asset:4", name: "ass_1", ext: "webp" },
       { type: "x-risu-asset", uri: "__asset:543", name: "ass_540", ext: "webp" },
@@ -101,9 +95,6 @@ describe("extractAdditionalAssets (card.data.assets → RisuAsset[])", () => {
   });
 
   test("preserves duplicate-name entries (for srcPaths-style multi-asset names)", () => {
-    // Risu's getAssetSrc pushes multiple srcPaths under the same lowercased
-    // key (parser.svelte.ts:411-420). We preserve both at the translator
-    // layer so the extension can decide how to collapse.
     const out = extractAdditionalAssets([
       { type: "x-risu-asset", uri: "embeded://a.png", name: "same", ext: "png" },
       { type: "x-risu-asset", uri: "embeded://b.png", name: "same", ext: "png" },
@@ -154,7 +145,7 @@ describe("extractEmotionImages (data.extensions.risuai.emotions → RisuAsset[])
       },
     });
     expect(out[0]!.path).toBe("e/angry.png");
-    expect(out[0]!.ext).toBe("png"); // derived
+    expect(out[0]!.ext).toBe("png");
   });
 
   test("strips __asset:N prefix in tuple form (PNG-export emotions)", () => {
@@ -187,8 +178,8 @@ describe("extractEmotionImages (data.extensions.risuai.emotions → RisuAsset[])
     const out = extractEmotionImages({
       risuai: {
         emotions: [
-          ["", "assets/x.png", "png"], // empty name
-          ["ok", "", "png"], // empty src
+          ["", "assets/x.png", "png"],
+          ["ok", "", "png"],
           ["fine", "assets/fine.png", "png"],
         ],
       },
@@ -257,7 +248,6 @@ describe("buildRisuPayload — assets threading", () => {
   });
 
   test("`emotions` does NOT leak into payload.extra", () => {
-    // Keep runtime from seeing two copies of the same data.
     const payload = buildRisuPayload({
       ...base,
       extracted: {
@@ -308,6 +298,11 @@ describe("mapCharacter — CCSv2 risuai.additionalAssets normalization", () => {
       { type: "x-risu-asset", name: "BG_Cafeteria", uri: "__asset:0", ext: "webp" },
       { type: "x-risu-asset", name: "Char_Smile", uri: "__asset:1", ext: "png" },
     ]);
+  });
+
+  test("CCSv2 tuple with a bare extension keeps it", () => {
+    const m = mapCharacter(v2Card([["clip", "__asset:0", "mp4"]]));
+    expect(extractAdditionalAssets(m.extracted.assets)).toEqual([{ name: "clip", path: "0", ext: "mp4" }]);
   });
 
   test("CCSv2 tuples flow through extractAdditionalAssets after normalization", () => {

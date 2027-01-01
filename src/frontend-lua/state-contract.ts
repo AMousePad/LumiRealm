@@ -1,9 +1,9 @@
 import type { StateRevision } from './ordered-state.js';
 import type { HostApi, HostMessage, HostCharacter, HostPersona, HostWorldInfoEntry } from '../interpreter/host.js';
 import type { DisplaySnapshot } from '../display/snapshot.js';
-import type { RisuCompatSettings } from '../state/settings-store.js';
-import { hostMessageTime } from '../util/message-time.js';
-import { hostLuaMessageData } from '../util/lua-message-data.js';
+import type { RisuCompatSettings } from '../state/settings/settings-store.js';
+import { hostMessageTime } from '../interpreter/message-time.js';
+import { hostLuaMessageData } from '../interpreter/lua-message-data.js';
 
 export interface RuntimeMessageDto {
   id: string; content: string; role?: string; is_user?: boolean; name?: string;
@@ -49,7 +49,6 @@ export type RuntimeConfig = Pick<DisplaySnapshot, 'configVersion' | 'chatId' | '
     readonly cardVersion?: number;
     readonly togglePreferences: Record<string, string> | null;
     readonly presetToggles: Readonly<Record<string, string>>;
-    /** Toggle values this chat keeps for itself, above the shared preferences. */
     readonly pinnedToggles?: Readonly<Record<string, string>>;
     readonly moduleLorebooks: readonly unknown[];
     readonly attachedModuleWorldBookIds: readonly string[];

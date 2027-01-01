@@ -1,26 +1,20 @@
-// Risu chatVar.svelte.ts, triggers.ts,2812.
-// Chat-scope vars + indented local scopes.
-
 import { toStr } from '../../util/coerce.js';
 import { getScriptstateDefaultsByCharacter } from '../defaults-cache.js';
-import { makeSafeLogger } from '../../util/safe-log.js';
+import { makeSafeLogger } from '../../log/safe-log.js';
 
 const _log = makeSafeLogger('runtime.setVar');
 
 export interface VarsState {
-  // Keys are $-prefixed; loadVars/saveVars strip on persist.
+  // Keys are $-prefixed here and bare on disk.
   readonly varsCache: Record<string, string | null>;
   readonly scriptstateDefaults?: Readonly<Record<string, string>>;
   readonly tempVars?: Record<string, string>;
-  // indent -> name -> value; deepest indent wins over varsCache.
   readonly localScopes: Map<string, Map<string, string>>;
   readonly currentIndent?: { value: number };
-  // Boxed so reference is shared across module boundaries.
   readonly dirty: { value: boolean };
   readonly storedVars?: () => Readonly<Record<string, string | null>>;
   readonly onStoredWrite?: () => void;
   readonly characterId: string | null;
-  // FE display dep recording: Lua var reads are invisible to the CBS recorder.
   readonly onVarRead?: (name: string) => void;
   readonly parseTemplate?: (text: string) => string;
 }
@@ -79,7 +73,6 @@ export function makeVarsApi(state: VarsState): VarsApi {
   function storedVar(n: string, cache = state.varsCache): string | undefined {
     const fromCache = cache['$' + n];
     if (fromCache != null) return toStr(fromCache);
-    // Risu chatVar.svelte.ts: consult defaultVariables before returning 'null'.
     const defaults = state.scriptstateDefaults
       ?? getScriptstateDefaultsByCharacter(state.characterId);
     const fromDefaults = defaults?.[n];
@@ -94,19 +87,18 @@ export function makeVarsApi(state: VarsState): VarsApi {
 
   function setVar(name: string, value: unknown): void {
     const n = toStr(name);
-    const v = toStr(value);
+    const v = value === null ? null : toStr(value);
     if (state.tempVars) {
-      state.tempVars[n] = v;
+      state.tempVars[n] = v ?? 'null';
       return;
     }
     const local = localScope(n, currentIndent.value);
-    if (local) { local.set(n, v); return; }
-    // Risu runTrigger only marks stored state as changed when the value differs.
+    if (local) { local.set(n, v ?? 'null'); return; }
     if (state.varsCache['$' + n] === v) return;
     state.varsCache['$' + n] = v;
     state.onStoredWrite?.();
     state.dirty.value = true;
-    _log.info(`$${n}=${JSON.stringify(v.slice(0, 80))}`);
+    _log.info(`$${n}=${JSON.stringify(v?.slice(0, 80) ?? null)}`);
   }
 
   function resolve(value: unknown, kind: string): string {

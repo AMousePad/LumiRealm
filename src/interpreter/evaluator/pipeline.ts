@@ -9,9 +9,7 @@ import {
 export type PipelinePhase = "commit" | "display";
 
 export interface RunPipelineInput extends Omit<BuildEvaluatorCtxInput, "commit"> {
-  /** Raw CBS template — card first_mes, bg-html, or a message's stored content. */
   readonly template: string;
-  /** Controls the dry-fire gate on mutating handlers. */
   readonly phase: PipelinePhase;
 }
 
@@ -36,7 +34,6 @@ export function runPipeline(input: RunPipelineInput, opts?: RunPipelineOptions):
     character: input.character,
     chat: input.chat,
     variables: input.variables,
-    // Risu chatVar.svelte.ts default fallback.
     ...(input.scriptstateDefaults ? { scriptstateDefaults: input.scriptstateDefaults } : {}),
     ...(input.system ? { system: input.system } : {}),
     ...(input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {}),

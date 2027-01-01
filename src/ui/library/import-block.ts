@@ -3,7 +3,6 @@ import { button, el, type Child } from '../kit/elements.js';
 import { icon, type IconName } from '../kit/icons.js';
 import { lockReason } from './actions.js';
 
-/** `progress` lines change many times a second, so they are shown without being announced. */
 export type SetStatus = (text: string, tone?: 'neutral' | 'good' | 'bad' | 'progress') => void;
 
 export interface ImportBlockOptions {

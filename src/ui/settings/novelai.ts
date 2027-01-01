@@ -1,5 +1,5 @@
 import { disclosure, el, rowCopy, switchField } from '../kit/elements.js';
-import { DEFAULT_NAI_SETTINGS, normalizeNaiSettings, type NaiSettings } from '../../state/settings-store.js';
+import { DEFAULT_NAI_SETTINGS, normalizeNaiSettings, type NaiSettings } from '../../state/settings/settings-store.js';
 import { parseNumber, textSetting, type TextSettingOptions } from './controls.js';
 
 export interface NovelAiHandle {

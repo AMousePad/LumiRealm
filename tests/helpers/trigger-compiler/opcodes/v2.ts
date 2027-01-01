@@ -43,7 +43,6 @@ function emitV2DeclareLocalVar(op: TriggerEffect, ctx: EmitContext): EmitResult 
 
 
 function emitStructuralNoop(_op: TriggerEffect, _ctx: EmitContext): EmitResult {
-  // Structural opcodes are handled by compile.ts directly; this is a safe fallback.
   return { code: "", needsAwait: false };
 }
 
@@ -267,7 +266,7 @@ function emitV2RunLLM(op: TriggerEffect, ctx: EmitContext): EmitResult {
   return {
     code: line(
       ctx,
-      `${setResultCall(e.outputVar, `await __risu.runLLM(${resolveCall(e.value, e.valueType)}, ${JSON.stringify(e.model)}, ${Boolean(e.streaming)})`)};`,
+      `${setResultCall(e.outputVar, `await __risu.runLLM(${resolveCall(e.value, e.valueType)}, ${JSON.stringify(e.model)}, ${Boolean(e.streaming)}, "null")`)};`,
     ),
     needsAwait: true,
   };
@@ -875,7 +874,6 @@ function emitV2RunTrigger(op: TriggerEffect, ctx: EmitContext): EmitResult {
 export const V2_EMITTERS: Readonly<Record<string, EmitFn>> = {
   v2Header: emitV2Header,
   v2If: emitStructuralNoop,
-  // Risu triggers.ts: v2IfVar is an alias for v2If.
   v2IfVar: emitStructuralNoop,
   v2IfAdvanced: emitStructuralNoop,
   v2Else: emitStructuralNoop,

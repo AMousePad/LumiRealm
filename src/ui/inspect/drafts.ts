@@ -2,13 +2,13 @@ import type { ViewerData, ViewerSourceRef, ViewerTriggerEntry } from '../../type
 import { normalizeText, sourceKey, sourceRef } from './source.js';
 import { matchTrigger } from './trigger-match.js';
 
-const REPLY_TIMEOUT_MS = 30_000;
+export const REPLY_TIMEOUT_MS = 30_000;
 export const NO_REPLY = 'No reply from the server.';
 export const DROPPED = 'The connection dropped before this was confirmed.';
 
 export type DraftField = 'defaults' | 'html' | 'trigger';
 
-const FIELD_BY_MESSAGE: Readonly<Record<string, DraftField>> = {
+const FIELD_BY_REQUEST: Readonly<Record<string, DraftField>> = {
   set_default_variables_text: 'defaults',
   set_background_html: 'html',
   set_module_background_embedding: 'html',
@@ -17,25 +17,19 @@ const FIELD_BY_MESSAGE: Readonly<Record<string, DraftField>> = {
 
 interface TriggerMark {
   label: string;
-  /** Position in the latest data, or null until the user says which trigger it belongs to. */
   index: number | null;
-  /** The data that position was last checked against. */
   list: readonly ViewerTriggerEntry[];
   lost: 'gone' | 'unclear' | null;
-  /** The editor is on screen, so a clean draft has to stay. */
   open: boolean;
 }
 
-/** `exact` stores the sent text. `empty` and `reset` make the card's own text come back, which cannot be predicted. */
-export type SaveMode = 'exact' | 'empty' | 'reset';
+export type SaveMode = 'exact' | 'reset';
 
 interface SentSave {
   text: string;
   readonly mode: SaveMode;
   readonly from: string;
-  /** False once it timed out. The reply may still come. */
   waiting: boolean;
-  /** A push came that showed the old text, or this one too early to be its reply. */
   answered: boolean;
   /** An earlier save whose reply has to come first, because a push showing this text could be older than both. */
   after: string | null;
@@ -51,7 +45,6 @@ export interface Draft {
   text: string;
   base: string;
   save: SentSave | null;
-  /** Every text sent from this draft, since replies can arrive late and out of step. */
   sent: string[];
   error: string | null;
   note: string | null;
@@ -73,22 +66,16 @@ type Source = ViewerData['source'];
 export interface DraftStore {
   get(source: ViewerSourceRef, field: 'defaults' | 'html'): Draft | null;
   triggers(source: ViewerSourceRef): readonly Draft[];
-  /** Records typed text. Going back to the stored text drops the draft. */
   edit(source: Source, field: 'defaults' | 'html', base: string, text: string): void;
   openTrigger(source: Source, triggers: readonly ViewerTriggerEntry[], index: number): Draft;
-  /** Points a draft that lost its trigger at the one the user picked. */
   assignTrigger(draft: Draft, triggers: readonly ViewerTriggerEntry[], index: number): void;
   closeTriggers(source: ViewerSourceRef): void;
   saving(draft: Draft, mode: SaveMode): void;
-  /** Marks a fallback to the card's own text, which has no typed text of its own. */
   resetting(source: Source, field: 'defaults' | 'html', base: string): void;
   discard(draft: Draft): void;
   discardSource(key: string): void;
-  /** Applies pushed data and returns the drafts it confirmed. */
   reconcile(data: ViewerData): readonly Draft[];
-  /** True when a save took the error. */
-  fail(message: string): boolean;
-  /** Replies to anything sent before this are lost. */
+  fail(request: string, message: string): boolean;
   reconnected(): void;
   unsaved(): readonly Draft[];
   destroy(): void;
@@ -145,7 +132,6 @@ export function createDraftStore(onChange: () => void): DraftStore {
     } else if (!isDirty(draft) && !draft.trigger?.open) discard(draft);
   }
 
-  /** `cardText` says whether the pushed text is the card's own, when the data tells. */
   function apply(draft: Draft, value: string, cardText?: boolean): boolean {
     const { save } = draft;
     const wasClean = !isDirty(draft);
@@ -157,7 +143,7 @@ export function createDraftStore(onChange: () => void): DraftStore {
       return false;
     }
     const confirmed = save.mode === 'exact' ? value === save.text && save.after === null
-      : (save.mode === 'empty' && value === '') || (cardText ?? (value !== save.from && !draft.sent.includes(value)));
+      : cardText ?? (value !== save.from && !draft.sent.includes(value));
     const untouched = draft.text === save.text;
     draft.base = value;
     if (!confirmed) {
@@ -189,7 +175,6 @@ export function createDraftStore(onChange: () => void): DraftStore {
     return false;
   }
 
-  /** Only one trigger editor is open per source. */
   function closeEditors(source: ViewerSourceRef, except: Draft | null): void {
     for (const draft of triggersOf(source)) {
       if (draft === except) continue;
@@ -241,16 +226,11 @@ export function createDraftStore(onChange: () => void): DraftStore {
           : draft.field === 'html' ? apply(draft, normalizeText(data.backgroundHtml))
           : applyTrigger(draft, data.triggers));
     },
-    fail(message) {
-      const match = /^(\w+): (.*)$/s.exec(message);
-      const field = FIELD_BY_MESSAGE[match?.[1] ?? ''];
-      const hit = drafts.filter(draft => field ? draft.save && draft.field === field : isWaiting(draft));
+    fail(request, message) {
+      const hit = drafts.filter(draft => draft.save && draft.field === FIELD_BY_REQUEST[request]);
       for (const draft of hit) {
-        draft.error = field ? match![2]! : message;
-        if (field) { endSave(draft); continue; }
-        // Nothing ties this error to the save, so its reply may still come.
-        clearTimeout(draft.save!.timer);
-        draft.save!.waiting = false;
+        draft.error = message;
+        endSave(draft);
       }
       return hit.length > 0;
     },

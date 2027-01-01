@@ -1,8 +1,6 @@
 import { describe, test, expect } from "bun:test";
-import {
-  evaluate,
-  buildEvaluatorContext,
-} from "../../src/interpreter/evaluator/index.js";
+import { evaluate } from "../../src/interpreter/evaluator/scanner.js";
+import { buildEvaluatorContext } from "../../src/interpreter/evaluator/context.js";
 
 const fullMsgs = [
   { role: "user" as const, content: "u0", createdAt: 1 },

@@ -4,17 +4,7 @@ import type {
   LumirealmUserOverrides,
   RisuPayload,
   StoredRegexScript,
-} from './types.js';
-
-export class RisuCompatUnsupportedError extends Error {
-  override readonly name = 'RisuCompatUnsupportedError';
-  constructor(
-    readonly feature: string,
-    readonly reason: string,
-  ) {
-    super(`risu-compat: ${feature} is unsupported (${reason})`);
-  }
-}
+} from '../core/payload/types.js';
 
 export class RisuCompatVersionError extends Error {
   override readonly name = 'RisuCompatVersionError';
@@ -44,13 +34,11 @@ export class RisuConsentRequiredError extends Error {
   }
 }
 
-/** Capabilities this extension version is confirmed to handle faithfully. */
-export const SUPPORTED_HOST_FEATURES = new Set<string>([
+const SUPPORTED_HOST_FEATURES = new Set<string>([
   'alertSelect',
 ]);
 
-// Card asks for these; warn but still load.
-export const DEGRADED_HOST_FEATURES = new Set<string>([
+const DEGRADED_HOST_FEATURES = new Set<string>([
   'utilityBot',
   'displayTriggerSemantics',
 ]);
@@ -85,7 +73,7 @@ export function buildLumirealmData(
   emotionIndex: Readonly<Record<string, AssetIndexEntry>> = {},
   importedAt: number = Date.now(),
   userOverrides: LumirealmUserOverrides = {},
-  source?: import('./types.js').LumirealmStoredSource,
+  source?: import('../core/payload/types.js').LumirealmStoredSource,
   translatorSchemaVersion?: number,
 ): LumirealmCharacterData {
   return {
@@ -101,7 +89,6 @@ export function buildLumirealmData(
       at_actions: payload.at_actions,
       additional_assets: payload.additional_assets,
       emotion_images: payload.emotion_images,
-      // Restored after refactor regression; see core/payload/types.ts LumirealmCharacterData.payload.
       background_html: payload.background_html,
       ...(typeof payload.background_html_source === "string"
         ? { background_html_source: payload.background_html_source }

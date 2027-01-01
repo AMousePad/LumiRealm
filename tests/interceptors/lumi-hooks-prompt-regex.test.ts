@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import type { InterceptorContextDTO, InterceptorHandler, LlmMessageDTO } from 'lumiverse-spindle-types';
 
 import type { LlmMessage } from '../../src/adapters/spindle-extras.js';
-import type { RegexCoreScript } from '../../src/display/regex-core.js';
+import type { RegexCoreScript } from '../../src/core/regex/regex-core.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
 import type { PrebuiltPipelineInput } from '../../src/interceptors/prompt-regex-apply.js';

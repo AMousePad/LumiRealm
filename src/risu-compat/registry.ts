@@ -1,6 +1,6 @@
 import type { MacroHandler } from "../core/cbs/index.js";
 
-export interface HandlerRegistration {
+interface HandlerRegistration {
   readonly name: string;
   readonly handler: MacroHandler;
   readonly description: string;
@@ -8,7 +8,7 @@ export interface HandlerRegistration {
   readonly scoped: boolean;
 }
 
-export class HandlerRegistry {
+class HandlerRegistry {
   private readonly byName = new Map<string, HandlerRegistration>();
 
   register(reg: HandlerRegistration): void {
@@ -29,11 +29,9 @@ export class HandlerRegistry {
     return Array.from(this.byName.values());
   }
 
-  /** Count of registered handlers. */
   size(): number {
     return this.byName.size;
   }
 }
 
-/** Singleton registry. Construct a fresh instance in tests to avoid cross-test contamination. */
 export const registry = new HandlerRegistry();

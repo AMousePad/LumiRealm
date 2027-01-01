@@ -9,16 +9,8 @@ export interface LumiBundle {
   readonly regexScripts: readonly LumiRegexScript[];
   readonly risuPayload: RisuPayload | null;
   readonly assets: ReadonlyMap<string, Uint8Array>;
-  /**
-   * Canonical avatar bytes from the source bundle when the format provides one
-   * unambiguously (JPEG preview from .charx polyglot; the source PNG itself
-   * for PNG cards). When set, importCard's pickAvatar prefers this over
-   * scanning the asset map. Avoids picking a random sprite as the avatar.
-   */
   readonly preferredAvatar: { readonly data: Uint8Array; readonly mime: string; readonly filename: string } | null;
   readonly pendingSvgRasters: readonly SvgRasterTask[];
-  /** Aggregate counts from per-entry decorator parsing. Importer logs once
-   *  per import (only when `decorators_seen > 0`). */
   readonly decoratorStats: {
     readonly entries_with_decorators: number;
     readonly decorators_seen: number;

@@ -29,7 +29,6 @@ export interface DiagnosticsHandle {
   readonly root: HTMLElement;
   sync(): void;
   handleBackendMessage(msg: BackendToFrontend): void;
-  /** Sends a lost change again and asks for the current state. */
   onReconnect(): void;
   destroy(): void;
 }
@@ -57,7 +56,7 @@ export function mountDiagnostics({ store, sendToBackend, log }: DiagnosticsDeps)
     }
     change({ enabled: checked });
   });
-  const chatData = switchField('Include chat data', 'Off: message content and page HTML are redacted. On: everything is captured as is.', false, checked => change({ includeChatData: checked }));
+  const chatData = switchField('Include chat data', 'Off: message content and page HTML are redacted. The page address and its stylesheets are still included. On: everything is captured as is.', false, checked => change({ includeChatData: checked }));
   const level = createSearchableSelect({
     items: LEVELS, value: DEFAULT_LOG_LEVEL, searchPlaceholder: 'Search levels…', emptyMessage: 'No matches',
     onChange: value => { if (isLogThreshold(value)) change({ level: value }); },
@@ -77,7 +76,6 @@ export function mountDiagnostics({ store, sendToBackend, log }: DiagnosticsDeps)
 
   const root = el('div', 'lr-stack lr-columns', logging, captures);
 
-  // The worker and the page keep separate buffers that only meet in the download.
   function totals(): { events: number; bytes: number } {
     const local = logStore.getState();
     return { events: backend.events + local.eventCount, bytes: backend.bytes + local.bufferBytes };

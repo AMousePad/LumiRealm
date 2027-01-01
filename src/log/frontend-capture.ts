@@ -1,6 +1,3 @@
-// Console shim, DOM/CSS snapshot, bundle download.
-// Pairs with store.ts and the backend log_request_export round-trip.
-
 import { logStore, redact } from './store.js';
 import type { LogEventWire } from '../types/messages.js';
 import type { HostBuildReport } from '../util/version-check.js';
@@ -26,7 +23,7 @@ export function installConsoleCapture(): void {
     const original = console[m] as (...args: unknown[]) => void;
     originalConsole[m] = original.bind(console);
     (console as unknown as Record<string, (...args: unknown[]) => void>)[m] = (...args: unknown[]) => {
-      try { originalConsole[m]?.(...args); } catch { /* */ }
+      try { originalConsole[m]?.(...args); } catch { }
       try {
         const level = methodToLevel(m);
         if (!logStore.shouldEmit(level)) return;
@@ -96,7 +93,7 @@ function sanitizeNode(node: Node): void {
   for (const child of Array.from(node.childNodes)) sanitizeNode(child);
 }
 
-export function captureDomSnapshot(includeChatData: boolean): string | null {
+function captureDomSnapshot(includeChatData: boolean): string | null {
   if (!includeChatData) return null;
   const fragments: string[] = [];
   const seen = new WeakSet<Element>();
@@ -109,18 +106,18 @@ export function captureDomSnapshot(includeChatData: boolean): string | null {
         const cloned = el.cloneNode(true) as Element;
         sanitizeNode(cloned);
         fragments.push(`<!-- ${sel} -->\n${cloned.outerHTML}`);
-      } catch { /* skip on serialization errors */ }
+      } catch { }
     }
   }
   return fragments.length > 0 ? fragments.join('\n\n') : null;
 }
 
-export interface StylesheetCapture {
+interface StylesheetCapture {
   readonly source: string;
   readonly css: string;
 }
 
-export function captureStylesheets(): readonly StylesheetCapture[] {
+function captureStylesheets(): readonly StylesheetCapture[] {
   const out: StylesheetCapture[] = [];
   for (let i = 0; i < document.styleSheets.length; i++) {
     const sheet = document.styleSheets[i];

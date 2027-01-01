@@ -4,7 +4,7 @@ import type { RuntimeServiceCall } from '../../src/frontend-lua/services';
 import type { RuntimeConfig, RuntimeStateDto } from '../../src/frontend-lua/state-contract';
 import { setupFrontendLua } from '../../src/frontend-lua/frontend';
 import { getDisplaySnapshot } from '../../src/display/snapshot';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store';
 import { snapshot } from '../helpers/display-lua-fixture';
 
 const cleanups: (() => void)[] = [];

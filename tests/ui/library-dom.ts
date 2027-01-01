@@ -55,7 +55,6 @@ export function mount(mountLibrary: (opts: LibraryOptions) => Panel, options: Pa
   };
 }
 
-/** Finds a button by its visible text or its accessible name. */
 export function button(name: string, scope: ParentNode = document): HTMLButtonElement {
   const found = [...scope.querySelectorAll('button')].find(node => node.textContent?.trim() === name || node.getAttribute('aria-label') === name);
   if (!found) throw new Error(`No button "${name}" among: ${[...scope.querySelectorAll('button')].map(node => node.textContent?.trim() || node.getAttribute('aria-label')).join(', ')}`);

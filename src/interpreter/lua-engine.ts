@@ -25,7 +25,7 @@ export class LuaCallbackError extends Error {
   }
 }
 
-export class LuaInitializationError extends Error {
+class LuaInitializationError extends Error {
   constructor(cause: unknown) {
     super(`Lua engine initialization failed: ${String(cause)}`, { cause });
     this.name = 'LuaInitializationError';
@@ -54,7 +54,6 @@ interface EngineState {
   synchronize?: ((refresh?: boolean) => Promise<void>) | undefined;
 }
 
-// Guards copied from Risu's runScripted declarations; asynchronous denials remain promises.
 const safeApis = new Set([
   'stopChat', 'alertError', 'alertNormal', 'alertInput', 'alertSelect', 'alertConfirm',
   'setChat', 'setChatRole', 'cutChat', 'removeChat', 'addChat', 'insertChat',
@@ -98,7 +97,6 @@ export function createLuaExecutor(getFactory: () => Promise<LuaFactory>) {
         current.engine?.global.close();
         try { current.engine = await (await getFactory()).createEngine({ injectObjects: true, enableProxy: false }); }
         catch (cause) { delete current.code; delete current.engine; throw new LuaInitializationError(cause); }
-        // Risu records the source before doString, including a failed initialization.
         current.code = code;
         const listeners = current.listeners = new Set<unknown>();
         current.engine.global.set('__registerEditListener', (type: unknown) => { listeners.add(type); });
@@ -115,10 +113,8 @@ export function createLuaExecutor(getFactory: () => Promise<LuaFactory>) {
               if (lowApis.has(name) && !access.lowIds.has(args[0])) return;
               if ((name === 'setChatVar' || name === 'setChatVarChanged')
                 && !access.safeIds.has(args[0]) && !access.displayIds.has(args[0])) return;
-              // runScripted checks the source-loading invocation's data here, not desc.
               if (name === 'setDescription' && typeof (opts.data ?? '') !== 'string') throw new Error('Invalid data type');
             }
-            // Risu's stopChat captures the invocation that installed this source.
             if (name === 'stopChat') return value(...args);
             const result = (current.globals[name] as (...values: unknown[]) => unknown)(...args);
             if (!(result instanceof Promise) || (!current.synchronize && !current.signal)) return result;

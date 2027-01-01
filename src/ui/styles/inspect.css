@@ -15,7 +15,6 @@
 
 .lr-inspect .lr-notice .lr-actions > .lr-select { flex: 1 1 160px; }
 
-/* Creator notes */
 .lr-inspect-notes { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
 .lr-inspect-notes > * { margin: 0; max-width: 100%; }
 .lr-inspect-notes :is(h1, h2, h3, h4, h5, h6) { margin: 6px 0 0; font-size: 13px; font-weight: 600; line-height: 1.4; }
@@ -34,7 +33,6 @@
 .lr-inspect-notes table { display: block; overflow-x: auto; border-collapse: collapse; }
 .lr-inspect-notes :is(th, td) { padding: 5px 8px; border: 1px solid var(--lr-line); text-align: left; }
 
-/* Code editors */
 .lr-editor { display: grid; gap: 10px; min-width: 0; }
 .lr-editor-foot > .lr-actions { margin-left: auto; }
 .lr-editor-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
@@ -42,7 +40,7 @@
 .lr-editor-state[data-tone=warn] { color: var(--lr-warn-text); }
 .lr-editor-state[data-tone=bad] { flex-basis: 100%; color: var(--lr-bad-text); }
 
-/* Assets. The grid scrolls on its own, and the page only scrolls when the drawer is too short for it. */
+/* The grid scrolls on its own, and the page only scrolls when the drawer is too short for it. */
 .lr-inspect-fill, .lr-inspect-fill > .lr-inspect { display: flex; flex-direction: column; }
 .lr-inspect-fill { padding-bottom: 0; }
 .lr-inspect-fill > .lr-inspect { flex: 1 0 auto; height: 0; min-height: 420px; }
@@ -81,7 +79,6 @@
 .lr-tile-rename .lr-button { flex: 1; min-width: 0; padding-inline: 4px; }
 .lr-tile-note { color: var(--lr-bad-text); font-size: 10px; line-height: 1.35; }
 
-/* Lore */
 .lr-lore-bar { justify-content: space-between; }
 .lr-lore-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--lr-muted); font-size: 11px; }
 .lr-lore-legend > span { display: inline-flex; align-items: center; gap: 6px; }

@@ -11,29 +11,21 @@ interface PendingWrite {
 export interface EditsOptions {
   readonly read: (key: string) => Stored;
   readonly send: (key: string, value: string) => void;
-  /** Called after a write went unanswered for CONFIRM_MS and was marked as failed. */
   readonly onUnconfirmed: (key: string) => void;
-  /** Whether failed input goes back into a field. Other controls return to the saved value. */
   readonly keepsText: (key: string) => boolean;
-  /** Whether a saved value can be read back under the same key at all. */
-  readonly confirmable?: (key: string) => boolean;
-  /** Whether saving this value leaves another one in effect, so that any push after it counts as the answer. */
   readonly yields?: (key: string, value: string) => boolean;
 }
 
-/** Typed and sent values that the backend has not confirmed, layered over the stored ones. */
 export class Edits {
   /** Moving a focused field fires blur, which must not count as leaving it. */
   paused = false;
   readonly #drafts = new Map<string, string>();
   readonly #pending = new Map<string, PendingWrite>();
   readonly #failed = new Map<string, string>();
-  /** Last value sent per key and not seen stored since, so a late error can still name what was lost. */
   readonly #sent = new Map<string, string>();
 
   constructor(private readonly options: EditsOptions) {}
 
-  /** What is saved, or is being saved. */
   saved(key: string): Stored {
     return this.#pending.get(key)?.values.at(-1) ?? this.options.read(key);
   }
@@ -86,6 +78,7 @@ export class Edits {
     this.revert(key);
     const pending = this.#pending.get(key) ?? { base: this.options.read(key), values: [], timer: undefined };
     pending.values.push(value);
+    this.#pending.delete(key);
     this.#pending.set(key, pending);
     this.#dispatch(key, pending, value);
   }
@@ -102,12 +95,10 @@ export class Edits {
   #dispatch(key: string, pending: PendingWrite, value: string): void {
     this.#sent.set(key, value);
     clearTimeout(pending.timer);
-    if (this.options.confirmable?.(key) ?? true) {
-      pending.timer = setTimeout(() => {
-        this.fail(key);
-        this.options.onUnconfirmed(key);
-      }, CONFIRM_MS);
-    }
+    pending.timer = setTimeout(() => {
+      this.fail(key);
+      this.options.onUnconfirmed(key);
+    }, CONFIRM_MS);
     this.options.send(key, value);
   }
 
@@ -116,10 +107,7 @@ export class Edits {
     this.#pending.delete(key);
   }
 
-  /**
-   * Call after new values arrived. An unrelated push can still carry the value from before a write.
-   * Returns writes that were reported as failed but turn out to be saved.
-   */
+  // A push can still carry the value from before a write, so it does not prove that the write failed.
   settle(): [key: string, value: string][] {
     for (const [key, pending] of this.#pending) {
       const stored = this.options.read(key);

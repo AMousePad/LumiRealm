@@ -3,9 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// The setvar family follows Risu's mode model: rmVar (display) hides, runVar
-// (runCurrentChatFunction) executes, every other pass re-emits the literal.
-
 function get(name: string) {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -111,7 +108,7 @@ describe("tempvar / settempvar (Risu cbs tempvar/settempvar)", () => {
     const ctx = makeMockContext();
     get("settempvar")(ctx, ["t", "TEMP"], "");
     expect(get("tempvar")(ctx, ["t"], "")).toBe("TEMP");
-    expect(get("getvar")(ctx, ["t"], "")).toBe(""); // local unaffected
+    expect(get("getvar")(ctx, ["t"], "")).toBe("");
   });
 });
 

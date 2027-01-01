@@ -1,6 +1,6 @@
-import { createDisplayDelivery } from '../../src/state/display-delivery';
-import { assembleRuntimeConfig } from '../../src/state/display-snapshot-assembly';
-import { readTogglePreferences } from '../../src/state/toggle-preferences';
+import { createDisplayDelivery } from '../../src/state/display/display-delivery';
+import { assembleRuntimeConfig } from '../../src/state/display/display-snapshot-assembly';
+import { readTogglePreferences } from '../../src/state/variables/toggle-preferences';
 import type { ActiveCard } from '../../src/interpreter/dispatch';
 
 const globals = globalThis as { spindle?: unknown };

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { runPipeline } from '../../src/interpreter/evaluator/pipeline.js';
 
-// Risu's blockStartMatcher and registerCBS(calc), through risuChatParser.
 const cases = [
   ['a{{#ignore}}hidden{{/ignore}}b', 'a{{#ignore}}hidden{{/ignore}}b'],
   ['{{#ignore}}A {{char}} B{{/ignore}}', '{{#ignore}}A Character B{{/ignore}}'],

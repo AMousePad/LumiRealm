@@ -254,11 +254,11 @@ describe('local toggles', () => {
     const h = loaded();
     h.values(3, { global: BASE }, { localToggles: { enabled: true, pinned: ['toggle_bgm'] } });
     pins(h)[0]!.click();
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     expect(h.root.querySelector('[role=alert]')!.textContent).toContain('"Unpin Background music" was not saved');
     expect(pinnedLabels(h)).toEqual(['Background music']);
     local(h).click();
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     expect(local(h).checked).toBe(true);
   });
 
@@ -296,10 +296,10 @@ describe('local toggles', () => {
 describe('failures', () => {
   test('a failed switch goes back to the saved value and says so', () => {
     const h = loaded();
-    h.push({ type: 'error', message: 'set toggle failed: from another window' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: from another window' });
     expect(h.root.querySelector('[role=alert]')).toBeNull();
     h.control('Background music').click();
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     const alert = h.root.querySelector('[role=alert]')!;
     expect(alert.textContent).toContain('"Background music" was not saved');
     expect(alert.textContent).toContain('disk full');
@@ -314,7 +314,7 @@ describe('failures', () => {
     const track = h.control('Track');
     type(track, 'B');
     leave(track);
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     expect(track.value).toBe('B');
     h.take();
     track.focus();
@@ -385,6 +385,45 @@ test('the translate switch swaps labels, options and sources in place without to
   }
 });
 
+test('unanswered writes are repeated in the order they were last made', () => {
+  const h = loaded();
+  h.control('Background music').click();
+  h.root.querySelector<HTMLInputElement>('input[aria-label="Local Toggles"]')!.click();
+  h.control('Background music').click();
+  h.take();
+  h.panel.onReconnect!();
+  expect(h.take().slice(0, 2).map(msg => msg.type)).toEqual(['set_local_toggles', 'set_toggle']);
+});
+
+test.each([
+  ['request_toggle_definitions', 'toggles'], ['request_variables_snapshot', 'variables'],
+] as const)('a failed %s is shown with a retry until the answer comes', (request, what) => {
+  const h = mount();
+  h.take();
+  h.push({ type: 'error', request, message: 'unreadable' });
+  expect(h.root.querySelector('[role=alert]')!.textContent).toContain(`Could not load the ${what}`);
+  h.button('Try again').click();
+  expect(h.take().map(msg => msg.type)).toEqual(['request_toggle_definitions', 'request_variables_snapshot']);
+  h.push({ type: 'error', request, message: 'unreadable' });
+  if (what === 'toggles') h.definitions(TOGGLES);
+  else h.values(2, { global: BASE });
+  expect(h.root.querySelector('[role=alert]')).toBeNull();
+});
+
+test('a load failure leaves the message about an unsaved change alone, and other chats are ignored', () => {
+  const h = loaded();
+  h.control('Background music').click();
+  h.push({ type: 'error', request: 'set_toggle', chatId: 'chat-a', message: 'set_toggle: disk full' });
+  h.push({ type: 'error', request: 'request_variables_snapshot', chatId: 'chat-b', message: 'unreadable' });
+  expect(h.root.querySelectorAll('[role=alert]')).toHaveLength(1);
+  h.push({ type: 'error', request: 'request_variables_snapshot', chatId: 'chat-a', message: 'unreadable' });
+  h.push({ type: 'error', request: 'request_toggle_definitions', chatId: 'chat-a', message: 'unreadable' });
+  expect([...h.root.querySelectorAll('[role=alert]')].map(node => node.querySelector('strong')!.textContent))
+    .toEqual(['"Background music" was not saved', 'Could not load the toggles', 'Could not load the variables']);
+  h.values(3, { global: BASE });
+  expect(h.root.querySelectorAll('[role=alert]')).toHaveLength(2);
+});
+
 describe('unconfirmed writes', () => {
   let timers: ReturnType<typeof holdTimers>;
   beforeEach(() => { timers = holdTimers(CONFIRM_MS); });
@@ -422,7 +461,7 @@ describe('unconfirmed writes', () => {
     const h = loaded();
     h.control('Background music').click();
     h.open('chat-b');
-    h.push({ type: 'error', message: 'set toggle failed: disk full' });
+    h.push({ type: 'error', request: 'set_toggle', message: 'set_toggle: disk full' });
     timers.elapse();
     expect(alert(h)).toBeNull();
   });

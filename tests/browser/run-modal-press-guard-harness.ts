@@ -5,7 +5,6 @@ const built = await Bun.build({ entrypoints: ['src/ui/modal-press-guard.ts'], ta
 assert(built.success, built.logs.join('\n'));
 const guardSource = (await built.outputs[0]!.text()).replace(/export\s*\{[^}]*\};?/, '');
 
-// Same backdrop, dialog and click rule as the host's showModal.
 const page_html = `<!doctype html><body style="margin:0"><div id="backdrop" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center">
   <div id="dialog" style="width:300px;height:200px;background:#ccc"><div id="header" style="height:40px">title</div>
     <div id="body"><div id="root"><p id="text">Some selectable text in the dialog</p><button id="inner">inner</button></div></div></div></div></body>`;
@@ -46,7 +45,6 @@ for (const engine of [chromium, firefox]) {
     assert.equal(await closed(), 0, 'a text drag released on the backdrop stays open');
     await drag('#header', 20, 20);
     assert.equal(await closed(), 0, 'a header drag released on the backdrop stays open');
-    // Headless Firefox delivers no release outside the viewport, which leaves the mouse held for later steps.
     if (engine === chromium) {
       await drag('#text', -50, -50);
       assert.equal(await closed(), 0, 'a drag released outside the window stays open');

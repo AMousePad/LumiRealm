@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { LlmMessageDTO, LlmMessagePartDTO } from 'lumiverse-spindle-types';
 import type { TriggerScript } from '../../src/core/schemas/triggerscript.js';
-import type { RegexCoreScript } from '../../src/display/regex-core.js';
-import type { DispatchData, HostApi, ScriptNS } from '../../src/interpreter/host.js';
+import type { RegexCoreScript } from '../../src/core/regex/regex-core.js';
+import type { HostApi } from '../../src/interpreter/host.js';
+import type { DispatchData, ScriptNS } from '../../src/interpreter/runtime/types.js';
 import { runListenEditChain } from '../../src/interpreter/listen-edit.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
 import { runRequestTriggerChain } from '../../src/interpreter/request-trigger-runner.js';

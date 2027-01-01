@@ -1,4 +1,4 @@
-import type { RisuCompatSettings } from '../../src/state/settings-store.js';
+import type { RisuCompatSettings } from '../../src/state/settings/settings-store.js';
 import type { AuxDebugCaptureEvent } from '../../src/interpreter/runtime/dispatch-context.js';
 import type { TriggerTemplateContext } from '../../src/interpreter/runtime/template.js';
 
@@ -38,9 +38,6 @@ export interface BuildDispatchSeamsArgs {
   readonly moduleLorebooks?: readonly unknown[];
 }
 
-// Single source of truth for the dispatch-context / runtime-opts shape that
-// `withDispatchContext`, `makeRisuTriggerRuntime`, and listenEdit chains share.
-// Adding a new sampler or routing field touches one place instead of four.
 export function buildDispatchSeams(args: BuildDispatchSeamsArgs): DispatchSeams {
   let templateContext: ReturnType<TriggerTemplateContext> | undefined;
   const seams: {

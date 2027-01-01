@@ -4,8 +4,6 @@ export const ISLAND_TRIGGER_PREFIX = `<style data-risu-island-trigger></style>`;
 const ISLAND_MERGE_OPEN = `<div data-risu-island-merge style="display:contents">`;
 const WRAP_TRAILING_CLOSE_RE = /<\/div\s*>\s*$/i;
 
-// Migration inverse of the retired per-rule island wrapping. Unrecognized
-// shapes return unchanged so user-edited rows are never corrupted.
 export function stripLegacyIslandWrappers(replaceString: string): string {
   let out = replaceString;
   if (out.startsWith(STYLE_WRAP_OPEN)) {

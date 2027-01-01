@@ -43,7 +43,6 @@ try {
   bytes.set([0x89, 0x50, 0x4e, 0x47]);
   await Bun.write(join(directory, 'images', 'original.png'), bytes);
   getDb().run("INSERT INTO images VALUES ('original', 'user', 'original.png', 'image/png')");
-  // Hono middleware supplies the same authenticated user used by the worker.
   const { Hono } = await import(pathToFileURL(join(root, 'node_modules/hono/dist/index.js')).href);
   const app = new Hono();
   app.use('*', (c: any, next: () => Promise<void>) => { c.set('userId', 'user'); return next(); });

@@ -1,6 +1,6 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { RegexCoreScript } from '../display/regex-core.js';
+import type { RegexCoreScript } from '../core/regex/regex-core.js';
 import type { PrebuiltPipelineInput } from './prompt-regex-apply.js';
 import type { LlmMessage } from '../adapters/spindle-extras.js';
 import type { RegexRunnerReply } from '../regex-runner.js';
@@ -14,10 +14,8 @@ const RUNNER_KEY = 'singleton';
 const PROMPT_REGEX_TIMEOUT_MS = 30_000;
 
 const STARTUP_TIMEOUT_MS = 10_000;
-// Above PROMPT_REGEX_TIMEOUT_MS so the per-request dispatch timeout is the binding
-// kill. A catastrophic regex blocks the runner thread synchronously and stops the
-// heartbeat, so an equal heartbeat budget would let the host watchdog preempt the
-// dispatch timeout (it measures from the last heartbeat, ~one interval early).
+// Must exceed PROMPT_REGEX_TIMEOUT_MS: a catastrophic regex blocks the heartbeat, and the host watchdog would
+// otherwise fire before the request timeout.
 const HEARTBEAT_TIMEOUT_MS = 45_000;
 
 export interface RunnerClientDeps {
@@ -131,7 +129,7 @@ export function createPromptRegexRunnerClient(deps: RunnerClientDeps) {
     handle = null;
     handleProcessId = null;
     if (dead) {
-      void dead.stop({ reason: 'prompt-regex runner fault' }).catch(() => { /* host force-terminates */ });
+      void dead.stop({ reason: 'prompt-regex runner fault' }).catch(() => { });
     }
   }
 
@@ -193,5 +191,3 @@ export function createPromptRegexRunnerClient(deps: RunnerClientDeps) {
 
   return { dispatch, warmUp };
 }
-
-export type PromptRegexRunnerClient = ReturnType<typeof createPromptRegexRunnerClient>;

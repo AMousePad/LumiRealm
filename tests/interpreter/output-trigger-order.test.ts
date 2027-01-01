@@ -2,9 +2,9 @@ import { frontendExecutorFor } from '../helpers/frontend-executor.js';
 import { basicTriggerContext } from '../helpers/trigger-runtime.js';
 import { describe, expect, test } from 'bun:test';
 import { prepareTriggers } from '../../src/interpreter/dispatcher.js';
-import { createTriggerDispatcher } from '../../src/state/trigger-dispatch.js';
+import { createTriggerDispatcher } from '../../src/state/chat/trigger-dispatch.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
-import type { RisuPayload } from '../../src/core/payload/index.js';
+import type { RisuPayload } from '../../src/core/payload/types.js';
 
 describe('output lifecycle order', () => {
   test('stores editOutput result before structured output trigger reads chat', async () => {
@@ -38,7 +38,6 @@ describe('output lifecycle order', () => {
         get: async () => ({ id: 'character', world_book_ids: [] }),
         update: async () => {},
       },
-      // makeSpindleHost dereferences generate.raw eagerly (newest-host-only contract).
       generate: { raw: async () => ({ content: '' }) },
       personas: { getActive: async () => null },
     };

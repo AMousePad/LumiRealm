@@ -1,19 +1,16 @@
-// Mirror of Risu's runVar pass (runCurrentChatFunction), but strips ONLY the
-// setvar family from stored message text (leaving other macros raw for our
-// per-render display), so the strip itself makes each message-version run once.
-
 import { normalizeMacroName } from "../../core/cbs/index.js";
 
-// Exactly Risu's runVar-gated macros (cbs.ts setvar/addvar/setdefaultvar).
-// deletevar/flushvar/setchatvar are NOT Risu CBS macros, they stay literal in
-// message text there, so they must stay literal here too.
+// Only the macros Risu gates on runVar. The other variable macros are not Risu CBS and stay literal in
+// message text.
 const SETVAR_FAMILY = new Set(
   ["setvar", "addvar", "setdefaultvar"].map(normalizeMacroName),
 );
 
 export function hasSetvarFamily(text: string): boolean {
-  if (!text.includes("{{")) return false;
-  return /\{\{\s*(?:setvar|addvar|setdefaultvar|set_var|add_var|set_default_var)\s*:/i.test(text);
+  for (const [, name] of text.matchAll(/\{\{([^:{}]*):/g)) {
+    if (SETVAR_FAMILY.has(normalizeMacroName(name!))) return true;
+  }
+  return false;
 }
 
 function leafName(inner: string): string {
@@ -21,8 +18,6 @@ function leafName(inner: string): string {
   return normalizeMacroName(colon === -1 ? inner : inner.slice(0, colon));
 }
 
-// execSpan runs the full `{{...}}` span through the evaluator (commit + persist),
-// executing the mutation and returning its output ("" for the setvar family).
 export function stripSetvarSpans(
   text: string,
   execSpan: (span: string) => string,
@@ -35,8 +30,6 @@ export function stripSetvarSpans(
   const n = text.length;
   while (i < n) {
     if (text[i] === "{" && text[i + 1] === "{") {
-      // Match the close tracking nested {{ }} so a setvar with a nested arg macro
-      // is treated as one span.
       let depth = 1;
       let j = i + 2;
       while (j < n && depth > 0) {
@@ -44,7 +37,7 @@ export function stripSetvarSpans(
         if (text[j] === "}" && text[j + 1] === "}") { depth -= 1; j += 2; continue; }
         j += 1;
       }
-      if (depth !== 0) { out += text.slice(i); break; } // unbalanced, emit rest verbatim
+      if (depth !== 0) { out += text.slice(i); break; }
       const span = text.slice(i, j);
       const inner = text.slice(i + 2, j - 2);
       const marker = inner[0];

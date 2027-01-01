@@ -23,7 +23,6 @@ export interface RisuPayload {
   readonly lua_scripts: readonly string[];
   readonly at_actions: readonly unknown[];
   readonly background_html: string | null;
-  // Seeded from background_html at import; user/agent authoring surface.
   readonly background_html_source?: string;
   readonly module_background_embedding?: string;
   readonly virtualscript: string | null;
@@ -78,17 +77,11 @@ export interface AssetIndexEntry {
   readonly ext?: string;
 }
 
-export function cardStoragePath(characterId: string): string {
-  return `risu-compat/characters/${characterId}.json`;
-}
-
 export interface LumirealmUserOverrides {
   readonly utility_bot_override?: boolean;
   readonly low_level_access_granted?: boolean;
   readonly consent_acknowledged_at?: number;
   readonly default_variables_overrides?: Readonly<Record<string, string>>;
-  /** Risu-parity master string for defaults, parsed via `parseKeyValue` at runtime.
-   *  Takes precedence over the card-side baseline when set. */
   readonly default_variables_text?: string;
   readonly attached_module_ids?: readonly string[];
   readonly attached_module_world_books?: Readonly<Record<string, string>>;
@@ -101,10 +94,8 @@ export interface LumirealmCharacterData {
   readonly imported_at: number;
   readonly extension_version: string;
   readonly translator_version: string;
-  // Lazy retranslation on chat-open fires when stored < current.
   readonly translator_schema_version?: number;
   readonly display_owner?: boolean;
-  // Pre-translation Risu source, lets us re-translate without the .charx.
   readonly source?: LumirealmStoredSource;
   readonly payload: {
     readonly triggers: readonly unknown[];
@@ -113,7 +104,6 @@ export interface LumirealmCharacterData {
     readonly additional_assets: readonly RisuAsset[];
     readonly emotion_images: readonly RisuAsset[];
     readonly background_html: string | null;
-    /** Pre-translate raw, viewer textarea seeds from this when set. */
     readonly background_html_source?: string | null;
     readonly utility_bot: boolean;
     readonly scriptstate_defaults: Readonly<Record<string, string>>;
@@ -128,17 +118,17 @@ export interface LumirealmCharacterData {
   readonly translations?: CharacterTranslations;
 }
 
-// Outer key = target language code, display-only browser-translated cache.
-export interface CharacterTranslations {
+interface CharacterTranslations {
   readonly [lang: string]: CharacterLangTranslation | undefined;
 }
 
-export interface CharacterLangTranslation {
+interface CharacterLangTranslation {
   readonly name?: string;
   readonly lorebook?: Readonly<Record<string, CharacterEntryTranslation>>;
+  readonly toggles?: Readonly<Record<string, string>>;
 }
 
-export interface CharacterEntryTranslation {
+interface CharacterEntryTranslation {
   readonly comment?: string;
 }
 
@@ -150,12 +140,7 @@ export interface LumirealmStoredSource {
   readonly path_to_image_id: Readonly<Record<string, string>>;
 }
 
-// Domain-specific versions live in `migrations/character.ts` and
-// `migrations/module.ts`. This shared constant is kept as the max of
-// both for any caller that genuinely doesn't care which domain.
-export const CURRENT_TRANSLATOR_SCHEMA_VERSION = 5;
-
-export interface PortalCandidate {
+interface PortalCandidate {
   readonly id: string;
   readonly source:
     | { readonly kind: "regex_rule"; readonly sort_order: number; readonly find_regex_preview: string }
@@ -167,7 +152,5 @@ export interface PortalCandidate {
   readonly heuristic_decision: "portal" | "inline";
   readonly analyzer_version: number;
 }
-
-export const PORTAL_ANALYZER_VERSION = 1 as const;
 
 export const LUMIREALM_EXT_KEY = 'lumirealm' as const;

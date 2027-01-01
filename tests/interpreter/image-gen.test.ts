@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
-import type { DispatchData, HostApi, ScriptNS } from '../../src/interpreter/host.js';
+import type { HostApi } from '../../src/interpreter/host.js';
+import type { DispatchData, ScriptNS } from '../../src/interpreter/runtime/types.js';
 
 function scriptNs(): ScriptNS {
   return {

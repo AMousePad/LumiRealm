@@ -2,7 +2,6 @@ import { describe, test, expect } from "bun:test";
 import { mapRegex } from "../../src/core/mappers/regex.js";
 import type { CustomScript } from "../../src/core/schemas/customscript.js";
 
-// Deterministic test doubles.
 let uuidCounter = 0;
 const fakeUuid = () => `uuid-${++uuidCounter}`;
 const fakeNow = () => 1_700_000_000_000;
@@ -34,7 +33,6 @@ describe("mapRegex — phase table", () => {
     expect(r.rows[0]!.disabled).toBe(false);
     expect(r.rows[0]!.scope).toBe("character");
     expect(r.rows[0]!.scope_id).toBe("C");
-    // editinput only applies to the pending user message — mimic with depth=0.
     expect(r.rows[0]!.max_depth).toBe(0);
   });
 
@@ -43,8 +41,6 @@ describe("mapRegex — phase table", () => {
     const r = mapRegex([mk({ type: "editprocess", in: "a", out: "b" })], {
       characterId: "C", uuid: fakeUuid, now: fakeNow,
     });
-    // Risu's editprocess runs only on the greeting + the chat message loop in
-    // prompt assembly, never on world_info / desc / jailbreak / author note.
     expect(r.rows[0]!.placement).toEqual(["user_input", "ai_output"]);
     expect(r.rows[0]!.target).toBe("prompt");
     expect(r.rows[0]!.max_depth).toBeNull();
@@ -64,11 +60,6 @@ describe("mapRegex — phase table", () => {
     const r = mapRegex([mk({ type: "editdisplay", in: "a", out: "b" })], {
       characterId: "C", uuid: fakeUuid, now: fakeNow,
     });
-    // Risu's `processScriptFull` applies editdisplay rules to every
-    // rendered message regardless of role, with no role-based gating.
-    // Lumi's compiler gates strictly by message role, but emitting both
-    // placements matches Risu, load-bearing for v2Impersonate-injected
-    // user-role messages like a VN-builder card's `[greeting start]` flow.
     expect(r.rows[0]!.placement).toEqual(["ai_output", "user_input"]);
     expect(r.rows[0]!.target).toBe("display");
   });
@@ -87,8 +78,6 @@ describe("mapRegex — phase table", () => {
     const r = mapRegex([mk({ type: "edittrans", in: "a", out: "b" })], {
       characterId: "C", uuid: fakeUuid, now: fakeNow,
     });
-    // Risu's edittrans runs after machine translation. Lumi has no translation
-    // pipeline, so stash it disabled rather than apply it to real prompt text.
     expect(r.rows[0]!.placement).toEqual(["ai_output", "user_input"]);
     expect(r.rows[0]!.target).toBe("display");
     expect(r.rows[0]!.disabled).toBe(true);
@@ -114,8 +103,6 @@ describe("mapRegex — phase table", () => {
 });
 
 describe("mapRegex — @@action emission", () => {
-  // Expression and injection actions need LumiRealm state. Move and repeat
-  // actions are represented by one ordinary host row with neutral metadata.
   test("@@emo stashes for runtime, emits no Lumi rows", () => {
     reset();
     const r = mapRegex([mk({ type: "editoutput", in: "happy", out: "@@emo joy" })], {
@@ -235,7 +222,6 @@ describe("mapRegex — flag normalisation", () => {
 
   test("ableFlag=true + empty after normalisation → 'u'", () => {
     reset();
-    // Use chars outside Risu's whitelist "dgimsuvy".
     const r = mapRegex(
       [mk({ type: "editoutput", in: "a", out: "b", ableFlag: true, flag: "abhZ" })],
       { characterId: "C", uuid: fakeUuid, now: fakeNow },
@@ -252,17 +238,12 @@ describe("mapRegex — flag normalisation", () => {
       ],
       { characterId: "C", uuid: fakeUuid, now: fakeNow },
     );
-    // Risu sorts by order DESCENDING while Lumi reads sort_order ASC, so the
-    // order term is negated. Index tiebreak keeps unflagged rules stable.
     expect(r.rows[0]!.sort_order).toBe(0);
     expect(r.rows[1]!.sort_order).toBe(10 - 500000);
     expect(r.rows[1]!.sort_order).toBeLessThan(r.rows[0]!.sort_order);
     expect(r.rows[1]!.metadata).toMatchObject({ _risu: { order_flag: 5 } });
   });
 
-  // Flag-meta @@-actions also pass through under fd90ddf — no longer routed
-  // to skipped[]. The <move_top> token is stripped from the regex flag during
-  // normalisation but doesn't change the rule's destination.
   test("<move_top> flag-meta passes through as a regular row", () => {
     reset();
     const r = mapRegex(
@@ -433,12 +414,6 @@ describe("mapRegex — display-wrap (portal-only; no auto data-no-island)", () =
   const STYLED_PANEL =
     `<div class="panel"><style>.panel{color:red}</style><div class="btn">X</div></div>`;
 
-  // Rationale: auto-attaching `data-no-island` to styled replacements
-  // opts out of Lumi's extractHtmlIslands shadow wrap, which is also the
-  // markdown-bypass mechanism. For arbitrary card content we can't
-  // guarantee markdown safety (indented HTML/CSS becomes code blocks),
-  // so the translator emits replacements unwrapped and lets Lumi island
-  // them naturally. See mappers/regex.ts inline comment.
   test("editdisplay with <style> in replacement → NOT wrapped (lets Lumi island)", () => {
     reset();
     const r = mapRegex([mk({ type: "editdisplay", in: "★", out: STYLED_PANEL })], {

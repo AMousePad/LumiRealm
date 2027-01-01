@@ -9,7 +9,6 @@ export function calculate(
   outputVar: string,
 ): void {
   try {
-    // Risu runTrigger substitutes trigger locals before calcString evaluates parentheses.
     const resolved = vars.resolve(expression, expressionType === 'value' ? 'value' : 'var')
       .replace(/\$([a-zA-Z0-9_]+)/g, (_, name: string) => {
         const value = parseFloat(vars.getVar(name));

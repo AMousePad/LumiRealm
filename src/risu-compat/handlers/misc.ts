@@ -3,8 +3,6 @@ import { registry } from "../registry.js";
 import { formatDateTimeArgs, makeArray } from "../risu-helpers.js";
 import { base64ToBytes, bytesToBase64 } from "../../util/base64.js";
 
-// Small utility macros (Risu parity).
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Misc", scoped: false });
 }
@@ -31,7 +29,7 @@ register("xor", (_c, a) => {
 }, "XOR-encrypts a string with 0xFF and base64-encodes.");
 
 register("xordecrypt", (_c, a) => {
-  const bytes = base64ToBytes(a[0] ?? "");
+  const bytes = base64ToBytes(a[0]!);
   for (let i = 0; i < bytes.length; i++) bytes[i]! ^= 0xFF;
   return new TextDecoder().decode(bytes);
 }, "Decrypts an XOR-encrypted base64 string.");
@@ -73,11 +71,9 @@ register("hiddenkey", () => "",
 register("comment", (ctx, a) => {
   const visualize = ctx.visualize ?? !(ctx.commit || ctx.cbsContext);
   if (!visualize) return "";
-  // Preserve both authored and Risu-prefixed class selectors.
   return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
 }, "Comment macro. Shown only when the parser caller enables visualization.");
 
-// `//` inline comment.
 registry.register({
   name: "//",
   handler: () => "",
@@ -86,13 +82,12 @@ registry.register({
   scoped: false,
 });
 
-// Display-only HTML wrappers.
 register("tex", (_c, a) => `$$${a[0] ?? ""}$$`,
   "LaTeX/math block.");
 register("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`,
   "Ruby (furigana) HTML wrapper.");
 register("codeblock", (_c, a) => {
-  const code = (a[a.length - 1] ?? "")
+  const code = a[a.length - 1]!
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;")
     .replace(/</g, "&lt;").replace(/>/g, "&gt;");
   if (a.length > 1) return `<pre-hljs-placeholder lang="${a[0]}">${code}</pre-hljs-placeholder>`;
@@ -103,10 +98,8 @@ register("risu", (_c, a) => {
   return `<img src="/logo2.png" style="height:${size}px;width:${size}px" />`;
 }, "Embeds the RisuAI logo image.");
 
-// Risu emits the label raw, so card-authored HTML entity glyphs must survive (only
-// escape a bare ampersand that does not start a valid entity). Angle brackets stay
-// escaped for Lumi-sanitizer safety, matching cards that use angle-bracket
-// glyphs as nav arrows in button labels.
+// Risu emits the label raw, so its HTML entities must survive. Angle brackets stay escaped for the host
+// sanitizer.
 const BARE_AMP_RE = /&(?!#x[0-9a-fA-F]+;|#[0-9]+;|[a-zA-Z][a-zA-Z0-9]*;)/g;
 function escapeButtonLabel(s: string): string {
   return s.replace(BARE_AMP_RE, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -117,13 +110,11 @@ register("button", (_c, a) => {
   return `<button class="button-default x-risu-button-default" risu-trigger="${trigger}">${label}</button>`;
 }, "HTML button that fires the named risu-trigger when clicked.");
 
-// Frontend-reported viewport size. 0 before first report.
 register("screenwidth", (ctx) => String(ctx.screenWidth ?? 0),
   "Viewport width in pixels. Read from the frontend-reported value; 0 before the first report.");
 register("screenheight", (ctx) => String(ctx.screenHeight ?? 0),
   "Viewport height in pixels. Read from the frontend-reported value; 0 before the first report.");
 
-// Check if a module with the given namespace is attached.
 register("moduleenabled", (ctx, a) => {
   const ns = a[0] ?? "";
   if (ns.length === 0) return "0";
@@ -132,19 +123,16 @@ register("moduleenabled", (ctx, a) => {
   return "0";
 }, "Returns 1 if a module with the specified namespace is attached, 0 otherwise.");
 
-// Filter modules by namespace, return JSON array of asset names.
 register("moduleassetlist", (ctx, a) => {
   const ns = a[0] ?? "";
   if (ns.length === 0) return "";
   const map = ctx.modulesByNamespace;
   if (!map) return "";
   const list = map[ns];
-  if (!list || list.length === 0) return "";
+  if (!list) return "";
   return makeArray(list);
 }, "Returns a JSON array of asset names for the specified module namespace. Returns empty string if namespace not found.");
 
-// Subset: model fields read from ctx.aiModel, platform fields default to non-native.
-// modelformat/modelprovider/modeltokenizer still error, Lumi exposes no equivalent.
 register("metadata", (ctx, a) => {
   const key = a[0]!.toLocaleLowerCase();
   switch (key) {
@@ -156,7 +144,6 @@ register("metadata", (ctx, a) => {
     case "majorversion": case "majorver": case "major":
       return ctx.appVersion.split(".")[0] ?? "";
     case "maxcontext": return ctx.maxContext.toString();
-    // Risu splits these (app setting vs navigator); we have one source.
     case "language": case "locale": case "lang":
     case "browserlanguage": case "browserlocale": case "browserlang":
       return ctx.language;
@@ -165,12 +152,10 @@ register("metadata", (ctx, a) => {
 }, "Returns host metadata. Subset implemented — model fields read from ctx.aiModel; platform fields default to non-native; language and browserlanguage collapse to one value.");
 
 register("chatindex", (ctx) => {
-  // Reads ctx.currentMessageIndex. cbs callers set it to -1.
   const idx = ctx.currentMessageIndex;
   return idx === null ? "" : idx.toString();
 }, "Index of the current message being processed. Risu cbs() default returns -1.");
 
-// chat.fmIndex (selected alternate greeting index, -1 = default firstMessage).
 register("firstmsgindex", (ctx) => {
   const idx = ctx.character.selectedAlternateGreetingIndex;
   return String(typeof idx === "number" ? idx : -1);

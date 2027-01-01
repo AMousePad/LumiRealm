@@ -24,7 +24,7 @@ export function setupAlertModal(opts: {
     let closed = false;
     const close = openOwnedModal({
       ctx, log, name: 'alert-modal', waitMs: WAIT_MS,
-      options: { title: '', width: 380 },
+      options: { title: '', width: 380, persistent: true },
       label: kind === 'error' ? 'Error from this card' : 'Message from this card',
       failure: message,
       build(dismiss) {

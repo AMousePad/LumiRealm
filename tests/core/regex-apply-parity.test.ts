@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { applyRegexScriptsCore, type RegexCoreScript } from "../../src/display/regex-core.js";
+import { applyRegexScriptsCore, type RegexCoreScript } from "../../src/core/regex/regex-core.js";
 
 function script(overrides: Partial<RegexCoreScript>): RegexCoreScript {
   return {

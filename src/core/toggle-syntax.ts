@@ -1,38 +1,38 @@
-// Direct port of Risu parseToggleSyntax.
+export const CHARACTER_TOGGLE_OWNER = 'character:';
 
-export interface SidebarToggleGroup {
+interface SidebarToggleGroup {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'group';
   readonly children: SidebarToggle[];
 }
 
-export interface SidebarToggleGroupEnd {
+interface SidebarToggleGroupEnd {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'groupEnd';
 }
 
-export interface SidebarToggleCaption {
+interface SidebarToggleCaption {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'caption';
 }
 
-export interface SidebarToggleDivider {
+interface SidebarToggleDivider {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'divider';
 }
 
-export interface SidebarToggleSelect {
+interface SidebarToggleSelect {
   readonly key: string;
   readonly value: string;
   readonly type: 'select';
   readonly options: readonly string[];
 }
 
-export interface SidebarToggleInput {
+interface SidebarToggleInput {
   readonly key: string;
   readonly value: string;
   readonly type: 'text' | 'textarea' | undefined;
@@ -115,7 +115,6 @@ export function parseToggleSyntax(template: string | null | undefined): SidebarT
   }
 }
 
-/** Values Risu reads for toggles the user never touched, keyed by variable name. */
 export function toggleDefaults(template: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const toggle of parseToggleSyntax(template)) {

@@ -17,19 +17,19 @@ import {
   getRuntimeAtActionDependencies,
   isRowlessAtAction,
 } from '../interpreter/at-actions-runtime.js';
-import { makeSafeLogger } from '../util/safe-log.js';
-import { fnv1a } from '../state/macro-interceptor-cache.js';
+import { makeSafeLogger } from '../log/safe-log.js';
+import { fnv1a } from '../state/chat/macro-interceptor-cache.js';
 import {
   getDisplaySnapshot,
   isDisplayResolutionReady,
   waitForSnapshot,
   type DisplaySnapshot,
 } from './snapshot.js';
-import { isRisuRegexScript, risuRuleFields, type FeRegexScript, type FeRegexMatch } from './regex-apply.js';
+import { isRisuRegexScript, risuRuleFields, type FeRegexScript, type FeRegexMatch } from '../core/regex/regex-apply.js';
 import { ActivationPatternError, createActivationPatternCache, type ActivationPatternCache } from './activation-patterns.js';
 import { preserveRisuForms } from './risu-form.js';
 import { messageReloadDepKey } from './risu-button-click.js';
-import { applyRegexScriptsCore, evaluateScriptText, formatRuleTimings, type RegexCoreScript } from './regex-core.js';
+import { applyRegexScriptsCore, evaluateScriptText, formatRuleTimings, type RegexCoreScript } from '../core/regex/regex-core.js';
 import { logStore } from '../log/store.js';
 import { decorateNativeRegexActions } from './regex-actions.js';
 import { createNativeVariableMacros, type NativePresetVariables } from './native-variable-macros.js';
@@ -64,12 +64,11 @@ function dbgMarks(s: string): string {
   return DBG_MARKS.filter((m) => s.includes(m)).join(',');
 }
 
-export type DisplayWritebackSink = (chatId: string, vars: Record<string, string>) => void;
+export type DisplayWritebackSink = (chatId: string, vars: Record<string, string | null>) => void;
 
 const SNAPSHOT_WAIT_MS = 4000;
 
 async function getSnapshotOrWait(chatId: string): Promise<DisplaySnapshot | undefined> {
-  // Select the script only after an edited card has finished loading.
   if (getDisplaySnapshot(chatId) || await waitForSnapshot(chatId, SNAPSHOT_WAIT_MS)) {
     try {
       await waitForDisplayUpdates(chatId);
@@ -95,7 +94,6 @@ function buildInput(
   return {
     template: content,
     phase: 'display',
-    // Risu's initial display caller removes inactive variable writes.
     rmVar: true,
     chatId: snap.chatId,
     characterId: snap.characterId,
@@ -128,7 +126,6 @@ function evalTemplate(
   }, { recorder, resolveLeaf: deferDisplayAssets });
 }
 
-// Risu's parseOnboardingHTML resolves assets before macros, and runs outside any message.
 export function renderOnboardingTemplate(snap: DisplaySnapshot, template: string): string {
   const recorder: VarReadRecorder = { touched: new Set<string>(), volatile: false };
   const input = { ...buildInput(snap, template, {} as SpindleDisplayContext), rmVar: false, currentMessageIndexOverride: -1 };
@@ -175,7 +172,6 @@ function toCoreScript(script: FeRegexScript, nativeEval: (text: string) => strin
     min_depth: script.min_depth,
     max_depth: script.max_depth,
     trim_strings: script.trim_strings,
-    // Only Risu's processScriptFull adds a CBS pass after ordinary replacement.
     reResolveAfterRule: isRisu,
     ...(typeof prepared.get(script.id) === 'string' ? { preResolvedFind: prepared.get(script.id) as string } : {}),
     ...(!isRisu ? { evalTemplate: nativeEval } : {}),
@@ -245,14 +241,12 @@ async function runApply(
 ): Promise<string> {
   const ctx = args.context as PresetDisplayContext;
   const placement = ctx.isUser ? 'user_input' : 'ai_output';
-  // Match the host execution pipeline's scope order; UI list sort numbers
-  // overlap between global presets and character rules.
+  // The host's scope order. Sort numbers overlap between global, preset and character rules.
   const scopeOrder = { global: 0, character: 1, chat: 2 };
   const scripts = [...args.scripts as readonly FeRegexScript[]].sort(
     (a, b) => scopeOrder[a.scope ?? 'global'] - scopeOrder[b.scope ?? 'global'],
   );
   const prepared = await activationPatterns.resolve(scripts.filter(script => scriptApplies(script, ctx)), ctx, recorder.touched);
-  // Lumiverse's compiler rejects invalid activation inputs per rule, leaving other rules runnable.
   const plan = buildModuleDisplayPlan(scripts.filter(script => {
     const result = prepared.get(script.id);
     if (!(result instanceof ActivationPatternError)) return true;
@@ -386,8 +380,7 @@ export function createDisplayResolver(
         let body = parseDisplayCaller(buildInput(liveSnap, args.content, args.context), recorder);
         processingState = displayAssetBaseline(body);
         if (liveSnap.luaTriggers.length > 0) {
-          // Risu ChatBody reruns parsing on input changes and GUI reloads, not persistence echoes.
-          // Keep the host's outer render cache; every actual resolution still executes Lua.
+          // Risu parses again on input changes and GUI reloads, but not when its own write comes back.
           body = await runEditDisplayChain(
             liveSnap,
             body,
@@ -403,8 +396,6 @@ export function createDisplayResolver(
               }));
             },
             (vars) => writeback?.(chatId, vars),
-            // Same key shape as the CBS recorder so snapshot-diff invalidation
-            // matches entries whose var reads happened inside Lua.
             (name, scope) => {
               if (scope === 'global') recorder.touched.add(`global:${name}`);
               else {

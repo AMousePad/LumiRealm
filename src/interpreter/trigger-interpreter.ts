@@ -1,5 +1,5 @@
 import type { TriggerScript, TriggerEffect } from '../core/schemas/triggerscript.js';
-import type { RisuTriggerRuntime } from './runtime.js';
+import type { RisuTriggerRuntime } from './runtime/types.js';
 import { triggerNeedsTemplates } from '../core/triggers/templates.js';
 
 export interface InterpConsole {
@@ -15,7 +15,7 @@ export interface InterpretOpts {
   readonly stepBudget?: number;
 }
 
-export class TriggerBudgetExceededError extends Error {
+class TriggerBudgetExceededError extends Error {
   constructor(budget: number) {
     super(`trigger interpreter exceeded step budget (${budget})`);
     this.name = 'TriggerBudgetExceededError';
@@ -227,7 +227,7 @@ const LEAVES: Readonly<Record<string, LeafHandler>> = {
   v2RunLLM: async (op, ctx) => {
     if (!ctx.lowLevelAccess) return;
     const e = op as Any;
-    ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming)));
+    ctx.rt.setResult(e.outputVar, await ctx.rt.runLLM(ctx.rt.resolve(e.value, e.valueType), e.model, Boolean(e.streaming), 'null'));
   },
   v2GetAlertInput: async (op, ctx) => {
     if (ctx.displayMode) return 'return';

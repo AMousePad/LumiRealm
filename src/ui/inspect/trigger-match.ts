@@ -1,16 +1,13 @@
 import type { ViewerTriggerEntry } from '../../types/messages.js';
 import { normalizeText } from './source.js';
 
-/** `gone` means nothing similar is left, `unclear` that more than one trigger could be the one. */
 export type TriggerMatch = number | 'gone' | 'unclear';
 
 // The backend numbers unnamed triggers by position, so that name says nothing about identity.
 const nameOf = (trigger: ViewerTriggerEntry): string => /^trigger #\d+$/.test(trigger.name) ? '' : trigger.name;
 
-/**
- * Finds the trigger that was at `at` in `before` inside `after`. Triggers carry no stable id, and a wrong
- * guess would save over another trigger, so anything short of certain is `unclear`.
- */
+// Triggers have no stable id and a wrong guess would save over another one, so anything uncertain is
+// `unclear`.
 export function matchTrigger(
   before: readonly ViewerTriggerEntry[], after: readonly ViewerTriggerEntry[], at: number, ownTexts: readonly string[],
 ): TriggerMatch {

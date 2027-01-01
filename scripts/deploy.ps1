@@ -1,25 +1,6 @@
-﻿# Deploy lumirealm to a Lumiverse instance: build in-place, then copy the
-# minimal runtime files into the Lumiverse data dir's extensions folder.
-# Lumiverse scans extensions at startup, so restart it after deploying.
-#
-# Usage:
-#   ./scripts/deploy.ps1 -Dest "D:\lumi\data\extensions\lumirealm\repo"
-#   $env:LUMIVERSE_DIR = "D:\lumi"; ./scripts/deploy.ps1     # dest derived
-#
-# What lands at $Dest:
-#   dist/backend.js               -- Bun-bundled Spindle worker entrypoint
-#   dist/regex-runner.js          -- killable subprocess entry for inline prompt regex
-#   dist/frontend.js              -- browser bundle
-#   spindle.json                  -- manifest (identifier=lumirealm)
-#
-# NOT copied: src/, tests/, tsconfig.json, package.json. Lua/JSON support
-# files are bundled INTO backend.js as text imports (the host's static
-# safety check blocks runtime `node:fs` reads).
-
+# Builds and copies the runtime files into a Lumiverse data dir. Restart Lumiverse afterwards.
+#   ./scripts/deploy.ps1 -Dest "<lumiverse>\data\extensions\lumirealm\repo"
 param(
-  # Identifier is `lumirealm` (Lumiverse requires /^[a-z][a-z0-9_]*$/ --
-  # no dashes). The folder name doesn't have to match the identifier but
-  # convention + UX consistency says it should.
   [string]$Dest = ''
 )
 
@@ -46,28 +27,9 @@ Pop-Location
 $bundle = Join-Path $Src 'dist\backend.js'
 $bundleText = Get-Content $bundle -Raw
 
-# --- Static safety check -------------------------------------------
-# Mirrors Lumiverse's detectDangerousBackendCapabilities regex set
-# verbatim (manager.service.ts DANGEROUS_BACKEND_CHECKS), catching all
-# three module-import surfaces (from, require, dynamic import) so a
-# syntax switch can't escape the check. A hit blocks extension load at
-# Lumi-restart time, so running this at deploy time catches the
-# regression earlier.
-#
-# Also checks for a direct eval(...) call, beyond Lumi's set: Lumi's
-# sandbox blocks eval at runtime (worker-runtime-sandbox.ts
-# initializeSandbox) but doesn't statically check for it. Catching it
-# here saves a Lumi restart cycle when a dependency adds an eval
-# polyfill the patch above missed.
-#
-# REFRESH PROCEDURE: when Prolix updates DANGEROUS_BACKEND_CHECKS,
-# copy the regexes verbatim into the array below -- but write the
-# upstream quote-trio character class as [\x22\x27\x60] (double-
-# quote, apostrophe, grave-accent by ASCII escape). Embedding those
-# characters literally desyncs the Windows PowerShell 5.1 parser,
-# while the ASCII escapes match the same characters in .NET regex
-# with no quote conflict in source.
-$Q = '[\x22\x27\x60]'   # mirrors upstream char-class: " or apostrophe or grave-accent
+# Lumiverse refuses to load a backend bundle that matches these patterns, so keep them equal to its own list.
+# The quote characters are ASCII escapes because Windows PowerShell 5.1 misparses them literally.
+$Q = '[\x22\x27\x60]'
 $checks = @(
   @{ label = 'filesystem module access';
      regex = "(?:from\s*$Q(?:node:)?fs(?:\/promises)?$Q|require\s*\(\s*$Q(?:node:)?fs(?:\/promises)?$Q\s*\)|import\s*\(\s*$Q(?:node:)?fs(?:\/promises)?$Q\s*\))" },
@@ -124,8 +86,6 @@ if ($failed) {
 }
 Write-Host "Static safety check passed ($($checks.Count) patterns clean across $($scanTargets.Count) bundle(s))"
 
-# Clean the destination dist/ to avoid stale files. spindle.json etc stays
-# intact (Lumiverse may write settings there).
 $destDist = Join-Path $Dest 'dist'
 if (Test-Path $destDist) { Remove-Item -Recurse -Force $destDist }
 New-Item -ItemType Directory -Force -Path $destDist | Out-Null

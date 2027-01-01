@@ -14,7 +14,6 @@ export interface SvgRasterTask {
   readonly markerN: number;
   readonly svg: string;
   readonly classification: SvgClassification;
-  // FNV-1a 32-bit content hash; backend deduplicates by this.
   readonly contentHash: string;
   readonly width: number;
   readonly height: number;
@@ -72,7 +71,7 @@ export class SvgIndexer {
 
 export function classifySvg(svg: string): SvgClassification {
   if (TEMPLATED_RE.test(svg)) return "templated";
-  if (DANGEROUS_RE.test(svg)) return "templated"; // skip — same fate
+  if (DANGEROUS_RE.test(svg)) return "templated";
   if (ANIMATED_RE.test(svg)) return "animated";
   if (THEME_REACTIVE_RE.test(svg)) return "theme-reactive";
   return "simple";
@@ -108,9 +107,7 @@ export function extractAndReplaceSvgs(
   return { rewritten, templatedSkipped, dangerousSkipped };
 }
 
-// Risu renders the SVG inline with its class/style/id so card CSS targeting them
-// applies. The placeholder img must carry the same hooks or the rasterized image
-// renders unpositioned (full-size opaque instead of a positioned watermark).
+// Card CSS targets the SVG's class, style and id, so the placeholder image must carry the same ones.
 const SVG_OPEN_TAG_RE = /<svg\b[^>]*>/i;
 const CARRIED_ATTR_RE = /\b(class|style|id)\s*=\s*("[^"]*"|'[^']*')/gi;
 
@@ -129,7 +126,6 @@ function extractCarriedAttrs(svg: string): string {
 function isInsideCssUrl(full: string, offset: number): boolean {
   const urlIdx = full.lastIndexOf("url(", offset);
   if (urlIdx < 0) return false;
-  // An unmatched `url(` (no `)` between it and the svg) means we're inside it.
   if (full.lastIndexOf(")", offset) > urlIdx) return false;
   const dataIdx = full.indexOf("data:image/svg+xml", urlIdx);
   return dataIdx >= 0 && dataIdx < offset;

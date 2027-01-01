@@ -8,7 +8,6 @@ export interface SearchListOptions<T> {
   readonly placeholder: string;
   readonly loadingLabel: string;
   readonly empty: HTMLElement;
-  /** The search field appears from this many items on. */
   readonly searchFrom: number;
   key(item: T): string;
   terms(item: T): readonly (string | null | undefined)[];

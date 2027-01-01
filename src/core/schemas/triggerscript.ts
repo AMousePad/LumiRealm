@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 
-export const triggerBindingSchema = z.enum([
+const triggerBindingSchema = z.enum([
   "start",
   "manual",
   "output",
@@ -19,12 +19,11 @@ const triggerTypeSchema = z.unknown().transform((v) => {
   return r.success ? r.data : ("manual" as TriggerBinding);
 });
 
-export const triggerConditionSchema = z
+const triggerConditionSchema = z
   .object({ type: z.string() })
   .passthrough();
-export type TriggerCondition = z.infer<typeof triggerConditionSchema>;
 
-export const triggerEffectSchema = z
+const triggerEffectSchema = z
   .object({ type: z.string() })
   .passthrough();
 export type TriggerEffect = z.infer<typeof triggerEffectSchema>;

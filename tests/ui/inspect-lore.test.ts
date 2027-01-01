@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { ViewerLorebookEntry, ViewerLorebookGroup } from '../../src/types/messages.js';
 import { buildTree, positionLabel } from '../../src/ui/inspect/lore-model.js';
 import { C1, C2, card, M1, mod, mount, wait, type Harness } from './inspect-harness.js';
@@ -86,6 +86,19 @@ describe('reading', () => {
     expect(title.textContent).toBe('Module: Tools');
     expect(title.title).toBe('Module: 도구');
   });
+});
+
+test('a change without an answer ends and can be repeated', () => {
+  jest.useFakeTimers();
+  try {
+    show(group([entry('d', { disabled: true })]));
+    h.expand(row('d'));
+    h.control('Enable entry').click();
+    jest.advanceTimersByTime(31_000);
+    expect(h.root.querySelector('[role=alert]')!.textContent).toContain('No reply from the server.');
+    h.control('Enable entry').click();
+    expect(h.ofType('set_viewer_lorebook_entry_disabled')).toHaveLength(2);
+  } finally { jest.useRealTimers(); }
 });
 
 describe('enabling and disabling', () => {

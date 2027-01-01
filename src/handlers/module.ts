@@ -1,13 +1,13 @@
-import type { ModuleUploadControl } from '../state/module-upload.js';
-import type { ModuleEnvelope } from '../state/modules-store.js';
-import type { LumirealmCharacterData, LumirealmUserOverrides } from '../payload/types.js';
-import type { SpindleCharactersApi } from '../state/lumirealm-character.js';
-import type { OrphanDetectDeps } from '../state/orphan-detect.js';
-import { buildLiveImageIdSet } from '../state/orphan-detect.js';
+import type { ModuleUploadControl } from '../state/modules/module-upload.js';
+import type { ModuleEnvelope } from '../state/modules/modules-store.js';
+import type { LumirealmCharacterData, LumirealmUserOverrides } from '../core/payload/types.js';
+import type { SpindleCharactersApi } from '../state/characters/lumirealm-character.js';
+import type { OrphanDetectDeps } from '../state/maintenance/orphan-detect.js';
+import { buildLiveImageIdSet } from '../state/maintenance/orphan-detect.js';
 import type { Handler } from './types.js';
 import { completeRegexInstall } from '../migrations/install-coordinator.js';
 
-export type OperationPhase = 'started' | 'progress' | 'done' | 'error';
+type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
 export interface ModuleHandlerDeps {
   readonly worldBookIdsByCharacter: Map<string, readonly string[]>;
@@ -133,7 +133,10 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
     process_module_from_upload: async (msg, ctx) => {
       if (activeImports.has(ctx.userId)) {
         if (activeImports.get(ctx.userId)!.uploadId === msg.uploadId) return;
-        ctx.send({ type: 'error', message: 'A module import is already running.' }, ctx.userId);
+        await deps.deleteUpload(msg.uploadId, ctx.userId).catch(err => {
+          deps.log.warn(`Module staged upload cleanup failed: ${deps.errMsg(err)}`);
+        });
+        ctx.send({ type: 'import_progress', phase: 'error', message: 'Module upload failed', fraction: null, error: 'Another module import is still running. Try again when it finishes.' }, ctx.userId);
         return;
       }
       const entry = { uploadId: msg.uploadId, controller: new AbortController(), saving: false };
@@ -168,7 +171,7 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
     cancel_module_import: async (msg, ctx) => {
       const entry = activeImports.get(ctx.userId);
       if (entry?.uploadId === msg.uploadId && !entry.saving) entry.controller.abort();
-      else if (!entry && msg.stagedUpload === true) {
+      else if (entry?.uploadId !== msg.uploadId && msg.stagedUpload === true) {
         try {
           await deps.deleteUpload(msg.uploadId, ctx.userId);
           ctx.send({ type: 'import_progress', phase: 'done', message: 'Module import cancelled', fraction: null, cancelled: true }, ctx.userId);
@@ -198,9 +201,7 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
       try {
         const envelopeForDelete = await deps.readModuleEnvelope(ctx.userId, msg.moduleId);
         const sharedWbId = envelopeForDelete?.installed_world_book_id ?? null;
-        // Capture the journal's image-id list now, before the envelope is
-        // gone. Re-uploads append to the journal, the journal is the
-        // superset of every ID we ever uploaded for this module.
+        // Read before the envelope is gone. The journal lists every image ever uploaded for this module.
         const journalImageIds = await deps.readModuleImageJournalImageIds(ctx.userId, msg.moduleId);
 
         const touched = await deps.detachModuleFromAllCharacters(msg.moduleId, ctx.userId);
@@ -328,8 +329,6 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
       }
     },
     module_artifacts_installed: async (msg, ctx) => {
-      // Global installs have no character to stash against; their ids go in the
-      // module index so teardown can delete exactly what was created.
       if (msg.characterId === null) {
         if (msg.ok) {
           await deps.recordGlobalModuleArtifacts(
@@ -350,8 +349,6 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
         }
         return;
       }
-      // FE finished its cookie-auth POSTs. Stash resulting resource ids on
-      // the character's user_overrides for clean detach later.
       await deps.updateLumirealm(deps.charactersApi(), msg.characterId, ctx.userId, (cur) => {
         const wb = { ...(cur.user_overrides.attached_module_world_books ?? {}) };
         if (msg.worldBookId) wb[msg.moduleId] = msg.worldBookId;

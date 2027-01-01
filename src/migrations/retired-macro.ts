@@ -1,6 +1,3 @@
-// One-release storage migration for macro names emitted by LumiRealm's retired
-// static CBS projection. This is deliberately not imported by the evaluator.
-
 const RETIRED_PREFIX = "risu_";
 
 const STRUCTURAL_KINDS = new Set(["if", "if_pure", "when"]);
@@ -36,8 +33,6 @@ function decodeProjectedBody(input: string): string {
     .replaceAll(OPEN_BRACES, "{{");
 }
 
-// End index past the `}}` closing a `{{` opened at `open`, balancing nested
-// macro expressions in arguments.
 function findMacroEnd(text: string, open: number): number {
   let depth = 0;
   let i = open;
@@ -91,11 +86,11 @@ function blockName(header: string): string {
   while (end < header.length) {
     const c = header.charCodeAt(end);
     if (
-      c === 0x3a || // :
-      c === 0x20 || // space
-      c === 0x09 || // tab
-      c === 0x0a || // newline
-      c === 0x0d // carriage return
+      c === 0x3a ||
+      c === 0x20 ||
+      c === 0x09 ||
+      c === 0x0a ||
+      c === 0x0d
     ) {
       break;
     }
@@ -162,12 +157,6 @@ function reconstructOpaque(kind: string, segments: string[]): string {
   return `${opener}${body}{{/${kind}}}`;
 }
 
-/**
- * Restores raw Risu CBS in stored strings produced by the retired static
- * projection. Plain text, attributes, metadata keys, and already-raw CBS are
- * byte-identical. Dynamically assembled fragments are intentionally outside
- * this one-time migration.
- */
 export function migrateRetiredMacroNames(text: string): string {
   if (!text.includes(RETIRED_PREFIX)) return text;
 

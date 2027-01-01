@@ -1,17 +1,14 @@
 const STALE_MS = 10_000;
 
 export interface PendingState<T extends object> {
-  /** Backend state with the edits that are still on their way applied on top. */
   get(): T | null;
   isPending(key: keyof T): boolean;
   hasPending(): boolean;
-  /** True while the last failed edit, or its part for `key`, has neither been retried nor turned up in a push. */
   isRejected(key?: keyof T): boolean;
   edit(patch: Partial<T>): void;
   receive(next: T): void;
   reject(): void;
   clearRejected(): void;
-  /** Merges the unconfirmed edits into one fresh edit to send again, or null without any. */
   renew(): Partial<T> | null;
 }
 

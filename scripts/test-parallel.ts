@@ -1,15 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Runs all workspace test files in parallel, one process per file, with a
- * configurable concurrency cap. Results print in finish order, not spawn
- * order, so failures surface early, and the exit code is the max of all
- * child exits.
- *
- * Usage:
- *   bun scripts/test-parallel.ts [--concurrency N] [--filter pattern]
- *
- * Defaults: concurrency=13. Filter is a substring match on the test file path.
- */
 import { readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -37,14 +26,7 @@ function parseArgs(argv: string[]): Args {
 
 const ROOT = resolve(import.meta.dir, "..");
 
-// Collects every .test.ts under tests/, sorted by DESCENDING file size:
-// LPT (Longest-Processing-Time-first) scheduling, so the biggest jobs feed
-// the pool first and short jobs fill gaps at the end, keeping makespan
-// within 4/3 of optimal for any worker count. File size is an imperfect
-// proxy for test cost (corpus sweeps can be short in lines but long in
-// wall time) but still beats alphabetical order.
 function findTestFiles(): string[] {
-  // Second root is the optional private overlay, absent on clones.
   const roots = [join(ROOT, "tests"), join(ROOT, "local", "tests")];
   const files: { path: string; size: number }[] = [];
   for (const testsDir of roots) {
@@ -75,12 +57,6 @@ interface JobResult {
   readonly stderr: string;
 }
 
-/**
- * Spawn bun-test-file and collect its output. We run each file in its
- * own process so a crashing test takes down only its own worker, and so
- * corpus sweeps parallelize across cores instead of serializing in one
- * process.
- */
 async function runOne(file: string): Promise<JobResult> {
   const start = Date.now();
   const proc = Bun.spawn(["bun", "test", file], {
@@ -96,11 +72,6 @@ async function runOne(file: string): Promise<JobResult> {
   return { file, code, durationMs: Date.now() - start, stdout, stderr };
 }
 
-/**
- * Bounded-concurrency pool: starts up to `N` workers, each pulling the next
- * file from a shared queue, and yields in completion order so callers can
- * print results as they land.
- */
 async function* runPool(files: readonly string[], concurrency: number): AsyncGenerator<JobResult> {
   let next = 0;
   const active = new Set<Promise<JobResult>>();
@@ -116,15 +87,13 @@ async function* runPool(files: readonly string[], concurrency: number): AsyncGen
     return p;
   };
 
-  while (active.size < concurrency && spawn() !== null) { /* fill pool */ }
+  while (active.size < concurrency && spawn() !== null) { }
   while (active.size > 0) {
     const done = await Promise.race(active);
     yield done;
     spawn();
   }
 }
-
-// ─── main ──────────────────────────────────────────────────────────────────
 
 const args = parseArgs(process.argv.slice(2));
 const allFiles = findTestFiles();
@@ -175,12 +144,6 @@ if (failures.length > 0) {
 
 process.exit(maxCode);
 
-// ─── helpers ───────────────────────────────────────────────────────────────
-
-/**
- * Pulls `bun test`'s summary line (format: ` 952 pass\n 0 fail`). Checks
- * both stdout and stderr since the split differs by platform.
- */
 function parsePassFail(text: string): { pass: number; fail: number } {
   const pass = /(\d+)\s+pass\b/.exec(text);
   const fail = /(\d+)\s+fail\b/.exec(text);

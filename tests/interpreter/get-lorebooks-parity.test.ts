@@ -26,3 +26,11 @@ test('getLoreBooks exposes activation and insertion fields without conflating en
   const books = JSON.parse(String(await host.call('getLoreBooksMain', 'Inventory')));
   expect(books[0]).toMatchObject({ alwaysActive: false, insertorder: 100 });
 });
+
+test('getLoreBooks parses identity tags without double braces', async () => {
+  const host = makeLuaDivergenceHost();
+  host.preloaded.lorebook.entries[0] = { ...host.preloaded.lorebook.entries[0]!, content: '<user> owes <char>' };
+  const runtime = await captureLuaRuntime({ preloaded: host.preloaded, templateContext: async () => ({ variables: {}, character: {}, chat: {}, commit: false, chatId: 'test-chat', charName: 'Character', userName: 'User' }) });
+  const books = JSON.parse(String(await runtime.call('getLoreBooksMain', 'Inventory')));
+  expect(books[0].content).toBe('User owes Character');
+});

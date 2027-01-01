@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import type { UserStorageLike } from '../../src/payload/installer.js';
-import { writeStoredZip } from '../../src/realm/import-formats/zip-writer.js';
+import { writeStoredZip } from '../../src/core/import-formats/zip-writer.js';
 import { createImportCardOrchestrator } from '../../src/boot/import-card.js';
 
 interface UploadItem {

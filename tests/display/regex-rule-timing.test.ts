@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { applyRegexScriptsCore, formatRuleTimings, hasCbsSyntax, type RegexCoreScript } from '../../src/display/regex-core.js';
-import { buildEvaluatorContext, evaluate } from '../../src/interpreter/evaluator/index.js';
+import { applyRegexScriptsCore, formatRuleTimings, hasCbsSyntax, type RegexCoreScript } from '../../src/core/regex/regex-core.js';
+import { buildEvaluatorContext } from '../../src/interpreter/evaluator/context.js';
+import { evaluate } from '../../src/interpreter/evaluator/scanner.js';
 import { runRegexRequest } from '../../src/regex-runner.js';
 import type { PrebuiltPipelineInput } from '../../src/interceptors/prompt-regex-apply.js';
 

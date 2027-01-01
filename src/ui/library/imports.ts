@@ -34,7 +34,6 @@ const MODULE: UploadFlowKind = {
 };
 
 export interface ImportsSection extends Section {
-  /** Call each time the section comes into view. */
   opened(): void;
   onLockChange(): void;
   handleBackendMessage(msg: BackendToFrontend): void;
@@ -65,6 +64,7 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
   });
 
   let connections: readonly Connection[] | null = null;
+  let connectionsError: string | null = null;
   const connection = createSearchableSelect({
     items: [], placeholder: 'Select a connection', searchPlaceholder: 'Search connections…', emptyMessage: 'No matching connections',
     onChange: () => {},
@@ -123,7 +123,8 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
     connectionField.hidden = !translate.input.checked;
     connection.setDisabled(!translate.input.checked);
     connectionNote.hidden = usable;
-    connectionNote.textContent = connections === null ? 'Loading connections…' : 'No connections. Set one up in Lumi to translate labels.';
+    connectionNote.textContent = connectionsError ? `Connections could not be loaded: ${connectionsError}`
+      : connections === null ? 'Loading connections…' : 'No connections. Set one up in Lumi to translate labels.';
   }
 
   function renderTargets(): void {
@@ -172,6 +173,8 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
     handleBackendMessage(msg) {
       for (const flow of [cardFlow, moduleFlow, presetFlow]) flow.handleBackendMessage(msg);
       if (msg.type === 'connections_list_pushed') {
+        connectionsError = msg.error ?? null;
+        if (msg.error) { renderTranslation(); return; }
         connections = msg.connections;
         connection.setItems(connections.map(item => ({ value: item.id, label: item.name, ...(item.model ? { secondary: item.model } : {}) })));
         if (connection.getValue() === null) connection.setValue((connections.find(item => item.is_default) ?? connections[0])?.id ?? null);

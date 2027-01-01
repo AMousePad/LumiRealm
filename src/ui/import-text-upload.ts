@@ -11,7 +11,6 @@ export interface ImportTextArgs {
   readonly filename?: string;
   readonly characterId: string | null;
   readonly onUploadProgress?: () => void;
-  /** Stops an upload that is still running, after which nothing is sent. */
   readonly signal?: AbortSignal;
 }
 

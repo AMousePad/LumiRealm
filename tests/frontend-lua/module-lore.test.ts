@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { createFrontendHost } from '../../src/frontend-lua/host';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state';
 import { runtimeDisplaySnapshot } from '../../src/frontend-lua/snapshot';
-import { assembleRuntimeConfig } from '../../src/state/display-snapshot-assembly';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store';
+import { assembleRuntimeConfig } from '../../src/state/display/display-snapshot-assembly';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store';
 import type { DisplaySnapshot } from '../../src/display/snapshot';
 import type { ActiveCard } from '../../src/interpreter/dispatch';
 

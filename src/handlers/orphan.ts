@@ -1,9 +1,9 @@
-import type { OrphanDetectDeps } from '../state/orphan-detect.js';
-import { buildLiveImageIdSet } from '../state/orphan-detect.js';
-import type { OrphanScanReport } from '../state/orphan-orchestrator.js';
+import type { OrphanDetectDeps } from '../state/maintenance/orphan-detect.js';
+import { buildLiveImageIdSet } from '../state/maintenance/orphan-detect.js';
+import type { OrphanScanReport } from '../state/maintenance/orphan-orchestrator.js';
 import type { Handler } from './types.js';
 
-export type OperationPhase = 'started' | 'progress' | 'done' | 'error';
+type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
 export interface OrphanHandlerDeps {
   readonly assetUploadsInFlightRef: { readonly current: number };
@@ -101,9 +101,7 @@ export function createOrphanHandlers(deps: OrphanHandlerDeps): {
       const opTitle = `Deleting ${requested} orphan asset${requested === 1 ? '' : 's'}`;
       deps.emitOperationProgress(ctx.userId, opId, 'started', opTitle, 'Verifying live references…', null);
       try {
-        // Re-verify against the live set immediately before deletion. An
-        // import or asset-add finishing between scan and delete would have
-        // committed new IDs to live storage, those must not be deleted.
+        // An import that finished since the scan may have put these ids into use.
         const live = await buildLiveImageIdSet(deps.buildOrphanDetectDeps(ctx.userId));
         const safeIds: string[] = [];
         const skippedIds: string[] = [];

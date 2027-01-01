@@ -1,10 +1,3 @@
-/**
- * Pin the preset label-translation path in `realm/backend.ts`: the importer
- * forwards the user's connection choice to the label translator, rewrites only
- * display labels, and fails loudly instead of importing a half-translated
- * preset. No live model call: the generator is a mock.
- */
-
 import { describe, expect, test, mock } from 'bun:test';
 import type { PromptBlockDTO } from 'lumiverse-spindle-types';
 import { translatePresetLabels } from '../../src/core/preset/preset-labels.js';
@@ -17,8 +10,6 @@ import {
 
 const USER = 'u1';
 
-// Fabricated toggle template. A Risu preset carries its toggles as
-// `key=label=type=options` lines; only the labels are user-visible.
 const TOGGLE_TEMPLATE = [
   '=그룹 하나=group',
   'alpha=선택 항목=select=사용 안 함,보통,최대',
@@ -87,8 +78,6 @@ describe('preset import with label translation', () => {
     if (toggle.type !== 'switch') throw new Error('expected the switch variable');
     expect(toggle.defaultValue).toBe(0);
 
-    // Prompt content and the import-time default map are untouched: the
-    // translation must not reach prompt behavior or stored values.
     const assembly = (created.prompt_order ?? []).find((b) => b.name === '🧩 Prompt Assembly')!;
     expect(assembly).toBeDefined();
     const rule = (created.prompt_order ?? []).find((b) => b.name === 'Synthetic Rule')!;

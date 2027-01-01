@@ -1,6 +1,6 @@
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend } from '../types/messages.js';
-import { filterBridgePermissions } from '../bridge-permissions.js';
+import { filterBridgePermissions } from '../lumiagent/bridge-permissions.js';
 import { el, notice } from './kit/elements.js';
 
 export interface BridgeStatusBannerHandle {

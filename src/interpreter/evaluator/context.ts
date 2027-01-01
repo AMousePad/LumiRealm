@@ -1,6 +1,4 @@
-// Builds EvaluatorCtx directly for in-worker pipeline runs. Var writes fire a
-// best-effort Spindle writeback for cross-pass visibility.
-
+import { evaluate } from "./scanner.js";
 import { getCurrentTriggerId } from '../current-trigger-id.js';
 import type {
   FunctionRegistry,
@@ -11,17 +9,16 @@ import type {
 } from "../../core/cbs/index.js";
 
 import type { EvaluatorCtx } from "./types.js";
-import type { AssetIndexEntry } from "../../payload/types.js";
+import type { AssetIndexEntry } from "../../core/payload/types.js";
 import { normalizeRoleToLumi } from "../../util/role-coerce.js";
 
 import manifest from "../../../spindle.json" with { type: "json" };
 
-// Impersonated, not detected. Cards version-gate on {{metadata::major}}. Inlined
-// at build time, so editing the manifest needs a rebuild to take effect.
-export const RISU_APP_VERSION = manifest.lumirealm.risu_app_version;
+// The RisuAI version cards see in {{metadata::major}}. Inlined at build time, so a change needs a rebuild.
+const RISU_APP_VERSION = manifest.lumirealm.risu_app_version;
 // Lumi exposes no UI-locale setting. Constant rather than navigator.language so
 // the backend macro pass and the frontend display pass can't disagree.
-export const RISU_LANGUAGE = manifest.lumirealm.risu_language;
+const RISU_LANGUAGE = manifest.lumirealm.risu_language;
 
 declare const spindle: import("lumiverse-spindle-types").SpindleAPI | undefined;
 
@@ -38,7 +35,6 @@ function makeFunctionRegistry(): FunctionRegistry {
   };
 }
 
-// Per-chat write-through overlay; coherent setvar/getvar within a pipeline run.
 interface VarOverlay {
   readonly local: Map<string, string>;
   readonly global: Map<string, string>;
@@ -77,12 +73,10 @@ function getOverlay(chatId: string): VarOverlay {
   return overlay;
 }
 
-/** Drop the in-memory overlay for a chat — call on CHAT_DELETED. */
 export function clearVarOverlay(chatId: string): void {
   varOverlays.delete(chatId);
 }
 
-// A throwaway overlay for passes that must NOT mutate shared/persistent state
 function makeEphemeralOverlay(): VarOverlay {
   return {
     local: new Map(),
@@ -100,8 +94,6 @@ export interface VarReadRecorder {
 
 export const MSG_DEP_KEY = "__msg__";
 
-// Input shape for a single evaluator run, including direct identity and
-// message slices pulled out of the extension's live ActiveCard state.
 export interface BuildEvaluatorCtxInput {
   readonly resolveLeaf?: EvaluatorCtx['resolveLeaf'];
   readonly reparseMacroResults?: boolean;
@@ -111,7 +103,6 @@ export interface BuildEvaluatorCtxInput {
   readonly userName: string;
   readonly charName: string;
   readonly personaText?: string;
-  // Risu parser.svelte.ts
   readonly personaImage?: string;
   readonly character: {
     readonly description?: string;
@@ -130,7 +121,6 @@ export interface BuildEvaluatorCtxInput {
     readonly selectedGreeting?: string;
     readonly additionalAssets?: Readonly<Record<string, AssetIndexEntry>>;
     readonly emotionImages?: Readonly<Record<string, AssetIndexEntry>>;
-    // Risu parser.svelte.ts
     readonly image?: string;
   };
   readonly chat: {
@@ -155,24 +145,17 @@ export interface BuildEvaluatorCtxInput {
   readonly screenHeight?: number;
   readonly currentMessageIndexOverride?: number;
   readonly currentMessageRoleOverride?: string;
-  /** false = display-pass; writes no-op, asset macros emit HTML. */
   readonly commit: boolean;
   readonly suppressVarPersist?: boolean;
   readonly legacyMediaFindings?: boolean;
   readonly modulesByNamespace?: Readonly<Record<string, readonly string[]>>;
   readonly lorebook?: readonly LorebookEntry[];
-  /** Per-chat `{{position::NAME}}` substitution map. See RisuRuntimeContext.positionPt. */
   readonly positionPt?: Readonly<Record<string, string>>;
-  /** Risu cbs() call context. See RisuRuntimeContext.cbsContext. */
   readonly cbsContext?: boolean;
   readonly visualize?: boolean;
-  /** Risu Chat.svelte display render: setvar family hides without executing. */
   readonly rmVar?: boolean;
-  /** Risu runCurrentChatFunction pass: setvar family executes. */
   readonly runVar?: boolean;
   readonly recorder?: VarReadRecorder;
-  // Fires on every local-scope write (null = delete) during the runVar strip pass
-  // so the caller can persist to chat_variables (see strip-setvar.ts).
   readonly localVarSink?: (name: string, value: string | null) => void;
 }
 
@@ -182,7 +165,6 @@ function indexToCharacterAssets(
   if (!index) return [];
   const out: CharacterAsset[] = [];
   for (const [name, entry] of Object.entries(index)) {
-    // Risu parser.svelte.ts
     for (const imageId of entry.imageIds) {
       out.push({
         name,
@@ -197,14 +179,10 @@ function indexToCharacterAssets(
 export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorCtx {
   const { chatId, commit, character: card, chat, variables } = input;
   const persistVars = commit && input.suppressVarPersist !== true;
-  // suppressVarPersist passes (the prompt-regex runner) get a throwaway overlay,
-  // never the shared module-level map, so any incidental write can't bleed into
-  // other chats' state or across pipeline runs in the singleton runner. (In the
-  // prompt-regex pass the setvar family is left literal per Risu — see the
-  // promptRegexLiteralVars gate below — so this overlay normally stays empty.)
+  // A throwaway overlay, so writes in the prompt regex runner cannot reach other chats.
   const overlay = !commit
     ? null
-    : input.suppressVarPersist === true
+    : input.suppressVarPersist === true || input.localVarSink
       ? makeEphemeralOverlay()
       : chatId
         ? getOverlay(chatId)
@@ -235,7 +213,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
         if (scope === "global" && overlay.global.has(name)) return overlay.global.get(name)!;
         if (scope === "local" && overlay.chat.has(name)) return overlay.chat.get(name)!;
       }
-      // Risu chatVar.svelte.ts: unset returns "null", not "".
+      // Risu: unset returns "null", not "".
       // Character defaults shadow "null" on local scope.
       if (scope === "global") return envGlobal[name] ?? "null";
       const fromChat = envChat[name];
@@ -252,19 +230,18 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
         overlay.global.set(name, value);
         if (chatId && spindleGlobal && persistVars) {
           try {
-            void spindleGlobal.variables.global.set(name, value).catch(() => { /* best-effort */ });
-          } catch { /* best-effort */ }
+            void spindleGlobal.variables.global.set(name, value).catch(() => { });
+          } catch { }
         }
         return;
       }
       // In-prompt setvar is overlay-only. The runVar strip pass is the one path
-      // that persists message-text setvar, via localVarSink (see strip-setvar.ts).
+      // that persists message-text setvar, via localVarSink.
       overlay.chat.set(name, value);
       if (input.localVarSink) input.localVarSink(name, value);
     },
     add(scope: VarScope, name: string, delta: number): void {
       if (scope !== "temp" && !commit) return;
-      // Risu cbs.ts addvar: raw Number coercion, a missing var ("null") yields "NaN".
       this.set(scope, name, String(Number(this.get(scope, name)) + delta));
     },
     has(scope: VarScope, name: string): boolean {
@@ -274,7 +251,6 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
         if (scope === "global" && overlay.global.has(name)) return true;
       }
       if (scope === "global") return Object.prototype.hasOwnProperty.call(envGlobal, name);
-      // Character defaults count as "has" on local scope (consistent with get()).
       return Object.prototype.hasOwnProperty.call(envChat, name)
         || Object.prototype.hasOwnProperty.call(envLocal, name)
         || Object.prototype.hasOwnProperty.call(defaults, name);
@@ -289,19 +265,16 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
       if (scope === "global" && chatId && spindleGlobal && persistVars) {
         try {
           void spindleGlobal.variables.global.delete(name).catch(() => {});
-        } catch { /* best-effort */ }
+        } catch { }
       }
     },
   };
 
-  // Lumi messageCount includes greeting; Risu doesn't. Shift by 1.
+  // Lumi's messageCount includes the greeting and Risu's does not.
   const messageCount = Math.max(0, Number(chat.messageCount ?? 0) - 1);
   const lastMessage = String(chat.lastMessage ?? "");
   const lastUser = String(chat.lastUserMessage ?? "");
   const lastChar = String(chat.lastCharMessage ?? "");
-  // Prefer the full pre-loaded array when the caller supplied it (lumi-hooks
-  // pulls from messages-cache). Synthesized lastUser+lastChar is the fallback
-  // for chat-wide / bootstrap contexts where the cache is missing.
   const fullMessages = chat.messages;
   const synthesized: Message[] = [];
   if (lastUser) synthesized.push({ role: "user", content: lastUser, createdAt: 0 });
@@ -403,7 +376,6 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
     maxContext: Number(input.system?.maxContext ?? 0),
     language: RISU_LANGUAGE,
     appVersion: RISU_APP_VERSION,
-    // Risu cbs.ts,1375. Backend populates from screen-dims-cache when available.
     screenWidth: Number(input.screenWidth ?? 0),
     screenHeight: Number(input.screenHeight ?? 0),
     commit,
@@ -415,14 +387,10 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
     ...(input.visualize !== undefined ? { visualize: input.visualize } : {}),
     ...(input.rmVar ? { rmVar: true } : {}),
     ...(input.runVar ? { runVar: true } : {}),
-    // The prompt-regex pass (suppressVarPersist) leaves the setvar family literal,
-    // mirroring Risu's editprocess (no runVar). See RisuRuntimeContext.promptRegexLiteralVars.
     ...(input.suppressVarPersist ? { promptRegexLiteralVars: true } : {}),
   });
 }
 
-// Independent risuChatParser calls reset functions and temporary variables,
-// while retaining the character, assets and live saved-variable reader.
 export function freshParserContext(base: Omit<EvaluatorCtx, 'functions' | 'tempVars'>): EvaluatorCtx {
   const temp = new Map<string, string>();
   const vars: EvaluatorCtx['vars'] = {
@@ -442,15 +410,15 @@ export function freshParserContext(base: Omit<EvaluatorCtx, 'functions' | 'tempV
     },
   };
   const out: EvaluatorCtx = { ...base, vars, tempVars: {}, functions: makeFunctionRegistry() };
-  // Risu field/history reparses receive matcherArg.displaying, not visualize.
-  // Lazy require dodges the circular dependency through dispatch and handlers.
-  (out as { evaluate?: (text: string) => string }).evaluate = (text: string) => {
+  (out as { evaluate?: (text: string) => string }).evaluate = function (this: { callStack?: number }, text: string) {
     if (typeof text !== "string" || text.length === 0) return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0) return text;
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { evaluate } = require("./scanner.js") as typeof import("./scanner.js");
-    const nested = out.visualize === true ? { ...out, visualize: false } : out;
-    return evaluate(text, nested, out.callStack !== undefined ? { callStack: out.callStack } : {});
+    const nested = {
+      ...out, functions: makeFunctionRegistry(), ...(out.visualize === true ? { visualize: false } : {}),
+    };
+    const callStack = this.callStack ?? 0;
+    if (callStack > 1) this.callStack = callStack + 1;
+    return evaluate(text, nested, { callStack });
   };
   return out;
 }

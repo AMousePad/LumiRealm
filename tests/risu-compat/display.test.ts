@@ -4,9 +4,6 @@ import { registry } from "../../src/risu-compat/index.js";
 import { runPipeline } from "../../src/interpreter/evaluator/pipeline.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Display/markup macros. Most are doc_only in Risu and shim to '' here; a
-// few (decbo/bo/bc/displayescaped*) emit literal PUA sentinels.
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -119,12 +116,6 @@ describe("position CBS staging", () => {
 });
 
 describe("inlay / inlayed / inlayeddata — Risu parser.svelte.ts:666-696", () => {
-  // These were strip-to-empty stubs pre-session-25. Now real handlers:
-  // `{{inlay::<id>}}` → bare <img>; `{{inlayed}}` / `{{inlayeddata}}`
-  // wrap in `.x-risu-risu-inlay-image` div (the `x-risu-` prefix matches
-  // Risu's parser class-rewrite output). The arg is a Lumi image id
-  // (the handler doesn't validate, unknown ids produce a broken <img>,
-  // matching browser behaviour on any missing image).
   test("inlay returns bare <img> with Lumi image URL", () => {
     expect(call("inlay", ["abc-uuid"])).toBe('<img src="/api/v1/images/abc-uuid"/>');
   });

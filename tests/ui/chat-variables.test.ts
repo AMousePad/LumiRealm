@@ -87,9 +87,9 @@ describe('editing', () => {
     const mood = field(h, 'mood');
     type(mood, 'happy');
     leave(mood);
-    h.push({ type: 'error', message: 'Set level: not ours' });
+    h.push({ type: 'error', request: 'set_variable', message: 'Set level: not ours' });
     expect(h.root.querySelector('[role=alert]')).toBeNull();
-    h.push({ type: 'error', message: 'Set mood: disk full' });
+    h.push({ type: 'error', request: 'set_variable', message: 'Set mood: disk full' });
     expect(h.root.querySelector('[role=alert]')!.textContent).toContain('"mood" was not saved');
     expect(mood.value).toBe('happy');
     h.values(3, { local: LOCAL });
@@ -117,7 +117,7 @@ describe('deleting', () => {
     h.button('Delete mood').click();
     [...h.root.querySelectorAll('button')].find(node => node.textContent === 'Delete')!.click();
     expect(h.button('Delete mood').disabled).toBe(true);
-    h.push({ type: 'error', message: 'Delete mood: disk full' });
+    h.push({ type: 'error', request: 'delete_variable', message: 'Delete mood: disk full' });
     expect(h.root.querySelector('[role=alert]')!.textContent).toContain('"mood" was not deleted');
     expect(h.button('Delete mood').disabled).toBe(false);
   });
@@ -173,7 +173,7 @@ describe('adding', () => {
     type(name, 'gold');
     type(value, '12');
     press(value, 'Enter');
-    h.push({ type: 'error', message: 'Set gold: disk full' });
+    h.push({ type: 'error', request: 'set_variable', message: 'Set gold: disk full' });
     expect(name.closest('[hidden]')).toBeNull();
     expect([name.value, value.value]).toEqual(['gold', '12']);
   });
@@ -338,7 +338,7 @@ describe('unconfirmed writes', () => {
     addOne(h, 'gold', 'twelve coins');
     h.button('Add variable').click();
     type(h.control('Name'), 'silver');
-    h.push({ type: 'error', message: 'Set gold: disk full' });
+    h.push({ type: 'error', request: 'set_variable', message: 'Set gold: disk full' });
     expect(alert(h)).toContain('Unsaved value of "gold":twelve coins');
     expect(alert(h)).not.toContain('still here');
     expect(h.control('Name').value).toBe('silver');
@@ -373,7 +373,7 @@ describe('unconfirmed writes', () => {
     leave(mood);
     h.open('chat-b');
     h.values(1, { local: LOCAL }, { chatId: 'chat-b' });
-    h.push({ type: 'error', message: 'Set mood: disk full' });
+    h.push({ type: 'error', request: 'set_variable', message: 'Set mood: disk full' });
     timers.elapse();
     expect(alert(h)).toBeNull();
   });

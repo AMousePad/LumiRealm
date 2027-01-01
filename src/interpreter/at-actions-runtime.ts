@@ -1,16 +1,12 @@
-// Risu regex-action runtime. Raw module metadata describes semantics, while
-// the corresponding live host row remains authoritative for editable fields.
-// Risu source: process/scripts.ts.
-
-import { evaluateScriptText } from '../display/regex-core.js';
-import { luaPlainTextEditOptions } from '../util/lua-message-data.js';
+import { evaluateScriptText } from '../core/regex/regex-core.js';
+import { luaPlainTextEditOptions } from './lua-message-data.js';
 import type { HostApi, HostMessage } from './host.js';
 import { errMsg } from '../util/coerce.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 const log = makeSafeLogger('atActions.runForPhase');
 
-export type AtAtActionKind =
+type AtAtActionKind =
   | 'replace'
   | 'emo'
   | 'inject'
@@ -35,11 +31,6 @@ export type AtAtPhase =
 
 export interface RuntimeAtAtAction {
   readonly action: AtAtActionKind;
-  /**
-   * Direct `@@...` directive parsed from OUT. Flag actions can override the
-   * matched branch while direct `@@repeat_back` remains an ordinary
-   * replacement when the current text already matches.
-   */
   readonly directAction?: Exclude<AtAtActionKind, 'replace'>;
   readonly flagActions?: readonly AtAtFlagAction[];
   readonly findRegex: string;
@@ -48,9 +39,7 @@ export interface RuntimeAtAtAction {
   readonly phase: AtAtPhase;
   readonly order: number;
   readonly hasExplicitOrder?: boolean;
-  /** Zero-based declaration index in its character or module source list. */
   readonly sourceIndex?: number;
-  /** Zero-based index among module entries that produced installed host rows. */
   readonly sourceRowIndex?: number;
   readonly sourceOrigin?: string;
   /**
@@ -62,10 +51,8 @@ export interface RuntimeAtAtAction {
 
 export interface RunAtActionsCtx {
   readonly api: HostApi;
-  // Risu frame: -1 for greeting, 0..N for chat.message[i].
   readonly chatIndex: number;
   readonly role?: HostMessage['role'];
-  /** Risu reparses the full string after every ordinary matched replacement. */
   readonly resolveTemplate?: (text: string) => string;
 }
 
@@ -140,13 +127,6 @@ export function getRuntimeAtActionDependencies(
   };
 }
 
-/**
- * Rebind semantic metadata to the current host row. The live row owns all
- * user-editable fields. Raw metadata contributes only Risu flag actions that
- * the host's JavaScript flag field cannot represent.
- *
- * Returns null when editing OUT removed the last action semantic.
- */
 export function bindAtActionToLiveScript(
   raw: RuntimeAtAtAction,
   live: LiveAtActionScript,
@@ -189,8 +169,6 @@ export async function runAtActionsForPhase(
   ctx: RunAtActionsCtx,
 ): Promise<string> {
   const eligible = actions.filter((a) => a.phase === phase).slice();
-  // Risu preserves declaration order unless at least one row uses <order N>.
-  // Then higher values run first and stable sorting preserves ties.
   if (actions.some((a) => a.hasExplicitOrder === true)) {
     eligible.sort((a, b) => b.order - a.order);
   }
@@ -235,7 +213,6 @@ async function applyOne(
   const findRegex =
     typeof rawFind === 'string' ? rawFind : String(rawFind);
   let regexFlag = action.flag;
-  // Risu strips g from move actions before compiling the expression.
   if (moveAction) regexFlag = regexFlag.replace(/g/g, '');
   regexFlag = sanitizeRegexFlag(regexFlag);
 
@@ -274,7 +251,6 @@ async function applyOne(
       );
     }
 
-    // repeat_back is special only when the current text does not match.
     return data.replace(regex, outScript);
   }
 
@@ -293,8 +269,6 @@ async function applyRepeatBack(
   regex: RegExp,
   ctx: RunAtActionsCtx,
 ): Promise<string> {
-  // Risu selects the nearest prior same-role message, or the greeting when
-  // none exists. It tests only that selected string.
   const messages = await ctx.api.chat.getMessages();
   const lumiIndex = ctx.chatIndex + 1;
   const targetRole = ctx.role ?? messages[lumiIndex]?.role;
@@ -533,11 +507,6 @@ export function coerceAtActions(
   return out;
 }
 
-/**
- * Runtime-only projection of attached-module scripts. These records carry
- * semantics and provenance only. They must be rebound to the corresponding
- * live host row and never executed independently.
- */
 export function coerceAtActionsFromScripts(
   raw: readonly unknown[],
   sourceOrigin: string,

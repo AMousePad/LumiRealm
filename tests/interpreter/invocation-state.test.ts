@@ -3,7 +3,8 @@ import type { TriggerScript, TriggerEffect } from '../../src/core/schemas/trigge
 import type { HostApi, HostMessage, InjectOpts } from '../../src/interpreter/host.js';
 import { dispatchByManualName, dispatchBinding, prepareTriggers, registerManualTriggers, makeDispatcherScriptNS } from '../../src/interpreter/dispatcher.js';
 import { execute } from '../helpers/lua-bridge.js';
-import { makeRisuTriggerRuntime, withDispatchContext } from '../../src/interpreter/runtime.js';
+import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
+import { withDispatchContext } from '../../src/interpreter/runtime/dispatch-context.js';
 import { initializeInvocation, type TriggerInvocationState } from '../../src/interpreter/runtime/invocation.js';
 import { basicTriggerContext } from '../helpers/trigger-runtime.js';
 
@@ -247,4 +248,46 @@ test('standalone real writes before and between child calls keep the host baseli
   await runtime.flush();
   expect(edits).toEqual(['first', 'changed', 'second', 'changed']);
   expect(messages[0]?.content).toBe('changed');
+});
+
+test('a finished child that wrote variables replaces what its aborted child left live', async () => {
+  const sources = [
+    trigger('outer', [call, set('seen', '{{getvar::n}}')]),
+    trigger('child', [set('own', '1'), { type: 'v2RunTrigger', target: 'grandchild', indent: 0 }]),
+    trigger('grandchild', [set('n', 'aborted'), abort]),
+  ];
+  expect((await run(sources, { n: 'kept' })).saved).toEqual({ n: 'kept', own: '1', seen: 'kept' });
+  const aborted = [trigger('outer', [call, abort]), ...sources.slice(1)];
+  expect((await run(aborted, { n: 'kept' })).saved).toEqual({ n: 'kept', own: '1' });
+});
+
+test('nested calls without low level access stop after ten, like Risu recursiveCount', async () => {
+  const count: TriggerEffect = { type: 'v2SetVar', var: 'n', value: '1', valueType: 'value', operator: '+=', indent: 0 };
+  const recursive = await run([trigger('outer', [count, { type: 'v2RunTrigger', target: 'outer', indent: 0 }])]);
+  expect(recursive.saved).toEqual({ n: '11' });
+  const siblings = await run([trigger('outer', Array.from({ length: 12 }, () => call)), trigger('child', [count])]);
+  expect(siblings.saved).toEqual({ n: '10' });
+});
+
+test('low level access lifts the nested call limit', async () => {
+  const count: TriggerEffect = { type: 'v2SetVar', var: 'n', value: '1', valueType: 'value', operator: '+=', indent: 0 };
+  const result = await run([{ ...trigger('outer', Array.from({ length: 12 }, () => call)), lowLevelAccess: true }, trigger('child', [count])]);
+  expect(result.saved).toEqual({ n: '12' });
+});
+
+const ask: TriggerEffect = { type: 'v2SendAIprompt', indent: 0 };
+const asking = (effect: TriggerEffect[], lowLevelAccess = true): TriggerScript => ({ ...trigger('ask', effect, 'output'), lowLevelAccess });
+
+test('a request for another reply reaches the output outcome only with low-level access', async () => {
+  const asked = async (sources: TriggerScript[]) => (await run(sources, {}, 'output')).flags as unknown as { sendAIprompt: boolean };
+  expect((await asked([asking([ask]), trigger('later', [], 'output')])).sendAIprompt).toBe(true);
+  expect((await asked([asking([{ type: 'sendAIprompt' }])])).sendAIprompt).toBe(true);
+  expect((await asked([asking([ask], false)])).sendAIprompt).toBe(false);
+  expect((await asked([asking([ask, abort])])).sendAIprompt).toBe(false);
+  expect((await asked([asking([])])).sendAIprompt).toBe(false);
+});
+
+test('a nested trigger cannot ask for another reply', async () => {
+  const child = { ...trigger('child', [ask]), lowLevelAccess: true };
+  expect((await run([asking([call]), child], {}, 'output')).flags).toMatchObject({ sendAIprompt: false });
 });

@@ -1,12 +1,13 @@
-import { readLuaOwnMetadata } from '../util/lua-message-data.js';
+import { readLuaOwnMetadata } from '../interpreter/lua-message-data.js';
 import { newUuid } from '../util/uuid.js';
 import { LOCAL_LORE_KEY, readLocalLore, upsertLocalLore } from '../interpreter/runtime/local-lore.js';
-import type { HostMessage, HostCharacter, HostPersona, HostWorldInfoEntry, TriggerRuntimeOpts } from '../interpreter/host.js';
+import type { HostMessage, HostCharacter, HostPersona, HostWorldInfoEntry } from '../interpreter/host.js';
+import type { TriggerRuntimeOpts } from '../interpreter/runtime/types.js';
 import { OrderedRuntimeState, type StatePatch, type StateRevision } from './ordered-state.js';
 import { runtimeMessage, runtimeCharacter, runtimePersona, runtimeLore, type RuntimeStateDto, type RuntimeStatePatch, type RuntimeStateCommand, type RuntimeStateWrite } from './state-contract.js';
 import { buildRisuChatView, type RisuChatView } from '../interpreter/risu-chat-view.js';
 import { parseGlobalVars } from '../interpreter/runtime/chat-state.js';
-import { mergeEffectiveGlobals } from '../state/toggle-preferences.js';
+import { mergeEffectiveGlobals } from '../state/variables/toggle-preferences.js';
 
 type Fields = Record<string, unknown>;
 const key = (group: string, id: string, field: string) => JSON.stringify([group, id, field]);
@@ -106,6 +107,7 @@ export class FrontendRuntimeState {
     if (keys.some(key => key.startsWith('["lore",'))) this.cachedLore = undefined;
     if (keys.some(key => key.startsWith('["message",'))) {
       this.cachedMessages = undefined;
+      for (const id of this.scriptEmptyIds) if (this.state.get(key('message', id, 'content'))) this.scriptEmptyIds.delete(id);
       const view = this.chatView(this.hostMessages());
       this.messages.splice(0, this.messages.length, ...view.messages);
       this.observedMessages = this.messages.map(message => ({ ...message }));
@@ -155,7 +157,8 @@ export class FrontendRuntimeState {
       if (id === excludeId || !this.state.get(key('message', id, 'present'))) continue;
       const index = Number(this.state.get(key('message', id, 'index')));
       firstIndex = Math.min(firstIndex, index);
-      if (this.state.get(key('message', id, 'role')) === 'assistant' && this.state.get(key('message', id, 'content')) === '') empty.push({ id, index });
+      if (this.state.get(key('message', id, 'role')) === 'assistant' && this.state.get(key('message', id, 'content')) === ''
+        && !this.scriptEmptyIds.has(id)) empty.push({ id, index });
       else lastContentIndex = Math.max(lastContentIndex, index);
     }
     return { firstIndex, trailing: empty.filter(message => message.index > lastContentIndex).sort((a, b) => a.index - b.index) };
@@ -164,7 +167,6 @@ export class FrontendRuntimeState {
   persona(): HostPersona | null { const value = this.object('persona'); return runtimePersona(value.id ? value as RuntimeStateDto['persona'] : null); }
   metadata(name: string): unknown { return name === 'chat_variables' ? this.variables() : this.state.get(key('metadata', '', name)); }
   variables(): Record<string, string | null> { return this.object('vars') as Record<string, string | null>; }
-  // Same overlay the backend applies in readEffectiveGlobals: saved toggles live outside chat metadata.
   setToggles(preferences: Record<string, string> | null, preset: Readonly<Record<string, string>>, pinned: Readonly<Record<string, string>> = {}): void {
     this.toggles = { preferences, preset, pinned };
   }
@@ -208,6 +210,7 @@ export class FrontendRuntimeState {
       case 'character.update': this.record(patch, 'character', '', command.patch); break;
       case 'persona.update': this.record(patch, 'persona', '', command.patch); break;
       case 'message.edit': {
+        if (command.content === '') this.scriptEmptyIds.add(command.id);
         const own = readLuaOwnMetadata(command.ownMetadata);
         this.record(patch, 'message', command.id, {
           ...(command.content !== undefined ? { content: command.content, luaData: undefined } : {}), ...(command.role !== undefined ? { role: command.role } : {}),
@@ -218,6 +221,7 @@ export class FrontendRuntimeState {
       case 'message.delete': this.record(patch, 'message', command.id, { present: false }); break;
       case 'message.create': {
         this.messageIds.add(command.id);
+        if (command.content === '') this.scriptEmptyIds.add(command.id);
         const index = command.beforeId ? Number(this.object('message', command.beforeId).index)
           : Math.max(-1, ...[...this.messageIds].map(id => Number(this.object('message', id).index ?? -1))) + 1;
         if (!Number.isFinite(index)) throw new Error('Insertion target unavailable');
@@ -370,7 +374,7 @@ export class FrontendRuntimeState {
       this.stagedVariables = new Map();
       const values = Object.fromEntries([...new Set([...staged.values()].flat())].map(name => [name, this.variable(name) ?? null]));
       try { await this.write({ kind: 'chat.variables', values }, false, [...staged.keys()]); }
-      catch { /* write records the failure for the aggregate below. */ }
+      catch { }
       finally { for (const id of staged.keys()) this.state.discard(id); }
     }
     await this.tail;

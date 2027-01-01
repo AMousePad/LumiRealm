@@ -1,37 +1,32 @@
-// Per-version module migration registry. Steps walked sequentially, persist
-// after each apply for resumability.
-
-import type { ModuleEnvelope } from '../state/modules-store.js';
-import { unprefixCssInStyleBlocks } from '../bghtml/rewriter.js';
+import type { ModuleEnvelope } from '../state/modules/modules-store.js';
+import { unprefixCssInStyleBlocks } from '../core/mappers/html-classes.js';
 import { replaceStringHasPerMessageMacro } from '../core/mappers/regex.js';
-import { projectModuleLorebookForCreate } from '../state/world-book-ops.js';
-import { normalizeModuleDisplayReplaceString, projectModuleRegexEntries } from '../state/module-artifact-project.js';
+import { projectModuleLorebookForCreate } from '../state/lorebook/world-book-ops.js';
+import { normalizeModuleDisplayReplaceString, projectModuleRegexEntries } from '../state/modules/module-artifact-project.js';
 import { stripLegacyIslandWrappers } from '../core/mappers/island-merge.js';
 import { regexRowTargetsDisplay } from './regex-row.js';
 import { unicodeRegexPatch } from './regex-unicode.js';
 import { lorePriorityPatch, lorePriorityTargets } from './lore-priority.js';
+import { anySecondaryKeyPatch, anySecondaryKeyTargets, beforeAnySecondaryKey } from './lore-secondary-keys.js';
 import {
   computeEntrySourceHash,
   LEGACY_ENTRY_HASH_FIELDS_V1,
   computeEntrySourceHashWithFields,
 } from '../core/mappers/lorebook-hash.js';
 
-export interface LiveModuleWorldBookEntry {
+interface LiveModuleWorldBookEntry {
   readonly id: string;
   readonly priority?: number;
+  readonly selective_logic?: number;
   readonly exclude_greeting: boolean;
   readonly extensions: Readonly<Record<string, unknown>> | null;
 }
 
 export interface ModuleMigrationDeps {
-  // Replacement-first refresh for every attached character. Stale rows are
-  // removed only after the new projection is verified live.
   refreshArtifactsForAttached: (moduleId: string) => Promise<number>;
   repairRegexBindingsForAttached: (
     moduleId: string,
   ) => Promise<{ repaired: number; refreshed: number }>;
-  // In-place patches per row, scoped to rows whose metadata._risu.module_id
-  // matches.
   applyModuleRegexReplaceStringTransform: (
     moduleId: string,
     transform: (replaceString: string) => string,
@@ -48,6 +43,7 @@ export interface ModuleMigrationDeps {
     input: {
       readonly exclude_greeting: boolean;
       readonly priority?: number;
+      readonly selective_logic?: number;
       readonly extensions: Readonly<Record<string, unknown>>;
     },
   ) => Promise<void>;
@@ -63,7 +59,7 @@ export interface ModuleMigrationStepArgs {
   readonly env: ModuleEnvelope;
 }
 
-export interface ModuleMigrationStepResult {
+interface ModuleMigrationStepResult {
   readonly nextEnv: ModuleEnvelope;
   readonly notes: readonly string[];
 }
@@ -95,11 +91,6 @@ export type ModuleMigrationResult =
     }
   | { kind: 'failed'; moduleId: string; from: number; to: number; error: string; partialAt?: number };
 
-// v5: pre-fix uploads projected regex with name='rule_N' (instead of Risu's
-// `comment` field), prefixed with [ModuleName], and didn't strip <move_top> /
-// <order N> brackets from flag (causing Lumi to reject those rules entirely).
-// Detach + reattach every attached character so regex artifacts pick up the
-// new projection shape.
 async function applyV5RefreshAttachedRegex(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
@@ -167,8 +158,6 @@ async function applyV6StripStylePrefixInPlace(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
 ): Promise<ModuleMigrationStepResult> {
-  // Preserves user disable + edits by patching only replace_string on rows
-  // where the transform actually changes the content.
   const result = await deps.applyModuleRegexReplaceStringTransform(
     args.env.id,
     unprefixCssInStyleBlocks,
@@ -187,10 +176,6 @@ async function applyV7FixPhaseMapPlacement(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
 ): Promise<ModuleMigrationStepResult> {
-  // editprocess: drop world_info (Risu chat-history-only scope). edittrans:
-  // disable (no Lumi translation pipeline). editdisplay: add user_input
-  // placement (the pre-fix module mapping was ai_output-only, but Risu runs
-  // editdisplay on every rendered message regardless of role).
   const result = await deps.applyModuleRegexRowPatch(args.env.id, (row) => {
     const meta = row['metadata'] as { _risu?: { source_type?: unknown } } | undefined;
     const phase = meta?._risu?.source_type;
@@ -235,10 +220,6 @@ async function applyV8FixEscapedPerMessageGate(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
 ): Promise<ModuleMigrationStepResult> {
-  // Module-installed rows the projector previously set to 'escaped' but whose
-  // replace_string carries a per-message {{chat_index}} gate render flakily
-  // ('escaped' pre-resolves chat-wide). Re-route only those to 'after', in
-  // place, so user disable + edits survive.
   const result = await deps.applyModuleRegexRowPatch(args.env.id, (row) => {
     if (row['substitute_macros'] !== 'escaped') return null;
     const rs = row['replace_string'];
@@ -270,11 +251,11 @@ async function applyV10ExcludeGreetingPerEntry(
     };
   }
 
-  const projected = projectModuleLorebookForCreate(
+  const projected = beforeAnySecondaryKey(projectModuleLorebookForCreate(
     lorebook,
     args.env.id,
     worldBookId,
-  );
+  ));
   const targetBySourceHash = new Map<string, string>();
   for (const entry of projected) {
     const extensions = entry['extensions'];
@@ -369,6 +350,7 @@ async function applyV18StripLegacyIslandWrappers(
     const next = stripLegacyIslandWrappers(rs);
     return next === rs ? null : { replace_string: next };
   });
+  if (result.failed > 0) throw new Error(`failed to strip island wrappers from ${result.failed} module regex rows`);
   return {
     nextEnv: args.env,
     notes: [
@@ -409,7 +391,7 @@ async function applyV20RestoreLorePriority(
 ): Promise<ModuleMigrationStepResult> {
   const bookId = args.env.installed_world_book_id;
   if (!bookId) return { nextEnv: args.env, notes: ['module has no installed world book'] };
-  const projected = projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId);
+  const projected = beforeAnySecondaryKey(projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId));
   const targets = lorePriorityTargets(projected);
   let updated = 0;
   for (const entry of await deps.listWorldBookEntries(bookId)) {
@@ -422,6 +404,25 @@ async function applyV20RestoreLorePriority(
     updated += 1;
   }
   return { nextEnv: args.env, notes: [`restored priority on ${updated} lore entries`] };
+}
+
+async function applyV22MatchAnySecondaryKey(
+  args: ModuleMigrationStepArgs,
+  deps: ModuleMigrationDeps,
+): Promise<ModuleMigrationStepResult> {
+  const bookId = args.env.installed_world_book_id;
+  if (!bookId) return { nextEnv: args.env, notes: ['module has no installed world book'] };
+  const targets = anySecondaryKeyTargets(projectModuleLorebookForCreate(args.env.module.lorebook ?? [], args.env.id, bookId));
+  if (targets.size === 0) return { nextEnv: args.env, notes: ['no lore entries with secondary keys'] };
+  let updated = 0;
+  for (const entry of await deps.listWorldBookEntries(bookId)) {
+    if (entry.extensions?.['_risu_module_id'] !== args.env.id) continue;
+    const patch = anySecondaryKeyPatch(entry, targets);
+    if (!patch) continue;
+    await deps.updateWorldBookEntryActivation(entry.id, { ...patch, exclude_greeting: entry.exclude_greeting });
+    updated += 1;
+  }
+  return { nextEnv: args.env, notes: [`updated secondary key matching on ${updated} lore entries`] };
 }
 
 export const MODULE_MIGRATIONS: readonly ModuleMigrationStep[] = [
@@ -517,8 +518,8 @@ export const MODULE_MIGRATIONS: readonly ModuleMigrationStep[] = [
     touches: ['regex_scripts_attached_chars', 'regex_scripts_global'],
     apply: applyV18StripLegacyIslandWrappers,
   },
-  // v18 shipped with a scalar target gate; live rows carry target as an
-  // array, so the step stamped without patching. Corrected re-run.
+  // v18 compared target as a scalar while live rows hold an array, so it was stamped without patching
+  // anything.
   {
     version: 19,
     description:
@@ -543,6 +544,12 @@ export const MODULE_MIGRATIONS: readonly ModuleMigrationStep[] = [
       if (result.failed > 0) throw new Error(`failed to restore Unicode flags on ${result.failed} module regex rows`);
       return { nextEnv: args.env, notes: [`restored Unicode flags on ${result.updated} regex rows`] };
     },
+  },
+  {
+    version: 22,
+    description: 'Match any secondary key on source-matched module lore, like Risu, instead of requiring all of them.',
+    touches: ['world_book_entries'],
+    apply: applyV22MatchAnySecondaryKey,
   },
 ];
 

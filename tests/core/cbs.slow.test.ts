@@ -5,16 +5,11 @@ import { join } from "node:path";
 import { parseCbs, serialize, lex, normalizeMacroName, parseMacroInner } from "../helpers/cbs/index.js";
 import { readCharx } from "../../src/core/charx/reader.js";
 
-// ─── helpers: round-trip assertion ─────────────────────────────────────────
-
-/** `serialize(parseCbs(s)) === s` — the core M7 invariant. */
 function assertRoundTrip(s: string): void {
   const ast = parseCbs(s);
   const back = serialize(ast);
   expect(back).toBe(s);
 }
-
-// ─── lexer ─────────────────────────────────────────────────────────────────
 
 describe("lex", () => {
   test("plain text yields one text token", () => {
@@ -45,8 +40,6 @@ describe("lex", () => {
   });
 });
 
-// ─── normalize / split ─────────────────────────────────────────────────────
-
 describe("normalizeMacroName", () => {
   test("lowercases, strips spaces / underscores / dashes", () => {
     expect(normalizeMacroName("My_Great-Macro Name")).toBe("mygreatmacroname");
@@ -71,8 +64,6 @@ describe("parseMacroInner", () => {
   });
 });
 
-// ─── parser: round-trip ────────────────────────────────────────────────────
-
 describe("parseCbs — round-trip on well-formed inputs", () => {
   const cases: string[] = [
     "",
@@ -91,7 +82,7 @@ describe("parseCbs — round-trip on well-formed inputs", () => {
     "{{#code}}a\\nb{{/code}}",
     "{{#puredisplay}}{{user}}{{/puredisplay}}",
     "{{#pure_display}}{{user}}{{/pure_display}}",
-    "{#if x#}",  // legacy form
+    "{#if x#}",
     "a{{b}}c{#d#}e",
     "nested: {{#if x}}{{#if y}}z{{/if}}{{/if}}",
     "unicode: 한국어 {{char}} 日本語",
@@ -115,9 +106,9 @@ describe("parseCbs — round-trip on malformed inputs (Risu recovery)", () => {
     "}}",
     "{{}}",
     "{{}}",
-    "{{:else}} at top level",  // stray separator
+    "{{:else}} at top level",
     "{#}",
-    "{{{{}}}}", // weird double-brace
+    "{{{{}}}}",
   ];
   for (const s of cases) {
     test(`recovery round-trip: ${JSON.stringify(s)}`, () => {
@@ -125,8 +116,6 @@ describe("parseCbs — round-trip on malformed inputs (Risu recovery)", () => {
     });
   }
 });
-
-// ─── parser: structural shape ──────────────────────────────────────────────
 
 describe("parseCbs — AST shape", () => {
   test("simple macro", () => {
@@ -174,7 +163,6 @@ describe("parseCbs — AST shape", () => {
     if (b.type !== "block") throw new Error();
     expect(b.kind).toBe("unknown");
     expect(b.headerRaw).toBe("brandnewblock arg");
-    // Unknown = structural; children present.
     expect(b.children).toBeDefined();
   });
 
@@ -197,11 +185,8 @@ describe("parseCbs — AST shape", () => {
   });
 });
 
-// ─── corpus sweep: every string field in every charx must round-trip ───────
-
 const listCharxs = (): string[] => listLibraryCards();
 
-/** Walk a value, yield every string leaf. */
 function* allStrings(v: unknown): Generator<string> {
   if (typeof v === "string") { yield v; return; }
   if (!v || typeof v !== "object") return;

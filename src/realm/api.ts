@@ -4,7 +4,7 @@ import type { SpindleAPI, SpindleFileRef } from 'lumiverse-spindle-types';
 
 declare const spindle: SpindleAPI;
 
-export class RealmRequestError extends Error {
+class RealmRequestError extends Error {
   override readonly name = 'RealmRequestError';
 }
 

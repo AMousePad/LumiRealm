@@ -27,7 +27,6 @@ async function setup(rejectWrites = false, characterId: string | null = 'charact
   return { run, flush: runtime.flush, character, updates };
 }
 
-// Risu's runScripted returns these values for safe IDs, independent of lowLevelAccess.
 describe('Lua sleep and first-message return contracts', () => {
   test('sleep resolves to true', async () => {
     const fixture = await setup();

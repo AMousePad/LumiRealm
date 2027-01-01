@@ -1,5 +1,6 @@
 import { button, el, group, notice, segments, skeleton, switchField, type SegmentItem } from '../kit/elements.js';
 import type { Panel, PanelDeps } from '../panel.js';
+import { errorOwner } from '../request-errors.js';
 import { createActivity } from './activity.js';
 import { mountCleanup } from './cleanup.js';
 import { describeConnection, sentence } from './controls.js';
@@ -9,7 +10,6 @@ import { mountRepair } from './repair.js';
 import { createSettingsStore, type Connection } from './store.js';
 
 export interface SettingsPanel extends Panel {
-  /** Opens the leftover image cleanup and starts a scan. */
   showMaintenance(): void;
 }
 
@@ -65,7 +65,6 @@ export function mountSettings({ root, sendToBackend, log }: PanelDeps): Settings
 
   function select(id: SectionId): void {
     pills.select(id);
-    // The models section shows the same facts in its first group.
     summary.hidden = id !== 'diagnostics';
     for (const [key, panel] of panels) panel.hidden = key !== id;
     root.scrollTop = 0;
@@ -135,23 +134,20 @@ export function mountSettings({ root, sendToBackend, log }: PanelDeps): Settings
           store.receive(msg.settings);
           break;
         case 'connections_list_pushed':
-          log.info(`settings: received ${msg.connections.length} connections`);
-          connections = msg.connections;
-          models.setConnections(msg.connections);
+          log.info(`settings: received ${msg.connections.length} connections${msg.error ? `, error=${msg.error}` : ''}`);
+          if (!msg.error) connections = msg.connections;
+          models.setConnections(msg.connections, msg.error);
           renderSummary();
           break;
         case 'image_connections_list_pushed':
-          log.info(`settings: received ${msg.connections.length} image connections`);
-          models.setImageConnections(msg.connections);
+          log.info(`settings: received ${msg.connections.length} image connections${msg.error ? `, error=${msg.error}` : ''}`);
+          models.setImageConnections(msg.connections, msg.error);
           break;
         case 'error':
-          // Errors do not name their request. Those with a session belong to an upload.
-          if (msg.sessionId) break;
-          if (!store.get()) {
-            log.warn(`settings: load failed: ${msg.message}`);
-            renderLoadFailure(msg.message);
-          } else if (store.hasPending()) {
-            log.warn(`settings: save failed: ${msg.message}`);
+          if (errorOwner(msg) !== 'settings') break;
+          log.warn(`settings: ${msg.request} failed: ${msg.message}`);
+          if (!store.get()) renderLoadFailure(msg.message);
+          else if (msg.request === 'update_settings' && store.hasPending()) {
             saveError = msg.message;
             store.reject();
           }
@@ -166,6 +162,8 @@ export function mountSettings({ root, sendToBackend, log }: PanelDeps): Settings
       log.info('settings: reconnected');
       store.resend();
       diagnostics.onReconnect();
+      cleanup.onReconnect();
+      repair.onReconnect();
       requestSettings();
     },
     destroy() {

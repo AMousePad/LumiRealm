@@ -33,7 +33,6 @@ export function mountCompatWarnings(parent: HTMLElement): () => void {
     parent.prepend(...shown);
   };
   refresh();
-  // The host writes theme variables as inline styles on the root element.
   const observer = new MutationObserver(refresh);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
   return () => {

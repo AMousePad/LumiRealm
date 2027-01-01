@@ -4,7 +4,6 @@ export interface EngineCase {
   readonly expected: readonly unknown[];
 }
 
-// Expected values are verified by the pinned Risu wrapper in the browser harness.
 export const engineCases: readonly EngineCase[] = [
   {
     name: 'Lua version matches Risu',

@@ -6,9 +6,7 @@ export interface AddVariable {
   readonly opener: HTMLButtonElement;
   readonly form: HTMLFormElement;
   isOpen(): boolean;
-  /** Brings back a variable that could not be saved, unless another one is being typed. */
   restore(name: string, value: string): void;
-  /** Whether the open form still contains exactly this variable. */
   holds(name: string, value: string): boolean;
   reset(): void;
 }

@@ -29,7 +29,6 @@ const ICONS = {
   chevronRight: '<path d="m9 18 6-6-6-6"/>',
 };
 
-// Risu utilities used by its onboarding components that the bundled environment does not include.
 const SHELL_CSS = `:host{font-family:var(--risu-font-family);font-size:1rem;line-height:1.5;text-align:start}
 .bottom-4{bottom:1rem}.z-\\[60\\]{z-index:60}.max-w-\\[260px\\]{max-width:260px}.max-h-\\[160px\\]{max-height:160px}
 .rounded-control{border-radius:.375rem}.text-bgcolor{color:var(--risu-theme-bgcolor)}.bg-textcolor{background-color:var(--risu-theme-textcolor)}

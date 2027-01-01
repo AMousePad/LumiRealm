@@ -3,7 +3,7 @@ import { TranslationError } from "../errors.js";
 import { findJpegZipBoundary } from './polyglot.js';
 
 
-export interface ZipEntry {
+interface ZipEntry {
   readonly name: string;
   readonly data: Uint8Array;
 }
@@ -20,11 +20,11 @@ export interface ReadZipOptions {
 }
 
 
-const SIG_EOCD = 0x06054b50; // PK\x05\x06
-const SIG_EOCD64_LOCATOR = 0x07064b50; // PK\x06\x07
-const SIG_EOCD64 = 0x06064b50; // PK\x06\x06
-const SIG_CENTRAL = 0x02014b50; // PK\x01\x02
-const SIG_LOCAL = 0x04034b50; // PK\x03\x04
+const SIG_EOCD = 0x06054b50;
+const SIG_EOCD64_LOCATOR = 0x07064b50;
+const SIG_EOCD64 = 0x06064b50;
+const SIG_CENTRAL = 0x02014b50;
+const SIG_LOCAL = 0x04034b50;
 const EOCD_MAX_COMMENT = 65535;
 
 function findEocd(bytes: Uint8Array): number {
@@ -42,7 +42,6 @@ function resolveCentralDirectory(
   let cdSize = readU32(bytes, eocdOff + 12);
   let storedCdOffset = readU32(bytes, eocdOff + 16);
   let cdCount = readU16(bytes, eocdOff + 10);
-  // ZIP64 locator sits at eocdOff - 20.
   const locOff = eocdOff - 20;
   let cdEnd = eocdOff;
   if (locOff >= 0 && readU32(bytes, locOff) === SIG_EOCD64_LOCATOR) {
@@ -108,7 +107,6 @@ function parseCentralDirectory(
         const len = readU16(bytes, ex + 2);
         const dataStart = ex + 4;
         if (tag === 0x0001) {
-          // ZIP64: each 64-bit field present only if corresponding 32-bit was 0xFFFFFFFF.
           let q = dataStart;
           if (uncompressedSize === 0xFFFFFFFF && q + 8 <= dataStart + len) {
             uncompressedSize = Number(readU64(bytes, q)); q += 8;
@@ -168,7 +166,6 @@ function decompress(bytes: Uint8Array, rec: CdRecord, dataOff: number): Uint8Arr
 }
 
 
-// Spindle extracts exact names and validates their CRCs, but cannot list a ZIP.
 export async function largeZipIndex(size: number, read: (offset: number, length: number) => Promise<Uint8Array>) {
   if (size < 8192 * 46) return null;
   const tailSize = Math.min(size, EOCD_MAX_COMMENT + 22 + 20);
@@ -208,7 +205,7 @@ export function readZip(bytes: Uint8Array, opts: ReadZipOptions): ZipReadResult 
   const records = parseCentralDirectory(bytes, cdOffset, cdSize, cdCount, prefixDelta);
 
   const decoder = new TextDecoder("utf-8", { fatal: false });
-  const cp437 = cp437Decoder(); // fallback for non-UTF8-flagged names
+  const cp437 = cp437Decoder();
 
   const entries: ZipEntry[] = [];
   const oversized: { name: string; uncompressedSize: number }[] = [];
@@ -216,7 +213,7 @@ export function readZip(bytes: Uint8Array, opts: ReadZipOptions): ZipReadResult 
   // Pre-sum declared sizes before any inflation: bomb stops before any RAM is allocated.
   let plannedTotal = 0;
   for (const rec of records) {
-    if (rec.uncompressedSize > opts.maxEntryBytes) continue; // will be oversized-skipped
+    if (rec.uncompressedSize > opts.maxEntryBytes) continue;
     plannedTotal += rec.uncompressedSize;
     if (plannedTotal > opts.maxTotalBytes) {
       throw new TranslationError(
@@ -236,7 +233,6 @@ export function readZip(bytes: Uint8Array, opts: ReadZipOptions): ZipReadResult 
     const dataOff = dataOffsetFor(bytes, rec);
     const data = decompress(bytes, rec, dataOff);
     totalBytes += data.byteLength;
-    // Belt-and-suspenders: catch spoofed CD size at runtime.
     if (totalBytes > opts.maxTotalBytes) {
       throw new TranslationError(
         "zip/total_size_exceeded",
@@ -275,12 +271,12 @@ function cp437Decoder(): (bytes: Uint8Array) => string {
 }
 
 const CP437_UPPER: readonly string[] = (
-  "ÇüéâäàåçêëèïîìÄÅ" +   // 0x80
-  "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +   // 0x90
-  "áíóúñÑªº¿⌐¬½¼¡«»" +   // 0xA0
-  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +   // 0xB0
-  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +   // 0xC0
-  "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +   // 0xD0
-  "αßΓπΣσµτΦΘΩδ∞φε∩" +   // 0xE0
-  "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ "    // 0xF0 (last is NBSP)
+  "ÇüéâäàåçêëèïîìÄÅ" +
+  "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
+  "áíóúñÑªº¿⌐¬½¼¡«»" +
+  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +
+  "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+  "αßΓπΣσµτΦΘΩδ∞φε∩" +
+  "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ "
 ).split("");

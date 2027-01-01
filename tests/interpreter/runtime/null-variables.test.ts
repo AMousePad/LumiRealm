@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { makeVarsApi } from '../../../src/interpreter/runtime/vars.js';
 import { loadVars, loadGlobalVars, saveVars } from '../../../src/interpreter/runtime/chat-state.js';
-import { invalidateRecentFlush } from '../../../src/state/recent-flush-cache.js';
+import { invalidateRecentFlush } from '../../../src/state/chat/recent-flush-cache.js';
 import { buildEvaluatorContext } from '../../../src/interpreter/evaluator/context.js';
 import { runTriggerEffects } from '../../helpers/trigger-runtime.js';
 import type { HostApi } from '../../../src/interpreter/host.js';

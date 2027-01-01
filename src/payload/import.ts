@@ -2,26 +2,27 @@ import { makeLowLevelAccessConsentMessage } from "./codec.js";
 import { translateFromCharxBundle } from '../core/pipeline/index.js';
 import { readCharx } from '../core/charx/reader.js';
 import { pickPreferredAvatar } from '../core/pipeline/translate.js';
-import type { PreparedCard, DeferredAsset } from '../core/charx/staged-reader.js';
+import type { PreparedCard, DeferredAsset } from './staged-reader.js';
 import type { LumiBundle } from '../core/pipeline/index.js';
 import { CURRENT_CHARACTER_SCHEMA_VERSION } from '../migrations/character.js';
-import type { LumirealmStoredSource } from './types.js';
+import type { LumirealmStoredSource } from '../core/payload/types.js';
 import {
   buildLumirealmData,
   preValidateRequires,
   RisuCompatVersionError,
   RisuConsentDeclinedError,
 } from './codec.js';
+import { buildAssetIndexes } from './asset-index.js';
+import { guessMimeType } from './image-mime.js';
 import { type UserStorageLike } from './installer.js';
 import { readCharacterSidecar, mergeSidecarOverrides } from './sidecar-restore.js';
 import type {
   LumirealmCharacterData,
   LumirealmUserOverrides,
-  RisuPayload,
-} from './types.js';
-import { LUMIREALM_EXT_KEY } from './types.js';
-import { appendImageIdsToJournal } from '../state/image-journal.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+} from '../core/payload/types.js';
+import { LUMIREALM_EXT_KEY } from '../core/payload/types.js';
+import { appendImageIdsToJournal } from '../state/images/image-journal.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 import {
   projectCharacterRegexScripts,
   type ProjectedCharacterRegexScript,
@@ -43,178 +44,25 @@ export interface ImportResult {
   readonly pendingSvgRasters: readonly import('../core/svg-rasterize.js').SvgRasterTask[];
 }
 
-export type PendingRegexScript = ProjectedCharacterRegexScript;
+type PendingRegexScript = ProjectedCharacterRegexScript;
 
-
-const MIME_BY_EXT: Readonly<Record<string, string>> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
-  webp: 'image/webp', avif: 'image/avif', jxl: 'image/jxl',
-  heic: 'image/heic', heif: 'image/heif', bmp: 'image/bmp',
-  apng: 'image/apng', ico: 'image/x-icon',
-
-  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
-  m4v: 'video/x-m4v', m4p: 'video/mp4', ogv: 'video/ogg',
-  mkv: 'video/x-matroska', avi: 'video/x-msvideo', '3gp': 'video/3gpp',
-  mpeg: 'video/mpeg', mpg: 'video/mpeg', ts: 'video/mp2t', flv: 'video/x-flv',
-
-  mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', wav: 'audio/wav',
-  m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
-  opus: 'audio/opus', weba: 'audio/webm',
-};
-
-export function guessMimeType(path: string): string {
-  const dot = path.lastIndexOf('.');
-  if (dot < 0) return 'application/octet-stream';
-  return MIME_BY_EXT[path.slice(dot + 1).toLowerCase()] ?? 'application/octet-stream';
-}
-
-// Risu module asset names lack extensions, so Lumi stores files as `<uuid>.bin`
-// and serves Content-Type: octet-stream + nosniff, blocking <img> render.
-export function sniffImageMime(bytes: Uint8Array): { ext: string; mime: string } | null {
-  if (bytes.byteLength < 12) return null;
-  const b = bytes;
-  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
-    return { ext: 'png', mime: 'image/png' };
-  }
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
-    return { ext: 'jpg', mime: 'image/jpeg' };
-  }
-  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {
-    return { ext: 'gif', mime: 'image/gif' };
-  }
-  if (
-    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
-    b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
-  ) {
-    return { ext: 'webp', mime: 'image/webp' };
-  }
-  if (
-    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
-    b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45
-  ) {
-    return { ext: 'wav', mime: 'audio/wav' };
-  }
-  if (
-    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
-    b[8] === 0x41 && b[9] === 0x56 && b[10] === 0x49 && b[11] === 0x20
-  ) {
-    return { ext: 'avi', mime: 'video/x-msvideo' };
-  }
-  if (b[0] === 0x42 && b[1] === 0x4d) {
-    return { ext: 'bmp', mime: 'image/bmp' };
-  }
-  if (b[0] === 0x66 && b[1] === 0x4c && b[2] === 0x61 && b[3] === 0x43) {
-    return { ext: 'flac', mime: 'audio/flac' };
-  }
-  if (b[0] === 0xff && b[1] === 0x0a) {
-    return { ext: 'jxl', mime: 'image/jxl' };
-  }
-  if (
-    b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x00 && b[3] === 0x0c &&
-    b[4] === 0x4a && b[5] === 0x58 && b[6] === 0x4c && b[7] === 0x20
-  ) {
-    return { ext: 'jxl', mime: 'image/jxl' };
-  }
-  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) {
-    return { ext: 'mp3', mime: 'audio/mpeg' };
-  }
-  if (b[0] === 0xff && (b[1] === 0xfb || b[1] === 0xf3 || b[1] === 0xf2)) {
-    return { ext: 'mp3', mime: 'audio/mpeg' };
-  }
-  // ADTS AAC shares the 0xFF sync word with MP3, distinguished by the layer
-  // bits, so it has to be tested alongside rather than after a loose 0xFF match.
-  if (b[0] === 0xff && (b[1] === 0xf1 || b[1] === 0xf9)) {
-    return { ext: 'aac', mime: 'audio/aac' };
-  }
-  if (b[0] === 0x46 && b[1] === 0x4c && b[2] === 0x56 && b[3] === 0x01) {
-    return { ext: 'flv', mime: 'video/x-flv' };
-  }
-  if (b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x01 && b[3] === 0x00) {
-    return { ext: 'ico', mime: 'image/x-icon' };
-  }
-  // MPEG program stream pack header.
-  if (b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x01 && b[3] === 0xba) {
-    return { ext: 'mpeg', mime: 'video/mpeg' };
-  }
-  // MPEG-TS has no magic, only a 0x47 sync byte every 188. Two in a row is the
-  // conventional test; one alone matches far too much.
-  if (b.byteLength > 188 && b[0] === 0x47 && b[188] === 0x47) {
-    return { ext: 'ts', mime: 'video/mp2t' };
-  }
-  // Ogg is a container: the codec id sits after the 27-byte page header plus
-  // its segment table. Without this an .ogv is served as audio/ogg and never
-  // renders as video.
-  if (b[0] === 0x4f && b[1] === 0x67 && b[2] === 0x67 && b[3] === 0x53) {
-    const head = latin1(b, 0, Math.min(b.byteLength, 64));
-    if (head.includes('theora')) return { ext: 'ogv', mime: 'video/ogg' };
-    if (head.includes('OpusHead')) return { ext: 'opus', mime: 'audio/opus' };
-    return { ext: 'ogg', mime: 'audio/ogg' };
-  }
-  // `ftyp` marks every ISOBMFF file, not just mp4: AVIF, HEIC, MOV and M4A all
-  // match here. The major brand at bytes 8..11 is what actually distinguishes
-  // them, and without it AVIF gets served as video/mp4 and renders as a broken
-  // <video> instead of an image.
-  if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
-    const brand = String.fromCharCode(b[8]!, b[9]!, b[10]!, b[11]!);
-    switch (brand) {
-      case 'avif': case 'avis':
-        return { ext: 'avif', mime: 'image/avif' };
-      case 'heic': case 'heix': case 'hevc': case 'hevx':
-      case 'mif1': case 'msf1':
-        return { ext: 'heic', mime: 'image/heic' };
-      case 'qt  ':
-        return { ext: 'mov', mime: 'video/quicktime' };
-      case 'M4A ':
-        return { ext: 'm4a', mime: 'audio/mp4' };
-      case 'M4V ':
-        return { ext: 'm4v', mime: 'video/x-m4v' };
-      default:
-        if (brand.startsWith('3g')) return { ext: '3gp', mime: 'video/3gpp' };
-        return { ext: 'mp4', mime: 'video/mp4' };
-    }
-  }
-  // EBML covers both WebM and Matroska; the DocType string in the header is the
-  // only cheap discriminator, and mislabelling .mkv as webm makes it unplayable.
-  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) {
-    const head = latin1(b, 4, Math.min(b.byteLength, 4096));
-    if (head.includes('matroska')) return { ext: 'mkv', mime: 'video/x-matroska' };
-    // Codec ids live in the Tracks element. Audio-only WebM served as video/webm
-    // still plays, but the type is wrong and downstream size/preview logic reads it.
-    const hasVideo = head.includes('V_');
-    if (!hasVideo && /A_(OPUS|VORBIS)/.test(head)) {
-      return { ext: 'weba', mime: 'audio/webm' };
-    }
-    return { ext: 'webm', mime: 'video/webm' };
-  }
-  return null;
-}
-
-function latin1(b: Uint8Array, from: number, to: number): string {
-  let out = '';
-  for (let i = from; i < to; i++) out += String.fromCharCode(b[i]!);
-  return out;
-}
 
 function pickAvatar<T>(
   assets: ReadonlyMap<string, T>,
 ): { path: string; data: T } | null {
   const isImage = (p: string) => /\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(p);
-  // Canonical first.
   for (const [path, data] of assets) {
     if (/^assets\/icon\/main\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(path)) return { path, data };
   }
-  // Any file inside an icon/ dir.
   for (const [path, data] of assets) {
     if (/\/icon\//i.test(path) && isImage(path)) return { path, data };
   }
-  // First image asset.
   for (const [path, data] of assets) {
     if (isImage(path)) return { path, data };
   }
   return null;
 }
 
-// Declared here so tests can inject a mock without importing the full SpindleAPI type.
 export interface SpindleImportApi {
   characters: {
     create(input: Record<string, unknown>, userId?: string): Promise<{ id: string }>;
@@ -288,11 +136,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
       `assets=${assets.size} payload.triggers=${bundle.risuPayload?.triggers.length ?? 0} ` +
       `payload.lua=${bundle.risuPayload?.lua_scripts.length ?? 0}`,
   );
-  // Deliberate diagnostic: emitted only when at least one lorebook entry
-  // carried a `@@`-decorator block. Tells us at a glance whether decorator
-  // mapping fired + how many were Tier 1 (mapped) vs Tier 2/3 (stashed for
-  // a future runtime intercept) vs dropped (Risu would have suspended).
-  // See src/core/mappers/lorebook-decorators.ts.
   if (bundle.decoratorStats.decorators_seen > 0) {
     logInfo(
       `(2.1) lorebook decorators: ` +
@@ -303,7 +146,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
         `dropped=${bundle.decoratorStats.dropped}`,
     );
   }
-  // Log translator issues loudly; silent degradation (e.g. dropped rpack modules) is hard to trace otherwise.
   const issues = bundle.manifest.issues;
   if (issues.length > 0) {
     logWarn(`(2) translate produced ${issues.length} issue(s):`);
@@ -347,8 +189,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     );
   }
 
-  // Risu parity: characterCards.ts alertConfirm gate for lowLevelAccess.
-  // Grant recorded on user_overrides.low_level_access_granted.
   const userOverrides: {
     -readonly [K in keyof LumirealmUserOverrides]: LumirealmUserOverrides[K];
   } = {};
@@ -384,12 +224,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     logInfo(`(3.5) consent granted; flag set on user_overrides`);
   }
 
-  // Create world book before character so CHARACTER_CREATED already carries the lore attachment.
-  // metadata.source='character' + source_character_id matches Lumi's native
-  // CharX importer (services/world-books.service.ts:1254-1262) so the
-  // "From character" badge shows up in WorldBookPanel.tsx:618.
-  // source_character_id is patched in post-character-create (we don't have
-  // the id yet at this point).
+  // The world book comes first, so CHARACTER_CREATED already carries it.
   let worldBookId: string | null = null;
   if (bundle.worldBookEntries.length > 0) {
     progress('creating_character', `Creating world book with ${bundle.worldBookEntries.length} entries…`, 0.3);
@@ -402,7 +237,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
           name: wbName,
           metadata: {
             source: 'character',
-            // source_character_id is set in (4c) once the character row exists.
             auto_managed_by_character: true,
           },
         },
@@ -441,8 +275,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   const characterId = created.id;
   logInfo(`(4b) spindle.characters.create -> id=${characterId} in ${Date.now() - tChar}ms`);
 
-  // Patch world_book metadata with source_character_id now that the character
-  // row exists. Required for the "From character" badge to render.
   if (worldBookId) {
     try {
       await args.spindle.world_books.update(
@@ -463,9 +295,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   }
 
   let avatarImageId: string | null = null;
-  // Prefer the format-canonical avatar (JPEG preview from .charx polyglot;
-  // PNG card body) over scanning the asset map. Fall back to the asset scan
-  // for pure-ZIP charx without a preferred avatar.
   const preferred = pickPreferredAvatar(charxBundle.card, assets);
   const avatar = preferred
     ? { path: preferred.filename, data: preferred.data, filename: preferred.filename, mime: preferred.mime }
@@ -634,8 +463,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]!;
       try {
-        // Forward the full shape; omitting fields like constant/disabled caused silent
-        // prompt-assembly failures (alwaysActive entries never injected).
+        // Forward every field: without constant and disabled, always-active entries are never injected.
         const entryInput: Record<string, unknown> = {
           key: entry.key,
           keysecondary: entry.keysecondary,
@@ -688,15 +516,12 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     logInfo(`(6) entries done ok=${entries.length - failed} failed=${failed} elapsed=${Date.now() - tEntries}ms`);
   }
 
-  // Rewrite scope_id from translator's internal id to the real Lumiverse character id.
   const allRows = projectCharacterRegexScripts(
     bundle.regexScripts,
     characterId,
     bundle.character.name,
   );
 
-  // Runtime DOM lifter handles fixed-position content post-render. No
-  // translate-time portal partition, all rules go to Lumi's regex_scripts.
   const pendingRegexScripts: PendingRegexScript[] = allRows.map((row) => ({
     ...row,
     metadata: { ...row.metadata },
@@ -707,11 +532,9 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
       `extensionManaged=${partitionedOut}`,
   );
 
-  // Lumi shallow-merges extensions (worker-host.ts); only the lumirealm key is overwritten.
+  // Lumi merges extensions shallowly, so only the lumirealm key is overwritten.
   progress('saving_payload', 'Saving lumirealm payload…', 0.92);
   const tSave = Date.now();
-  // Store ALL rules (managed + plain + stubs) so the backend portal resolver
-  // has full context. Partition governs who executes each rule, not what is stored.
   const storedRegexScripts = allRows.map((r) => ({
     name: r.name,
     script_id: r.script_id,
@@ -740,9 +563,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     module: charxBundle.moduleEnvelope?.module ?? null,
     path_to_image_id: { ...pathToImageId },
   };
-  // Our own archive: overlay the fields Risu's shapes cannot carry. Everything
-  // else already arrived through the normal translate path above, so storage
-  // stays identical to a plain .charx import.
   const sidecarOverlay = readCharacterSidecar(charxBundle.sidecar);
   if (sidecarOverlay) {
     mergeSidecarOverrides(userOverrides, sidecarOverlay);
@@ -759,7 +579,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     args.extensionVersion,
     storedRegexScripts,
     assetIndex,
-    emotionIndex,  // populated alongside (last-wins per emotion name)
+    emotionIndex,
     Date.now(),
     userOverrides,
     storedSource,
@@ -769,9 +589,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     ? { ...lumirealmData, translations: sidecarOverlay.translations as never }
     : lumirealmData;
   try {
-    // display_owner: true MUST match writeLumirealm. The host gates FE-owned display on
-    // character.extensions.lumirealm.display_owner, so omitting it imports an unowned
-    // character that silently dead-zones.
+    // Must match writeLumirealm. The host never displays a character without display_owner.
     await args.spindle.characters.update(
       characterId,
       { extensions: { [LUMIREALM_EXT_KEY]: { ...withTranslations, display_owner: true } } },
@@ -784,7 +602,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   }
   logInfo(`(9) writeLumirealm done in ${Date.now() - tSave}ms regex_scripts=${storedRegexScripts.length}`);
 
-  // Caller (backend.ts importCardFromBytes) emits phase=done after asset upload completes.
   progress('saving_payload', `Saved ${bundle.character.name}`, 1);
   logInfo(`done file=${args.fileName} characterId=${characterId} total=${Date.now() - tImport}ms warnings=${warnings.length}`);
 
@@ -798,47 +615,4 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     createdWorldBookIds: worldBookId ? [worldBookId] : [],
     pendingSvgRasters: bundle.pendingSvgRasters,
   };
-}
-
-export const CCDEFAULT_PATH_MARKER = "ccdefault:" as const;
-
-export function buildAssetIndexes(
-  payload: Pick<RisuPayload, "additional_assets" | "emotion_images">,
-  uploads: Readonly<Record<string, string>>,
-  ccdefaultImageId?: string | null,
-): {
-  assetIndex: Record<string, { imageIds: string[]; ext?: string }>;
-  emotionIndex: Record<string, { imageIds: string[]; ext?: string }>;
-  mappedCount: number;
-} {
-  const assetIndex: Record<string, { imageIds: string[]; ext?: string }> = {};
-  const emotionIndex: Record<string, { imageIds: string[]; ext?: string }> = {};
-  let mappedCount = 0;
-  // ccdefault: is Risu's "use the icon image as this asset" alias.
-  const resolveImageId = (path: string): string | undefined =>
-    path === CCDEFAULT_PATH_MARKER ? (ccdefaultImageId ?? undefined) : uploads[path];
-  for (const a of payload.additional_assets ?? []) {
-    const imageId = resolveImageId(a.path);
-    if (!imageId) continue;
-    const key = a.name;
-    let bucket = assetIndex[key];
-    if (!bucket) {
-      bucket = a.ext ? { imageIds: [], ext: a.ext } : { imageIds: [] };
-      assetIndex[key] = bucket;
-    }
-    // Risu ext-binding: first-seen ext is sticky; mismatched ext is silently dropped.
-    if (bucket.ext === a.ext) {
-      bucket.imageIds.push(imageId);
-      mappedCount++;
-    }
-  }
-  for (const a of payload.emotion_images ?? []) {
-    const imageId = resolveImageId(a.path);
-    if (!imageId) continue;
-    const key = a.name;
-    // Risu's getEmoSrc always overwrites; last-wins.
-    emotionIndex[key] = a.ext ? { imageIds: [imageId], ext: a.ext } : { imageIds: [imageId] };
-    mappedCount++;
-  }
-  return { assetIndex, emotionIndex, mappedCount };
 }

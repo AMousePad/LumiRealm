@@ -1,6 +1,6 @@
 import '../helpers/uuid-stub.js';
 import { LuaFactory } from 'wasmoon';
-import { GLUE_WASM_DATA_URI } from '../../src/display/_glue-wasm-b64';
+import { GLUE_WASM_DATA_URI } from '../../src/interpreter/_glue-wasm-b64';
 import { executeWasmoon } from '../../src/interpreter/lua-wasmoon';
 import jsonLuaSource from '../../src/interpreter/lua-json.lua' with { type: 'text' };
 import { engineCases, engineGlobals } from './lua-engine-risu-cases';

@@ -4,6 +4,7 @@ import { el } from '../ui/kit/elements.js';
 import { showToast } from '../ui/kit/toast.js';
 import { guardModalPressRelease } from '../ui/modal-press-guard.js';
 import { rememberFocus } from '../ui/owned-modal.js';
+import { visibleTimeout } from '../ui/visible-timeout.js';
 import { createBrowser, type BrowserHandle } from './browser.js';
 import { cardName } from './cards.js';
 import { createDetail, type DetailHandle } from './detail.js';
@@ -13,9 +14,10 @@ import { REALM_STYLES } from './styles.js';
 
 const SEARCH_DEBOUNCE_MS = 350;
 const TOAST_MS = 4000;
+const SEARCH_TIMEOUT_MS = 30_000;
 const VIEW_KEY = 'realm:view';
 
-export interface RealmFrontendLog {
+interface RealmFrontendLog {
   info(msg: string, ...rest: unknown[]): void;
   warn(msg: string, ...rest: unknown[]): void;
   error(msg: string, ...rest: unknown[]): void;
@@ -25,8 +27,7 @@ export interface RealmFrontendDeps {
   readonly ctx: SpindleFrontendContext;
   readonly sendToBackend: (msg: RealmFrontendToBackend) => void;
   readonly log: RealmFrontendLog;
-  /** Returning false means another import already holds the busy lock. */
-  readonly onImportStart?: (label: string, onCancel?: () => void, totalBytes?: number) => boolean | void;
+  readonly onImportStart?: (label: string, importId: string) => boolean | void;
 }
 
 export interface RealmFrontendHandle {
@@ -75,7 +76,7 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
 
   const state: RealmState = {
     search: '', page: 0, sort: 'recommended', nsfw: false, view: 'default',
-    cards: null, error: null, loading: false, queryPending: false, viewSaving: false, viewError: null,
+    cards: null, banner: '', error: null, loading: false, queryPending: false, viewSaving: false, viewError: null,
   };
   let session: Session | null = null;
   let searchId: string | null = null;
@@ -83,6 +84,7 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   let downloading = false;
   let viewTouched = false;
   let destroyed = false;
+  let stopWaiting = (): void => {};
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -101,6 +103,12 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     log.info('realm: search', { requestId: searchId, search, page, sort, nsfw });
     render('search');
     sendToBackend({ type: 'realm_search', requestId: searchId, search, page, nsfw, sort });
+    stopWaiting();
+    stopWaiting = visibleTimeout(() => {
+      state.loading = false;
+      state.error = 'The server did not answer.';
+      render();
+    }, SEARCH_TIMEOUT_MS);
   }
 
   function submitQuery(): void {
@@ -132,7 +140,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   }
 
   function goToPage(page: number): void {
-    // After a failure the same page is a retry.
     if (pagingLocked(state) || (page === state.page && state.error === null)) return;
     state.page = page;
     startSearch();
@@ -186,7 +193,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     session?.root.querySelector(':scope > .lr-realm-toast')?.remove();
   }
 
-  /** Returns why the import could not start, or null once it has. */
   function startImport(id: string, label: string): string | null {
     const task = currentTask();
     if (task) return `Waiting for ${task.label} to finish. Try again after that.`;
@@ -194,7 +200,7 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     downloading = true;
     downloadId = newId('download');
     render();
-    if (deps.onImportStart?.(label) === false) {
+    if (deps.onImportStart?.(label, downloadId) === false) {
       downloading = false;
       downloadId = null;
       render();
@@ -225,7 +231,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   function closeDetail(): boolean {
     if (!session?.detail) return false;
     const { root, card } = session.detail;
-    // Disabling the import button moves focus from it to the body.
     const focused = root.contains(document.activeElement) || document.activeElement === document.body;
     root.remove();
     session.detail = null;
@@ -287,7 +292,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     document.addEventListener('keydown', onKeydown, true);
     modal.onDismiss(() => {
       log.info('realm: dismissed');
-      // The typed text stays pending, so the next open searches for it.
       clearTimeout(debounce);
       clearToast();
       removeGuard();
@@ -311,9 +315,13 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
       case 'realm_search_result': {
         if (!searchId || msg.requestId !== searchId) return;
         searchId = null;
+        stopWaiting();
         state.loading = false;
         state.error = msg.ok ? null : msg.error || 'Search failed';
-        if (msg.ok) state.cards = msg.cards;
+        if (msg.ok) {
+          state.cards = msg.cards;
+          state.banner = msg.additionalHTML || state.banner;
+        }
         render(msg.ok ? 'results' : undefined);
         return;
       }
@@ -340,7 +348,16 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   }
 
   const removeStyles = ctx.dom.addStyle(REALM_STYLES);
-  const unsubscribeTask = subscribeTask(() => render());
+  const unsubscribeTask = subscribeTask(() => {
+    if (currentTask() === null) downloading = false;
+    render();
+  });
+  // The host drops messages while its socket is down.
+  const offConnected = ctx.events.on('CONNECTED', () => {
+    if (!searchId) return;
+    if (state.queryPending) submitQuery();
+    else startSearch();
+  });
   void loadView();
 
   return {
@@ -351,7 +368,8 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     destroy() {
       destroyed = true;
       clearTimeout(debounce);
-      for (const cleanup of [close, unsubscribeTask, removeStyles]) {
+      stopWaiting();
+      for (const cleanup of [close, unsubscribeTask, offConnected, removeStyles]) {
         try { cleanup(); } catch (err) { log.error('realm: cleanup failed:', err); }
       }
     },

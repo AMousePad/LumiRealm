@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { mapRegex } from '../../src/core/mappers/regex.js';
-import { projectModuleRegexEntries } from '../../src/state/module-artifact-project.js';
+import { projectModuleRegexEntries } from '../../src/state/modules/module-artifact-project.js';
 
 test('empty enabled flags preserve global replacement and non-Unicode identity escapes', () => {
   const script = { comment: 'repair', type: 'editoutput', in: 'a\\-b', out: 'fixed', ableFlag: true, flag: '' };

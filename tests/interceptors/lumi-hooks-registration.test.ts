@@ -7,7 +7,7 @@ import type {
 } from 'lumiverse-spindle-types';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
-import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
+import { resetMacroInterceptorCache } from '../../src/state/chat/macro-interceptor-cache.js';
 import {
   createLumiInterceptors,
   type CreateLumiInterceptorsDeps,

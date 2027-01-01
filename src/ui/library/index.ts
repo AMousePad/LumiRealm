@@ -3,6 +3,7 @@ import { dominantScriptLang } from '../browser-translator.js';
 import { subscribeTask } from '../busy.js';
 import { button, el, notice, segments } from '../kit/elements.js';
 import type { ImportHooks, Panel, PanelDeps } from '../panel.js';
+import { errorOwner, errorText } from '../request-errors.js';
 import { setModuleScopeLang } from '../translate-orchestrator.js';
 import { subscribeTranslateEnabled } from '../translate-toggle.js';
 import { createModuleActions } from './actions.js';
@@ -76,7 +77,6 @@ export function mountLibrary(opts: LibraryOptions): Panel {
     if (id === 'import') imports.opened();
   }
 
-  /** The newest error replaces the one before it and stays until it is dismissed. */
   function showError(text: string): void {
     errors.replaceChildren(notice(text, { tone: 'bad', onDismiss: clearError }));
   }
@@ -129,8 +129,9 @@ export function mountLibrary(opts: LibraryOptions): Panel {
           state.attached.set(msg.characterId, msg.attached);
           break;
         case 'error':
-          log.error(`library: backend error: ${msg.message}`);
-          if (Date.now() > echo.until || !msg.message.endsWith(echo.detail)) showError(msg.message);
+          if (errorOwner(msg) !== 'library') return;
+          log.error(`library: ${msg.request ?? 'backend'} error: ${msg.message}`);
+          if (Date.now() > echo.until || !msg.message.endsWith(echo.detail)) showError(errorText(msg));
           return;
         case 'import_progress':
           if (msg.phase === 'error') expectEcho(msg.error ?? msg.message);

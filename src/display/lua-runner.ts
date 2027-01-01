@@ -1,6 +1,7 @@
-import { FrontendLuaUnavailableError } from '../frontend-lua/protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 import type { SpindleDisplayContext } from 'lumiverse-spindle-types';
-import type { DispatchData, HostMessage, HostApi, TriggerRuntimeOpts } from '../interpreter/host.js';
+import type { HostMessage, HostApi } from '../interpreter/host.js';
+import type { DispatchData, TriggerRuntimeOpts } from '../interpreter/runtime/types.js';
 import { runListenEditChain } from '../interpreter/listen-edit.js';
 import {
   runAtActionsForPhase,
@@ -16,7 +17,7 @@ import { registerManualTriggers } from '../interpreter/dispatcher.js';
 import { setWasmoonExecutor } from '../interpreter/runtime.js';
 import { executeWasmoon } from '../interpreter/lua-wasmoon.js';
 import { makeFrontendScriptNS } from '../frontend-lua/executor.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 setWasmoonExecutor(executeWasmoon);
 const varLog = makeSafeLogger('runtime.setVar');
@@ -86,20 +87,19 @@ export async function runEditDisplayChain(
           vars = { ...current, local: { ...current.local, [name]: value } };
           applyVarDelta(snap.chatId, 'local', { [name]: value });
           written.add(name);
-          varLog.info(`$${name}=${JSON.stringify(value.slice(0, 80))}`);
+          varLog.info(`$${name}=${JSON.stringify(value?.slice(0, 80) ?? null)}`);
           return true;
         },
         flush() {
-          // A later queued hook can already have written; persist its current value.
-          // Only authored keys belong in the delta, never the preloaded variable bag.
+          // A later hook may already have written, so persist the current value. Only authored keys belong in
+          // the delta.
           const current = currentVars().local;
-          const delta: Record<string, string> = {};
-          for (const key of written) if (typeof current[key] === 'string') delta[key] = current[key];
+          const delta: Record<string, string | null> = {};
+          for (const key of written) { const value = current[key]; if (value !== undefined) delta[key] = value; }
           written.clear();
           if (Object.keys(delta).length) onVarWrite(delta);
         },
       },
-      // Risu owns one engine per hook mode and recreates it when source changes.
       wasmoonKey: 'editDisplay',
       ...(onVarRead ? { onVarRead } : {}),
       ...(onMessageRead ? { onMessageRead } : {}),

@@ -1,4 +1,5 @@
-import type { HostApi, HostMessage, HostWorldInfoEntry, ScriptNS, TriggerRuntimeOpts } from '../../src/interpreter/host.js';
+import type { HostApi, HostMessage, HostWorldInfoEntry } from '../../src/interpreter/host.js';
+import type { ScriptNS, TriggerRuntimeOpts } from '../../src/interpreter/runtime/types.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute } from './lua-bridge.js';
 

@@ -31,7 +31,7 @@ export function makeFrontendLogger(category: string): FrontendLogger {
     const record = logStore.shouldEmit(level);
     const consoleEmit = level === 'error' || record;
     if (consoleEmit) {
-      try { consoleFor(level)('[lumirealm]', `${category}:`, msg, ...rest); } catch { /* */ }
+      try { consoleFor(level)('[lumirealm]', `${category}:`, msg, ...rest); } catch { }
     }
     if (record) logStore.push(level, category, formatLine(msg, rest));
   }

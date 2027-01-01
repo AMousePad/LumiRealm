@@ -58,6 +58,7 @@ function build(options: Partial<LibraryOptions> = {}): void {
     onImportStart: (name, cancel, bytes) => overlay.notifyImportStart(name, 'drawer', cancel, bytes),
     onModuleImportStart: (name, cancel, bytes) => overlay.notifyImportStart(name, 'module', cancel, bytes),
     onUploadProgress: overlay.setUploadProgress,
+    onImportId: overlay.setImportId,
     onImportError: overlay.notifyImportError,
     ...options,
   });
@@ -76,7 +77,6 @@ afterEach(() => { restoreTimeouts(); overlay.destroy(); lib.panel.destroy(); clo
 const realTimers = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
 const restoreTimeouts = (): void => { globalThis.setTimeout = realTimers.set; globalThis.clearTimeout = realTimers.clear; };
 
-/** Holds back long timers so a test can run the pending ones of a given delay. */
 function fakeTimeouts(): { fire(ms: number): void; count(ms: number): number } {
   const held = new Map<unknown, { ms: number; run: () => void }>();
   const pending = (ms: number) => [...held].filter(([, timer]) => timer.ms === ms);
@@ -97,7 +97,6 @@ function fakeTimeouts(): { fire(ms: number): void; count(ms: number): number } {
   };
 }
 
-/** Same order as the extension: the progress window first, then the library. */
 function push(msg: BackendToFrontend): void {
   overlay.handleBackendMessage(msg);
   lib.push(msg);
@@ -187,6 +186,18 @@ describe.each([...KINDS])('$kind upload', ({ kind, label, busy, file, request })
     expect(button('Cancel', dialog()).hidden).toBe(false);
   });
 
+  test('after the upload only progress with its own id, or without one, counts', async () => {
+    finishUpload(await upload(label, fileOf(file)));
+    const { uploadId } = lib.messages(request)[0]!;
+    for (const phase of ['translating', 'done', 'error'] as const) push({ type: 'import_progress', importId: 'other-tab', phase, message: 'Foreign', fraction: null });
+    expect(currentTask()?.id).toBe('import');
+    expect(status(kind)).toBe('Processing on server…');
+    expect(dialog().textContent).not.toContain('Foreign');
+    push({ type: 'import_progress', importId: uploadId, phase: 'done', message: 'Imported A', fraction: 1 });
+    expect(currentTask()).toBeNull();
+    expect(status(kind)).toBe('Imported A');
+  });
+
   test('no answer after the upload can be dismissed, and a late answer is still shown', async () => {
     const timers = fakeTimeouts();
     finishUpload(await upload(label, fileOf(file)));
@@ -246,7 +257,6 @@ describe.each([...KINDS])('$kind upload', ({ kind, label, busy, file, request })
   test('a finished upload no longer offers the local cancel', async () => {
     const current = await upload(label, fileOf(file));
     expect(button('Cancel', dialog()).hidden).toBe(false);
-    // Every byte can be on the wire before the host confirms it.
     current.options.onProgress(4, 4);
     expect(button('Cancel', dialog()).hidden).toBe(false);
     finishUpload(current);
@@ -365,6 +375,17 @@ describe('preset label translation', () => {
     expect(optIn().disabled).toBe(true);
     expect(region('Preset').textContent).toContain('No connections. Set one up in Lumi');
     expect(region('Preset').textContent).not.toContain('Loading connections…');
+  });
+
+  test('says when the connections could not be read, and asks again the next time', () => {
+    button('Import file', lib.root).click();
+    push({ type: 'connections_list_pushed', connections: [], error: 'permission denied' });
+    expect(region('Preset').textContent).toContain('Connections could not be loaded: permission denied');
+    tab('Characters', lib.root).click();
+    tab('Import', lib.root).click();
+    expect(lib.messages('request_connections_list')).toHaveLength(2);
+    push(CONNECTIONS);
+    expect(optIn().disabled).toBe(false);
   });
 
   test('sends nothing extra when off', async () => {

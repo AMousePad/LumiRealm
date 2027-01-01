@@ -5,8 +5,6 @@ import {
   activateOnlyEveryPredicate,
   dontActivateAfterMatchPredicate,
   keepActivateAfterMatchPredicate,
-  excludeKeysPredicate,
-  excludeKeysAllPredicate,
   entryMatchedScanWindow,
   evaluatePreActivationGates,
   runWorldInfoInterceptor,
@@ -17,10 +15,10 @@ import {
   applyInjectAtToMessages,
   TIER2_PRE_ACTIVATION_GATES,
   type WorldInfoCtx,
-  type WorldInfoEntryView,
   type InjectAtPlan,
   type ApplyInjectAtMessage,
 } from "../../src/payload/lorebook-decorator-runtime.js";
+import type { WorldInfoEntryView } from "../../src/payload/world-info-entry.js";
 
 function ctx(input: Partial<WorldInfoCtx> = {}): WorldInfoCtx {
   return {
@@ -48,10 +46,11 @@ function entry(overrides: Partial<WorldInfoEntryView> = {}): WorldInfoEntryView 
 }
 
 describe("TIER2_PRE_ACTIVATION_GATES set", () => {
-  test("contains the seven supported gates", () => {
+  test("contains the supported gates", () => {
     expect([...TIER2_PRE_ACTIVATION_GATES].sort()).toEqual([
       "activate_only_after",
       "activate_only_every",
+      "additional_keys",
       "dont_activate_after_match",
       "exclude_keys",
       "exclude_keys_all",
@@ -116,11 +115,11 @@ describe("activateOnlyAfterPredicate", () => {
       ],
     }));
     expect(r.keep).toBe(false);
-    expect(r.reason).toContain("1<3");
+    expect(r.reason).toContain("2<3");
   });
 
-  test("chat at min → keep", () => {
-    const r = activateOnlyAfterPredicate(["2"], ctx({
+  test("chat at min, greeting included → keep", () => {
+    const r = activateOnlyAfterPredicate(["3"], ctx({
       messages: [
         { role: "assistant", content: "g" },
         { role: "user", content: "u1" },
@@ -132,14 +131,22 @@ describe("activateOnlyAfterPredicate", () => {
 });
 
 describe("activateOnlyEveryPredicate", () => {
-  test("Risu-frame chat length 0 % anything === 0 → keep on greeting-only", () => {
+  test("greeting-only chat has length 1 → drop", () => {
     expect(activateOnlyEveryPredicate(["3"], ctx({
       messages: [{ role: "assistant", content: "g" }],
+    })).keep).toBe(false);
+  });
+
+  test("a chat without a greeting row counts the same as one with it", () => {
+    const turns = [{ role: "user" as const, content: "u1" }, { role: "assistant" as const, content: "a1" }];
+    expect(activateOnlyEveryPredicate(["3"], ctx({ messages: turns })).keep).toBe(true);
+    expect(activateOnlyEveryPredicate(["3"], ctx({
+      messages: [{ role: "assistant", content: "g", is_greeting: true }, ...turns],
     })).keep).toBe(true);
   });
 
-  test("len=2, every=3 → drop", () => {
-    const r = activateOnlyEveryPredicate(["3"], ctx({
+  test("len=3, every=2 → drop", () => {
+    const r = activateOnlyEveryPredicate(["2"], ctx({
       messages: [
         { role: "assistant", content: "g" },
         { role: "user", content: "u1" },
@@ -147,7 +154,7 @@ describe("activateOnlyEveryPredicate", () => {
       ],
     }));
     expect(r.keep).toBe(false);
-    expect(r.reason).toContain("2%3!=0");
+    expect(r.reason).toContain("3%2!=0");
   });
 
   test("zero or negative every → no-op (keep)", () => {
@@ -216,6 +223,29 @@ describe("keepActivateAfterMatchPredicate (READ side)", () => {
   });
 });
 
+const queried = (lore: WorldInfoEntryView, c: WorldInfoCtx) => runWorldInfoInterceptor({ ...c, entries: [lore] }).perEntry[0]!;
+const excludeKeysPredicate = (args: string[], c: WorldInfoCtx) =>
+  queried(entry({ extensions: { _risu_decorators: [{ name: "exclude_keys", args }] } }), c);
+const excludeKeysAllPredicate = (args: string[], c: WorldInfoCtx) =>
+  queried(entry({ extensions: { _risu_decorators: [{ name: "exclude_keys_all", args }] } }), c);
+
+describe("additional_keys gate", () => {
+  const gated = (constant: boolean, text: string) => queried(
+    { ...entry({ key: ["dragon"], content: "@@additional_keys red, blue\n@@additional_keys wing\nbody" }), constant },
+    ctx({ messages: [{ role: "user", content: text }] }),
+  ).keep;
+
+  test("every line needs one of its keys in the scan window", () => {
+    expect(gated(false, "a dragon")).toBe(false);
+    expect(gated(false, "a red dragon")).toBe(false);
+    expect(gated(false, "a red dragon wing")).toBe(true);
+  });
+
+  test("an always-active entry ignores it", () => {
+    expect(gated(true, "nothing")).toBe(true);
+  });
+});
+
 describe("excludeKeysPredicate", () => {
   test("no args → keep (no-op)", () => {
     expect(excludeKeysPredicate([], ctx({ messages: [{ role: "user", content: "spoiler" }] })).keep).toBe(true);
@@ -242,8 +272,6 @@ describe("excludeKeysPredicate", () => {
     const r = excludeKeysPredicate(["spoiler reveal"], ctx({
       messages: [{ role: "user", content: "the spoilerreveal is here" }],
     }));
-    // Risu strips spaces from BOTH the haystack and the needle, so
-    // "spoiler reveal" matches "spoilerreveal".
     expect(r.keep).toBe(false);
   });
 
@@ -256,13 +284,11 @@ describe("excludeKeysPredicate", () => {
 
   test("scan window respects defaultScanDepth — only last N msgs scanned", () => {
     const r = excludeKeysPredicate(["spoiler"], ctx({
-      // Only the last 2 messages should be scanned with depth=2.
-      // The "spoiler" mention in msg[0] is outside the window.
       defaultScanDepth: 2,
       messages: [
-        { role: "user", content: "spoiler is in here" },   // msg 0 — outside window
-        { role: "assistant", content: "ok" },                // msg 1 — inside
-        { role: "user", content: "ok" },                     // msg 2 — inside
+        { role: "user", content: "spoiler is in here" },
+        { role: "assistant", content: "ok" },
+        { role: "user", content: "ok" },
       ],
     }));
     expect(r.keep).toBe(true);
@@ -282,15 +308,23 @@ describe("excludeKeysPredicate", () => {
 });
 
 describe("excludeKeysAllPredicate", () => {
-  test("ALL keys must match somewhere", () => {
-    const r = excludeKeysAllPredicate(["spoiler", "secret"], ctx({
-      messages: [
-        { role: "user", content: "spoiler is here" },
-        { role: "assistant", content: "the secret is..." },
-      ],
-    }));
-    expect(r.keep).toBe(false);
-    expect(r.reason).toContain("exclude_keys_all:all_matched");
+  test("every scanned message must hold every key", () => {
+    const keep = (...contents: string[]) => excludeKeysAllPredicate(["spoiler", "secret"], ctx({
+      messages: contents.map((content) => ({ role: "user" as const, content })),
+    })).keep;
+    expect(keep("the secret spoiler")).toBe(false);
+    expect(keep("spoiler is here", "the secret is...")).toBe(true);
+    expect(keep("the secret spoiler", "ok")).toBe(true);
+  });
+
+  test("exclusion follows the entry's scan depth and ignores always-active entries", () => {
+    const keep = (patch: Partial<WorldInfoEntryView>) => queried(
+      entry({ content: "@@exclude_keys foo\nbody", ...patch }),
+      ctx({ messages: [{ role: "user", content: "foo" }, { role: "assistant", content: "dragon" }] }),
+    ).keep;
+    expect(keep({})).toBe(false);
+    expect(keep({ scan_depth: 1 })).toBe(true);
+    expect(keep({ constant: true })).toBe(true);
   });
 
   test("ANY key missing → keep", () => {
@@ -340,8 +374,8 @@ describe("entryMatchedScanWindow", () => {
     expect(entryMatchedScanWindow(e, ctx({
       defaultScanDepth: 1,
       messages: [
-        { role: "user", content: "spoiler" },          // outside window
-        { role: "assistant", content: "ok" },           // inside
+        { role: "user", content: "spoiler" },
+        { role: "assistant", content: "ok" },
       ],
     }))).toBe(false);
   });
@@ -380,7 +414,7 @@ describe("evaluatePreActivationGates — multi-decorator entries", () => {
     expect(r.force).toBe(true);
   });
 
-  test("disable beats force — failing gate cancels the force vote", () => {
+  test("a latched keep_activate survives a failing gate", () => {
     const e = entry({
       id: "abc",
       extensions: {
@@ -394,7 +428,37 @@ describe("evaluatePreActivationGates — multi-decorator entries", () => {
       chatMetadata: { chat_variables: { __internal_ka_abc: "1" } },
       messages: [{ role: "user", content: "hi" }],
     }));
-    expect(r.keep).toBe(false);
+    expect(r).toMatchObject({ keep: true, force: true });
+  });
+
+  test("the last latched decorator wins", () => {
+    const latched = (...names: string[]) => evaluatePreActivationGates(
+      entry({ id: "abc", extensions: { _risu_decorators: names.map((name) => ({ name, args: [] })) } }),
+      ctx({ chatMetadata: { chat_variables: { __internal_ka_abc: "1", __internal_da_abc: "1" } } }),
+    ).keep;
+    expect(latched("keep_activate_after_match", "dont_activate_after_match")).toBe(false);
+    expect(latched("dont_activate_after_match", "keep_activate_after_match")).toBe(true);
+  });
+
+  test("an always-active entry latches off after its first activation", () => {
+    const r = runWorldInfoInterceptor(ctx({
+      entries: [{ ...entry({ id: "abc", content: "@@dont_activate_after_match\nbody" }), constant: true }],
+    }));
+    expect(r.disabled).toEqual([]);
+    expect(r.stickyWrites.map((write) => write.varName)).toEqual(["__internal_da_abc"]);
+  });
+
+  test("a gated entry does not latch", () => {
+    const r = runWorldInfoInterceptor(ctx({
+      entries: [entry({
+        id: "abc",
+        key: ["dragon"],
+        content: "@@activate_only_after 10\n@@keep_activate_after_match\nbody",
+      })],
+      messages: [{ role: "user", content: "a dragon" }],
+    }));
+    expect(r.disabled).toEqual(["abc"]);
+    expect(r.stickyWrites).toEqual([]);
   });
 
   test("Tier-1 stash markers ignored — only Tier-2 gates fire", () => {
@@ -509,7 +573,6 @@ describe("runWorldInfoInterceptor — full chain", () => {
       chatMetadata: { chat_variables: { "__internal_ka_dragon-lore": "1" } },
     }));
     expect(r.stickyWrites).toEqual([]);
-    // The forced vote still fires (read-side sees sticky).
     expect(r.forced).toEqual(["dragon-lore"]);
   });
 
@@ -585,8 +648,6 @@ describe("runWorldInfoInterceptor — full chain", () => {
   });
 });
 
-// ─── Tier 3 ──────────────────────────────────────────────────────────────────
-
 describe("parseInjectPlan", () => {
   test("no inject decorators → null", () => {
     expect(parseInjectPlan([{ name: "is_greeting", args: ["0"] }])).toBeNull();
@@ -632,9 +693,6 @@ describe("parseInjectPlan", () => {
   });
 
   test("inject_replace before inject_lore — Risu's `??=` keeps replace operation", () => {
-    // Risu source :390-399: `inject ??= {operation: 'append', ...}` means the
-    // ??= initializes ONLY if undefined. If a prior inject_replace set the
-    // operation to 'replace', the inject_lore call doesn't reset operation.
     expect(parseInjectPlan([
       { name: "inject_replace", args: ["search"] },
       { name: "inject_lore", args: ["target"] },
@@ -661,7 +719,6 @@ describe("applyInjectMerge", () => {
   });
 
   test("replace empty param matches the very start of the string", () => {
-    // String.replace('', X) inserts X at index 0 — JS native behaviour.
     expect(applyInjectMerge("foo", "X", "replace", "")).toBe("Xfoo");
   });
 });
@@ -728,8 +785,6 @@ describe("computeInjectAndPositionPlans — inject_lore (entry-to-entry merge)",
       entry({ id: "tgt", comment: "target", priority: 0, content: "BASE" }),
     ];
     const r = computeInjectAndPositionPlans(entries, new Set());
-    // injA (priority 100) applies first: BASE → BASE A
-    // injB (priority 50) next: BASE A → BASE A B
     expect(r.mutated[0]?.content).toBe("BASE A B");
     expect([...r.addDisabled].sort()).toEqual(["injA", "injB"]);
   });
@@ -783,8 +838,6 @@ describe("computeInjectAndPositionPlans — inject_lore (entry-to-entry merge)",
       entry({ id: "leaf", comment: "leaf_comment", content: "LEAF" }),
     ];
     const r = computeInjectAndPositionPlans(entries, new Set());
-    // outer would target middle but middle is itself an injector → no merge.
-    // middle targets leaf successfully → leaf becomes "LEAF MIDDLE".
     expect(r.mutated).toEqual([{ entryId: "leaf", content: "LEAF MIDDLE" }]);
     expect([...r.addDisabled].sort()).toEqual(["middle", "outer"]);
   });
@@ -799,7 +852,6 @@ describe("computeInjectAndPositionPlans — inject_lore (entry-to-entry merge)",
       entry({ id: "target", comment: "target", content: "BASE" }),
     ];
     const r = computeInjectAndPositionPlans(entries, new Set(["injector"]));
-    // injector pre-disabled → no merge runs → no mutations.
     expect(r.mutated).toEqual([]);
     expect(r.addDisabled).toEqual([]);
   });
@@ -890,7 +942,24 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
       }),
     ];
     const r = computeInjectAndPositionPlans(entries, new Set());
-    expect(r.positionPt).toEqual([{ name: "LIST", content: "First\nSecond" }]);
+    expect(r.positionPt).toEqual([{ name: "LIST", content: "Second\nFirst" }]);
+  });
+
+  test("slot content runs in ascending insertion order and inject_lore in descending", () => {
+    const at = (id: string, order_value: number, index: number, content: string) =>
+      ({ ...entry({ id, content, extensions: { _risu_array_index: index } }), order_value });
+    const r = computeInjectAndPositionPlans([
+      { ...at("t", 0, 0, "T"), comment: "target" },
+      at("d", 200, 1, "@@inject_at main\nhigh"),
+      at("c", 10, 2, "@@inject_at main\nlow"),
+      at("b", 200, 3, "@@inject_lore target\nhigh"),
+      at("a", 10, 4, "@@inject_lore target\nlow"),
+      at("z", 50, 5, "@@position pt_P\nearly"),
+      at("y", 50, 6, "@@position pt_P\nlate"),
+    ], new Set());
+    expect(r.injectAt.map((plan) => plan.entryId)).toEqual(["c", "d"]);
+    expect(r.mutated).toEqual([{ entryId: "t", content: "T high low" }]);
+    expect(r.positionPt).toEqual([{ name: "P", content: "late\nearly" }]);
   });
 
   test("pt_<NAME> entry excluded when in disabledIds", () => {
@@ -906,12 +975,6 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
   });
 
   test("pt_<NAME> entry that also has inject_lore is treated as injector — content NOT exposed via positionPt", () => {
-    // Risu source: pt_* exposure happens for entries in `lorepmt.actives`,
-    // which has injectors filtered out. So if an entry has BOTH pt_* AND
-    // inject_lore, it's an injector → not exposed via positionParser.
-    // Our impl: classifies as injector (plan !== null), so the pt_FOO entry
-    // wouldn't be a target either. We DO still record its pt_* exposure though
-    // since `classified` walks all survivors. Document this minor divergence.
     const entries: WorldInfoEntryView[] = [
       entry({
         id: "weird",
@@ -926,18 +989,11 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
       }),
     ];
     const r = computeInjectAndPositionPlans(entries, new Set());
-    // The entry is an injector (disabled). Our impl still surfaces the
-    // pt_FOO content; this slightly diverges from Risu where the entry
-    // would be filtered before positionParser scan. Accepted divergence —
-    // Risu cards almost never combine these.
     expect(r.positionPt).toEqual([{ name: "FOO", content: "X" }]);
     expect(r.addDisabled).toEqual(["weird"]);
   });
 
   test("pt_<NAME> on a target entry surfaces POST-mutation content via positionPt (Risu parity)", () => {
-    // Risu source: positionParser reads `lorepmt.actives` AFTER the inject_lore
-    // mutation pass at lorebook.svelte.ts:622-654. A pt_X entry that was
-    // mutated by an injector should expose mutated content through {{position::X}}.
     const entries: WorldInfoEntryView[] = [
       entry({
         id: "tgt",
@@ -954,14 +1010,9 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
       }),
     ];
     const r = computeInjectAndPositionPlans(entries, new Set());
-    // pt_* entries are disabled from regular injection (Risu's positionParser
-    // filters them — only their content surfaces via {{position::FOO}}).
-    // So `mutated` is empty for the pt_* target — there's no point mutating
-    // an entry that won't appear in the prompt.
     expect(r.mutated).toEqual([]);
     expect(r.addDisabled).toContain("inj");
     expect(r.addDisabled).toContain("tgt");
-    // pt_FOO content reflects the merged target.
     expect(r.positionPt).toEqual([{ name: "FOO", content: "BASE EXTRA" }]);
   });
 });
@@ -972,6 +1023,7 @@ describe("runWorldInfoInterceptor — Tier 3 integration", () => {
       entries: [
         entry({
           id: "injector",
+          constant: true,
           priority: 10,
           content: "EXTRA",
           extensions: { _risu_decorators: [{ name: "inject_lore", args: ["target"] }] },
@@ -1001,10 +1053,9 @@ describe("runWorldInfoInterceptor — Tier 3 integration", () => {
       ],
       messages: [{ role: "user", content: "hi" }],
     }));
-    // target's is_greeting fails → target disabled → no merge target available.
     expect(r.mutated).toEqual([]);
     expect(r.disabled).toContain("target");
-    expect(r.disabled).toContain("inj");  // still gets disabled (it's an injector)
+    expect(r.disabled).toContain("inj");
   });
 
   test("inject_at populates injectAt field; positionPt collected from pt_*", () => {
@@ -1012,11 +1063,13 @@ describe("runWorldInfoInterceptor — Tier 3 integration", () => {
       entries: [
         entry({
           id: "inj_a",
+          constant: true,
           content: "before-desc",
           extensions: { _risu_decorators: [{ name: "inject_at", args: ["description"] }] },
         }),
         entry({
           id: "pt_e",
+          constant: true,
           content: "anchor content",
           extensions: { _risu_decorators: [{ name: "position", args: ["pt_HEADER"] }] },
         }),
@@ -1030,8 +1083,6 @@ describe("runWorldInfoInterceptor — Tier 3 integration", () => {
       param: "",
     }]);
     expect(r.positionPt).toEqual([{ name: "HEADER", content: "anchor content" }]);
-    // Both are removed from regular prompt injection: inject_at fires its
-    // plan post-assembly, and pt_* entries surface only via {{position::}}.
     expect(r.disabled).toContain("inj_a");
     expect(r.disabled).toContain("pt_e");
   });
@@ -1055,32 +1106,22 @@ describe("runWorldInfoInterceptor — Tier 3 integration", () => {
 
 describe("runWorldInfoInterceptor — inline decorator fallback", () => {
   test("entry with @@position pt_X in raw content (no _risu_decorators stash) routes to positionPt + disable", () => {
-    // Lumi-authored lorebook entries don't carry the translate-time
-    // `_risu_decorators` extension stash. The runtime must parse decorators
-    // off the raw content string as a fallback so manually-authored entries
-    // behave like their .charx-imported counterparts.
     const r = runWorldInfoInterceptor(ctx({
       entries: [
         entry({
           id: "lumi-authored",
           content: "@@position pt_MOD1\n@@activate\n- TestExtra-Hyun, TestExtra-Min",
-          extensions: {}, // no _risu_decorators
+          extensions: {},
         }),
       ],
     }));
-    // The pt_MOD1 buffer carries the post-strip body, joined per-NAME.
     expect(r.positionPt).toEqual([
       { name: "MOD1", content: "- TestExtra-Hyun, TestExtra-Min" },
     ]);
-    // Entry is disabled from regular WI injection (only its content surfaces
-    // via {{position::MOD1}}).
     expect(r.disabled).toContain("lumi-authored");
   });
 
   test("entry with non-@@position decorators inline gets stripped content emitted as mutated", () => {
-    // An entry that's a plain prompt content carrier with `@@activate` /
-    // `@@priority N` etc. should have those lines stripped from what Lumi
-    // injects.
     const r = runWorldInfoInterceptor(ctx({
       entries: [
         entry({
@@ -1090,25 +1131,18 @@ describe("runWorldInfoInterceptor — inline decorator fallback", () => {
         }),
       ],
     }));
-    // No pt_*, no inject_*, just decorators that affect the entry's metadata.
-    // The runtime emits a `mutated` so Lumi shows the stripped content.
     expect(r.mutated).toEqual([
       { entryId: "inline", content: "The actual lore text." },
     ]);
-    // Entry stays in normal injection — no disabled vote.
     expect(r.disabled).toEqual([]);
   });
 
   test("translate-time stash takes precedence over inline parse (no double-parse)", () => {
-    // When `_risu_decorators` is populated, the runtime should NOT re-parse
-    // inline. This mirrors the current behavior for .charx-imported cards
-    // and avoids surprising double effects.
     const r = runWorldInfoInterceptor(ctx({
       entries: [
         entry({
           id: "stashed",
-          // Inline content has @@position pt_FOO but stash has @@position pt_BAR.
-          // Stash wins.
+          constant: true,
           content: "@@position pt_FOO\nstashed-body",
           extensions: {
             _risu_decorators: [{ name: "position", args: ["pt_BAR"] }],
@@ -1116,13 +1150,9 @@ describe("runWorldInfoInterceptor — inline decorator fallback", () => {
         }),
       ],
     }));
-    // The stash decides the slot — and content is the original (unstripped)
-    // since stash-having entries are assumed already-stripped at translate.
     expect(r.positionPt.map((p) => p.name)).toEqual(["BAR"]);
   });
 });
-
-// ─── Tier 3 inject_at apply (post-assembly) ──────────────────────────────────
 
 function plan(overrides: Partial<InjectAtPlan> = {}): InjectAtPlan {
   return {
@@ -1352,7 +1382,6 @@ describe("applyInjectAtToMessages — multiple plans + anchor isolation", () => 
       [plan({ operation: "append", content: "EXTRA" })],
       { description: "DESC" },
     );
-    // First system message containing the anchor is the target. Second is unchanged.
     expect(r.messages[0]?.content).toBe("system A: DESC EXTRA");
     expect(r.messages[1]?.content).toBe("system B: DESC also");
   });
@@ -1395,7 +1424,6 @@ describe("applyInjectAtToMessages — multiple plans + anchor isolation", () => 
       [plan({ operation: "replace", param: "DESC", content: "DESC" })],
       { description: "DESC" },
     );
-    // Replace DESC with DESC → no mutation.
     expect(r.mutationCount).toBe(0);
     expect(r.perPlan[0]?.outcome).toBe("noop");
   });

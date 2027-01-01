@@ -13,7 +13,6 @@ const listFixtures = (): string[] =>
     ? readdirSync(FIXTURES_DIR).filter((f) => f.endsWith(".risum")).map((f) => join(FIXTURES_DIR, f))
     : [];
 
-// Deterministic test doubles for id/time.
 let uuidCounter = 0;
 const fakeUuid = () => `uuid-${++uuidCounter}`;
 const fakeNow = () => 1_700_000_000_000;
@@ -61,7 +60,7 @@ describe("mapLoreBookEntry — field mapping", () => {
     uuidCounter = 0;
     const out = mapLoreBookEntry(baseEntry, "wb-1", new Map(), fakeNow(), fakeUuid);
     expect(out.id).toBe("uuid-1");
-    expect(out.uid).toBe("uuid-2"); // no Risu id, new one generated
+    expect(out.uid).toBe("uuid-2");
     expect(out.world_book_id).toBe("wb-1");
     expect(out.key).toEqual(["apple", "banana"]);
     expect(out.keysecondary).toEqual(["fruit"]);
@@ -85,12 +84,12 @@ describe("mapLoreBookEntry — field mapping", () => {
     expect(out.depth).toBe(0);
   });
 
-  test("mode='constant' → constant=true, disabled=false", () => {
+  test("mode='constant' alone does not activate the entry", () => {
     const out = mapLoreBookEntry(
       parseLoreBook({ ...baseEntry, mode: "constant" }),
       "wb", new Map(), fakeNow(), fakeUuid,
     );
-    expect(out.constant).toBe(true);
+    expect(out.constant).toBe(false);
     expect(out.disabled).toBe(false);
   });
 
@@ -130,10 +129,6 @@ describe("mapLoreBookEntry — field mapping", () => {
   });
 
   test("@@probability decorator → probability + use_probability=true (Risu parity for the dice roll)", () => {
-    // Without use_probability=true, Lumi's world-info-activation.service.ts:502
-    // skips the dice roll entirely — the entry always activates regardless
-    // of the field. Risu (lorebook.svelte.ts:487-491) ALWAYS rolls when
-    // @@probability is present, so we must flip the flag.
     const out = mapLoreBookEntry(
       parseLoreBook({ ...baseEntry, content: "@@probability 25\nbody" }),
       "wb", new Map(), fakeNow(), fakeUuid,
@@ -188,7 +183,6 @@ describe("mapLoreBookEntry — field mapping", () => {
   });
 
   test("mapped decorators become fields while runtime decorators remain in content", () => {
-    // The host evaluates greeting-dependent activation when selecting lore.
     const out = mapLoreBookEntry(
       parseLoreBook({
         ...baseEntry,
@@ -202,10 +196,10 @@ describe("mapLoreBookEntry — field mapping", () => {
       }),
       "wb", new Map(), fakeNow(), fakeUuid,
     );
-    expect(out.position).toBe(1); // after_desc
+    expect(out.position).toBe(1);
     expect(out.role).toBe("assistant");
-    expect(out.key).toEqual(["apple", "cherry", "durian"]);
-    expect(out.content).toBe("@@is_greeting 0\nactual entry body here\nsecond line");
+    expect(out.key).toEqual(["apple"]);
+    expect(out.content).toBe("@@additional_keys cherry, durian\n@@is_greeting 0\nactual entry body here\nsecond line");
     expect(out.extensions["_risu_decorators"]).toBeUndefined();
   });
 
@@ -243,7 +237,7 @@ describe("mapLoreBook — folder resolution", () => {
     ];
     const mapped = mapLoreBook(entries, { worldBookId: "wb", uuid: fakeUuid, now: fakeNow });
     expect(mapped[0]!.disabled).toBe(true);
-    expect(mapped[0]!.group_name).toBe(""); // folder's own group_name is not itself
+    expect(mapped[0]!.group_name).toBe("");
     expect(mapped[1]!.group_name).toBe("Geography");
     expect(mapped[1]!.disabled).toBe(false);
   });
@@ -292,15 +286,10 @@ describe("mapLoreBook — corpus sweep", () => {
     const res = parseRisuModule(env.module);
     stats.totalModules++;
     if (!res.module.lorebook) continue;
-    // Cast needed: Zod's passthrough input/output types differ slightly under
-    // strict mode, but runtime values are compatible (parseRisuModule already
-    // ran them through the schema).
     const mapped = mapLoreBook(res.module.lorebook as LoreBook[], { worldBookId: "wb" });
     for (let i = 0; i < mapped.length; i++) {
       stats.totalEntries++;
       const entry = mapped[i]!;
-      // Every mapped entry must have: a non-empty id/uid/world_book_id, valid arrays,
-      // non-negative numeric fields, and a stringly-typed extensions object.
       try {
         if (!entry.id) throw new Error("empty id");
         if (!entry.uid) throw new Error("empty uid");

@@ -14,7 +14,7 @@ async function withSnapshotHost<T>(run: () => Promise<T>, writeback?: (snap: Dis
 
 export function createDisplayResolver(...args: [Parameters<typeof createResolver>[0]?, DisplayRuntimeEffectSink?, Parameters<typeof createResolver>[1]?]): ReturnType<typeof createResolver> {
   const resolver = createResolver(args[0], args[2]);
-  const writeback = (snap: DisplaySnapshot) => (vars: Record<string, string>) => args[0]?.(snap.chatId, vars);
+  const writeback = (snap: DisplaySnapshot) => (vars: Record<string, string | null>) => args[0]?.(snap.chatId, vars);
   return { ...resolver,
     resolveBody: input => withSnapshotHost(() => resolver.resolveBody(input), writeback, args[1]),
     resolveTemplates: input => withSnapshotHost(() => resolver.resolveTemplates(input), writeback, args[1]),

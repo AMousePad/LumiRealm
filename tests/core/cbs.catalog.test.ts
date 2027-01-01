@@ -13,7 +13,7 @@ describe("catalog schema", () => {
   test("risu-macros.json parses against the schema", () => {
     const raw = loadRaw();
     const catalog = parseCatalog(raw);
-    expect(catalog.length).toBeGreaterThan(100); // 173 currently; sanity floor
+    expect(catalog.length).toBeGreaterThan(100);
   });
 
   test("every entry has a unique canonical name (after stripping # / :)", () => {
@@ -71,7 +71,6 @@ describe("CatalogIndex", () => {
   test("find() resolves by canonical name (with block-marker stripped)", () => {
     const idx = loadCatalog(loadRaw());
     expect(idx.find("getvar")).not.toBeNull();
-    // "#if" in the catalog should be findable as "if"
     expect(idx.find("if")).not.toBeNull();
   });
 
@@ -90,7 +89,6 @@ describe("CatalogIndex", () => {
         const key = e.name.replace(/^[#:]/, "");
         const delegates = idx.delegatesToLumiverse(key);
         const renames = idx.needsRename(key);
-        // A collision must be exactly one of the two, never both.
         expect(delegates && renames).toBe(false);
         expect(delegates || renames).toBe(true);
       }
@@ -106,8 +104,6 @@ describe("CatalogIndex", () => {
 
   test("current catalog is still mostly skeleton (expected)", () => {
     const idx = loadCatalog(loadRaw());
-    // As of M8 infrastructure commit, all 173 entries are skeleton
-    // placeholders. We expect this to shrink toward 0 over M9.
     expect(idx.skeletonEntries().length).toBeGreaterThan(0);
   });
 });

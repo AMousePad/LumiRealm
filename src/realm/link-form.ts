@@ -8,7 +8,6 @@ export interface LinkFormHandle {
   focus(): void;
 }
 
-/** `startImport` returns why the import could not start, or null once it has. */
 export function createLinkForm(startImport: (id: string) => string | null, onClose: () => void): LinkFormHandle {
   const errorId = `lr-realm-link-error-${nextId++}`;
   const input = el('input', 'lr-input');

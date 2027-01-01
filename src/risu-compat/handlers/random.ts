@@ -2,15 +2,10 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { parseArray, pickHashRand } from "../risu-helpers.js";
 
-// Random / dice / pick macros. Risu source: cbs.ts.
-// `random`/`roll` route through ctx.rng so tests can seed.
-// `pick`/`rollp` use Risu's character-ID + chat-ID seed.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Random", scoped: false });
 }
 
-// cbs.ts.
 function randomPickImpl(args: readonly string[], rand: number): string {
   if (args.length === 0) return rand.toString();
   let arr: unknown[];
@@ -80,7 +75,7 @@ register("rollp", (ctx, a) => {
 }, "Hash-deterministic dice roll. Same chat position returns the same outcome.");
 
 register("dice", (ctx, a) => {
-  const notation = (a[0] ?? "").split("d");
+  const notation = a[0]!.split("d");
   const num = Number(notation[0]);
   const sides = Number(notation[1]);
   if (isNaN(num) || isNaN(sides)) return "NaN";
@@ -97,7 +92,6 @@ register("randint", (ctx, a) => {
 }, "Uniform random integer in [min, max] (inclusive).");
 
 register("hash", (_c, a) => {
-  // cbs.ts.
-  const v = pickHashRand(0, a[0] ?? "");
+  const v = pickHashRand(0, a[0]!);
   return ((v * 10000000) + 1).toFixed(0).padStart(7, "0");
 }, "Returns a deterministic 7-digit hash of the input string.");

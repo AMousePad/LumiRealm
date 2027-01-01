@@ -1,4 +1,4 @@
-import { el } from '../kit/elements.js';
+import { el, notice } from '../kit/elements.js';
 import { createSearchableSelect, type SearchableSelectHandle, type SearchableSelectItem } from '../searchable-select.js';
 import type { Connection } from './store.js';
 
@@ -9,13 +9,11 @@ export function plural(count: number, noun: string, many = `${noun}s`): string {
   return `${count} ${count === 1 ? noun : many}`;
 }
 
-/** Accepts a decimal comma. Whole numbers may also group thousands with commas. Returns NaN for anything else. */
 export function parseNumber(text: string, whole: boolean): number {
   if (whole && /^\d{1,3}(,\d{3})+$/.test(text)) return Number(text.replaceAll(',', ''));
   return Number(text.replace(',', '.'));
 }
 
-/** Ends backend text with exactly one period. */
 export function sentence(text: string): string {
   return `${text.trim().replace(/[.\s]+$/, '')}.`;
 }
@@ -36,7 +34,6 @@ export interface TextSettingOptions {
   readonly hint?: string;
   readonly inputMode?: 'numeric' | 'decimal';
   readonly multiline?: boolean;
-  /** Sends the trimmed text, or returns why it cannot be used. */
   readonly save: (text: string) => string | null;
   readonly isPending: () => boolean;
   readonly isRejected: () => boolean;
@@ -48,7 +45,6 @@ export interface TextSettingHandle {
   discard(): void;
 }
 
-/** Text field that saves on Enter or blur and reverts on Escape. */
 export function textSetting(options: TextSettingOptions): TextSettingHandle {
   const input = options.multiline ? el('textarea', 'lr-textarea lr-setting-prompt') : el('input', 'lr-input');
   input.id = uniqueId();
@@ -124,7 +120,6 @@ export function textSetting(options: TextSettingOptions): TextSettingHandle {
           mark('Saved');
         }
       }
-      // A rejected save can still turn up later when the error belonged to something else.
       if (failed && input.value.trim() === value) {
         draft = false;
         mark('Saved');
@@ -134,10 +129,14 @@ export function textSetting(options: TextSettingOptions): TextSettingHandle {
   };
 }
 
+export interface ConnectionList {
+  readonly connections: readonly Connection[] | null;
+  readonly error: string | null;
+}
+
 export interface ConnectionPickerOptions {
   readonly label: string;
   readonly none: string;
-  /** Whether "no specific connection" stays pickable without any connection to fall back on. */
   readonly noneAlways?: boolean;
   readonly noun: string;
   readonly onPick: (id: string) => void;
@@ -145,7 +144,7 @@ export interface ConnectionPickerOptions {
 
 export interface ConnectionPickerHandle {
   readonly root: HTMLDivElement;
-  sync(connections: readonly Connection[] | null, savedId: string | null): void;
+  sync(list: ConnectionList, savedId: string | null): void;
   destroy(): void;
 }
 
@@ -156,8 +155,8 @@ export function describeConnection(connections: readonly Connection[] | null, id
   return connections?.find(connection => connection.id === id)?.name ?? `${shortId(id)} (unknown)`;
 }
 
-function connectionItems(options: ConnectionPickerOptions, connections: readonly Connection[] | null, savedId: string | null): SearchableSelectItem[] {
-  const loading = { value: '', label: `Loading ${options.noun}…`, disabled: true };
+function connectionItems(options: ConnectionPickerOptions, { connections, error }: ConnectionList, savedId: string | null): SearchableSelectItem[] {
+  const loading = { value: '', label: error ? `Could not load ${options.noun}` : `Loading ${options.noun}…`, disabled: true };
   if (connections === null) return savedId === null && options.noneAlways ? [{ value: '', label: options.none }] : [loading];
   const none = connections.length > 0 || options.noneAlways
     ? { value: '', label: options.none }
@@ -182,10 +181,17 @@ export function connectionPicker(options: ConnectionPickerOptions): ConnectionPi
     emptyMessage: `No matching ${options.noun}`,
     onChange: value => options.onPick(value ?? ''),
   });
+  const problem = el('div');
   return {
-    root: pickerField(options.label, null, select),
-    sync(connections, savedId) {
-      const items = connectionItems(options, connections, savedId);
+    root: el('div', 'lr-stack lr-stack-tight', pickerField(options.label, null, select), problem),
+    sync(list, savedId) {
+      const { connections, error } = list;
+      if (problem.dataset['shows'] !== (error ?? '')) {
+        problem.dataset['shows'] = error ?? '';
+        problem.replaceChildren(...(error ? [notice(`Could not load ${options.noun}: ${sentence(error)}`, { tone: 'bad' })] : []));
+        problem.hidden = !error;
+      }
+      const items = connectionItems(options, list, savedId);
       const nextKey = JSON.stringify(items);
       // Replacing the items of an open list resets its highlight.
       if (nextKey !== key) select.setItems(items);

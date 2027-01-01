@@ -14,8 +14,6 @@ describe("risuRoleToLumi", () => {
     expect(risuRoleToLumi("bot")).toBe("assistant");
   });
 
-  // Risu's `chat.message[]` doesn't carry system messages — `addChat`/`setChatRole`
-  // coerce non-user input to `'char'`. We mirror that exactly.
   test("sys → assistant (Risu chat.message[] parity)", () => {
     expect(risuRoleToLumi("sys")).toBe("assistant");
   });
@@ -46,8 +44,6 @@ describe("lumiRoleToRisu", () => {
     expect(lumiRoleToRisu("assistant")).toBe("char");
   });
 
-  // Risu's chat.message[] has no system role; cards expect user|char.
-  // System messages from Lumi must surface as char to keep `==="char"` gates working.
   test("system → char (Risu chat.message[] parity)", () => {
     expect(lumiRoleToRisu("system")).toBe("char");
   });
@@ -68,7 +64,6 @@ describe("round-trip", () => {
     expect(lumiRoleToRisu(risuRoleToLumi("char"))).toBe("char");
   });
 
-  // System collapses to char/assistant — by-design Risu parity, not bidirectional.
   test("system collapses to char on the way out (acknowledged lossy)", () => {
     const round = risuRoleToLumi(lumiRoleToRisu("system"));
     expect(round).toBe("assistant");

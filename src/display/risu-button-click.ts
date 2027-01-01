@@ -11,7 +11,6 @@ export function manualActionWillRun(triggers: readonly DisplayLuaTrigger[], mess
 export interface RisuButtonClickDeps {
   readonly getChatId: () => string | null | undefined;
   readonly willRun: (message: RisuButtonMessage) => boolean;
-  // Resolves true when a trigger ran, the condition under which Risu reloads the message.
   readonly run: (message: RisuButtonMessage) => Promise<boolean>;
   readonly invalidateMessage: (messageId: string) => void;
   readonly log: {
@@ -23,7 +22,6 @@ export interface RisuButtonClickDeps {
 
 export const messageReloadDepKey = (messageId: string): string => `__risu_message_reload__:${messageId}`;
 
-// The host keeps the source attributes private, and `open` also holds live state, so a toggled details default is only readable before the toggle.
 const detailsDefaults = new WeakMap<Element, boolean>();
 
 function rememberDetailsDefault(target: Element): void {
@@ -93,7 +91,6 @@ function findInPath(path: readonly EventTarget[], selector: string): HTMLElement
   return null;
 }
 
-// Capture phase to beat Lumi handlers.
 export function createRisuButtonClickHandler(deps: RisuButtonClickDeps): (event: Event) => void {
   return (event) => {
     const path = event.composedPath() as EventTarget[];

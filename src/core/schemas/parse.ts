@@ -8,7 +8,7 @@ import { loreBookSchema } from "./lorebook.js";
 import { customscriptSchema } from "./customscript.js";
 import { triggerscriptSchema } from "./triggerscript.js";
 
-export interface ParseIssue {
+interface ParseIssue {
   readonly path: readonly string[];
   readonly message: string;
   readonly raw?: unknown;

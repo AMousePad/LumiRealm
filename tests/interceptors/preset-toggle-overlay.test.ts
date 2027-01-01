@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
-import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
-import { resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
+import { resetMacroInterceptorCache } from '../../src/state/chat/macro-interceptor-cache.js';
+import { resetPresetToggleValues } from '../../src/state/variables/preset-toggle-values.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
 
@@ -78,7 +78,6 @@ test('prompt variables resolved by the host for the chat preset reach later read
     promptVariables: { [TOGGLE]: 1, words: 500 },
   }, 'user', 'prompt_source:character.description');
   expect(prompt.text).toBe('1');
-  // A display-phase env carries no preset snapshot and must not clear the record.
   const display = await resolve(`{{? {{getglobalvar::${TOGGLE}}}=0}}`, {});
   expect(display.text).toBe('0');
 });

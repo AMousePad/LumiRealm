@@ -1,6 +1,7 @@
 import { newUuid } from '../util/uuid.js';
 import type { RuntimeService } from './state-contract.js';
-import { FrontendLuaUnavailableError, FrontendLuaExecutionError } from './protocol.js';
+import { FrontendLuaExecutionError } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 
 export interface RuntimeServiceCall {
   type: 'lua_service'; requestId: string; chatId: string; characterId: string; request: RuntimeService;

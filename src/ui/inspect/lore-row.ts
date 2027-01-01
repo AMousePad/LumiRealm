@@ -5,12 +5,9 @@ import { setButtonBusy } from '../busy.js';
 import { codeBlock, setText } from './dom.js';
 import { fallbackTitle, positionLabel, STATUS_LABEL, statusOf, type LoreNode, type LoreStatus } from './lore-model.js';
 
-/** Everything a row shows besides its entry. */
 export interface RowView {
-  /** Translated or original title, or null when the entry has none. */
   readonly title: string | null;
   readonly live: boolean;
-  /** The requested disabled value while a toggle is in flight. */
   readonly toggling: boolean | null;
   readonly opening: boolean;
 }
@@ -23,7 +20,6 @@ export interface RowActions {
 
 export interface LoreRow {
   readonly root: HTMLElement;
-  /** Holds child rows when this is a folder. */
   readonly body: HTMLElement | null;
   update(node: LoreNode, view: RowView): void;
   setTitle(title: string): void;
@@ -126,7 +122,6 @@ function createEntryRow(open: boolean, actions: RowActions): LoreRow {
   };
 }
 
-/** Which row shape a node needs. A node whose shape changes gets a new row. */
 export function rowShape(node: LoreNode): 'folder' | 'heading' | 'link' | 'entry' {
   return node.kind === 'folder' && !node.entry.risuFolderKey ? 'heading' : node.kind;
 }

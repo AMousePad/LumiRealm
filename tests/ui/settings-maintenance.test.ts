@@ -25,7 +25,7 @@ const repairSummary = (more: Partial<RepairScanSummary> = {}): RepairScanSummary
 });
 const repairResult = (more: Partial<RepairApplyResult> = {}): RepairApplyResult => ({
   staleModuleRegexDeleted: 0, staleCharRegexDeleted: 0, deadJournalsCleared: 0, charactersRetranslated: 0, charactersSkippedLegacy: 0,
-  modulesReattached: 0, modulesScrubbed: 0, elapsedMs: 3, ...more,
+  modulesReattached: 0, modulesScrubbed: 0, failures: [], elapsedMs: 3, ...more,
 });
 const group = (page: Harness, name: string): HTMLElement => page.root.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
 const startButton = (page: Harness, name: string): HTMLButtonElement => group(page, name).querySelector('button')!;
@@ -111,6 +111,25 @@ describe('leftover images', () => {
   });
 });
 
+test('a reconnect repeats running scans, and replaces a lost deletion result with a new scan', () => {
+  const page = mount();
+  page.button(SCAN).click();
+  page.panel.onReconnect!();
+  expect(page.of('request_orphan_scan')).toHaveLength(2);
+  page.push(scanned([orphan(0)]));
+  page.button('Select all').click();
+  page.button('Delete selected (1)').click();
+  page.push(scanned([orphan(0)]));
+  expect(boxes(page)[0]!.disabled).toBe(true);
+  page.panel.onReconnect!();
+  expect(group(page, 'Leftover images').textContent).toContain('The connection dropped before the result of the deletion arrived. Scanning');
+  expect(page.of('request_orphan_scan')).toHaveLength(3);
+  page.push(scanned([]));
+  startButton(page, 'Repair').click();
+  page.panel.onReconnect!();
+  expect(page.of('request_repair_scan')).toHaveLength(2);
+});
+
 describe('repair', () => {
   test('keeps large libraries compact and sends only the selected targets', () => {
     const page = mount();
@@ -159,6 +178,29 @@ describe('repair', () => {
       .toBe(failed ? 'Repair failed: A repair is already in progress.' : 'Repair complete (3ms): 1 character regex row deleted.');
     expect(startButton(page, 'Repair').textContent).toBe('Scan again');
     expect(startButton(page, 'Repair').disabled).toBe(false);
+  });
+
+  test('problems are listed instead of reporting success', () => {
+    const page = mount();
+    page.push({ type: 'repair_apply_result', result: repairResult({ charactersRetranslated: 2, failures: ['Card 1: no source', 'Dead image journals: disk full'] }) });
+    const text = group(page, 'Repair').querySelector('.lr-notice')!.textContent!;
+    expect(text).toContain('Repair finished with 2 problems (3ms): 2 characters re-translated.');
+    expect(text).toContain('Card 1: no source');
+    expect(text).toContain('Dead image journals: disk full');
+  });
+
+  test('a reconnect asks for the result of a running repair', () => {
+    const page = mount();
+    page.push({ type: 'repair_scan_result', summary: repairSummary({ deadJournals: 2 }) });
+    page.button('Apply repair').click();
+    page.panel.onReconnect!();
+    expect(page.of('request_repair_result')).toEqual([{ type: 'request_repair_result', requestId: page.of('apply_repair')[0]!.requestId }]);
+    page.push({ type: 'repair_scan_result', summary: repairSummary() });
+    expect(currentTask()?.kind).toBe('repair');
+    page.push({ type: 'repair_apply_result', result: repairResult({ deadJournalsCleared: 2 }) });
+    expect(currentTask()).toBeNull();
+    page.panel.onReconnect!();
+    expect(page.of('request_repair_result')).toHaveLength(1);
   });
 
   test('a declined confirmation takes no lock', () => {

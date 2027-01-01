@@ -4,7 +4,7 @@ import {
   type AtAtPhase,
   type RuntimeAtAtAction,
 } from '../interpreter/at-actions-runtime.js';
-import type { FeRegexScript } from './regex-apply.js';
+import type { FeRegexScript } from '../core/regex/regex-apply.js';
 
 interface ModuleScriptIdentity {
   readonly moduleId: string;

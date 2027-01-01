@@ -207,3 +207,31 @@ test('teardown cancels its import but leaves a lock it does not own', () => {
   expect(currentTask()?.id).toBe('repair');
   finishTask('repair');
 });
+
+const rasterize = (): void => overlay.handleBackendMessage({
+  type: 'rasterize_svgs', characterId: 'c', characterName: 'C', svgs: [{ markerN: 1, svg: '<svg/>', classification: 'simple', width: 1, height: 1 }],
+});
+
+test('SVG work shows during an import and nowhere else', () => {
+  rasterize();
+  expect(dialog().hidden).toBe(true);
+  overlay.notifyImportStart('Example', 'drawer');
+  progress('saving_payload', { message: 'Saving' });
+  rasterize();
+  expect(dialog().textContent).toContain('Rasterizing 1 SVG…');
+  progress('done', { fraction: 1 });
+  operation('repair', 'started', { message: 'Repairing' });
+  rasterize();
+  expect(dialog().textContent).toContain('Repairing');
+});
+
+test('a download that fails in another tab does not end this one', () => {
+  overlay.notifyImportStart('Card', 'realm');
+  overlay.setImportId('mine');
+  const started = (requestId: string) => overlay.handleBackendMessage({ type: 'realm_download_started', requestId, ok: false, id: 'x', error: 'Gone' } as never);
+  started('theirs');
+  expect(currentTask()?.id).toBe('import');
+  started('mine');
+  expect(currentTask()).toBeNull();
+  expect(dialog().textContent).toContain('Gone');
+});

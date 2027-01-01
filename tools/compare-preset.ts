@@ -69,7 +69,6 @@ function evalCbs(template: string, vars: Record<string, string>, ctx: MockContex
   return evaluate(template, evalCtx);
 }
 
-// 1. Simulate RisuAI prompt assembly with variable evaluation
 function simulateRisuAssembly(raw: RisuPresetRaw, vars: Record<string, string>, ctx: MockContext = DEFAULT_MOCK) {
   const messages: Array<{ role: string; content: string; source: string }> = [];
   const template = raw.promptTemplate || [];
@@ -148,7 +147,6 @@ function simulateRisuAssembly(raw: RisuPresetRaw, vars: Record<string, string>, 
   return messages;
 }
 
-// 2. Simulate Lumiverse Loom prompt assembly with variable evaluation
 function simulateLumiverseAssembly(trans: TranslatedRisuPreset, vars: Record<string, string>, ctx: MockContext = DEFAULT_MOCK) {
   const blocks = [...(trans.preset.prompt_order || [])].filter((b) => b.enabled !== false);
   const chatHistoryIdx = blocks.findIndex((b) => b.marker === 'chat_history');
@@ -263,7 +261,6 @@ export async function comparePresetFile(
   console.log(`Risu Version: ${raw.presetVersion ?? 'legacy'}`);
   console.log(`Target Model: Risu: ${raw.aiModel ?? '(unspecified)'} | SubModel: ${raw.subModel ?? '(unspecified)'}`);
 
-  // Extract all toggle defaults
   const defaultVars: Record<string, string> = {};
   const loomBlocks = trans.preset.prompt_order || [];
   const toggleCategories = loomBlocks.filter((b) => b.marker === 'category');
@@ -275,7 +272,6 @@ export async function comparePresetFile(
 
   const activeVars = { ...defaultVars, ...(options.customVars || {}) };
 
-  // 1. Samplers
   console.log(`\n${subSep}`);
   console.log(`1. SAMPLERS & GENERATION PARAMETERS`);
   console.log(`${subSep}`);
@@ -298,7 +294,6 @@ export async function comparePresetFile(
     console.log(`${pad(name, 24)} ${pad(String(rVal), 30)} ${pad(String(lVal), 30)}`);
   }
 
-  // 2. Blocks Side-by-Side Table
   console.log(`\n${subSep}`);
   console.log(`2. PROMPT BLOCKS ALIGNMENT (Risu promptTemplate vs Lumiverse prompt_order)`);
   console.log(`${subSep}`);
@@ -341,7 +336,6 @@ export async function comparePresetFile(
     console.log(`${idxStr} ${rType} ${rRole} ${rName} ${rInner} -> ${lMarker} ${lPos} ${lRole} ${lName}`);
   }
 
-  // 3. Toggles & DSL
   console.log(`\n${subSep}`);
   console.log(`3. TOGGLES & DSL VARIABLES`);
   console.log(`${subSep}`);
@@ -363,7 +357,6 @@ export async function comparePresetFile(
     console.log(`(No customPromptTemplateToggle DSL present in preset)`);
   }
 
-  // 4. Regex Scripts
   console.log(`\n${subSep}`);
   console.log(`4. REGEX SCRIPTS`);
   console.log(`${subSep}`);
@@ -378,7 +371,6 @@ export async function comparePresetFile(
     }
   }
 
-  // 5. Toggle Sensitivity Mutation Tests
   if (options.testToggles) {
     console.log(`\n${subSep}`);
     console.log(`5. TOGGLE MUTATION SENSITIVITY TESTS`);
@@ -433,7 +425,6 @@ export async function comparePresetFile(
         console.log(`🔘 Toggle ${v.name} ("${v.label}"):`);
         console.log(`   Changed ${v.defaultValue} -> ${mutatedVal} | Prompt length delta: Risu: ${deltaSignR} chars, Lumiverse: ${deltaSignL} chars`);
 
-        // Find which block changed
         for (let idx = 0; idx < Math.min(baseRisu.length, mutRisu.length); idx++) {
           if (baseRisu[idx]!.content !== mutRisu[idx]!.content) {
             const diffBlock = mutRisu[idx]!;
@@ -453,7 +444,6 @@ export async function comparePresetFile(
     }
   }
 
-  // 6. Dry Run Comparison
   if (options.doDryRun) {
     console.log(`\n${subSep}`);
     console.log(`6. SIMULATED PROMPT DRY RUN (Active Variables Applied)`);
@@ -493,7 +483,6 @@ export async function comparePresetFile(
   console.log(`\n${sep}\n`);
 }
 
-// CLI entrypoint
 async function main() {
   const args = process.argv.slice(2);
   const doDryRun = args.includes('--dry-run');

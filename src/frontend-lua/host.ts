@@ -1,6 +1,7 @@
-import { luaOwnMetadata } from '../util/lua-message-data.js';
+import { luaOwnMetadata } from '../interpreter/lua-message-data.js';
 import { newUuid } from '../util/uuid.js';
-import type { HostApi, HostWorldInfoEntry, TriggerRuntimeOpts } from '../interpreter/host.js';
+import type { HostApi, HostWorldInfoEntry } from '../interpreter/host.js';
+import type { TriggerRuntimeOpts } from '../interpreter/runtime/types.js';
 import type { DisplaySnapshot } from '../display/snapshot.js';
 import { sortLorebookEntriesBySourceOrder, withModuleLorebooks } from '../interpreter/runtime/lorebook.js';
 import type { FrontendRuntimeState } from './state.js';
@@ -14,7 +15,7 @@ export interface FrontendHostServices {
   expression(name: string): Promise<void>;
   invalidate(source?: string, index?: unknown): void;
   synchronize(): Promise<void>;
-  capture?: (event: import('../interpreter/runtime.js').AuxDebugCaptureEvent) => void;
+  capture?: (event: import('../interpreter/runtime/dispatch-context.js').AuxDebugCaptureEvent) => void;
 }
 
 export function createFrontendHost(state: FrontendRuntimeState, snapshot: () => DisplaySnapshot, settings: RuntimeSettings, services: FrontendHostServices, attachedModuleWorldBookIds: readonly string[]) {
@@ -105,7 +106,7 @@ export function createFrontendHost(state: FrontendRuntimeState, snapshot: () => 
       const snap = snapshot();
       return {
         ...settings, chatId: state.chatId, characterId: state.characterId,
-        ...(services.capture ? { auxDebugCapture: (event: import('../interpreter/runtime.js').AuxDebugCaptureEvent) => {
+        ...(services.capture ? { auxDebugCapture: (event: import('../interpreter/runtime/dispatch-context.js').AuxDebugCaptureEvent) => {
           if (event.kind === 'request' ? settings.auxDebugCaptureRequest : settings.auxDebugCaptureResponse) services.capture!(event);
         } } : {}),
         luaChat: state.luaChat(chatWrites(false)),
@@ -127,8 +128,10 @@ export function createFrontendHost(state: FrontendRuntimeState, snapshot: () => 
         preloaded: {
           varsCache: Object.fromEntries(Object.entries(state.variables()).map(([name, value]) => ['$' + name, value])),
           globalVars: state.globalVariables(), scriptstateDefaults: snap.scriptstateDefaults, messagesRaw: state.hostMessages(),
-          lorebook: { entries: withModuleLorebooks(sortLorebookEntriesBySourceOrder(state.lore()), snap.lorebookHost, state.character().worldBookIds),
-            primaryBookId: state.character().worldBookIds?.find(id => !attachedModuleWorldBookIds.includes(id)) ?? null },
+          get lorebook() {
+            return { entries: withModuleLorebooks(sortLorebookEntriesBySourceOrder(state.lore()), snap.lorebookHost, state.character().worldBookIds),
+              primaryBookId: state.character().worldBookIds?.find(id => !attachedModuleWorldBookIds.includes(id)) ?? null };
+          },
           luaState: {
             get character() { return state.character(); }, get persona() { return state.persona(); },
             get authorsNote() { const note = state.metadata('authors_note'); return typeof note === 'string' ? note : (note as { content?: string } | null)?.content ?? ''; },

@@ -12,7 +12,6 @@ export function isLuaKey(key: string): boolean {
 export interface VariableRow {
   readonly node: HTMLElement;
   sync(stored: string | null): void;
-  /** Returns the row to normal after a delete that did not go through. */
   cancelDelete(): void;
   focusDelete(): void;
 }

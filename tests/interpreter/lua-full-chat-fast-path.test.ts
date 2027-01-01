@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { makeDispatcherScriptNS } from '../../src/interpreter/dispatcher.js';
 import type { HostMessage } from '../../src/interpreter/host.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
-import { encodeFullChatParts } from '../../src/util/lua-message-data.js';
+import { encodeFullChatParts } from '../../src/interpreter/lua-message-data.js';
 import { execute } from '../helpers/lua-bridge.js';
 import { makeLuaDivergenceHost } from '../helpers/lua-risu-divergence.js';
 

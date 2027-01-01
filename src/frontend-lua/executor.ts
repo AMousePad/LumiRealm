@@ -1,7 +1,9 @@
 import type { FrontendLuaOperation } from './protocol.js';
-import { FrontendLuaExecutionError, FrontendLuaUnavailableError } from './protocol.js';
+import { FrontendLuaExecutionError } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
-import type { DispatchData, HostApi, TriggerRuntimeOpts } from '../interpreter/host.js';
+import type { HostApi } from '../interpreter/host.js';
+import type { DispatchData, TriggerRuntimeOpts } from '../interpreter/runtime/types.js';
 import { dispatchBinding, dispatchByManualName, makeDispatcherScriptNS, registerManualTriggers, type CompiledTriggerEntry } from '../interpreter/dispatcher.js';
 import { executeWasmoon } from '../interpreter/lua-wasmoon.js';
 import { makeRisuTriggerRuntime } from '../interpreter/runtime.js';
@@ -31,7 +33,6 @@ export async function runFrontendLuaOperation(operation: FrontendLuaOperation, e
   const scriptNS = makeFrontendScriptNS();
   const options = () => ({ ...env.prepareRuntime(), luaSignal: signal });
   const dispatch = () => {
-    // runTrigger owns its copied frame; runScripted button/edit hooks use live variables.
     const { luaVariables: _liveVariables, luaChat: _liveChat, ...frameOpts } = options();
     registerManualTriggers(scriptNS, env.compiled, env.api, frameOpts);
     return { compiledTriggers: env.compiled, api: env.api, data: env.data, scriptNS, opts: frameOpts };
@@ -94,7 +95,6 @@ export async function runFrontendLuaOperation(operation: FrontendLuaOperation, e
     try {
       await dispatchByManualName(dispatch(), operation.name);
     } finally {
-      // Risu keeps the id briefly so the reload that follows the click can still read it.
       if (operation.triggerId) setTimeout(() => setCurrentTriggerId(null), TRIGGER_ID_DISPLAY_MS);
     }
     return env.compiled.length > 0;

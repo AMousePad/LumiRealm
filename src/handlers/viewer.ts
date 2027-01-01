@@ -1,15 +1,15 @@
 import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js';
-import type { LumirealmCharacterData } from '../payload/types.js';
-import type { SpindleCharactersApi } from '../state/lumirealm-character.js';
-import type { ViewerPushDeps } from '../state/viewer-push.js';
-import type { ViewerAssembly } from '../state/viewer-assembly.js';
-import type { ModuleEnvelope } from '../state/modules-store.js';
-import { pushViewerData } from '../state/viewer-push.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
+import type { SpindleCharactersApi } from '../state/characters/lumirealm-character.js';
+import type { ViewerPushDeps } from '../state/viewer/viewer-push.js';
+import type { ViewerAssembly } from '../state/viewer/viewer-assembly.js';
+import { pushViewerData } from '../state/viewer/viewer-push.js';
 import {
   extractCardSideBackgroundHtml,
   prepareBackgroundHtmlForRuntime,
 } from '../core/mappers/background-html.js';
-import type { Handler } from './types.js';
+import { REPAIR_IN_PROGRESS, type Handler } from './types.js';
+import { runModuleExclusive, type ModuleEnvelope } from '../state/modules/modules-store.js';
 
 type SetTriggerLuaMsg = Extract<FrontendToBackend, { type: 'set_trigger_lua' }>;
 type ViewerSourceRef = Extract<FrontendToBackend, { type: 'request_viewer_data' }>['source'];
@@ -74,7 +74,7 @@ export function createViewerHandlers(deps: ViewerHandlerDeps): {
       }
     },
     set_default_variables_text: async (msg, ctx) => {
-      if (deps.blockedByRepair(ctx.userId, msg.type)) return;
+      if (deps.blockedByRepair(ctx.userId, msg.type)) throw new Error(REPAIR_IN_PROGRESS);
       const nextText = typeof msg.text === 'string' ? msg.text : null;
       const updated = await deps.updateLumirealm(deps.charactersApi(), msg.characterId, ctx.userId, (cur) => {
         const {
@@ -101,27 +101,22 @@ export function createViewerHandlers(deps: ViewerHandlerDeps): {
       deps.log.info(`${msg.type}: char=${msg.characterId} ${nextText === null ? 'cleared' : `len=${nextText.length}`}`);
     },
     set_background_html: async (msg, ctx) => {
-      if (deps.blockedByRepair(ctx.userId, msg.type)) return;
+      if (deps.blockedByRepair(ctx.userId, msg.type)) throw new Error(REPAIR_IN_PROGRESS);
       const characterId = msg.characterId;
-      const raw = typeof msg.html === 'string' && msg.html.length > 0 ? msg.html : null;
+      const raw = msg.html;
 
       let characterName = characterId;
       let prepared: ReturnType<typeof prepareBackgroundHtmlForRuntime> | null = null;
 
       const updated = await deps.updateLumirealm(deps.charactersApi(), characterId, ctx.userId, (cur) => {
         if (raw === null) {
-          const cardSide = extractCardSideBackgroundHtml(cur);
-          if (cardSide !== null) {
-            prepared = prepareBackgroundHtmlForRuntime(cardSide, {
-              regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? ''),
-            });
-          }
-          const { background_html_source: _omit, ...restPayload } = {
-            ...cur.payload,
-            background_html: cardSide === null ? cur.payload.background_html : (prepared!.translated),
-          };
+          if (!cur.source) throw new Error('This card was imported before 0.3.0, so its own background is not stored. Import it again to get it back.');
+          prepared = prepareBackgroundHtmlForRuntime(extractCardSideBackgroundHtml(cur), {
+            regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? ''),
+          });
+          const { background_html_source: _omit, ...restPayload } = cur.payload;
           void _omit;
-          return { ...cur, payload: restPayload };
+          return { ...cur, payload: { ...restPayload, background_html: prepared.translated } };
         }
         prepared = prepareBackgroundHtmlForRuntime(raw, {
           regexReplaceStrings: cur.regex_scripts.map((r) => r.replace_string ?? ''),
@@ -177,16 +172,20 @@ export function createViewerHandlers(deps: ViewerHandlerDeps): {
       }
     },
     set_module_background_embedding: async (msg, ctx) => {
-      if (deps.blockedByRepair(ctx.userId, msg.type)) return;
+      if (deps.blockedByRepair(ctx.userId, msg.type)) throw new Error(REPAIR_IN_PROGRESS);
       const moduleId = msg.moduleId;
       const raw = typeof msg.html === 'string' ? msg.html : '';
-      const env = await deps.readModuleEnvelope(ctx.userId, moduleId);
-      if (!env) {
+      const found = await runModuleExclusive(ctx.userId, moduleId, async () => {
+        const env = await deps.readModuleEnvelope(ctx.userId, moduleId);
+        if (!env) return false;
+        const nextModule = { ...env.module, backgroundEmbedding: raw };
+        await deps.writeModuleEnvelope(ctx.userId, { ...env, module: nextModule });
+        return true;
+      });
+      if (!found) {
         ctx.send({ type: 'error', message: 'set_module_background_embedding: module not found' }, ctx.userId);
         return;
       }
-      const nextModule = { ...env.module, backgroundEmbedding: raw };
-      await deps.writeModuleEnvelope(ctx.userId, { ...env, module: nextModule });
       const attached = await deps.charactersAttachedTo(moduleId, ctx.userId);
       for (const charId of attached) {
         deps.invalidateActiveForCharacter(charId, ctx.userId);
@@ -200,7 +199,7 @@ export function createViewerHandlers(deps: ViewerHandlerDeps): {
       );
     },
     set_trigger_lua: async (msg, ctx) => {
-      if (deps.blockedByRepair(ctx.userId, 'set_trigger_lua')) return;
+      if (deps.blockedByRepair(ctx.userId, 'set_trigger_lua')) throw new Error(REPAIR_IN_PROGRESS);
       const result = await deps.mutateTriggerLua(msg, ctx.userId);
       if (!result.ok) {
         ctx.send({ type: 'error', message: `set_trigger_lua: ${result.reason ?? 'failed'}` }, ctx.userId);
@@ -227,7 +226,7 @@ export function createViewerHandlers(deps: ViewerHandlerDeps): {
         }, ctx.userId);
       };
       if (deps.blockedByRepair(ctx.userId, msg.type)) {
-        sendResult(false, 'A repair is in progress. Try again once it finishes.');
+        sendResult(false, REPAIR_IN_PROGRESS);
         return;
       }
       try {

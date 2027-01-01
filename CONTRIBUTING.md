@@ -25,7 +25,7 @@ Thank you for considering a contribution. Please read this document before openi
 
 Requirements:
 
-- [Bun](https://bun.sh) 1.x — build, tests, and tooling all run on Bun.
+- [Bun](https://bun.sh) 1.4.4 — CI compares `dist/` byte for byte and other versions bundle differently. Build, tests, and tooling all run on Bun.
 - Required: a [Lumiverse](https://github.com/Prolix-OC/Lumiverse) checkout, to deploy and live-test the extension.
 - Optional: a [RisuAI](https://github.com/kwaroran/RisuAI) checkout, required when touching core pipeline behavior (see [parity](#risuai-parity-is-non-negotiable)) and for the handler-parity gate (`RISUAI_DIR`).
 
@@ -41,7 +41,7 @@ bun install
 bun run build
 ```
 
-This typechecks, bundles `src/backend.ts` / `src/regex-runner.ts` / `src/frontend.ts` into `dist/`, applies sandbox-compatibility patches, and runs a static safety check mirroring the host's dangerous-capability scan. Run the build after source changes and include the rebuilt `dist/` in the same commit. Deployment uses the local built bundles.
+This typechecks each bundle against the APIs its runtime provides, checks the import rules, bundles `src/host-backend.ts` / `src/regex-runner.ts` / `src/host-frontend.ts` into `dist/`, applies sandbox-compatibility patches, and runs a static safety check mirroring the host's dangerous-capability scan. Run the build after source changes and include the rebuilt `dist/` in the same commit. Deployment uses the local built bundles.
 
 ## Tests
 
@@ -112,9 +112,9 @@ AI assistance is welcome. You are responsible for all lines you submit and must 
 
 ## Repo layout
 
-- `src/`: extension source. `backend.ts` (Spindle worker) and `frontend.ts` are the entry points.
+- `src/`: extension source, described in [AGENTS.md](AGENTS.md#layout) together with the import rules. `host-backend.ts` (Spindle worker), `host-frontend.ts` and `regex-runner.ts` are the entry points.
 - `tests/`: bun:test suite, mirrors `src/` by area; `tests/local_library/` is the optional gitignored card mount.
-- `scripts/`: build patching, safety check, deploy, test runners.
+- `scripts/`: build patching, safety and architecture checks, deploy, test runners.
 
 ## Legal
 

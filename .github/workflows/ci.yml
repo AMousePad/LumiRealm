@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # dist/ is compared byte for byte below, so the bundler version is pinned.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck:all
+      - run: bun run check:dead-code
+      - run: bun run test:parallel --concurrency 4
+      - run: bun run build
+
+      - name: Check committed bundles match the source
+        run: |
+          if ! git diff --exit-code --stat -- dist; then
+            echo "::error::dist/ is out of date. Run bun run build with Bun $(bun --version) and commit the result."
+            exit 1
+          fi

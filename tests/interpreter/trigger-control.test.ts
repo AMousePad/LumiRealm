@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TriggerEffect, TriggerScript } from '../../src/core/schemas/triggerscript.js';
 import type { HostApi } from '../../src/interpreter/host.js';
-import type { RisuPayload } from '../../src/core/payload/index.js';
+import type { RisuPayload } from '../../src/core/payload/types.js';
 import { dispatchBinding, dispatchByManualName, makeDispatcherScriptNS, prepareTriggers, registerManualTriggers } from '../../src/interpreter/dispatcher.js';
 import { runTriggerEffects } from '../helpers/trigger-runtime.js';
 

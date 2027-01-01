@@ -1,0 +1,391 @@
+import type { RisuModule } from '../../core/schemas/module.js';
+import { runChatMetadataExclusive as runExclusive } from '../chat/chat-metadata-queue.js';
+
+const MODULES_DIR = 'lumirealm/modules';
+const INDEX_PATH = `${MODULES_DIR}/index.json`;
+
+export const MODULE_SCHEMA_VERSION = 1 as const;
+
+export interface ModuleEnvelope {
+  readonly schema_version: typeof MODULE_SCHEMA_VERSION;
+  readonly id: string;
+  readonly filename: string;
+  readonly uploaded_at: number;
+  readonly module: RisuModule;
+  readonly asset_index: Readonly<Record<string, AssetRef>>;
+  readonly installed_world_book_id?: string;
+  readonly translator_schema_version?: number;
+  readonly translations?: ModuleTranslations;
+}
+
+interface ModuleTranslations {
+  readonly [lang: string]: ModuleLangTranslation | undefined;
+}
+
+interface ModuleLangTranslation {
+  readonly name?: string;
+  readonly description?: string;
+  readonly lorebook?: Readonly<Record<string, EntryTranslation>>;
+  readonly toggles?: Readonly<Record<string, string>>;
+}
+
+interface EntryTranslation {
+  readonly comment?: string;
+}
+
+interface AssetRef {
+  readonly imageId: string;
+  readonly ext?: string;
+  readonly bytes?: number;
+}
+
+export interface ModuleIndexEntry {
+  readonly id: string;
+  readonly filename: string;
+  readonly name: string;
+  readonly description: string;
+  readonly uploaded_at: number;
+  readonly lorebook_count: number;
+  readonly regex_count: number;
+  readonly trigger_count: number;
+  readonly asset_count: number;
+  readonly low_level_access: boolean;
+  readonly has_cjs: boolean;
+  readonly translatedName?: Readonly<Record<string, string>>;
+  readonly translatedDescription?: Readonly<Record<string, string>>;
+}
+
+export interface ModuleIndex {
+  readonly schema_version: typeof MODULE_SCHEMA_VERSION;
+  readonly entries: readonly ModuleIndexEntry[];
+  readonly global_module_ids?: readonly string[];
+  readonly global_module_regex_script_ids?: Readonly<Record<string, readonly string[]>>;
+  /** World books a global install added to `world_books.setGlobal`, per module.
+   *  Tracked separately because the book may also have been added by the user,
+   *  and we must only remove what we added. */
+  readonly global_module_world_books?: Readonly<Record<string, string>>;
+}
+
+// Globals first so a character's own attachments resolve later and win on
+// conflict, matching how per-character config overrides defaults elsewhere.
+export function resolveEffectiveModuleIds(
+  globalIds: readonly string[] | undefined,
+  attachedIds: readonly string[] | undefined,
+): readonly string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of [...(globalIds ?? []), ...(attachedIds ?? [])]) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+
+export interface UserStorageLike {
+  read(path: string, userId?: string): Promise<Uint8Array | null>;
+  write(path: string, data: Uint8Array, userId?: string): Promise<void>;
+  delete(path: string, userId?: string): Promise<void>;
+  list(prefix: string, userId?: string): Promise<readonly string[]>;
+  exists(path: string, userId?: string): Promise<boolean>;
+  getJson<T = unknown>(
+    path: string,
+    options?: { fallback?: T; userId?: string },
+  ): Promise<T>;
+  setJson(
+    path: string,
+    value: unknown,
+    options?: { indent?: number; userId?: string },
+  ): Promise<void>;
+}
+
+
+export function envelopePath(moduleId: string): string {
+  return `${MODULES_DIR}/${moduleId}.json`;
+}
+
+export function summarizeEnvelope(env: ModuleEnvelope): ModuleIndexEntry {
+  const m = env.module;
+  const translatedName: Record<string, string> = {};
+  const translatedDescription: Record<string, string> = {};
+  if (env.translations) {
+    for (const lang of Object.keys(env.translations)) {
+      const t = env.translations[lang];
+      if (!t) continue;
+      if (typeof t.name === 'string' && t.name.length > 0) translatedName[lang] = t.name;
+      if (typeof t.description === 'string' && t.description.length > 0) {
+        translatedDescription[lang] = t.description;
+      }
+    }
+  }
+  return {
+    id: env.id,
+    filename: env.filename,
+    name: typeof m.name === 'string' ? m.name : '(unnamed)',
+    description: typeof m.description === 'string' ? m.description : '',
+    uploaded_at: env.uploaded_at,
+    lorebook_count: Array.isArray(m.lorebook) ? m.lorebook.length : 0,
+    regex_count: Array.isArray(m.regex) ? m.regex.length : 0,
+    trigger_count: Array.isArray(m.trigger) ? m.trigger.length : 0,
+    asset_count: Object.keys(env.asset_index).length,
+    low_level_access: m.lowLevelAccess === true,
+    has_cjs: typeof m.cjs === 'string' && m.cjs.length > 0,
+    ...(Object.keys(translatedName).length > 0 ? { translatedName } : {}),
+    ...(Object.keys(translatedDescription).length > 0 ? { translatedDescription } : {}),
+  };
+}
+
+export function upsertIndex(index: ModuleIndex, entry: ModuleIndexEntry): ModuleIndex {
+  const filtered = index.entries.filter((e) => e.id !== entry.id);
+  return {
+    ...index,
+    schema_version: MODULE_SCHEMA_VERSION,
+    entries: [...filtered, entry].sort((a, b) => b.uploaded_at - a.uploaded_at),
+  };
+}
+
+export function removeFromIndex(index: ModuleIndex, id: string): ModuleIndex {
+  const next = index.entries.filter((e) => e.id !== id);
+  if (next.length === index.entries.length) return index;
+  return { ...index, schema_version: MODULE_SCHEMA_VERSION, entries: next };
+}
+
+const EMPTY_INDEX: ModuleIndex = {
+  schema_version: MODULE_SCHEMA_VERSION,
+  entries: [],
+};
+
+
+export async function readIndex(
+  storage: UserStorageLike,
+  userId: string | undefined,
+): Promise<ModuleIndex> {
+  try {
+    const raw = await storage.getJson<ModuleIndex>(INDEX_PATH, {
+      fallback: EMPTY_INDEX,
+      ...(userId === undefined ? {} : { userId }),
+    });
+    if (!raw || typeof raw !== 'object') return EMPTY_INDEX;
+    if ((raw as { schema_version?: unknown }).schema_version !== MODULE_SCHEMA_VERSION) {
+      return EMPTY_INDEX;
+    }
+    if (!Array.isArray((raw as { entries?: unknown }).entries)) return EMPTY_INDEX;
+    return raw;
+  } catch {
+    return EMPTY_INDEX;
+  }
+}
+
+export async function writeIndex(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  index: ModuleIndex,
+): Promise<void> {
+  await storage.setJson(INDEX_PATH, index, {
+    indent: 2,
+    ...(userId === undefined ? {} : { userId }),
+  });
+}
+
+function updateIndex(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  mutate: (index: ModuleIndex) => ModuleIndex,
+): Promise<void> {
+  return runExclusive(`module-index:${userId ?? ''}`, async () => {
+    const index = await readIndex(storage, userId);
+    const next = mutate(index);
+    if (next !== index) await writeIndex(storage, userId, next);
+  });
+}
+
+/** Wrap any read-modify-write of one envelope. Not reentrant. */
+export function runModuleExclusive<T>(userId: string, moduleId: string, fn: () => Promise<T>): Promise<T> {
+  return runExclusive(`module:${userId}:${moduleId}`, fn);
+}
+
+export async function readEnvelope(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  moduleId: string,
+): Promise<ModuleEnvelope | null> {
+  try {
+    const env = await storage.getJson<ModuleEnvelope>(envelopePath(moduleId), {
+      ...(userId === undefined ? {} : { userId }),
+    });
+    if (!env || typeof env !== 'object') return null;
+    if ((env as { schema_version?: unknown }).schema_version !== MODULE_SCHEMA_VERSION) {
+      return null;
+    }
+    return env;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeEnvelope(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  envelope: ModuleEnvelope,
+): Promise<ModuleIndexEntry> {
+  await storage.setJson(envelopePath(envelope.id), envelope, {
+    indent: 2,
+    ...(userId === undefined ? {} : { userId }),
+  });
+  const entry = summarizeEnvelope(envelope);
+  await updateIndex(storage, userId, (index) => upsertIndex(index, entry));
+  return entry;
+}
+
+export async function deleteModule(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  moduleId: string,
+): Promise<void> {
+  try {
+    await storage.delete(envelopePath(moduleId), userId);
+  } catch {
+  }
+  await updateIndex(storage, userId, (index) => {
+    const next = removeFromIndex(index, moduleId);
+    const globals = next.global_module_ids ?? [];
+    // A deleted module must not linger as a global, or it silently fails to
+    // resolve on every character forever.
+    const prunedGlobals = globals.filter((id) => id !== moduleId);
+    return prunedGlobals.length === globals.length
+      ? next
+      : { ...next, global_module_ids: prunedGlobals };
+  });
+}
+
+export async function readGlobalModuleIds(
+  storage: UserStorageLike,
+  userId: string | undefined,
+): Promise<readonly string[]> {
+  const index = await readIndex(storage, userId);
+  const ids = index.global_module_ids;
+  if (!Array.isArray(ids)) return [];
+  const known = new Set(index.entries.map((e) => e.id));
+  return ids.filter((id) => typeof id === 'string' && known.has(id));
+}
+
+export async function writeGlobalModuleIds(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  ids: readonly string[],
+): Promise<{ applied: readonly string[]; added: readonly string[]; removed: readonly string[] }> {
+  const seen = new Set<string>();
+  const next: string[] = [];
+  let prev: readonly string[] = [];
+  await updateIndex(storage, userId, (index) => {
+    const known = new Set(index.entries.map((e) => e.id));
+    for (const id of ids) {
+      if (typeof id !== 'string' || !known.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      next.push(id);
+    }
+    prev = index.global_module_ids ?? [];
+    return { ...index, global_module_ids: next };
+  });
+  const prevSet = new Set(prev);
+  return {
+    applied: next,
+    added: next.filter((id) => !prevSet.has(id)),
+    removed: prev.filter((id) => !seen.has(id)),
+  };
+}
+
+export async function readGlobalModuleArtifacts(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  moduleId: string,
+): Promise<{ regexScriptIds: readonly string[]; worldBookId: string | null }> {
+  const index = await readIndex(storage, userId);
+  return {
+    regexScriptIds: index.global_module_regex_script_ids?.[moduleId] ?? [],
+    worldBookId: index.global_module_world_books?.[moduleId] ?? null,
+  };
+}
+
+export async function writeGlobalModuleArtifacts(
+  storage: UserStorageLike,
+  userId: string | undefined,
+  moduleId: string,
+  artifacts: { regexScriptIds?: readonly string[]; worldBookId?: string | null },
+): Promise<void> {
+  await updateIndex(storage, userId, (index) => {
+    const regexMap: Record<string, readonly string[]> = { ...(index.global_module_regex_script_ids ?? {}) };
+    const wbMap: Record<string, string> = { ...(index.global_module_world_books ?? {}) };
+    if (artifacts.regexScriptIds !== undefined) {
+      if (artifacts.regexScriptIds.length === 0) delete regexMap[moduleId];
+      else regexMap[moduleId] = [...artifacts.regexScriptIds];
+    }
+    if (artifacts.worldBookId !== undefined) {
+      if (artifacts.worldBookId === null) delete wbMap[moduleId];
+      else wbMap[moduleId] = artifacts.worldBookId;
+    }
+    return {
+      ...index,
+      global_module_regex_script_ids: regexMap,
+      global_module_world_books: wbMap,
+    };
+  });
+}
+
+export async function listModules(
+  storage: UserStorageLike,
+  userId: string | undefined,
+): Promise<readonly ModuleIndexEntry[]> {
+  const index = await readIndex(storage, userId);
+  return index.entries;
+}
+
+export function pairModuleAssetsForUpload(
+  manifest: readonly (readonly [string, string, string])[],
+  bytesList: readonly Uint8Array[],
+  bytesToBase64: (b: Uint8Array) => string,
+  mimeFor: (name: string) => string,
+): readonly { path: string; base64: string; mimeType: string; sourceIndex: number }[] {
+  const out: { path: string; base64: string; mimeType: string; sourceIndex: number }[] = [];
+  const pairCount = Math.min(manifest.length, bytesList.length);
+  for (let i = 0; i < pairCount; i++) {
+    const triple = manifest[i];
+    const bytes = bytesList[i];
+    if (!Array.isArray(triple) || bytes === undefined) continue;
+    const name = typeof triple[0] === 'string' ? triple[0] : '';
+    if (name.length === 0) continue;
+    out.push({
+      path: name,
+      base64: bytesToBase64(bytes),
+      mimeType: mimeFor(name),
+      sourceIndex: i,
+    });
+  }
+  return out;
+}
+
+export async function rebuildIndex(
+  storage: UserStorageLike,
+  userId: string | undefined,
+): Promise<ModuleIndex> {
+  let names: readonly string[];
+  try {
+    names = await storage.list(MODULES_DIR, userId);
+  } catch {
+    names = [];
+  }
+  const entries: ModuleIndexEntry[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.json') || name === 'index.json') continue;
+    const id = name.replace(/\.json$/i, '');
+    const env = await readEnvelope(storage, userId, id);
+    if (env) entries.push(summarizeEnvelope(env));
+  }
+  const index: ModuleIndex = {
+    schema_version: MODULE_SCHEMA_VERSION,
+    entries: [...entries].sort((a, b) => b.uploaded_at - a.uploaded_at),
+  };
+  await writeIndex(storage, userId, index);
+  return index;
+}

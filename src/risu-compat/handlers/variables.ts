@@ -1,17 +1,12 @@
 import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 
-// Variable accessors. Risu source: cbs.ts.
-// `getvar`/`setvar`/`addvar` use scope "local"; `getglobalvar` uses "global".
-// Mutations always run; no dry-parse mode in this model.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Variables", scoped: false });
 }
 
-// Exact Risu mode model for setvar/addvar/setdefaultvar (cbs.ts): rmVar (chat
-// display) hides without executing, runVar (runCurrentChatFunction) executes,
-// every other pass returns null so the parser re-emits the macro LITERAL.
+// Risu hides these under rmVar and executes them under runVar. Every other pass returns null, which leaves
+// the macro literal.
 type SetvarMode = "hide" | "run" | "literal";
 function setvarMode(ctx: { rmVar?: boolean; runVar?: boolean }): SetvarMode {
   if (ctx.rmVar) return "hide";
@@ -19,13 +14,10 @@ function setvarMode(ctx: { rmVar?: boolean; runVar?: boolean }): SetvarMode {
   return "literal";
 }
 
-// Legacy gate for the non-Risu extras (deletevar/flushvar/setchatvar): these
-// are our own trigger-support surface, they execute on commit as before.
 function leaveVarLiteral(ctx: { commit: boolean; promptRegexLiteralVars?: boolean }): boolean {
   return !ctx.commit || ctx.promptRegexLiteralVars === true;
 }
 
-// cbs.ts.
 register("getvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""),
   "Reads a local chat variable. Empty string if unset.");
 
@@ -41,7 +33,6 @@ register("addvar", (ctx, a, raw) => {
   const mode = setvarMode(ctx);
   if (mode === "hide") return "";
   if (mode === "literal") return `{{${raw}}}`;
-  // Risu passes args[1] raw to Number, a missing arg adds NaN.
   ctx.vars.add("local", a[0] ?? "", Number(a[1]));
   return "";
 }, "Adds delta to a local chat variable (coerces current value to number).");
@@ -50,8 +41,6 @@ register("setdefaultvar", (ctx, a, raw) => {
   const mode = setvarMode(ctx);
   if (mode === "hide") return "";
   if (mode === "literal") return `{{${raw}}}`;
-  // Risu cbs.ts: missing variables read as the literal "null", which
-  // setdefaultvar explicitly treats as unset alongside an empty value.
   const name = a[0] ?? "";
   const current = ctx.vars.get("local", name);
   if (!current || current === "null") {
@@ -60,7 +49,6 @@ register("setdefaultvar", (ctx, a, raw) => {
   return "";
 }, "Sets a local chat variable only if its current value is the empty string (Risu falsy check).");
 
-// cbs.ts.
 register("getglobalvar", (ctx, a) => ctx.vars.get("global", a[0] ?? ""),
   "Reads a global chat variable.");
 
@@ -72,8 +60,6 @@ register("settempvar", (ctx, a) => {
   return "";
 }, "Sets a temporary variable.");
 
-// Risu exposes flushvar mainly via triggers; registering here for parity.
-// Not in Risu cbs.ts → matcher returns null in cbs context → emit literal.
 register("deletevar", (ctx, a) => {
   if (leaveVarLiteral(ctx)) return `{{deletevar::${(a[0] ?? "")}}}`;
   ctx.vars.delete("local", a[0] ?? "");
@@ -85,7 +71,6 @@ register("flushvar", (ctx, a) => {
   return "";
 }, "Alias of deletevar.");
 
-// Risu chat-scoped variable aliases.
 register("getchatvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""),
   "Reads a chat-scoped variable (aliased to local in Risu).");
 register("setchatvar", (ctx, a) => {

@@ -1,6 +1,5 @@
 declare const spindle: import("lumiverse-spindle-types").SpindleAPI;
 
-// Only the worker receives the account-scoped RPC capability.
 const supported = (spindle.host?.capabilities?.["account-scoped-rpc-pool-v1"] ?? 0) >= 1;
 let branch: "main" | "staging" | null = null;
 let failure: string | undefined;
@@ -13,7 +12,6 @@ if (supported) {
     spindle.log.error("Error! The extension failed to start: " + (error instanceof Error && error.stack || failure));
   }
 } else {
-  // Branch metadata only selects the guide. A stalled lookup must not block the warning.
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const reported = await Promise.race([
@@ -22,7 +20,6 @@ if (supported) {
     ]);
     if (reported === "main" || reported === "staging") branch = reported;
   } catch {
-    // Some installations cannot report a branch.
   } finally {
     clearTimeout(timer);
   }

@@ -24,8 +24,8 @@ function snapshot(code: string, chatId = 'shared-display'): DisplaySnapshot {
 }
 const context = (chatId = 'shared-display') => ({ chatId, characterId: 'character', isUser: true, depth: 0 });
 const local = (chatId = 'shared-display') => getDisplaySnapshot(chatId)!.vars.local;
-function writeback(writes: Record<string, string>[]) {
-  return (chatId: string, vars: Record<string, string>) => { writes.push(vars); applyVarDelta(chatId, 'local', vars); };
+function writeback(writes: Record<string, string | null>[]) {
+  return (chatId: string, vars: Record<string, string | null>) => { writes.push(vars); applyVarDelta(chatId, 'local', vars); };
 }
 beforeEach(() => setWasmoonEnabled(false));
 afterEach(() => { clearDisplaySnapshot('shared-display'); clearDisplaySnapshot('other-display'); setWasmoonEnabled(true); });
@@ -37,7 +37,7 @@ test.each(['A', 'B'])('concurrent display rounds preserve the last authored writ
   end)`);
   snap.vars.local.state = initial;
   setDisplaySnapshot(snap);
-  const writes: Record<string, string>[] = [];
+  const writes: Record<string, string | null>[] = [];
   const resolver = createDisplayResolver(writeback(writes));
   for (let round = 0; round < 4; round++) {
     await Promise.all(['A', 'B', 'A'].map(content => resolver.resolveBody({ content, context: context() })));
@@ -79,7 +79,7 @@ test('a hook observes newer values and never writes unrelated snapshot fields ba
     return value
   end)`);
   setDisplaySnapshot(snap);
-  const writes: Record<string, string>[] = [];
+  const writes: Record<string, string | null>[] = [];
   const result = await runEditDisplayChain(snap, 'input', context(), () => {
     expect(local().state).toBe('first');
     applyVarDelta(snap.chatId, 'local', { state: 'external', untouched: 'newer' });
@@ -97,7 +97,7 @@ test('same-value writes are quiet while writes before a hook error remain visibl
     return text
   end)`);
   setDisplaySnapshot(snap);
-  const writes: Record<string, string>[] = [];
+  const writes: Record<string, string | null>[] = [];
   const resolver = createDisplayResolver(writeback(writes));
   await resolver.resolveBody({ content: 'input', context: context() });
   expect(writes).toHaveLength(0);
@@ -153,7 +153,7 @@ test('concurrent initialization runs once and later renders retain committed pro
     end
     return text
   end)`));
-  const writes: Record<string, string>[] = [];
+  const writes: Record<string, string | null>[] = [];
   const resolver = createDisplayResolver(writeback(writes));
   const render = () => Promise.all(Array.from({ length: 8 }, () => resolver.resolveBody({ content: 'input', context: context() })));
   await render();
@@ -171,7 +171,7 @@ test('a newer deletion supersedes an unflushed write without resurrecting the ke
     return getChatVar(id, 'state')
   end)`);
   setDisplaySnapshot(snap);
-  const writes: Record<string, string>[] = [];
+  const writes: Record<string, string | null>[] = [];
   const result = await runEditDisplayChain(snap, 'input', context(), () => {
     const current = getDisplaySnapshot(snap.chatId)!;
     const { state: _state, ...rest } = current.vars.local;
@@ -181,4 +181,17 @@ test('a newer deletion supersedes an unflushed write without resurrecting the ke
   expect(result).toBe('null');
   expect(local()).not.toHaveProperty('state');
   expect(writes).toHaveLength(0);
+});
+
+test('a display hook clearing a variable with nil exposes its default and writes the null back', async () => {
+  const snap = snapshot(`listenEdit('editDisplay', function(id, text)
+    setChatVar(id, 'state', nil)
+    setChatVar(id, 'defaulted', nil)
+    return getChatVar(id, 'state') .. '|' .. getChatVar(id, 'defaulted')
+  end)`);
+  setDisplaySnapshot(snap);
+  const writes: Record<string, string | null>[] = [];
+  const result = await createDisplayResolver(writeback(writes)).resolveBody({ content: 'input', context: context() });
+  expect(result?.content).toBe('null|fallback');
+  expect(writes).toEqual([{ state: null, defaulted: null }]);
 });

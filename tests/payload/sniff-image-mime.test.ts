@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { sniffImageMime } from '../../src/payload/import.js';
+import { sniffImageMime } from '../../src/payload/image-mime.js';
 
 const padTo = (head: readonly number[], n = 16): Uint8Array => {
   const out = new Uint8Array(n);

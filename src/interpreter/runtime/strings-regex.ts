@@ -1,5 +1,3 @@
-// String operations and their Risu trigger evaluation boundaries.
-
 import { toStr } from '../../util/coerce.js';
 import type { TriggerEffect } from '../../core/schemas/triggerscript.js';
 import type { VarsApi } from './vars.js';
@@ -38,7 +36,6 @@ export function replaceString(
   });
 }
 
-// Risu runTrigger catches operand and destination errors, and re-reads the source on replacement failure.
 export function runRegexEffect(vars: VarsApi, effect: TriggerEffect): void {
   const e = effect as Record<string, string>;
   const value = (key: string) => vars.resolve(e[key], e[key + 'Type'] === 'value' ? 'value' : 'var');

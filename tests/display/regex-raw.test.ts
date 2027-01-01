@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { applyRegexScriptsCore, type RegexCoreScript } from '../../src/display/regex-core.js';
+import { applyRegexScriptsCore, type RegexCoreScript } from '../../src/core/regex/regex-core.js';
 
 function apply(content: string, pattern: string, flags: string) {
   const script: RegexCoreScript = {

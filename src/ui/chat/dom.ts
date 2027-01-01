@@ -28,7 +28,6 @@ export function keepFocus(root: Element, update: () => void): void {
 }
 
 export interface TextActions {
-  /** Plain Enter adds a line, and Ctrl+Enter or Cmd+Enter commits. */
   readonly entersNewline: () => boolean;
   readonly input: (text: string) => void;
   readonly commit: () => void;
@@ -63,7 +62,6 @@ export function bindText(node: TextControl, actions: TextActions): void {
 const COLUMNS = 46;
 const MAX_ROWS = 10;
 
-/** Sizes a textarea to its text. */
 export function fitRows(node: HTMLTextAreaElement): void {
   let rows = 0;
   for (const line of node.value.split('\n')) {

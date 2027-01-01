@@ -11,6 +11,7 @@ test('chat-local source projects native candidates before the existing decorator
   const handlers: { priority: number; run: (ctx: any) => Promise<any> }[] = [];
   (globalThis as { spindle?: unknown }).spindle = {
     registerMacroInterceptor() {}, registerMessageContentProcessor() {}, registerInterceptor() {}, registerContextHandler() {},
+    chats: { get: async () => null, update: async () => undefined },
     registerWorldInfoInterceptor: (run: (ctx: any) => Promise<any>, priority: number) => { handlers.push({ priority, run }); },
   };
   let active: unknown = { ownerUserId: 'owner', lumirealm: { user_overrides: {} },
@@ -19,6 +20,7 @@ test('chat-local source projects native candidates before the existing decorator
     createReadonlyManySession: () => ({ resolve: async (templates: readonly string[]) => templates }),
     resolveReadonlyMany: async (templates: readonly string[]) => templates,
     log: { info() {}, warn() {}, debug() {}, trace() {}, error() {} },
+    errMsg: String, expectChatChange() {}, invalidateRecentFlush() {},
   } as unknown as CreateLumiInterceptorsDeps).registerAll();
   expect(handlers.map(handler => handler.priority)).toEqual([100]);
   const source = [{ comment: 'Inventory', content: '@@role assistant\nItem {{char}}', key: 'item', secondkey: 'other',

@@ -2,13 +2,10 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { parseArray, calcString } from "../risu-helpers.js";
 
-// Math macros. Risu source: cbs.ts.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Math", scoped: false });
 }
 
-// cbs.ts.
 register("round", (_c, a) => Math.round(Number(a[0])).toString(),
   "Rounds to nearest integer (half-up).");
 register("floor", (_c, a) => Math.floor(Number(a[0])).toString(),
@@ -22,7 +19,6 @@ register("remaind", (_c, a) => (Number(a[0]) % Number(a[1])).toString(),
 register("pow", (_c, a) => Math.pow(Number(a[0]), Number(a[1])).toString(),
   "Returns a^b.");
 
-// cbs.ts. Accepts multiple args or a single JSON/§ array.
 const aggSource = (args: readonly string[]): readonly unknown[] =>
   args.length > 1 ? args : parseArray(args[0]!);
 const toNum = (s: unknown): number => {
@@ -41,7 +37,6 @@ register("average", (_c, a) => {
   return (src.map(toNum).reduce((x, y) => x + y, 0) / src.length).toString();
 }, "Arithmetic mean of the given values.");
 
-// cbs.ts (tonumber, pow), cbs.ts (fixnum).
 register("tonumber", (_c, a) => {
   const s = a[0]!;
   let out = "";
@@ -53,7 +48,6 @@ register("tonumber", (_c, a) => {
 register("fixnum", (_c, a) => Number(a[0]).toFixed(Number(a[1])).toString(),
   "Rounds to N decimal places via toFixed.");
 
-// cbs.ts.
 register("calc", (ctx, a) => {
   const expr = a[0]!;
   const n = calcString(

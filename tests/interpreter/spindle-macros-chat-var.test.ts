@@ -3,10 +3,6 @@ import { invalidateToggleMacroCache, registerSpindleMacros } from '../../src/int
 import { resetAllScriptstateDefaults, setActiveScriptstateDefaults } from '../../src/interpreter/defaults-cache.js';
 import { transformPresetTemplate } from '../../src/core/preset/risup-translator.js';
 
-// Preset blocks run in the host engine, which posts env.variables to the worker
-// as plain objects. Risu chat variables live on variables.chat, so these tests
-// pin the reads of translated {{getvar}} and of $ and @ inside {{? }}.
-
 type MacroHandler = (ctx: unknown) => unknown;
 
 const previous = (globalThis as { spindle?: unknown }).spindle;

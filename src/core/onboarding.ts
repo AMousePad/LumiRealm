@@ -27,7 +27,6 @@ function records(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter((item) => item && typeof item === 'object') : [];
 }
 
-/** Risu's normalizeOnboarding and getActiveOnboarding: undefined when disabled or empty. */
 export function readActiveOnboarding(raw: unknown): CardOnboarding | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const data = raw as Record<string, unknown>;
@@ -54,13 +53,12 @@ export function readActiveOnboarding(raw: unknown): CardOnboarding | undefined {
   return hasContent ? onboarding : undefined;
 }
 
-// Multiple-choice answers are stored as a JSON array, the format CBS array macros read.
 export function parseMultipleValue(value: string | undefined): string[] {
   if (!value) return [];
   try {
     const parsed: unknown = JSON.parse(value);
     if (Array.isArray(parsed)) return parsed.map(String);
-  } catch { /* A plain string is a single choice. */ }
+  } catch { }
   return [value];
 }
 

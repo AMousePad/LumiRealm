@@ -6,7 +6,7 @@ import { runEditDisplayChain } from '../helpers/snapshot-display.js';
 import { runFrontendLuaOperation, type FrontendLuaEnvironment } from '../../src/frontend-lua/executor.js';
 import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
 import { LuaFactory } from 'wasmoon';
-import { GLUE_WASM_DATA_URI } from '../../src/display/_glue-wasm-b64.js';
+import { GLUE_WASM_DATA_URI } from '../../src/interpreter/_glue-wasm-b64.js';
 import jsonLua from '../../src/interpreter/lua-json.lua' with { type: 'text' };
 import { frontendRuntime } from '../helpers/frontend-runtime.js';
 

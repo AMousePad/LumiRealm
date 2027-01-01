@@ -1,27 +1,27 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import { readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { baseToggleValues } from '../state/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/local-toggles.js';
+import { readEffectiveGlobals } from '../state/variables/toggle-preferences.js';
+import { baseToggleValues } from '../state/variables/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/variables/local-toggles.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { StoredRisuCard } from '../payload/types.js';
+import type { StoredRisuCard } from '../core/payload/types.js';
 import type { RunPipelineInput, PipelinePhase } from '../interpreter/evaluator/pipeline.js';
 import { runPipeline } from '../interpreter/evaluator/pipeline.js';
-import { applyRegexScriptsCore, type RegexCoreScript } from '../display/regex-core.js';
-import { risuRuleFields } from '../display/regex-apply.js';
+import { applyRegexScriptsCore, type RegexCoreScript } from '../core/regex/regex-core.js';
+import { risuRuleFields } from '../core/regex/regex-apply.js';
 import { getActiveAssetIndexes } from '../interpreter/asset-cache.js';
 import { getScreenDims } from '../interpreter/screen-dims-cache.js';
 import { imageUrlFromId } from '../interpreter/image-cache.js';
 import { getDecoratorBuffers as readDecoratorBuffers } from '../interpreter/decorator-buffers.js';
-import { getActiveLorebook } from '../state/lorebook-cache.js';
+import { getActiveLorebook } from '../state/lorebook/lorebook-cache.js';
 import { readLocalLore } from '../interpreter/runtime/local-lore.js';
-import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
+import { lumiEntryToRisuLore } from '../state/lorebook/lorebook-fetch.js';
 import { getCachedMessages } from '../interpreter/messages-cache.js';
 import type { LlmMessage } from '../adapters/spindle-extras.js';
-import type { RisuCompatSettings } from '../state/settings-store.js';
+import type { RisuCompatSettings } from '../state/settings/settings-store.js';
 import { toRisuFirstMessageIndex } from '../interpreter/greeting-index.js';
 
-export const PROMPT_REGEX_PHASE: PipelinePhase = 'commit';
+const PROMPT_REGEX_PHASE: PipelinePhase = 'commit';
 
 export interface PromptRegexApplyDeps {
   readonly activeCardByChat: Map<string, ActiveCard>;
@@ -188,7 +188,6 @@ export async function applyPromptRegexToArray(
   if (scripts.length === 0) return { changed: false };
   const timing = onRuleTiming ? { onRuleTiming } : {};
 
-  // Build the depth frame from genuine chat-history turns only
   const hasHistoryFlag = messages.some(
     (m) => (m as { __isChatHistory?: boolean }).__isChatHistory === true,
   );
@@ -213,17 +212,8 @@ export async function applyPromptRegexToArray(
   const historyPositionByIndex = hasRepeatBack
     ? new Map<number, number>()
     : null;
-  // Per-message Risu chat index: history turns are 0-based in chat-history order
-  // (Risu's editprocess loop `index`, index.svelte.ts:817-818). Non-history blocks
-  // (system / WI / preset depth injections) have no message context → -1.
-  //
-  // GREETING FRAME-SHIFT (message-index-frames.md): the host tags the greeting as
-  // chat-history (it's message[0], __isChatHistory), so it's historyIndices[0]. Risu
-  // EXCLUDES the greeting from chat.message[] and processes it at chatID=-1
-  // (index.svelte.ts:789), with the first REAL turn at index 0 (:816-818). So the
-  // Risu index is the history position MINUS 1 (greeting pos 0 → -1, first real → 0),
-  // matching the editInput path's `userIdx - 1 // Risu chat index excludes greeting`
-  // (lumi-hooks.ts). The evaluator clamps at -1 (context.ts).
+  // The host tags the greeting as chat history, but Risu counts from the first message after it. Blocks
+  // outside the history get -1.
   const risuIndexByArrayIndex = new Map<number, number>();
   for (let pos = 0; pos < historyIndices.length; pos++) {
     depthByIndex.set(historyIndices[pos]!, historyIndices.length - 1 - pos);
@@ -231,13 +221,6 @@ export async function applyPromptRegexToArray(
     risuIndexByArrayIndex.set(historyIndices[pos]!, pos - 1);
   }
 
-  // Per-message macro frame: Risu resolves {{chatindex}}/{{role}} per message
-  // (cbs.ts:418 matcherArg.chatID, cbs.ts:671-684 cbsConditions.chatRole). A single
-  // fixed evalTemplate would stamp the last message's index/role on every message.
-  // Only genuine chat-history messages get a role override (Risu's editprocess sees
-  // only 'user'/'char'); non-history blocks (system/WI/preset depth) carry no message
-  // context → index -1, role unset → {{role}} resolves "null" (Risu chatID=-1 path),
-  // not a blanket "char".
   const evalTemplateFor =
     (msgIndex: number, role: 'user' | 'assistant' | undefined) =>
     (text: string): string =>
@@ -254,9 +237,8 @@ export async function applyPromptRegexToArray(
     const placement = placementForRole(msg.role);
     const depth = depthByIndex.get(i);
     const risuIdx = risuIndexByArrayIndex.has(i) ? risuIndexByArrayIndex.get(i)! : -1;
-    // Role override only for REAL history turns (risuIdx >= 0), where Risu threads
-    // cbsConditions.chatRole = msg.role. The greeting (risuIdx -1, Risu chatID=-1, no
-    // chatRole) and non-history blocks carry no role → {{role}} resolves "null".
+    // Risu sets chatRole only for real history turns. The greeting and other blocks resolve {{role}} to
+    // "null".
     const evalTemplate = evalTemplateFor(
       risuIdx,
       risuIdx >= 0 && msg.role !== 'system' ? msg.role : undefined,

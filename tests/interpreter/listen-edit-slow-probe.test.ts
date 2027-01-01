@@ -1,17 +1,10 @@
 import { describe, test, expect, afterEach } from 'bun:test';
 import { runListenEditChain, type ListenEditTrigger } from '../../src/interpreter/listen-edit.js';
-import type { HostApi, ScriptNS, DispatchData, HostMessage } from '../../src/interpreter/host.js';
+import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
+import type { ScriptNS, DispatchData } from '../../src/interpreter/runtime/types.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
 import { logStore } from '../../src/log/store.js';
-
-// ─── Slow-chain attribution ───────────────────────────────────────────────
-//
-// The host drops an interceptor result wholesale when the wall-clock budget
-// passes, so a slow listenEdit chain is invisible apart from one host console
-// error. These tests pin the probe that makes the overrun self-reporting:
-// host-API wait is separated from pure Lua, and the report names the slowest
-// API methods.
 
 function makeMockScriptNS(): ScriptNS {
   return {
@@ -130,8 +123,6 @@ end)
 
     const trigger = warns('slow trigger[0]');
     expect(trigger.length).toBe(1);
-    // Three Lua-visible awaits land on api.ui.prompt, and the report must name
-    // that method with its call count instead of blaming the whole chain.
     expect(state.calls).toBe(3);
     expect(trigger[0]).toContain('api=');
     expect(trigger[0]).toContain('/5calls');
@@ -182,7 +173,6 @@ end)
       makeMockScriptNS(),
       { chatId: 'chat-plain' },
     );
-    // The hook appended to a string; JSON round-trip through Lua must survive.
     expect(String(out)).toBe('start ok');
   });
 });

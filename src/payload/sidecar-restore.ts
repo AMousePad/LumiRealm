@@ -1,14 +1,5 @@
-// Applies a `.lumirealm.charx` sidecar on top of a normal import.
-//
-// Deliberately an overlay, not a second storage path: the archive is imported
-// through the ordinary translate -> world_books -> characters -> assets ->
-// regex pipeline, so a reimported card is stored exactly like one that arrived
-// as a plain .charx. card.json and module.risum already carry the user's edited
-// content, so the sidecar only supplies the fields Risu's shapes cannot express
-// at all.
-
 import type { LumirealmArchiveSidecar } from '../core/export/archive-types.js';
-import type { LumirealmUserOverrides } from './types.js';
+import type { LumirealmUserOverrides } from '../core/payload/types.js';
 
 /** Attachment handles point at module ids in the exporting library and mean
  *  nothing here. Risu drops module wiring on export too, so a reimport starts

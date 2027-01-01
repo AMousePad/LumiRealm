@@ -5,7 +5,7 @@ import regexRunner, {
   type RegexRunnerReply,
 } from "../../src/regex-runner.js";
 import { applyPromptRegexToArray } from "../../src/interceptors/prompt-regex-apply.js";
-import type { RegexCoreScript } from "../../src/display/regex-core.js";
+import type { RegexCoreScript } from "../../src/core/regex/regex-core.js";
 import type { LlmMessage } from "../../src/adapters/spindle-extras.js";
 import type { PrebuiltPipelineInput } from "../../src/interceptors/prompt-regex-apply.js";
 
@@ -102,17 +102,17 @@ describe("regexRunner default export — backend-process handler wiring", () => 
       kind: "test",
       payload: undefined,
       ready() { readyCalled = true; },
-      heartbeat() { /* noop */ },
+      heartbeat() { },
       send(payload: unknown) { sent.push(payload as RegexRunnerReply); },
       onMessage(handler: (payload: unknown) => void) {
         messageHandler = handler;
-        return () => { /* noop */ };
+        return () => { };
       },
       complete() { completed = true; },
-      fail(_error: string) { /* noop */ },
+      fail(_error: string) { },
       onStop(handler: (detail: { reason?: string }) => void) {
         stopHandler = handler;
-        return () => { /* noop */ };
+        return () => { };
       },
     };
 
@@ -148,11 +148,11 @@ describe("regexRunner default export — backend-process handler wiring", () => 
       entry: "dist/regex-runner.js",
       kind: "test",
       payload: undefined,
-      ready() { /* noop */ },
-      heartbeat() { /* noop */ },
-      send() { /* noop */ },
+      ready() { },
+      heartbeat() { },
+      send() { },
       onMessage(handler: (payload: unknown) => void) { messageHandler = handler; return () => {}; },
-      complete() { /* noop */ },
+      complete() { },
       fail(error: string) { failed = error; },
       onStop() { return () => {}; },
     };

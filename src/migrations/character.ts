@@ -1,15 +1,13 @@
-// Per-version migration registry. Steps are walked sequentially, persisting
-// after each apply for resumability across worker restarts.
-
 import { translateFromStoredSource } from '../core/pipeline/translate.js';
 import { RisuConsentRequiredError } from '../payload/codec.js';
 import { prepareBackgroundHtmlForRuntime } from '../core/mappers/background-html.js';
-import { unprefixCssInStyleBlocks } from '../bghtml/rewriter.js';
+import { unprefixCssInStyleBlocks } from '../core/mappers/html-classes.js';
 import { replaceStringHasPerMessageMacro } from '../core/mappers/regex.js';
 import { stripLegacyIslandWrappers } from '../core/mappers/island-merge.js';
 import { regexRowTargetsDisplay } from './regex-row.js';
 import { unicodeRegexPatch } from './regex-unicode.js';
 import { lorePriorityPatch, lorePriorityTargets } from './lore-priority.js';
+import { anySecondaryKeyPatch, anySecondaryKeyTargets, beforeAnySecondaryKey } from './lore-secondary-keys.js';
 import { createEmbeddedSourceRetirementPatch, embeddedSourceScriptId, isCharacterSource } from './embedded-sources.js';
 import type { LumiBundle } from '../core/pipeline/index.js';
 import type { SvgRasterTask } from '../core/svg-rasterize.js';
@@ -17,8 +15,8 @@ import {
   type AssetIndexEntry,
   type LumirealmCharacterData,
   type StoredRegexScript,
-} from '../payload/types.js';
-import { buildAssetIndexes } from '../payload/import.js';
+} from '../core/payload/types.js';
+import { buildAssetIndexes } from '../payload/asset-index.js';
 import {
   neutralizeUncompilableRegex,
   type ProjectedCharacterRegexScript,
@@ -32,6 +30,7 @@ import {
 export interface LiveWorldBookEntry {
   readonly id: string;
   readonly priority?: number;
+  readonly selective_logic?: number;
   readonly exclude_greeting: boolean;
   readonly extensions: Readonly<Record<string, unknown>> | null;
 }
@@ -53,9 +52,7 @@ export interface MigrationDeps {
     data: LumirealmCharacterData,
     userId: string,
   ) => Promise<void>;
-  // For `ccdefault:` URI resolution during asset_index rebuild.
   getAvatarImageId: (characterId: string, userId: string) => Promise<string | null>;
-  // v6: in-place backfill of extensions._risu_array_index on existing WB entries.
   getCharacterWorldBookIds: (characterId: string, userId: string) => Promise<readonly string[]>;
   listWorldBookEntries: (worldBookId: string, userId: string) => Promise<readonly LiveWorldBookEntry[]>;
   updateWorldBookEntryExtensions: (
@@ -68,19 +65,16 @@ export interface MigrationDeps {
     input: {
       readonly exclude_greeting: boolean;
       readonly priority?: number;
+      readonly selective_logic?: number;
       readonly extensions: Readonly<Record<string, unknown>>;
     },
     userId: string,
   ) => Promise<void>;
-  // Walks Lumi's regex_scripts for character scope, applies transform per row's
-  // replace_string, updates only rows where the result differs.
   applyCharacterRegexReplaceStringTransform: (
     characterId: string,
     userId: string,
     transform: (replaceString: string) => string,
   ) => Promise<{ scanned: number; updated: number; failed: number }>;
-  // Multi-field patch over character-scoped Risu rows. `patch` returns the
-  // partial fields to update, or null to skip the row.
   applyCharacterRegexRowPatch: (
     characterId: string,
     userId: string,
@@ -117,7 +111,6 @@ export interface CharacterMigrationStepResult {
 export interface CharacterMigrationStep {
   readonly version: number;
   readonly description: string;
-  // Surfaces this step touches. Documentation only, not enforced.
   readonly touches: readonly (
     | 'asset_index'
     | 'emotion_index'
@@ -445,6 +438,7 @@ async function applyV24StripLegacyIslandWrappers(
       return next === rs ? null : { replace_string: next };
     },
   );
+  if (result.failed > 0) throw new Error(`failed to strip island wrappers from ${result.failed} regex rows`);
   return {
     nextEnvelope: args.envelope,
     notes: [
@@ -459,10 +453,10 @@ async function applyV6BackfillArrayIndex(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // _risu_array_index is excluded from _risu_source_hash (lorebook-hash.ts),
+  // _risu_array_index is excluded from _risu_source_hash,
   // so old + new hashes match for the same source row.
   const indexBySourceHash = new Map<string, number>();
-  for (const e of args.newBundle.worldBookEntries) {
+  for (const e of beforeAnySecondaryKey(args.newBundle.worldBookEntries)) {
     const ext = (e.extensions ?? {}) as Record<string, unknown>;
     const hash = ext['_risu_source_hash'];
     const idx = ext['_risu_array_index'];
@@ -551,8 +545,6 @@ async function applyV9StripStylePrefixInPlace(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // Preserves user disable + edits by patching only replace_string on rules
-  // where the transform actually changes the content.
   const result = await deps.applyCharacterRegexReplaceStringTransform(
     args.characterId,
     args.userId,
@@ -572,8 +564,6 @@ async function applyV11FixPhaseMapPlacement(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // editprocess: drop world_info (Risu chat-history-only scope). edittrans:
-  // disable (no Lumi translation pipeline).
   const result = await deps.applyCharacterRegexRowPatch(
     args.characterId,
     args.userId,
@@ -667,10 +657,8 @@ async function applyV12RecoverMissingRegex(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // Earlier migration installs were fire-and-forget. When one never landed,
-  // the version was still stamped and the card could remain without live rows.
-  // This historical recovery step is idempotent and reinstalls only an empty
-  // rowset; current installs use an acknowledged, verified handoff.
+  // Earlier installs were not verified, so a stamped card can have no rows. Only an empty rowset is
+  // reinstalled.
   const probe = await deps.applyCharacterRegexReplaceStringTransform(
     args.characterId,
     args.userId,
@@ -693,10 +681,7 @@ async function applyV13FixEscapedPerMessageGate(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // Rows the picker previously set to 'escaped' but whose replace_string
-  // carries a per-message {{chat_index}} gate render flakily ('escaped'
-  // pre-resolves chat-wide). Re-route only those to 'after', in place, so
-  // user disable + edits survive.
+  // Patched in place, so rows the user disabled or edited stay that way.
   const result = await deps.applyCharacterRegexRowPatch(
     args.characterId,
     args.userId,
@@ -723,7 +708,7 @@ async function applyV15ExcludeGreetingPerEntry(
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
   const targetBySourceHash = new Map<string, string>();
-  for (const entry of args.newBundle.worldBookEntries) {
+  for (const entry of beforeAnySecondaryKey(args.newBundle.worldBookEntries)) {
     const record = entry as unknown as Record<string, unknown>;
     const extensions = entry.extensions as Record<string, unknown>;
     const currentHash = extensions['_risu_source_hash'];
@@ -832,7 +817,7 @@ async function applyV26RestoreLorePriority(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  const targets = lorePriorityTargets(args.newBundle.worldBookEntries as unknown as Record<string, unknown>[]);
+  const targets = lorePriorityTargets(beforeAnySecondaryKey(args.newBundle.worldBookEntries) as unknown as Record<string, unknown>[]);
   let updated = 0;
   for (const bookId of await deps.getCharacterWorldBookIds(args.characterId, args.userId)) {
     for (const entry of await deps.listWorldBookEntries(bookId, args.userId)) {
@@ -846,6 +831,25 @@ async function applyV26RestoreLorePriority(
     }
   }
   return { nextEnvelope: args.envelope, notes: [`restored priority on ${updated} lore entries`] };
+}
+
+async function applyV29MatchAnySecondaryKey(
+  args: CharacterMigrationStepArgs,
+  deps: MigrationDeps,
+): Promise<CharacterMigrationStepResult> {
+  const targets = anySecondaryKeyTargets(args.newBundle.worldBookEntries as unknown as Record<string, unknown>[]);
+  if (targets.size === 0) return { nextEnvelope: args.envelope, notes: ['no lore entries with secondary keys'] };
+  let updated = 0;
+  for (const bookId of await deps.getCharacterWorldBookIds(args.characterId, args.userId)) {
+    for (const entry of await deps.listWorldBookEntries(bookId, args.userId)) {
+      if (entry.extensions?.['_risu_module_id']) continue;
+      const patch = anySecondaryKeyPatch(entry, targets);
+      if (!patch) continue;
+      await deps.updateWorldBookEntryActivation(entry.id, { ...patch, exclude_greeting: entry.exclude_greeting }, args.userId);
+      updated += 1;
+    }
+  }
+  return { nextEnvelope: args.envelope, notes: [`updated secondary key matching on ${updated} lore entries`] };
 }
 
 export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
@@ -917,9 +921,7 @@ export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
     touches: ['regex_scripts'],
     apply: applyV13FixEscapedPerMessageGate,
   },
-  // v14 was persisted by the rolled-back prompt-wide greeting migration.
-  // Keep it burned so installations that ran that build execute this corrected
-  // per-entry migration instead of treating it as already complete.
+  // A rolled-back build already persisted v14, so it stays burned and its fix runs under a new number.
   {
     version: 15,
     description:
@@ -987,8 +989,8 @@ export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
     touches: ['regex_scripts'],
     apply: applyV24StripLegacyIslandWrappers,
   },
-  // v24 shipped with a scalar target gate; live rows carry target as an
-  // array, so the step stamped without patching. Corrected re-run.
+  // v24 compared target as a scalar while live rows hold an array, so it was stamped without patching
+  // anything.
   {
     version: 25,
     description:
@@ -1055,6 +1057,12 @@ export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
         notes: [`retired ${retired.size} unchanged character regex rows; refreshed trigger ownership`],
       };
     },
+  },
+  {
+    version: 29,
+    description: 'Match any secondary key on source-matched lore entries, like Risu, instead of requiring all of them.',
+    touches: ['world_book_entries'],
+    apply: applyV29MatchAnySecondaryKey,
   },
 ];
 
@@ -1158,7 +1166,6 @@ export async function migrateCharacterIfNeeded(
   }
 
   if (stepsApplied.length === 0 && stored < target) {
-    // CURRENT bumped without writing a step. Just stamp version forward.
     const stamped = stampEnvelope(current, deps.extensionVersion, target);
     await deps.writeEnvelope(args.characterId, stamped, args.userId);
   }

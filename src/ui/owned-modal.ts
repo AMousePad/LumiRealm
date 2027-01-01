@@ -6,18 +6,36 @@ import { guardModalPressRelease } from './modal-press-guard.js';
 
 const RETRY_MS = 250;
 
-/** Call the result to put focus back where it was. */
 export function rememberFocus(): () => void {
   const previous = document.activeElement as HTMLElement | null;
   return () => { if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true }); };
 }
 
-/** Message, then actions. Shared by the backend dialogs and the card script dialogs. */
+const escapable: (() => void)[] = [];
+
+function onEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.isComposing) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  escapable.at(-1)!();
+}
+
+// The host gives persistent modals no way to close themselves.
+export function dismissOnEscape(dismiss: () => void): () => void {
+  if (!escapable.length) document.addEventListener('keydown', onEscape, true);
+  escapable.push(dismiss);
+  return () => {
+    const at = escapable.indexOf(dismiss);
+    if (at < 0) return;
+    escapable.splice(at, 1);
+    if (!escapable.length) document.removeEventListener('keydown', onEscape, true);
+  };
+}
+
 export function dialogContent(body: readonly Child[], actions: readonly HTMLButtonElement[]): HTMLDivElement {
   return el('div', 'lr-surface lr-dialog', ...body, actions.length ? el('div', 'lr-actions lr-actions-end', ...actions) : null);
 }
 
-/** One row per option, in order, reporting its index. Duplicate and empty labels stay separate choices. */
 export function optionList(options: readonly string[], onPick: (index: number) => void): HTMLDivElement {
   return el('div', 'lr-list lr-dialog-options', ...options.map((label, index) => {
     const node = el('button', 'lr-row lr-dialog-option', label);
@@ -33,16 +51,13 @@ export interface OwnedModalRequest {
   readonly log: FrontendLogger;
   readonly name: string;
   readonly options: SpindleModalOptions;
-  /** Accessible name when the host title is empty. */
   readonly label: string;
-  /** Shown as a toast when the modal cannot open. */
   readonly failure: string;
   build(dismiss: () => void): { readonly content: HTMLElement; readonly focus: HTMLElement | null };
   onShown?(): void;
-  /** Runs exactly once, also when the modal was cancelled while waiting or could not be shown. */
   onClosed?(): void;
-  /** Gives up waiting for a free slot after this long. */
   readonly waitMs?: number;
+  readonly expired?: string;
 }
 
 interface Waiting { readonly attempt: () => boolean; readonly expire: () => boolean }
@@ -61,7 +76,6 @@ function retryWaiting(): void {
 // The host allows two modals per extension and reports the limit only through this error text.
 const isModalLimit = (err: unknown): boolean => err instanceof Error && /maximum of \d+ stacked modals/i.test(err.message);
 
-/** Opens a modal, waiting in line while the host's limit is reached. Returns a function that closes or cancels it. */
 export function openOwnedModal(request: OwnedModalRequest): () => void {
   const { ctx, log, name } = request;
   const deadline = request.waitMs === undefined ? Infinity : Date.now() + request.waitMs;
@@ -79,7 +93,6 @@ export function openOwnedModal(request: OwnedModalRequest): () => void {
     finish();
   }
 
-  /** False means the host is full and the request should keep its place in line. */
   function attempt(): boolean {
     if (closed) return true;
     const restoreFocus = rememberFocus();
@@ -96,7 +109,14 @@ export function openOwnedModal(request: OwnedModalRequest): () => void {
     content.setAttribute('aria-label', request.label);
     shown.root.append(content);
     const removeGuard = guardModalPressRelease(shown.root);
+    const stopEscape = request.options.persistent ? dismissOnEscape(() => shown.dismiss()) : null;
+    const expiry = request.expired === undefined ? undefined : setTimeout(() => {
+      shown.dismiss();
+      showToast(request.expired!);
+    }, deadline - Date.now());
     shown.onDismiss(() => {
+      clearTimeout(expiry);
+      stopEscape?.();
       removeGuard();
       restoreFocus();
       finish();

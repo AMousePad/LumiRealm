@@ -3,7 +3,7 @@ import { setupFrontendLua } from '../../src/frontend-lua/frontend.js';
 import type { FrontendLuaOperation, FrontendLuaReply } from '../../src/frontend-lua/protocol.js';
 import type { RuntimeServiceCall } from '../../src/frontend-lua/services.js';
 import type { RuntimeConfig, RuntimeStateDto } from '../../src/frontend-lua/state-contract.js';
-import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
+import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
 import { snapshot } from './display-lua-fixture.js';
 import type { DisplaySnapshot } from '../../src/display/snapshot.js';
 

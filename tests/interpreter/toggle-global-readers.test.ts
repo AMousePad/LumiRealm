@@ -4,7 +4,7 @@ import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { loadGlobalVars } from '../../src/interpreter/runtime/chat-state.js';
 import { preloadForListenEditChain, resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
 import { buildBackendPipelineInput } from '../../src/interceptors/prompt-regex-apply.js';
-import { createReadonlyResolver } from '../../src/state/readonly-resolver.js';
+import { createReadonlyResolver } from '../../src/state/chat/readonly-resolver.js';
 import { runPipeline } from '../../src/interpreter/evaluator/pipeline.js';
 
 const deps = {

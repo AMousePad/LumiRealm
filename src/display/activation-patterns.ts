@@ -1,6 +1,6 @@
 import { hostCall } from '../host-services/client.js';
 import type { SpindleDisplayContext, SpindleFrontendContext } from 'lumiverse-spindle-types';
-import { isRisuRegexScript, type FeRegexScript } from './regex-apply.js';
+import { isRisuRegexScript, type FeRegexScript } from '../core/regex/regex-apply.js';
 
 export class ActivationPatternError extends Error {
   override readonly name = 'ActivationPatternError';
@@ -23,7 +23,6 @@ async function loadPatterns(presetId: string, patterns: string[], context: Spind
   return body.patterns;
 }
 
-// Matches Lumiverse's readPromptActivation validity gate, including legacy rows.
 export function hasNativeActivationFind(script: FeRegexScript): boolean {
   if (isRisuRegexScript(script) || !script.preset_id || !script.find_regex.includes('{{')) return false;
   const raw = script.metadata?.['prompt_activation'];

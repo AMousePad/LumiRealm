@@ -186,7 +186,6 @@ test('destroy closes the browser and ignores later replies', () => {
 });
 
 test('focus returns to the card after a download and to Import after a failure', () => {
-  // Browsers move focus to the body when the focused button is disabled, which happy-dom does not.
   const drop = () => (document.activeElement as HTMLElement).blur();
   h.cards()[0]!.click();
   const importButton = h.control('Import to Lumiverse');
@@ -217,4 +216,15 @@ test('Escape works from the host title bar but not from another dialog', () => {
   expect(detail()).not.toBeNull();
   expect(h.key(close, 'Escape')).toBe(false);
   expect(detail()).toBeNull();
+});
+
+test('giving up on a download in the progress window frees the browser', () => {
+  accept = undefined;
+  h.cards()[0]!.click();
+  h.control('Import to Lumiverse').click();
+  startTask({ id: 'other', kind: 'import', label: 'Example' });
+  expect(h.control('Downloading…').disabled).toBe(true);
+  finishTask('other');
+  h.control('Import to Lumiverse').click();
+  expect(downloads()).toHaveLength(2);
 });

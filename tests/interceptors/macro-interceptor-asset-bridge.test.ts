@@ -10,7 +10,7 @@ import {
 } from "../../src/interpreter/asset-cache.js";
 import type { ActiveCard } from "../../src/interpreter/dispatch.js";
 import type { SpindleAPI } from "lumiverse-spindle-types";
-import { DEFAULT_SETTINGS } from "../../src/state/settings-store.js";
+import { DEFAULT_SETTINGS } from "../../src/state/settings/settings-store.js";
 
 type MacroInterceptorHandler = Parameters<SpindleAPI["registerMacroInterceptor"]>[0];
 
@@ -87,8 +87,6 @@ describe("MacroInterceptor asset resolution without MacroRegistry registration",
       registerInterceptor() {},
       registerWorldInfoInterceptor() {},
       registerContextHandler() {},
-      // Deliberately no registerMacro API: this test exercises only the current
-      // whole-template MacroInterceptor path.
     };
 
     setActiveAssetIndexes(CHAT_ID, {

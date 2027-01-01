@@ -12,10 +12,9 @@ import {
   stripDocBoundaries,
 } from "../../util/sanitizer-doc-shape.js";
 import { applyIframePolicy } from "./iframe-policy.js";
-import { unprefixHtmlClasses, normalizeIncompleteHtmlEntities, unprefixCssInStyleBlocks } from "../../bghtml/rewriter.js";
+import { unprefixHtmlClasses, normalizeIncompleteHtmlEntities, unprefixCssInStyleBlocks } from "./html-classes.js";
 
 
-// Risu scripts.ts+
 const AT_ACTION_PREFIXES = [
   "@@emo",
   "@@inject",
@@ -24,12 +23,8 @@ const AT_ACTION_PREFIXES = [
   "@@repeat_back",
 ] as const;
 
-// Risu scripts.ts
 const ALLOWED_FLAG_LETTERS = "dgimsuvy";
 
-/** Set on scripts our exporter emitted with the live, already-rewritten replace
- *  string. Survives a Risu round trip because Risu stores customscript objects
- *  wholesale. */
 export const TRANSFORMED_FLAG = "lumirealm_transformed";
 
 export interface AtAtAction {
@@ -48,12 +43,8 @@ export interface MapRegexOptions {
   readonly uuid?: () => string;
   readonly userId?: string;
   readonly origin?: "character" | "module";
-  // "global" makes rules apply across every chat (Risu globalscript parity),
-  // used by standalone regex import. Defaults to "character".
   readonly scope?: LumiRegexScope;
-  // scope_id for emitted rows, `null` for global scope. Defaults to characterId.
   readonly scopeId?: string | null;
-  // Lumi regex folder for grouping in the UI. Defaults to "".
   readonly folder?: string;
 }
 
@@ -85,7 +76,7 @@ export function getRegexMatchActions(
   return actions;
 }
 
-export function needsAtActionRuntime(
+function needsAtActionRuntime(
   directAction: AtAtAction["action"] | null,
   flagActions: readonly string[],
 ): boolean {
@@ -232,7 +223,6 @@ export function mapRegex(
       || matchActions.includes("move_bottom");
 
     const findPattern = String(s.in ?? "");
-    // Risu resolves IN only when the explicit <cbs> modifier is present.
     const findHasCbs = findPattern.indexOf("{{") >= 0;
     const resolveFindCbs = normalised.actions.includes("cbs");
     let baseFlags = findHasCbs && resolveFindCbs
@@ -260,13 +250,11 @@ export function mapRegex(
           action,
           preTransformed,
         )
-      : normalizeReplaceStringForSanitizer(
-          action === "move_top"
-            ? baseReplace.replace("@@move_top ", "")
-            : action === "move_bottom"
-              ? baseReplace.replace("@@move_bottom ", "")
-              : baseReplace,
-        );
+      : action === "move_top"
+        ? baseReplace.replace("@@move_top ", "")
+        : action === "move_bottom"
+          ? baseReplace.replace("@@move_bottom ", "")
+          : baseReplace;
 
     const baseSubstitute: LumiRegexMacroMode = movesMatch
       ? "none"
@@ -284,7 +272,7 @@ export function mapRegex(
         order_index: i,
         has_meta: normalised.actions.length > 0,
         // Preserve execution flags while the host validates unresolved CBS without u.
-        ...(effectivePhase.target === "display" && unicodeFlags !== baseFlags ? { unicode_flags: unicodeFlags } : {}),
+        ...(effectivePhase.target !== "response" && unicodeFlags !== baseFlags ? { unicode_flags: unicodeFlags } : {}),
         ...(normalised.order !== undefined ? { order_flag: normalised.order } : {}),
         ...(action ? { at_action: action } : {}),
         ...(normalised.actions.length > 0 ? { flag_actions: normalised.actions } : {}),
@@ -354,15 +342,10 @@ interface PhaseMapEntry {
 }
 
 const RISU_PHASE_MAP: Readonly<Record<string, PhaseMapEntry>> = {
-  // Risu runs on user-input regex at send-time; Lumi has no message-create
-  // hook so we approximate by patching the trailing user message at assembly.
   editinput: { placement: ["user_input"], target: "prompt", disabled: false, maxDepth: 0 },
-  // Risu chat-history loop only. NOT world_info / desc / jailbreak / authornote.
   editprocess: { placement: ["user_input", "ai_output"], target: "prompt", disabled: false },
   editoutput: { placement: ["ai_output"], target: "response", disabled: false },
-  // Risu runs on every rendered message regardless of role.
   editdisplay: { placement: ["ai_output", "user_input"], target: "display", disabled: false },
-  // Risu runs after translation. Lumi has no equivalent pipeline so stash disabled.
   edittrans: { placement: ["ai_output", "user_input"], target: "display", disabled: true },
   disabled: { placement: ["ai_output", "user_input"], target: "display", disabled: true },
 };
@@ -380,7 +363,6 @@ export interface NormalisedFlag {
   readonly order?: number;
 }
 
-// Port of Risu's flag-meta parser + char-filter from scripts.ts.
 export function normaliseRisuFlag(rawFlag: string | undefined, ableFlag: boolean): NormalisedFlag {
   let raw = ableFlag ? (rawFlag || "g") : "g";
   const actions: string[] = [];
@@ -391,7 +373,7 @@ export function normaliseRisuFlag(rawFlag: string | undefined, ableFlag: boolean
     let i = 0;
     while (i < raw.length) {
       const ch = raw.charCodeAt(i);
-      if (ch === 0x3c /* < */) {
+      if (ch === 0x3c ) {
         const close = raw.indexOf(">", i + 1);
         if (close < 0) break;
         const inner = raw.slice(i + 1, close);
@@ -430,15 +412,10 @@ export function normaliseRisuFlag(rawFlag: string | undefined, ableFlag: boolean
   return { flag, actions, ...(order !== undefined ? { order } : {}) };
 }
 
-// Only `chat_index` is threaded per-message by Lumi's display-regex
-// (useDisplayRegex `dynamicMacros`); the other chat-position macros are
-// chat-wide in every mode, so this is the sole escaped-vs-after divergence.
 const PER_MESSAGE_MACRO_RE = /\{\{\s*chat[_-]?index\b/i;
 
-// 'escaped' pre-resolves replace_string once chat-wide with no per-message
-// context, so a {{chat_index}} gate resolves wrong and the rule renders
-// flakily. Force 'after' (one per-message evaluate, Risu processScriptFull
-// parity) when captures or a per-message macro are present.
+// 'escaped' resolves replace_string once for the whole chat, so a {{chat_index}} gate would render wrong.
+// 'after' evaluates per message.
 export function pickSubstituteMacroMode(
   replaceString: string,
   _findHasCbs: boolean,
@@ -449,8 +426,6 @@ export function pickSubstituteMacroMode(
   return "escaped";
 }
 
-// Reused by the v13 translator migration to detect existing 'escaped' rows
-// that the picker would now route to 'after'.
 export function replaceStringHasPerMessageMacro(replaceString: string): boolean {
   return PER_MESSAGE_MACRO_RE.test(replaceString);
 }

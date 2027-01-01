@@ -1,8 +1,8 @@
 import { makeLowLevelAccessConsentMessage } from "../payload/codec.js";
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { LumirealmCharacterData } from '../payload/types.js';
-import type { ModuleEnvelope } from '../state/modules-store.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
+import type { ModuleEnvelope } from '../state/modules/modules-store.js';
 import type { BackendToFrontend } from '../types/messages.js';
 import {
   migrateCharacterIfNeeded,
@@ -13,15 +13,15 @@ import {
   migrateModuleIfNeeded,
   type ModuleMigrationDeps,
 } from './module.js';
-import { markLegacyReimportWarned } from '../state/legacy-reimport-warnings.js';
+import { markLegacyReimportWarned } from '../state/maintenance/legacy-reimport-warnings.js';
 import {
   projectModuleRegexEntries,
   recoverModuleRegexScriptIds,
-} from '../state/module-artifact-project.js';
-import { mergeUserOverrides } from '../state/lumirealm-character.js';
-import { installCurrentCharacterRegexScripts } from '../state/character-regex-install.js';
+} from '../state/modules/module-artifact-project.js';
+import { mergeUserOverrides } from '../state/characters/lumirealm-character.js';
+import { installCurrentCharacterRegexScripts } from '../state/regex/character-regex-install.js';
 import { awaitRegexInstall } from './install-coordinator.js';
-import type { ModuleArtifactInstallOptions } from '../state/world-book-ops.js';
+import type { ModuleArtifactInstallOptions } from '../state/lorebook/world-book-ops.js';
 
 export interface MigrationsFactoryDeps {
   readonly requestCardAccess: (characterName: string, message: string, userId: string) => Promise<{ confirmed: boolean }>;
@@ -43,11 +43,6 @@ export interface MigrationsFactoryDeps {
     options?: ModuleArtifactInstallOptions,
   ) => Promise<{ worldBookId: string | null }>;
   readonly isGlobalModule: (moduleId: string, userId: string) => Promise<boolean>;
-  readonly writeLumirealm: (
-    characterId: string,
-    data: LumirealmCharacterData,
-    userId: string,
-  ) => Promise<unknown>;
   readonly updateLumirealm: (
     characterId: string,
     userId: string,
@@ -89,6 +84,14 @@ export interface MigrationsRunner {
   ) => Promise<{ ok: boolean }>;
 }
 
+function applyChanges<T extends object>(live: T, before: T, after: T): T {
+  const out = { ...live };
+  for (const key of Object.keys(after) as (keyof T)[]) {
+    if (after[key] !== before[key]) out[key] = after[key];
+  }
+  return out;
+}
+
 function stableIdToken(raw: string): string {
   const normalized = raw.toLowerCase().replace(/[^a-z0-9]+/g, '_');
   if (normalized.length <= 32) return normalized;
@@ -104,9 +107,6 @@ function moduleOwnershipPrefix(moduleId: string, scopeId: string): string {
   return `lr_module_${stableIdToken(moduleId)}_${stableIdToken(scopeId)}`;
 }
 
-// Walk Lumi's regex_scripts pages, run transform on each row's replace_string,
-// patch via regex_scripts.update only when the result differs. predicate filters
-// which rows the walk acts on.
 async function applyRegexReplaceStringTransform(
   predicate: (row: Record<string, unknown>) => boolean,
   userId: string,
@@ -148,7 +148,6 @@ async function applyRegexReplaceStringTransform(
   return { scanned, updated, failed };
 }
 
-// Generic multi-field row patch.
 async function applyRegexRowPatch(
   predicate: (row: Record<string, unknown>) => boolean,
   userId: string,
@@ -212,7 +211,6 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
     dispatchModuleArtifactInstall,
     dispatchGlobalModuleArtifactInstall,
     isGlobalModule,
-    writeLumirealm,
     deleteRegexRows,
     invalidateActiveForCharacter,
     toastFor,
@@ -228,6 +226,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
     envelope: LumirealmCharacterData,
     opts?: { firePromptOnNeedsReimport?: boolean; silent?: boolean },
   ): Promise<MigrationResult['kind']> {
+    let written = envelope;
     const migrationDeps: MigrationDeps = {
       extensionVersion,
       log,
@@ -274,7 +273,13 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         }, userId);
       },
       writeEnvelope: async (charId, data, uid) => {
-        await writeLumirealm(charId, data, uid);
+        const before = written;
+        const updated = await deps.updateLumirealm(charId, uid, (live) => ({
+          ...applyChanges(live, before, data),
+          payload: applyChanges(live.payload, before.payload, data.payload),
+        }));
+        if (!updated) throw new Error('character was removed during migration');
+        written = data;
       },
       getAvatarImageId: async (charId, uid) => {
         try {
@@ -299,6 +304,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         const out: {
           id: string;
           priority?: number;
+          selective_logic?: number;
           exclude_greeting: boolean;
           extensions: Record<string, unknown> | null;
         }[] = [];
@@ -319,6 +325,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
             out.push({
               id,
               priority: e.priority,
+              selective_logic: e.selective_logic,
               exclude_greeting: ee.exclude_greeting === true,
               extensions: ext,
             });
@@ -455,6 +462,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
       }
       return aliases;
     };
+    let written = env;
     const moduleDeps: ModuleMigrationDeps = {
       applyModuleRegexReplaceStringTransform: async (mid, transform) => {
         return applyRegexReplaceStringTransform(
@@ -478,6 +486,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         const out: {
           id: string;
           priority?: number;
+          selective_logic?: number;
           exclude_greeting: boolean;
           extensions: Record<string, unknown> | null;
         }[] = [];
@@ -500,6 +509,7 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
             out.push({
               id: entry.id,
               priority: entry.priority,
+              selective_logic: entry.selective_logic,
               exclude_greeting: entryRecord.exclude_greeting === true,
               extensions,
             });
@@ -611,7 +621,10 @@ export function createMigrationsRunner(deps: MigrationsFactoryDeps): MigrationsR
         return { repaired, refreshed };
       },
       writeEnvelope: async (next) => {
-        await writeModuleEnvelope(userId, next);
+        const live = await readModuleEnvelope(userId, moduleId);
+        if (!live) throw new Error('module was removed during migration');
+        await writeModuleEnvelope(userId, applyChanges(live, written, next));
+        written = next;
       },
       log,
     };

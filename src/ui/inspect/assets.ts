@@ -15,16 +15,13 @@ const FILTER_DELAY_MS = 80;
 const RENAME_TIMEOUT_MS = 30_000;
 
 export interface AssetsDeps {
-  /** The panel element, used to tell whether the view is on screen. */
   readonly view: HTMLElement;
   readonly send: (msg: FrontendToBackend) => void;
   readonly log: FrontendLogger;
 }
 
 export interface AssetsSection extends Section {
-  /** Ends whatever was waiting for this source, whether or not it is on screen. */
   settle(source: ViewerSourceRef): void;
-  /** True when a pending asset operation took the error. */
   fail(message: string): boolean;
 }
 
@@ -276,7 +273,6 @@ export function createAssetsSection(deps: AssetsDeps): AssetsSection {
       return true;
     },
     reset() {
-      // A rename still on its way needs somewhere to report a failure.
       if (rename?.sent && data) statuses.wait(sourceKey(data.source), { text: `Renaming "${rename.oldName}"…`, tone: 'neutral' }, `Could not rename "${rename.oldName}"`);
       endRename();
       clearTimeout(filterTimer);

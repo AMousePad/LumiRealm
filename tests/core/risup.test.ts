@@ -114,13 +114,13 @@ describe('Risu preset translator', () => {
   test('translates samplers, prompt blocks, structural markers, and regex', () => {
     const raw = {
       name: 'Hero Preset',
-      temperature: 70, // 70 -> 0.7
+      temperature: 70,
       maxResponse: 3000,
       maxContext: 64000,
       top_p: 0.95,
       top_k: 40,
       min_p: 0.05,
-      frequencyPenalty: -1000, // disabled -> null
+      frequencyPenalty: -1000,
       PresensePenalty: 20,
       repetition_penalty: 1.1,
       customPromptTemplateToggle: '=Main Config=group\nmode=RPG Mode',
@@ -165,19 +165,15 @@ describe('Risu preset translator', () => {
     });
 
     const blocks = preset.prompt_order ?? [];
-    // Category for toggle + Category for Prompt Assembly + 8 template items = 10 blocks
     expect(blocks.length).toBe(10);
 
-    // Toggle category block
     expect(blocks[0]!.marker).toBe('category');
     expect(blocks[0]!.name).toBe('Main Config');
     expect(blocks[0]!.variables?.length).toBe(1);
 
-    // Prompt Assembly category
     expect(blocks[1]!.marker).toBe('category');
     expect(blocks[1]!.name).toBe('🧩 Prompt Assembly');
 
-    // Pre-history blocks
     expect(blocks[2]!.name).toBe('Rules');
     expect(blocks[2]!.position).toBe('pre_history');
     expect(blocks[2]!.role).toBe('system');
@@ -194,12 +190,10 @@ describe('Risu preset translator', () => {
     expect(blocks[5]!.marker).toBe('world_info_before');
     expect(blocks[5]!.position).toBe('pre_history');
 
-    // In-history block (chat_history)
     expect(blocks[6]!.name).toBe('Chat Area');
     expect(blocks[6]!.marker).toBe('chat_history');
     expect(blocks[6]!.position).toBe('in_history');
 
-    // Post-history blocks
     expect(blocks[7]!.name).toBe('AN');
     expect(blocks[7]!.position).toBe('post_history');
 
@@ -210,7 +204,6 @@ describe('Risu preset translator', () => {
     expect(blocks[9]!.role).toBe('assistant');
     expect(blocks[9]!.position).toBe('post_history');
 
-    // Regex scripts
     expect(regexScripts.length).toBe(1);
     expect(regexScripts[0]!.name).toBe('Format Tags');
     expect(regexScripts[0]!.find_regex).toBe('<tag>(.+?)</tag>');
@@ -243,11 +236,7 @@ describe('Risu preset translator', () => {
     const { preset } = translateRisuPreset(raw);
     const blocks = preset.prompt_order || [];
 
-    // innerFormat carries the item's CBS code, so its macros must be translated
-    // exactly like a plain item's text while {{slot}} keeps its slot semantics.
     const persona = blocks.find((b) => b.name === 'Placement Top')!;
-    // A gated persona item stays content-bearing: the structural marker would
-    // make the host drop its gate when it resolves {{persona}}.
     expect(persona.marker).toBe(null);
     expect(persona.content).toBe(
       '{{#if {{risuCalc::{{risuGlobalVar::toggle_placement}}=2}}}}\n{{persona}}\n{{/if}}',
@@ -319,9 +308,6 @@ describe('Risu preset translator', () => {
     const { preset } = translateRisuPreset(raw);
     const blocks = preset.prompt_order ?? [];
 
-    // The host resolves a persona_description block from {{persona}} alone and
-    // drops the item's content, so a gated item must not carry the marker: it
-    // would lose its gate and its framing text.
     expect(blocks.filter((b) => b.marker === 'persona_description').length).toBe(0);
 
     const carrier = blocks.find((b) => b.name === '## {{user}}')!;
@@ -334,12 +320,9 @@ describe('Risu preset translator', () => {
     expect(top.marker).toBe(null);
     expect(bottom.marker).toBe(null);
 
-    // Each sibling keeps its own gate, and the gate is what decides whether the
-    // sibling emits the persona at all.
     expect(top.content).toBe('{{#if {{risuCalc::{{risuGlobalVar::toggle_topbotpersona}}=2}}}}\n{{persona}}\n{{/if}}');
     expect(bottom.content).toBe('{{#if {{risuCalc::{{risuGlobalVar::toggle_topbotpersona}}=3}}}}\n{{persona}}\n{{/if}}');
 
-    // Ordering, names, roles, enabled state and placement fields are untouched.
     expect(blocks.map((b) => b.name)).toEqual([
       'Placement',
       '🧩 Prompt Assembly',
@@ -360,7 +343,6 @@ describe('Risu preset translator', () => {
       expect(block.content).not.toBe('{{persona}}');
     }
 
-    // The single description item keeps its marker.
     expect(blocks.find((b) => b.name === 'Card Body')!.marker).toBe('char_description');
   });
 
@@ -392,7 +374,6 @@ describe('Risu preset translator', () => {
     };
 
     const blocks = translateRisuPreset(raw).preset.prompt_order ?? [];
-    // {{authornote}} is the slot name Risu and LumiRealm's evaluator define.
     expect(blocks.find((b) => b.name === 'Note Slot')!.content).toBe('<Note>\n{{authornote}}\n</Note>');
     expect(blocks.find((b) => b.name === 'Bare Note')!.content).toBe('{{authornote}}');
     for (const block of blocks) {
@@ -421,10 +402,6 @@ describe('Risu preset translator', () => {
 
     const blocks = translateRisuPreset(raw).preset.prompt_order ?? [];
     const block = blocks.find((b) => b.name === 'Guidelines')!;
-    // A dynamic name ({{getglobalvar::{{slot::x}}}}) only resolves when the body
-    // is kept intact and the loop read becomes the host local-scope read {{getvar}},
-    // which is what {{each}} binds; {{array::}} becomes the § list {{each}} splits.
-    // Risu's own getvar is a chat-variable read, not that local scope.
     expect(block.content).toBe(
       '{{setvar::genre_check::0}}' +
         '{{#each::{{risuList::toggle_genre1§toggle_genre2}}::genreVar::§}}' +
@@ -573,7 +550,6 @@ describe('Preset import via Realm backend', () => {
     expect(createdRegex[0].folder).toBe('Import Integration Test');
     expect(toasts.length).toBe(1);
     expect(toasts[0]).toContain('Import Integration Test');
-      // Ensure all translated blocks conform to allowed PromptBlock schema
     const ALLOWED_BLOCK_KEYS = new Set([
       'id', 'name', 'content', 'role', 'enabled', 'position', 'depth',
       'marker', 'isLocked', 'color', 'injectionTrigger', 'characterTagTrigger',

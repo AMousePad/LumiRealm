@@ -2,12 +2,11 @@ import { base64ToBytes } from "../../util/base64.js";
 import { TranslationError } from "../errors.js";
 import { readCharx, type CharxBundle } from "./reader.js";
 
-export interface ModuleCharxIcon {
+interface ModuleCharxIcon {
   readonly data: Uint8Array;
   readonly ext: string;
 }
 
-// Asset bytes stay positional with module.assets for the shared upload path.
 export interface DecodedModuleCharx {
   readonly module: unknown;
   readonly assets: readonly Uint8Array[];
@@ -57,7 +56,6 @@ function resolveEmbeddedAsset(
   if (path !== null) {
     const found = assets.get(path);
     if (!found) {
-      // A missing embedded dictionary key makes the module archive invalid.
       throw new TranslationError(
         "module_charx/missing_asset",
         `referenced CharX asset "${path}" is missing`,
@@ -67,7 +65,6 @@ function resolveEmbeddedAsset(
   }
   if (uri.startsWith("data:")) {
     const decoded = decodeDataUri(uri);
-    // Risu skips data URIs at or above 50 MiB.
     return decoded && decoded.byteLength < 50 * 1024 * 1024 ? decoded : null;
   }
   return null;
@@ -79,7 +76,6 @@ export function convertCharacterBook(raw: unknown): unknown[] {
   const lorebook: unknown[] = [];
 
   for (const rawEntry of entries) {
-    // Extension migration deletes consumed keys, so each source entry is cloned.
     const source = structuredClone(record(rawEntry) ?? {});
     const keys = array(source["keys"]);
     const secondaryKeys = array(source["secondary_keys"]);
@@ -166,7 +162,7 @@ export function convertCharacterBook(raw: unknown): unknown[] {
       selective,
       extentions: {
         ...extensions,
-        risu_case_sensitive: source["case_sensitive"],
+        risu_case_sensitive: source["case_sensitive"] ?? undefined,
       },
       activationPercent: extensions["risu_activationPercent"],
       loreCache: extensions["risu_loreCache"] ?? null,
@@ -231,10 +227,6 @@ function indicatorLore(data: UnknownRecord): unknown[] {
   return out;
 }
 
-/** Restores a module from our own archive. The sidecar holds the RisuModule
- *  verbatim, so this skips the CCSv3 conversion entirely: no indicator-lore
- *  re-append, no field-by-field remap, and `cjs` / `namespace` / `mcp` survive
- *  (Risu's own module-to-charx conversion drops them). */
 function restoreModuleFromSidecar(bundle: CharxBundle): DecodedModuleCharx | null {
   const sidecar = bundle.sidecar;
   if (!sidecar || sidecar.kind !== "module" || !sidecar.module) return null;
@@ -252,8 +244,6 @@ function restoreModuleFromSidecar(bundle: CharxBundle): DecodedModuleCharx | nul
   for (const ref of payload.assets ?? []) {
     const bytes = bundle.assets.get(ref.path);
     if (!bytes) {
-      // The manifest and the archive disagree; better to fail than to silently
-      // import a module whose asset names no longer line up with its bytes.
       throw new TranslationError(
         "module_charx/missing_asset",
         `sidecar references "${ref.path}" but the archive has no such entry`,
@@ -326,7 +316,6 @@ export function convertModuleCharxBundle(bundle: CharxBundle): DecodedModuleChar
   if (embedded) {
     regex = embedded["regex"] ?? [];
     trigger = embedded["trigger"] ?? [];
-    // An embedded empty lore array is authoritative.
     if (embedded["lorebook"]) {
       lorebook = structuredClone(embedded["lorebook"]);
     }
@@ -358,7 +347,6 @@ export function convertModuleCharxBundle(bundle: CharxBundle): DecodedModuleChar
       moduleAssets.push([name, "", ext]);
       assetBytes.push(bytes);
     } else {
-      // Last icon/main wins, matching Risu's asset iteration.
       icon = { data: bytes, ext };
     }
   }
@@ -380,7 +368,6 @@ export function convertModuleCharxBundle(bundle: CharxBundle): DecodedModuleChar
     customModuleToggle: toggles,
     ...(typeof risu["moduleNamespace"] === "string" ? { namespace: risu["moduleNamespace"] } : {}),
     id: sourceId,
-    // The uploader replaces this with the persisted image id after upload.
     icon: "",
   });
 

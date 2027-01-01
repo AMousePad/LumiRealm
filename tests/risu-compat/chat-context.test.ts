@@ -4,8 +4,6 @@ import { registry } from "../../src/risu-compat/index.js";
 import { runPipeline, type RunPipelineInput } from "../../src/interpreter/evaluator/pipeline.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Deep chat-context macros. Risu source: cbs.ts referenced inline.
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -51,7 +49,7 @@ describe("userhistory / charhistory (cbs.ts:336, 354)", () => {
     const out = JSON.parse(call("charhistory", [], ctx));
     expect(out).toHaveLength(1);
     const first = JSON.parse(out[0]);
-    expect(first.role).toBe("char"); // Risu's wire format
+    expect(first.role).toBe("char");
     expect(first.data).toBe("hello");
   });
 });
@@ -129,7 +127,7 @@ describe("previouscharchat / previoususerchat (cbs.ts:194, 213)", () => {
     { role: "user" as const, content: "u0", createdAt: 1 },
     { role: "assistant" as const, content: "a0", createdAt: 2 },
     { role: "user" as const, content: "u1", createdAt: 3 },
-    { role: "assistant" as const, content: "a1", createdAt: 4 }, // currentIndex=3
+    { role: "assistant" as const, content: "a1", createdAt: 4 },
   ];
   test("previouscharchat walks back from current index", () => {
     const ctx = makeMockContext({ messages: msgs, currentMessageIndex: 3 });
@@ -161,15 +159,10 @@ describe("lastmessage / lastmessageid (cbs.ts:722, 737)", () => {
       ],
     });
     expect(call("lastmessage", [], ctx)).toBe("b");
-    // Mock is in Risu's greeting-excluded frame; 2 msgs → lastmessageid = 1.
     expect(call("lastmessageid", [], ctx)).toBe("1");
   });
   test("empty chat", () => {
     expect(call("lastmessage")).toBe("");
-    // Risu cbs.ts:746 returns `(chat.message.length - 1).toString()`
-    // unconditionally when a character is selected; empty chat → "-1".
-    // (The `""` fallback at :742-744 is only the no-character case, which
-    // our runtime guards elsewhere.)
     expect(call("lastmessageid")).toBe("-1");
   });
 });
@@ -192,7 +185,6 @@ describe("previous-message aliases match Risu registerCBS", () => {
     });
   }
 
-  // Risu cbs.ts:195-233 uses chatID, independent of current role or display mode.
   for (const [name, index, character, user] of [
     ["default index", undefined, "a1", ""],
     ["greeting index", -1, "a1", ""],

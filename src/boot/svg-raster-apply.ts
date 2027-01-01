@@ -1,9 +1,9 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { BackendToFrontend } from '../types/messages.js';
-import { ensureRegexOwnership } from '../state/regex-ownership.js';
+import { ensureRegexOwnership } from '../state/regex/regex-ownership.js';
 
 export interface ApplySvgRasterIndexDeps {
   readonly updateLumirealm: (
@@ -56,7 +56,6 @@ export function createApplySvgRasterIndex(
   return async function applySvgRasterIndex(args): Promise<void> {
     const { characterId, imageIdByMarker, userId } = args;
 
-    // Wire format keys are strings, marker-substitution helper expects numeric.
     const markerToImageId: Record<number, string | null> = {};
     for (const [k, v] of Object.entries(imageIdByMarker)) {
       const n = Number.parseInt(k, 10);
@@ -91,7 +90,6 @@ export function createApplySvgRasterIndex(
       return;
     }
 
-    // Runtime DOM lifter handles fixed-position content post-render, so re-install all rules with no extension-managed partition.
     const lumiManaged = regexScriptsAfterSubstitution;
     if (lumiManaged.length > 0) {
       let characterName = characterId;
@@ -100,7 +98,7 @@ export function createApplySvgRasterIndex(
         if (ch && typeof (ch as { name?: unknown }).name === 'string') {
           characterName = (ch as { name: string }).name;
         }
-      } catch { /* falls back to id */ }
+      } catch { }
       log.info(
         `applySvgRasterIndex: re-dispatching install_regex_scripts char=${characterId} ` +
           `count=${lumiManaged.length} (post-SVG-substitution)`,
@@ -154,7 +152,6 @@ export function createApplySvgRasterIndex(
     for (const [chatId, active] of activeCardByChat) {
       if (active.card.character_id === characterId) {
         activeCardByChat.delete(chatId);
-        onActiveChatEvicted?.(chatId);
         evictedChatIds.push(chatId);
       }
     }
@@ -163,8 +160,9 @@ export function createApplySvgRasterIndex(
         `applySvgRasterIndex: invalidated ${evictedChatIds.length} active-card entries for char=${characterId}`,
       );
       for (const chatId of evictedChatIds) {
+        let reloaded: ActiveCard | null = null;
         try {
-          const reloaded = await ensureActiveCardForChat(chatId, null, userId);
+          reloaded = await ensureActiveCardForChat(chatId, null, userId);
           if (reloaded) {
             invalidateMacroInterceptorForChat(chatId);
             await refreshBgHtml(reloaded, chatId, userId);
@@ -172,6 +170,7 @@ export function createApplySvgRasterIndex(
         } catch (err) {
           log.warn(`applySvgRasterIndex: refresh chat=${chatId} threw: ${errMsg(err)}`);
         }
+        if (!reloaded) onActiveChatEvicted?.(chatId);
       }
     }
   };

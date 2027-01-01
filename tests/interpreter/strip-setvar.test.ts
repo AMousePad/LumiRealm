@@ -1,7 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { stripSetvarSpans, hasSetvarFamily } from "../../src/interpreter/evaluator/strip-setvar.js";
 
-// execSpan stub: setvar family returns "" (like the real handlers), records spans.
 function run(text: string) {
   const seen: string[] = [];
   const res = stripSetvarSpans(text, (span) => { seen.push(span); return ""; });

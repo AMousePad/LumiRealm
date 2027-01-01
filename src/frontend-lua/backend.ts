@@ -1,18 +1,19 @@
 import type { SpindleAPI } from 'lumiverse-spindle-types';
 import { createFrontendLuaRpc } from './rpc.js';
-import { FrontendLuaUnavailableError, type FrontendLuaOperation, type FrontendLuaReply } from './protocol.js';
+import type { FrontendLuaOperation, FrontendLuaReply } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 import type { RuntimeBootstrap, RuntimeStateCommand, RuntimeStateDto, RuntimeStateWrite } from './state-contract.js';
 import type { RuntimeServiceCall, RuntimeServiceReply } from './services.js';
 import { makeSpindleHost } from '../interpreter/spindle-host.js';
-import { readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { baseToggleValues } from '../state/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/local-toggles.js';
-import { createCharacterLoreEntry } from '../state/character-lorebook.js';
-import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/local-lore.js';
+import { readEffectiveGlobals } from '../state/variables/toggle-preferences.js';
+import { baseToggleValues } from '../state/variables/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/variables/local-toggles.js';
+import { createCharacterLoreEntry } from '../state/lorebook/character-lorebook.js';
+import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/lorebook/local-lore.js';
 import { runtimeMessage } from './state-contract.js';
-import { buildDisplayChatState } from '../state/display-snapshot-assembly.js';
+import { buildDisplayChatState } from '../state/display/display-snapshot-assembly.js';
 import { setCachedMessages } from '../interpreter/messages-cache.js';
-import { invalidateMacroInterceptorForChat } from '../state/macro-interceptor-cache.js';
+import { invalidateMacroInterceptorForChat } from '../state/chat/macro-interceptor-cache.js';
 
 export interface FrontendLuaHostContract {
   runtimeState: {
@@ -66,7 +67,6 @@ export function createFrontendLuaBackend(host: Omit<SpindleAPI, keyof FrontendLu
             break;
           }
           case 'config.read':
-            // Enforce the same chat and character ownership check as bootstrap.
             await host.runtimeState.read(call.chatId, call.characterId, userId);
             value = (await bootstrap(call.chatId, call.characterId, userId)).snapshot;
             break;

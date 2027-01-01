@@ -3,9 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Diff tests for the math batch. Each case is a direct mirror of the
-// behavior in Risu's cbs.ts (lines cited inline).
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -17,7 +14,7 @@ describe("math: round/floor/ceil/abs (cbs.ts:1101-1136)", () => {
     expect(call("round", ["3.7"])).toBe("4");
     expect(call("round", ["3.5"])).toBe("4");
     expect(call("round", ["3.4"])).toBe("3");
-    expect(call("round", ["-3.5"])).toBe("-3"); // JS Math.round
+    expect(call("round", ["-3.5"])).toBe("-3");
     expect(call("round", ["-3.6"])).toBe("-4");
   });
   test("floor rounds toward -Inf", () => {
@@ -43,7 +40,7 @@ describe("math: remaind (cbs.ts:1137)", () => {
   test("modulo", () => {
     expect(call("remaind", ["10", "3"])).toBe("1");
     expect(call("remaind", ["10", "2"])).toBe("0");
-    expect(call("remaind", ["-10", "3"])).toBe("-1"); // JS % preserves sign of dividend
+    expect(call("remaind", ["-10", "3"])).toBe("-1");
   });
 });
 
@@ -82,8 +79,6 @@ describe("math: tonumber (cbs.ts:1158)", () => {
     expect(call("tonumber", ["abc123.45def"])).toBe("123.45");
     expect(call("tonumber", ["1.2.3"])).toBe("1.2.3");
     expect(call("tonumber", ["42"])).toBe("42");
-    // Risu uses !isNaN(Number(ch)) which is true for whitespace (Number('')===0).
-    // Both the empty-input path and internal spaces pass through.
     expect(call("tonumber", ["no digits"])).toBe(" ");
     expect(call("tonumber", ["letters only"])).toBe(" ");
   });
@@ -93,7 +88,7 @@ describe("math: fixnum (cbs.ts:1758)", () => {
   test("toFixed semantics", () => {
     expect(call("fixnum", ["3.14159", "2"])).toBe("3.14");
     expect(call("fixnum", ["1", "3"])).toBe("1.000");
-    expect(call("fixnum", ["1.5", "0"])).toBe("2"); // JS toFixed half-to-even sometimes, but 1.5→"2"
+    expect(call("fixnum", ["1.5", "0"])).toBe("2");
   });
 });
 

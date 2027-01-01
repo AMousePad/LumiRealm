@@ -1,8 +1,3 @@
-// Per-chat full messages array, synchronously readable from the macroInterceptor
-// so handlers like previous*chat and messages.count() can resolve
-// against real history instead of the synthesized lastUser+lastChar pair.
-// Backend pre-warms on chat-open and refreshes on MESSAGE_* events.
-
 import type { Message } from "../core/cbs/index.js";
 
 const cache = new Map<string, readonly Message[]>();

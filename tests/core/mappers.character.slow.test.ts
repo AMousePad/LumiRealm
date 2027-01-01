@@ -56,7 +56,6 @@ describe("mapCharacter — spec dispatch", () => {
     const r = mapCharacter(flat, { uuid: fakeUuid, now: fakeNow });
     expect(r.character.name).toBe("Flat Character");
     expect(r.character.description).toBe("flat");
-    // v1 → translation note recorded
     const ext = r.character.extensions["_lumirealm"] as { translation_notes: string[]; spec: string };
     expect(ext.spec).toBe("v1");
     expect(ext.translation_notes.some((n) => n.includes("v1"))).toBe(true);
@@ -200,11 +199,9 @@ describe("mapCharacter — extracted downstream payloads", () => {
       },
     }, { uuid: fakeUuid, now: fakeNow });
     expect(r.extracted.additionalText).toBe("para1\n\npara2\n\npara3");
-    // Issue surfaced for the importer.
     expect(
       r.issues.some((i) => i.path.includes("additionalText") && /not translated|memory cortex/i.test(i.message)),
     ).toBe(true);
-    // Extension blob keeps the original value (round-trip preservation).
     const risuai = r.character.extensions["risuai"] as Record<string, unknown>;
     expect(risuai["additionalText"]).toBe("para1\n\npara2\n\npara3");
   });
@@ -226,8 +223,6 @@ describe("mapCharacter — extracted downstream payloads", () => {
     expect(r.character.description).toBe("42");
   });
 });
-
-// ─── corpus sweep ──────────────────────────────────────────────────────────
 
 describe("mapCharacter — corpus", () => {
   const charxs = listCharxs();

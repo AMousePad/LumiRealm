@@ -34,7 +34,6 @@ function createRow(key: string): ReadonlyRow {
 
 export interface ReadonlyScope {
   readonly root: HTMLElement;
-  /** Returns how many keys the scope holds in total. */
   render(values: Readonly<Record<string, string | null>>, matches: (key: string, value: string | null) => boolean, filtering: boolean): number;
 }
 

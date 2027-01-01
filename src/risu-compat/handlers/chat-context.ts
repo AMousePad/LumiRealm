@@ -2,8 +2,6 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { makeArray } from "../risu-helpers.js";
 
-// Chat-context macros. Risu uses 'char' for assistant role (cbs.ts); normalized to 'assistant', mapped both ways.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Chat", scoped: false });
 }
@@ -17,7 +15,6 @@ function selectedGreeting(ctx: Parameters<MacroHandler>[0]): string {
       ?? character.firstMessage);
 }
 
-// Serialize using Risu's role vocabulary for CBS templates that inspect .role.
 function risuRole(r: "user" | "assistant" | "system"): "user" | "char" | "system" {
   return r === "assistant" ? "char" : r;
 }
@@ -31,12 +28,10 @@ function toSerializableMsg(m: { role: "user" | "assistant" | "system"; content: 
   return out;
 }
 
-// cbs.ts.
 register("lorebook", (ctx) => {
   return makeArray(ctx.lorebook.map((e) => JSON.stringify(e)));
 }, "Returns all active lorebook entries as a JSON array (character + chat + module lore concatenated).");
 
-// Risu recursively parses each msg.data with the matcherArg flags.
 function evalMsg(
   ctx: import("../../core/cbs/index.js").RisuRuntimeContext,
   m: { role: "user" | "assistant" | "system"; content: string; createdAt: number; speaker?: string },
@@ -65,7 +60,6 @@ register("charhistory", (ctx) => {
   return makeArray(filtered);
 }, "Returns all character (assistant) messages as a JSON array, each .data recursively parsed.");
 
-// cbs.ts.
 register("history", (ctx, a) => {
   const msgs = ctx.messages.all();
   if (a.length === 0) {
@@ -86,14 +80,12 @@ register("history", (ctx, a) => {
   return makeArray(msgs.map((m) => (withRole ? `${risuRole(m.role)}: ${m.content}` : m.content)));
 }, "No args → full JSON history with first-greeting at index 0. With 'role' arg → array of 'role: data' strings.");
 
-// cbs.ts.
 register("previouschatlog", (ctx, a) => {
   const idx = Number(a[0]);
   const msgs = ctx.messages.all();
   return msgs[idx]?.content ?? "Out of range";
 }, "Returns message[N].content, or 'Out of range' if index invalid.");
 
-// Risu uses chatID=-1 for both standalone CBS and greeting display.
 register("previouscharchat", (ctx) => {
   const msgs = ctx.messages.all();
   const start = ctx.cbsContext || ctx.currentMessageIndex === -1
@@ -106,7 +98,6 @@ register("previouscharchat", (ctx) => {
   return selectedGreeting(ctx);
 }, "Last character message before the current index; index -1 or no index searches from chat-end.");
 
-// Risu's chatID=-1 user lookup returns empty instead of the greeting fallback.
 register("previoususerchat", (ctx) => {
   if (ctx.cbsContext || ctx.currentMessageIndex === -1) return "";
   if (ctx.currentMessageIndex === null) return "";
@@ -118,23 +109,20 @@ register("previoususerchat", (ctx) => {
   return selectedGreeting(ctx);
 }, "Last user message before the current index; index -1 or no index returns empty.");
 
-// cbs.ts.
 register("lastmessage", (ctx) => {
   const last = ctx.messages.last();
   return last?.content ?? "";
 }, "Content of the most recent message, regardless of role.");
 
-// Off-by-one vs Lumi's native implementation; this uses Risu's count-1 formula.
+// Risu's count is one lower than Lumi's own macro.
 register("lastmessageid", (ctx) => {
   const n = ctx.messages.count();
   return Math.max(-1, n - 1).toString();
 }, "Index of the last message in Risu's greeting-excluded frame. Returns -1 when no messages (matches Risu cbs.ts (n-1).toString()).");
 
-// cbs.ts.
 register("jbtoggled", (ctx) => ctx.jailbreakToggle ? "1" : "0",
   "Returns '1' when the global jailbreak toggle is on.");
 
-// cbs.ts.
 register("maxcontext", (ctx) => ctx.maxContext.toString(),
   "Returns the configured max-context length as a string.");
 

@@ -13,10 +13,6 @@ import { TranslationError } from "../../src/core/errors.js";
 
 const listCharxs = (): string[] => listLibraryCards();
 
-// ---------------------------------------------------------------------------
-// Polyglot detection
-// ---------------------------------------------------------------------------
-
 describe("charx — polyglot detection", () => {
   test("pure ZIP detected", () => {
     const zip = zipSync({ "card.json": strToU8("{}") });
@@ -26,8 +22,8 @@ describe("charx — polyglot detection", () => {
 
   test("JPEG+ZIP polyglot: boundary detected", () => {
     const jpeg = new Uint8Array([
-      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, // SOI + APP0
-      0xff, 0xd9, // EOI
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00,
+      0xff, 0xd9,
     ]);
     const zip = zipSync({ "card.json": strToU8("{}") });
     const merged = new Uint8Array(jpeg.length + zip.length);
@@ -48,10 +44,6 @@ describe("charx — polyglot detection", () => {
     expect(findJpegZipBoundary(new Uint8Array(0))).toBe(-1);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Unsafe path policy
-// ---------------------------------------------------------------------------
 
 describe("charx — unsafe path policy", () => {
   test("safe paths accepted", () => {
@@ -88,10 +80,6 @@ describe("charx — unsafe path policy", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Synthetic bundles
-// ---------------------------------------------------------------------------
-
 function buildMinimalCharx(extras: Record<string, Uint8Array> = {}): Uint8Array {
   return zipSync({
     "card.json": strToU8(JSON.stringify({ spec: "chara_card_v3", spec_version: "3.0", data: { name: "Test" } })),
@@ -125,7 +113,7 @@ describe("charx — synthetic bundles", () => {
   });
 
   test("assets/ routed correctly", () => {
-    const imgBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); // PNG magic
+    const imgBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const bytes = buildMinimalCharx({
       "assets/icon/image/main.png": imgBytes,
     });
@@ -138,7 +126,6 @@ describe("charx — synthetic bundles", () => {
   test("unsafe zip entries skipped, not thrown", () => {
     const bytes = zipSync({
       "card.json": strToU8("{}"),
-      // fflate lets us write these — a malicious archive might contain them.
       "../escape.txt": strToU8("bad"),
     });
     const r = readCharx(bytes);
@@ -182,7 +169,7 @@ describe("charx — synthetic bundles", () => {
 
   test("oversized asset recorded, others still load", () => {
     const small = new Uint8Array([1, 2, 3]);
-    const big = new Uint8Array(200); // 200 bytes
+    const big = new Uint8Array(200);
     const bytes = buildMinimalCharx({
       "assets/small.bin": small,
       "assets/big.bin": big,
@@ -201,32 +188,22 @@ describe("charx — synthetic bundles", () => {
   });
 
   test("zip-bomb: aggregate decompressed cap fires before any inflate", () => {
-    // Craft a legitimate-looking zip whose central directory declares
-    // many entries summing well above maxTotalBytes, each under
-    // maxEntryBytes (so not oversized-skipped). The precheck must throw
-    // BEFORE any decompression happens. We verify by setting caps low
-    // enough that a small handful of tiny entries already trips it.
     const files: Record<string, Uint8Array> = {
       "card.json": strToU8("{}"),
     };
     for (let i = 0; i < 10; i++) {
-      files[`assets/f${i}.bin`] = new Uint8Array(600); // 600B each
+      files[`assets/f${i}.bin`] = new Uint8Array(600);
     }
     const bytes = zipSync(files);
-    // maxEntryBytes: 1000 (each entry fits) — maxTotalBytes: 2000
-    // (sum > 2000 after ~4 entries) — expect throw with total_size_exceeded.
     expect(() =>
       readCharx(bytes, { maxAssetBytes: 1000, maxTotalBytes: 2000 }),
     ).toThrow(/total_size_exceeded|exceeds limit/);
   });
 
   test("zip-bomb: oversized entries don't count toward aggregate precheck", () => {
-    // An entry that exceeds maxEntryBytes is marked oversized and skipped —
-    // it must NOT count toward the aggregate sum, otherwise a legitimate
-    // card with one huge asset would be rejected unfairly.
     const files: Record<string, Uint8Array> = {
       "card.json": strToU8("{}"),
-      "assets/huge.bin": new Uint8Array(5000), // > maxEntryBytes, will be skipped
+      "assets/huge.bin": new Uint8Array(5000),
       "assets/small.bin": new Uint8Array(200),
     };
     const bytes = zipSync(files);
@@ -236,10 +213,8 @@ describe("charx — synthetic bundles", () => {
   });
 
   test("decodeModule: false leaves moduleEnvelope null", () => {
-    // Build a fake module.risum — empty 7 bytes won't decode, so with
-    // decodeModule:false it must not even try.
     const bytes = buildMinimalCharx({
-      "module.risum": new Uint8Array([0x6f, 0x00, 0, 0, 0, 0, 0x00]), // empty wrapper
+      "module.risum": new Uint8Array([0x6f, 0x00, 0, 0, 0, 0, 0x00]),
     });
     const r = readCharx(bytes, { decodeModule: false });
     expect(r.moduleBytes).not.toBeNull();
@@ -247,10 +222,6 @@ describe("charx — synthetic bundles", () => {
     expect(r.issues.length).toBe(0);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Full 390-card corpus
-// ---------------------------------------------------------------------------
 
 describe("charx — corpus (390 cards)", () => {
   const charxs = listCharxs();
@@ -287,7 +258,6 @@ describe("charx — corpus (390 cards)", () => {
     const name = path.split(/[\\/]/).pop()!;
     try {
       const bytes = new Uint8Array(readFileSync(path));
-      // Heavy: decode module inline for the full corpus sweep.
       const r = readCharx(bytes);
       stats.total++;
       if (r.isPolyglot) stats.polyglotCount++;
@@ -315,8 +285,6 @@ describe("charx — corpus (390 cards)", () => {
   });
 
   test("every corpus card's module.risum decodes (if present)", () => {
-    // Some cards may lack module.risum entirely (e.g. legacy exports). We
-    // count those in `withoutModule`; for the rest, decoding must succeed.
     expect(stats.moduleDecodedCount + stats.withoutModule).toBe(stats.total);
   });
 

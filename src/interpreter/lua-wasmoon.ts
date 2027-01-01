@@ -5,7 +5,7 @@ import { createLuaExecutor, type ExecuteOpts } from './lua-engine.js';
 let factory: Promise<LuaFactory> | undefined;
 const executor = createLuaExecutor(() => factory ??= (async () => {
   const [mod, glue] = await Promise.all([
-    import('wasmoon'), import('../display/_glue-wasm-b64.js'),
+    import('wasmoon'), import('./_glue-wasm-b64.js'),
   ]);
   const value = new mod.LuaFactory(glue.GLUE_WASM_DATA_URI);
   await value.mountFile('json.lua', json);

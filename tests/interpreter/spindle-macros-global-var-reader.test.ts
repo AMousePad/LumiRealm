@@ -1,13 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { invalidateToggleMacroCache, registerSpindleMacros } from '../../src/interpreter/spindle-macros.js';
-import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/preset-toggle-values.js';
-
-// The host prompt engine evaluates preset blocks with sourceOwner: "host", so
-// LumiRealm's macro interceptor never sees them. `{{risuGlobalVar::…}}` (what
-// transformPresetTemplate emits for Risu `{{getglobalvar::…}}`) is therefore the
-// only reader for preset-text toggles. These tests pin its value source: the
-// preset values the host resolved for this evaluation, then the chat globals,
-// then the user's persisted State → Toggles preferences.
+import { recordPresetToggleValues, resetPresetToggleValues } from '../../src/state/variables/preset-toggle-values.js';
 
 type MacroHandler = (ctx: unknown) => unknown;
 
@@ -44,13 +37,9 @@ function call(
   env: {
     global?: Record<string, string>;
     local?: Record<string, string>;
-    // The host prompt-variable snapshot coerces per variable type, so it can
-    // hold numbers as well as strings.
     promptVariables?: Record<string, unknown>;
     userId?: string;
-    // The host adds the chat id to every extension-macro invocation.
     chatId?: string;
-    // The macro env carries the same chat id on env.chat.id.
     chat?: { id: string };
   } = {},
 ): Promise<string> {
@@ -79,9 +68,7 @@ test('persisted toggle preferences win over the host preset variable snapshot', 
     userId: 'user',
   };
   expect(await call(handlers, 'risuglobalvar', 'toggle_episode_display_removal', env)).toBe('1');
-  // Non-toggle globals keep their chat scope.
   expect(await call(handlers, 'risuglobalvar', 'ordinary', env)).toBe('chat');
-  // Alias resolves to the same reader.
   expect(await call(handlers, 'lumirealmglobalvar', 'toggle_episode_display_removal', env)).toBe('1');
 });
 
@@ -136,9 +123,6 @@ test('a failed preference read degrades to chat globals instead of failing the h
   })).toBe('legacy');
 });
 
-// A stored preset whose toggles are declared by the preset itself and a
-// preference file that exists but holds none of them: every read used to return
-// the literal "null" because the merge dropped every legacy toggle_* entry.
 test('stored preset toggles survive a non-empty preference file of unrelated keys', async () => {
   const { handlers } = install({ user: { toggle_from_another_preset: '1', toggle_other: '0' } });
   const presetSnapshot = { toggle_x: 1, toggle_y: '2', words: 500 };
@@ -151,7 +135,6 @@ test('stored preset toggles survive a non-empty preference file of unrelated key
     promptVariables: presetSnapshot,
     userId: 'user',
   })).toBe('2');
-  // A preset variable that is not a toggle stays host-owned.
   expect(await call(handlers, 'risuglobalvar', 'words', {
     promptVariables: presetSnapshot,
     userId: 'user',
@@ -209,8 +192,6 @@ test('evaluations without a snapshot fall back to the recorded chat snapshot', a
     global: { toggle_x: '0' },
     userId: 'user',
   })).toBe('1');
-  // env.chat.id is the primary chat source, the wire chatId the fallback.
   expect(await call(handlers, 'risuglobalvar', 'toggle_x', { chat: { id: 'chat' }, userId: 'user' })).toBe('1');
-  // The snapshot stays chat scoped, so another chat reads nothing.
   expect(await call(handlers, 'risuglobalvar', 'toggle_x', { chatId: 'other-chat', userId: 'user' })).toBe('null');
 });

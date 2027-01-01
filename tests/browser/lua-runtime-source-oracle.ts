@@ -61,7 +61,6 @@ if (import.meta.main) {
       `setFullChat(id,{});`,
       `addChat(id,'user','tail');local r=getFullChat(id);r[3].data='tail2';setFullChat(id,r)`,
     ].map(body => `function onStart(id) ${body}; local fields='';for _,m in ipairs(getFullChat(id)) do fields=fields..m.role..tostring(m.data)..tostring(m.time)..tostring(m.chatId)..';' end return fields..getFullChatMain(id)..getRecentChatsMain(id,2)..getChatMain(id,0) end`),
-    // The host stores a moved row under a new id and reuses rows for unknown ids, so only content, role and time are comparable.
     ...[
       `local r=getFullChat(id);r[2].chatId='unknown';setFullChat(id,r)`,
       `setFullChat(id,{{role='char',data='Hello'},{role='user',data='Welcome'}})`,
@@ -80,7 +79,6 @@ if (import.meta.main) {
         binding:'start', characterId:'test-character', templateContext:basicTriggerContext,
       });
       const actual=await rt.runLua(code);await rt.flush();
-      // Risu never gives an added row an id, the host does once it is stored.
       const visible=typeof actual==='string'?actual.replace(/,"chatId":"sent-\d+"/g,'').replace(/sent-\d+;/g,'nil;'):actual;
       assert.deepEqual({res:visible,stopSending:rt.stopSending},{res:expected.res,stopSending:expected.stopSending},code);
       count++;

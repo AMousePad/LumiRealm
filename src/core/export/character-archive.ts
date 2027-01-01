@@ -1,15 +1,5 @@
-// Builds the entry plan for a `.lumirealm.charx` archive.
-//
-// Mirrors Risu's charx export: card.json carries the CCSv3 character, and
-// triggerscript / customScripts / globalLore move into a synthesized
-// module.risum and are deleted from the card.
-//
-// The Risu-facing half is source-primary: the stored import source is the
-// baseline and live edits are overlaid only where they survive the round trip.
-// The sidecar carries live rows verbatim, so our own reimport is lossless even
-// where card.json cannot express an edit.
-
 import { encodeRisum } from "../risum/codec.js";
+import { extractCharacterBookEntries } from "../pipeline/translate.js";
 import type { CustomScript } from "../schemas/customscript.js";
 import type { LoreBook } from "../schemas/lorebook.js";
 import { planAssetPath, ZipNameSanitizer } from "./asset-paths.js";
@@ -41,19 +31,16 @@ export interface LiveCharacterFields {
   readonly extensions?: unknown;
 }
 
-export interface ResolvedAsset {
+interface ResolvedAsset {
   readonly imageId: string;
   readonly ext?: string;
 }
 
-export interface AssetIndexLike {
+interface AssetIndexLike {
   readonly imageIds: readonly string[];
   readonly ext?: string;
 }
 
-/** Declared order first (stable for untouched cards), then names the index
- *  gained afterwards. Deleted assets drop out because they are no longer in the
- *  index; renames surface as index-only names and append. */
 function orderedAssetNames(
   declared: readonly { readonly name: string; readonly ext?: string }[],
   index: Readonly<Record<string, AssetIndexLike>>,
@@ -86,13 +73,10 @@ function resolveFromIndex(
 
 export interface BuildCharacterArchiveInput {
   readonly characterId: string;
-  /** LumirealmCharacterData. Typed loosely so this module stays payload-agnostic. */
   readonly data: CharacterEnvelopeLike;
   readonly character: LiveCharacterFields;
   readonly worldBookEntries: readonly LiveLoreEntry[];
   readonly liveRegex: readonly LiveRegexRow[];
-  /** Live index, maintained by add/rename/delete. Authoritative over
-   *  `payload.additional_assets`, which is only written at import time. */
   readonly assetIndex: Readonly<Record<string, AssetIndexLike>>;
   readonly emotionIndex: Readonly<Record<string, AssetIndexLike>>;
   readonly avatarImageId: string | null;
@@ -131,8 +115,6 @@ function sourceRisuai(card: unknown): Record<string, unknown> {
   return { ...(record(ext?.["risuai"]) ?? {}) };
 }
 
-/** Extensions the live character row carries, minus the keys our importer added
- *  on top of the card's own `data.extensions`. */
 const IMPORTER_ADDED_EXTENSION_KEYS: readonly string[] = [
   "character_book", "character_version", "nickname", "group_only_greetings",
   "ccv3_creation_date", "ccv3_modification_date", "ccv3_source", "_lumirealm",
@@ -156,7 +138,6 @@ function sourceCustomScripts(input: BuildCharacterArchiveInput): readonly Custom
   return Array.isArray(fromCard) ? (fromCard as readonly CustomScript[]) : [];
 }
 
-/** Port of createBaseV3's lore mapping. */
 function loreToCharacterBookEntry(lore: LoreBook): Record<string, unknown> {
   const ext: Record<string, unknown> = { ...(lore.extentions ?? {}) };
   ext["risu_activationPercent"] = lore.activationPercent;
@@ -193,8 +174,6 @@ export function buildCharacterArchivePlan(input: BuildCharacterArchiveInput): Ar
   const char = input.character;
   const sourceData = record(record(input.data.source?.card)?.["data"]);
   const sourceBook = record(sourceData?.["character_book"]);
-  // Live extensions win: the importer copies these onto the character row, so a
-  // Lumiverse edit lands there rather than in the frozen source card.
   const liveExt = record(input.character.extensions);
   const pick = (k: string): unknown => liveExt?.[k] ?? sourceData?.[k];
   const divergences: string[] = [];
@@ -249,11 +228,6 @@ export function buildCharacterArchivePlan(input: BuildCharacterArchiveInput): Ar
     return declaredExt.length > 0 ? { name, path, ext: declaredExt } : { name, path };
   };
 
-  // Risu's ccAssets: card assets that are neither `emotion` nor `x-risu-asset`
-  // (background, user_icon, non-main icons). The payload extractor ignores those
-  // types, so they exist only on the source card, but import uploads every ZIP
-  // entry so `path_to_image_id` still has their bytes. createBaseV3 emits them
-  // first, ahead of additional assets and emotions.
   const pathToImageId = input.data.source?.path_to_image_id ?? {};
   for (const raw of (Array.isArray(sourceData?.["assets"]) ? sourceData["assets"] : []) as unknown[]) {
     const a = record(raw);
@@ -263,7 +237,7 @@ export function buildCharacterArchivePlan(input: BuildCharacterArchiveInput): Ar
     if (type === "emotion" || type === "x-risu-asset") continue;
     if (type === "icon" && name === "main") continue;
     const uri = typeof a["uri"] === "string" ? a["uri"] : "";
-    const path = uri.startsWith("embeded://") ? uri.slice("embeded://".length) : uri;
+    const path = uri.replace(/^(?:embeded:\/\/|__asset:)/, "");
     const imageId = pathToImageId[path];
     if (!imageId) { if (name) missingAssets.push(name); continue; }
     const ext = typeof a["ext"] === "string" ? a["ext"] : "";
@@ -271,11 +245,13 @@ export function buildCharacterArchivePlan(input: BuildCharacterArchiveInput): Ar
   }
 
   for (const asset of orderedAssetNames(input.data.payload.additional_assets, input.assetIndex)) {
-    const resolved = resolveFromIndex(input.assetIndex, asset.name);
-    if (!resolved) { missingAssets.push(asset.name); continue; }
-    sidecarAssets.push(
-      pushAsset(asset.name, asset.ext ?? resolved.ext ?? "", "x-risu-asset", resolved.imageId),
-    );
+    const entry = input.assetIndex[asset.name];
+    if (!entry?.imageIds.length) { missingAssets.push(asset.name); continue; }
+    for (const imageId of entry.imageIds) {
+      sidecarAssets.push(
+        pushAsset(asset.name, asset.ext ?? entry.ext ?? "", "x-risu-asset", imageId),
+      );
+    }
   }
   for (const emo of orderedAssetNames(input.data.payload.emotion_images, input.emotionIndex)) {
     const resolved = resolveFromIndex(input.emotionIndex, emo.name);
@@ -299,7 +275,6 @@ export function buildCharacterArchivePlan(input: BuildCharacterArchiveInput): Ar
   if (input.data.user_overrides.default_variables_text !== undefined) {
     risuaiInner["defaultVariables"] = input.data.user_overrides.default_variables_text;
   }
-  // Risu's charx export relocates these into module.risum and deletes them.
   delete risuaiInner["triggerscript"];
   delete risuaiInner["customScripts"];
   risuai["risuai"] = risuaiInner;
@@ -401,22 +376,5 @@ function resolveSourceLore(input: BuildCharacterArchiveInput): readonly LoreBook
   if (Array.isArray(fromModule) && fromModule.length > 0) {
     return fromModule as readonly LoreBook[];
   }
-  const book = record(record(record(input.data.source?.card)?.["data"])?.["character_book"]);
-  const raw = book?.["entries"];
-  if (!Array.isArray(raw)) return [];
-  return raw.map((e) => {
-    const o = record(e) ?? {};
-    const keys = Array.isArray(o["keys"]) ? (o["keys"] as unknown[]).filter((k): k is string => typeof k === "string") : [];
-    const sec = Array.isArray(o["secondary_keys"]) ? (o["secondary_keys"] as unknown[]).filter((k): k is string => typeof k === "string") : [];
-    return {
-      key: keys.join(","),
-      secondkey: sec.join(","),
-      insertorder: typeof o["insertion_order"] === "number" ? o["insertion_order"] : 0,
-      comment: typeof o["comment"] === "string" ? o["comment"] : (typeof o["name"] === "string" ? o["name"] : ""),
-      content: typeof o["content"] === "string" ? o["content"] : "",
-      mode: o["constant"] === true ? "constant" : "normal",
-      alwaysActive: o["constant"] === true,
-      selective: o["selective"] === true,
-    } as unknown as LoreBook;
-  });
+  return extractCharacterBookEntries(record(record(input.data.source?.card)?.["data"])?.["character_book"], []);
 }

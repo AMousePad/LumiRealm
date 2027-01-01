@@ -6,7 +6,7 @@ import {
   type DisplaySnapshot,
 } from '../../src/display/snapshot.js';
 import { setWasmoonEnabled } from '../helpers/wasmoon-mode.js';
-import type { FeRegexScript } from '../../src/display/regex-apply.js';
+import type { FeRegexScript } from '../../src/core/regex/regex-apply.js';
 import { createActivationPatternCache } from '../../src/display/activation-patterns.js';
 
 function displayRule(overrides: Partial<FeRegexScript> = {}): FeRegexScript {
@@ -132,7 +132,7 @@ describe('frontend display resolver message context', () => {
     ];
     for (const mode of ['A', 'B', 'A']) {
       const context = { chatId: 'chat-1', characterId: 'char-1', isUser: false, depth: 0,
-        presetRegexIds: ['native', 'inner'], presetContext: { variables: { local: { mode }, global: {}, chat: {} } } };
+        presetRegexIds: ['native', 'inner'], presetContext: { preset_id: 'preset', variables: { local: { mode }, global: {}, chat: {} } } };
       expect((await resolver.resolveBody({ content: '{{getvar::mode}}', context }))?.content).toBe('CHARACTER');
       expect((await resolver.applyScripts({ content: 'TOKEN', scripts, context }))?.content).toBe(`<outer><inner>${mode}</inner></outer>:CHARACTER`);
       expect((await resolver.resolveTemplates({ context, templates: { 'replace:native': '{{var::mode}}', 'replace:character': '{{getvar::mode}}' } }))?.resolved)
@@ -146,7 +146,7 @@ describe('frontend display resolver message context', () => {
     const scripts = [displayRule({ id: 'first', replace_string: '{{incvar::n}}', substitute_macros: 'escaped' }),
       displayRule({ id: 'second', find_regex: '^3$', replace_string: '{{getvar::n}}', substitute_macros: 'escaped' })];
     const context = { chatId: 'chat-1', isUser: false, depth: 0, presetRegexIds: ['first', 'second'],
-      presetContext: { variables: { local: { n: '2' } } } };
+      presetContext: { preset_id: 'preset', variables: { local: { n: '2' } } } };
     for (let i = 0; i < 2; i++) expect((await resolver.applyScripts({ content: 'TOKEN', scripts, context }))?.content).toBe('3');
     expect(context.presetContext.variables.local.n).toBe('2');
   });

@@ -1,5 +1,5 @@
 import type { HostApi, HostMessage } from '../host.js';
-import { luaMessageEdit } from '../../util/lua-message-data.js';
+import { luaMessageEdit } from '../lua-message-data.js';
 import { saveVars } from './chat-state.js';
 import { createLocalLoreFrame, characterLocalLore, publishLocalLoreFrame, type LocalLoreAccess, type LocalLoreFrame } from './local-lore.js';
 
@@ -12,6 +12,8 @@ export interface TriggerInvocationState {
   messagesCache?: HostMessage[];
   firstMessage?: string;
   stopSending: boolean;
+  recursiveCount?: number;
+  varChanged?: boolean;
   live?: {
     varsCache: Variables;
     messagesCache?: HostMessage[];
@@ -71,7 +73,6 @@ function messageBaseline(state: TriggerInvocationState): HostMessage[] {
 export function invocationHostApi(state: TriggerInvocationState): HostApi {
   const live = state.live!;
   const baseline = messageBaseline(state);
-  // Runtime mutations already update the frame's message array; only a successful caller commits it.
   return { ...live.api, chat: {
     ...live.api.chat,
     editMessage: async () => {},
@@ -95,6 +96,7 @@ export function cloneInvocation(state: TriggerInvocationState): TriggerInvocatio
     messagesCache: state.messagesCache!.map(message => ({ ...message })),
     ...(state.firstMessage !== undefined ? { firstMessage: state.firstMessage } : {}),
     stopSending: state.stopSending,
+    ...(state.recursiveCount !== undefined ? { recursiveCount: state.recursiveCount } : {}),
     live: state.live!,
   };
 }
@@ -108,7 +110,8 @@ export function adoptInvocation(parent: TriggerInvocationState, child: TriggerIn
   Object.assign(parent.varsCache!, child.varsCache);
   parent.messagesCache!.splice(0, parent.messagesCache!.length, ...child.messagesCache!);
   parent.stopSending = child.stopSending;
-  if (parent.live!.varsCache === child.varsCache) parent.live!.varsCache = parent.varsCache!;
+  if (child.varChanged && parent.live!.varsCache !== child.varsCache) parent.live!.dirty.value = true;
+  if (child.varChanged || parent.live!.varsCache === child.varsCache) parent.live!.varsCache = parent.varsCache!;
 }
 
 export async function commitInvocation(state: TriggerInvocationState, chatId?: string, injectPrompts = false, adoptLocalChat = true): Promise<void> {
