@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  createVariablesTogglesService,
-  readCharacterToggleDsl,
-} from '../../src/state/variables-toggles.js';
+import { createVariablesTogglesService } from '../../src/state/variables-toggles.js';
+import { readCharacterToggleDsl } from '../../src/state/lumirealm-character.js';
 import { VariableStateStore } from '../../src/state/variables-state.js';
 import { ToggleStateStore } from '../../src/state/toggle-state.js';
 import type { LumirealmCharacterData } from '../../src/payload/types.js';

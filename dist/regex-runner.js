@@ -9542,6 +9542,7 @@ var chains = new Map;
 
 // src/state/preset-toggle-values.ts
 var snapshots = new Map;
+var definitionDefaults = new Map;
 
 // src/interpreter/evaluator/pipeline.ts
 init_scanner();

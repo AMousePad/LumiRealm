@@ -6,6 +6,7 @@ import type { AttachedModuleForRuntime } from './lumirealm-character.js';
 import { resolveEffectiveModuleIds } from './modules-store.js';
 import { getGlobalModuleIds } from './global-modules-cache.js';
 import { moduleLorebooksForCard } from './lorebook-fetch.js';
+import { recordToggleDefaults } from './preset-toggle-values.js';
 
 export interface ReadLumirealmResult {
   readonly character: { readonly id: string; readonly name?: string; readonly image_id?: string | null; readonly world_book_ids?: readonly string[]; readonly extensions?: Readonly<Record<string, unknown>> };
@@ -352,6 +353,7 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
     // World-book invalidation finds affected chats through this map during the fetch.
     pending.get(chatId)!.active = active;
     activeCardByChat.set(chatId, active);
+    recordToggleDefaults(chatId, userId, card.toggle_defaults);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
     // Risu's {{lorebook}} = characterLore + chatLore + moduleLore: feed all
     // attached books. Awaited so the cache is warm before the macroInterceptor

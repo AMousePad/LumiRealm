@@ -5,7 +5,7 @@ import type { AttributionWire, BackendToFrontend, SidebarToggleWire } from '../t
 import type { LumirealmCharacterData } from '../payload/types.js';
 import { resolveEffectiveModuleIds, type ModuleEnvelope } from './modules-store.js';
 import { getGlobalModuleIds } from './global-modules-cache.js';
-import { readSourceRisuai } from './lumirealm-character.js';
+import { readCharacterToggleDsl } from './lumirealm-character.js';
 import {
   extractToggleKeys,
   parseToggleSyntax,
@@ -34,17 +34,6 @@ function sanitizeVarMap(raw: unknown): Record<string, string | null> {
     }
   }
   return out;
-}
-
-export function readCharacterToggleDsl(
-  data: LumirealmCharacterData,
-  risuai: Readonly<Record<string, unknown>>,
-): string {
-  const sourceDsl = readSourceRisuai(data)?.['toggles'];
-  if (typeof sourceDsl === 'string') return sourceDsl;
-
-  const storedDsl = risuai['toggles'];
-  return typeof storedDsl === 'string' ? storedDsl : '';
 }
 
 function toggleToWire(

@@ -26,7 +26,7 @@ import {
   macroInterceptorCacheStats,
 } from '../state/macro-interceptor-cache.js';
 import { collectLegacyGlobals, readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { presetToggleValues, recordPresetToggleValues } from '../state/preset-toggle-values.js';
+import { baseToggleValues, recordPresetToggleValues } from '../state/preset-toggle-values.js';
 import { rememberOurWrite } from '../state/recent-writes.js';
 import { expectChatChange } from '../state/own-chat-change.js';
 import { invalidateRecentFlush } from '../state/recent-flush-cache.js';
@@ -250,7 +250,7 @@ export function createLumiInterceptors(deps: CreateLumiInterceptorsDeps): LumiIn
       const effectiveGlobals = await readEffectiveGlobals(
         ownerUserId,
         legacyGlobals,
-        presetToggleValues(chatId, ownerUserId),
+        baseToggleValues(chatId, ownerUserId),
       );
 
       const micDynForKey = (ctx.env as { dynamicMacros?: Record<string, string> }).dynamicMacros;

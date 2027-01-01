@@ -1,7 +1,7 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import { readEffectiveGlobals } from '../state/toggle-preferences.js';
-import { presetToggleValues } from '../state/preset-toggle-values.js';
+import { baseToggleValues } from '../state/preset-toggle-values.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { StoredRisuCard } from '../payload/types.js';
 import type { RunPipelineInput, PipelinePhase } from '../interpreter/evaluator/pipeline.js';
@@ -157,7 +157,7 @@ export async function buildBackendPipelineInput(
     },
     variables: {
       ...(mv.local ? { local: mv.local } : {}),
-      global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId)),
       ...(chatVars ? { chat: chatVars } : {}),
     },
     legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,

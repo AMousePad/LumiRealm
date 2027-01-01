@@ -47,6 +47,24 @@ export function recordPresetToggleValues(
   snapshots.set(chatId, { ownerUserId: userId, presetId: id, values: values ?? {} });
 }
 
+const definitionDefaults = new Map<string, { readonly ownerUserId: string; readonly values: Readonly<Record<string, string>> }>();
+
+/** Replace the defaults of the module and character toggles active in a chat. */
+export function recordToggleDefaults(chatId: string, userId: string, values: Readonly<Record<string, string>> = {}): void {
+  definitionDefaults.set(chatId, { ownerUserId: userId, values });
+}
+
+/** Defaults for toggles nobody set, which every stored value overrides. */
+export function toggleDefinitionDefaults(chatId: string, userId: string): Readonly<Record<string, string>> {
+  const hit = definitionDefaults.get(chatId);
+  return hit && userId && hit.ownerUserId === userId ? hit.values : {};
+}
+
+/** The layer below chat globals and saved preferences: toggle defaults, then preset values. */
+export function baseToggleValues(chatId: string, userId: string): Record<string, string> {
+  return { ...toggleDefinitionDefaults(chatId, userId), ...presetToggleValues(chatId, userId) };
+}
+
 /**
  * Preset-defined toggle values for a chat. Empty when the chat is unknown, the
  * owner differs, or no assembly has resolved a preset for it yet, so a key no
@@ -60,6 +78,8 @@ export function presetToggleValues(chatId: string, userId: string): Record<strin
 
 /** Drop cached snapshots, for tests and chat teardown. */
 export function resetPresetToggleValues(chatId?: string): void {
-  if (chatId === undefined) snapshots.clear();
-  else snapshots.delete(chatId);
+  for (const store of [snapshots, definitionDefaults]) {
+    if (chatId === undefined) store.clear();
+    else store.delete(chatId);
+  }
 }

@@ -10,7 +10,7 @@ import { buildEvaluatorContext } from './evaluator/context.js';
 import { getActiveScriptstateDefaults } from './defaults-cache.js';
 import { calcString, parseArray } from '../risu-compat/risu-helpers.js';
 import { collectLegacyGlobals, mergeEffectiveGlobals, readTogglePreferences } from '../state/toggle-preferences.js';
-import { presetToggleValues } from '../state/preset-toggle-values.js';
+import { baseToggleValues, toggleDefinitionDefaults } from '../state/preset-toggle-values.js';
 import { readChatAuthorsNote } from '../state/authors-note-cache.js';
 import { makeSafeLogger } from '../util/safe-log.js';
 
@@ -109,9 +109,9 @@ function presetToggleLayer(
   promptVariables: Record<string, unknown> | null,
   userId: string,
 ): Record<string, string> {
-  if (promptVariables) return collectLegacyGlobals({ promptVariables });
   const chatId = readChatId(ctx);
-  return chatId ? presetToggleValues(chatId, userId) : {};
+  if (promptVariables) return { ...toggleDefinitionDefaults(chatId, userId), ...collectLegacyGlobals({ promptVariables }) };
+  return chatId ? baseToggleValues(chatId, userId) : {};
 }
 
 // `env.chat.id` is the chat this evaluation belongs to; the worker host also

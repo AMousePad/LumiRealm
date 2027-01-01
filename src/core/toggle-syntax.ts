@@ -115,6 +115,16 @@ export function parseToggleSyntax(template: string | null | undefined): SidebarT
   }
 }
 
+/** Values Risu reads for toggles the user never touched, keyed by variable name. */
+export function toggleDefaults(template: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const toggle of parseToggleSyntax(template)) {
+    if (toggle.type === undefined || toggle.type === 'select') out['toggle_' + toggle.key] = '0';
+    else if (toggle.type === 'text' || toggle.type === 'textarea') out['toggle_' + toggle.key] = '';
+  }
+  return out;
+}
+
 export function extractToggleKeys(flat: readonly SidebarToggle[]): readonly string[] {
   const seen = new Set<string>();
   const out: string[] = [];

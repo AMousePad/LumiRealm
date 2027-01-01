@@ -48,6 +48,7 @@ export interface StoredRisuCard {
   readonly emotion_index: Readonly<Record<string, AssetIndexEntry>>;
   readonly regex_scripts?: readonly StoredRegexScript[];
   readonly onboarding?: CardOnboarding;
+  readonly toggle_defaults?: Readonly<Record<string, string>>;
 }
 
 export interface StoredRegexScript {

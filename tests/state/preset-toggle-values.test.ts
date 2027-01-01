@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
+  baseToggleValues,
   presetToggleValues,
   recordPresetToggleValues,
+  recordToggleDefaults,
   resetPresetToggleValues,
 } from '../../src/state/preset-toggle-values.js';
 import { mergeEffectiveGlobals, readEffectiveGlobals } from '../../src/state/toggle-preferences.js';
@@ -40,6 +42,19 @@ test('snapshots are chat scoped and never cross users', () => {
   expect(presetToggleValues('other-chat', 'user')).toEqual({});
   expect(presetToggleValues('chat', 'other')).toEqual({});
   expect(presetToggleValues('chat', '')).toEqual({});
+});
+
+test('module and character defaults sit below preset values and every stored value', () => {
+  recordToggleDefaults('chat', 'user', { toggle_switch: '0', toggle_text: '', toggle_both: '0' });
+  recordPresetToggleValues('chat', 'user', 'preset-a', { toggle_both: '2' });
+  const base = baseToggleValues('chat', 'user');
+  expect(base).toEqual({ toggle_switch: '0', toggle_text: '', toggle_both: '2' });
+  expect(mergeEffectiveGlobals({}, { toggle_switch: '1' }, base)).toEqual({ toggle_switch: '1', toggle_text: '', toggle_both: '2' });
+  expect(baseToggleValues('chat', 'other')).toEqual({});
+  expect(baseToggleValues('other-chat', 'user')).toEqual({});
+  expect(presetToggleValues('chat', 'user')).toEqual({ toggle_both: '2' });
+  recordToggleDefaults('chat', 'user');
+  expect(baseToggleValues('chat', 'user')).toEqual({ toggle_both: '2' });
 });
 
 test('overlay precedence is preset, then chat globals, then persisted preferences', () => {

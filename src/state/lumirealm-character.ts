@@ -15,6 +15,7 @@ import {
 } from '../payload/types.js';
 import { parseScriptstateDefaults } from '../core/pipeline/risu-payload.js';
 import { readActiveOnboarding } from '../core/onboarding.js';
+import { toggleDefaults } from '../core/toggle-syntax.js';
 import { expectCharacterEdit } from './own-character-edit.js';
 import { makeSafeLogger } from '../util/safe-log.js';
 
@@ -242,6 +243,17 @@ interface RisuaiBlob {
   readonly defaultVariables?: unknown;
   readonly emotions?: unknown;
   readonly [k: string]: unknown;
+}
+
+export function readCharacterToggleDsl(
+  data: LumirealmCharacterData,
+  risuai: Readonly<Record<string, unknown>>,
+): string {
+  const sourceDsl = readSourceRisuai(data)?.['toggles'];
+  if (typeof sourceDsl === 'string') return sourceDsl;
+
+  const storedDsl = risuai['toggles'];
+  return typeof storedDsl === 'string' ? storedDsl : '';
 }
 
 export interface AttachedModuleForRuntime {
@@ -498,6 +510,10 @@ export function buildSyntheticStoredCard(
     ...(data.payload.untranslated ? { untranslated: data.payload.untranslated } : {}),
   };
 
+  const toggles = toggleDefaults([
+    ...attachedModules.map((m) => m.custom_module_toggle ?? ''),
+    readCharacterToggleDsl(data, risuai),
+  ].join('\n'));
   const onboarding = readActiveOnboarding(readSourceRisuai(data)?.['onboarding'] ?? risuai['onboarding']);
 
   return {
@@ -512,6 +528,7 @@ export function buildSyntheticStoredCard(
       ? { regex_scripts: data.regex_scripts as readonly StoredRegexScript[] }
       : {}),
     ...(onboarding ? { onboarding } : {}),
+    ...(Object.keys(toggles).length > 0 ? { toggle_defaults: toggles } : {}),
   };
 }
 

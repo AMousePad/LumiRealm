@@ -3,7 +3,7 @@ import type { DisplayUpdate, RuntimeConfig } from '../frontend-lua/state-contrac
 import type { BackendToFrontend } from '../types/messages.js';
 import { sameStateValue } from '../frontend-lua/ordered-state.js';
 import { assembleRuntimeConfig, displayInputs, type RuntimeConfigDeps } from './display-snapshot-assembly.js';
-import { presetToggleValues } from './preset-toggle-values.js';
+import { baseToggleValues } from './preset-toggle-values.js';
 import { readTogglePreferences } from './toggle-preferences.js';
 
 type UpdateMessage = Extract<BackendToFrontend, { type: 'display_update' | 'display_snapshot_available' }>;
@@ -26,7 +26,7 @@ export function createDisplayDelivery(deps: RuntimeConfigDeps & {
     let cardVersion = versions.get(active);
     if (cardVersion === undefined) versions.set(active, cardVersion = ++nextCard);
     return { ...displayInputs(deps, active, chatId, ownerUserId), cardVersion, togglePreferences,
-      presetToggles: presetToggleValues(chatId, ownerUserId) };
+      presetToggles: baseToggleValues(chatId, ownerUserId) };
   }
 
   function measure(kind: string, snapshot: DisplayUpdate | RuntimeConfig) {

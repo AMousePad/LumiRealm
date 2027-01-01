@@ -14589,6 +14589,99 @@ function readActiveOnboarding(raw) {
 }
 var str = (value) => typeof value === "string" ? value : "";
 
+// src/core/toggle-syntax.ts
+function parseToggleSyntax(template) {
+  try {
+    if (!template)
+      return [];
+    const out = [];
+    const lines = template.split(`
+`);
+    for (const line of lines) {
+      const [keyRaw, valueRaw, typeRaw, optionRaw] = line.split("=");
+      const key = keyRaw ?? "";
+      const value = valueRaw ?? "";
+      const type = typeRaw ?? "";
+      if (type === "group") {
+        out.push({
+          ...key !== "" ? { key } : {},
+          ...value !== "" ? { value } : {},
+          type: "group",
+          children: []
+        });
+      } else if (type === "groupEnd") {
+        out.push({
+          ...key !== "" ? { key } : {},
+          ...value !== "" ? { value } : {},
+          type: "groupEnd"
+        });
+      } else if (type === "divider") {
+        out.push({
+          ...key !== "" ? { key } : {},
+          ...value !== "" ? { value } : {},
+          type: "divider"
+        });
+      } else if (type === "caption" && value !== "") {
+        out.push({
+          ...key !== "" ? { key } : {},
+          value,
+          type: "caption"
+        });
+      } else if (key !== "" && value !== "") {
+        if (type === "select") {
+          out.push({
+            key,
+            value,
+            type: "select",
+            options: optionRaw !== undefined && optionRaw !== "" ? optionRaw.split(",") : []
+          });
+        } else if (type === "text" || type === "textarea") {
+          out.push({
+            key,
+            value,
+            type,
+            options: optionRaw !== undefined && optionRaw !== "" ? optionRaw.split(",") : []
+          });
+        } else {
+          out.push({
+            key,
+            value,
+            type: undefined,
+            options: optionRaw !== undefined && optionRaw !== "" ? optionRaw.split(",") : []
+          });
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+function toggleDefaults(template) {
+  const out = {};
+  for (const toggle of parseToggleSyntax(template)) {
+    if (toggle.type === undefined || toggle.type === "select")
+      out["toggle_" + toggle.key] = "0";
+    else if (toggle.type === "text" || toggle.type === "textarea")
+      out["toggle_" + toggle.key] = "";
+  }
+  return out;
+}
+function extractToggleKeys(flat) {
+  const seen = new Set;
+  const out = [];
+  for (const t of flat) {
+    if (t.type === "group" || t.type === "groupEnd" || t.type === "caption" || t.type === "divider") {
+      continue;
+    }
+    if (t.key && !seen.has(t.key)) {
+      seen.add(t.key);
+      out.push(t.key);
+    }
+  }
+  return out;
+}
+
 // src/state/lumirealm-character.ts
 async function readLumirealm(api, characterId, userId) {
   const t0 = Date.now();
@@ -14686,6 +14779,13 @@ async function listLumirealmCharacters(api, userId, opts) {
   }
   logDebug(`listLumirealmCharacters: hits=${out.length} pages=${pages} ` + `elapsed=${Date.now() - t0}ms`);
   return out;
+}
+function readCharacterToggleDsl(data, risuai) {
+  const sourceDsl = readSourceRisuai(data)?.["toggles"];
+  if (typeof sourceDsl === "string")
+    return sourceDsl;
+  const storedDsl = risuai["toggles"];
+  return typeof storedDsl === "string" ? storedDsl : "";
 }
 function mergeAttachedModulesIntoPayload(basePayload, baseAssetIndex, modules, installedRegexIdsByModule = {}) {
   if (modules.length === 0) {
@@ -14843,6 +14943,11 @@ function buildSyntheticStoredCard(characterId, data, risuai, attachedModules = [
     requires: merged.requires,
     ...data.payload.untranslated ? { untranslated: data.payload.untranslated } : {}
   };
+  const toggles = toggleDefaults([
+    ...attachedModules.map((m) => m.custom_module_toggle ?? ""),
+    readCharacterToggleDsl(data, risuai)
+  ].join(`
+`));
   const onboarding = readActiveOnboarding(readSourceRisuai(data)?.["onboarding"] ?? risuai["onboarding"]);
   return {
     schema_version: 1,
@@ -14853,7 +14958,8 @@ function buildSyntheticStoredCard(characterId, data, risuai, attachedModules = [
     asset_index: merged.asset_index,
     emotion_index: data.emotion_index,
     ...data.regex_scripts.length > 0 ? { regex_scripts: data.regex_scripts } : {},
-    ...onboarding ? { onboarding } : {}
+    ...onboarding ? { onboarding } : {},
+    ...Object.keys(toggles).length > 0 ? { toggle_defaults: toggles } : {}
   };
 }
 function mergeUserOverrides(base, patch) {
@@ -27782,15 +27888,26 @@ function recordPresetToggleValues(chatId, userId, presetId, promptVariables) {
     return;
   snapshots.set(chatId, { ownerUserId: userId, presetId: id, values: values ?? {} });
 }
+function recordToggleDefaults(chatId, userId, values = {}) {
+  definitionDefaults.set(chatId, { ownerUserId: userId, values });
+}
+function toggleDefinitionDefaults(chatId, userId) {
+  const hit = definitionDefaults.get(chatId);
+  return hit && userId && hit.ownerUserId === userId ? hit.values : {};
+}
+function baseToggleValues(chatId, userId) {
+  return { ...toggleDefinitionDefaults(chatId, userId), ...presetToggleValues(chatId, userId) };
+}
 function presetToggleValues(chatId, userId) {
   const hit = snapshots.get(chatId);
   if (!hit || !userId || hit.ownerUserId !== userId)
     return {};
   return hit.values;
 }
-var snapshots;
+var snapshots, definitionDefaults;
 var init_preset_toggle_values = __esm(() => {
   snapshots = new Map;
+  definitionDefaults = new Map;
 });
 
 // src/state/recent-writes.ts
@@ -28148,7 +28265,7 @@ function makeSpindleHost(ctx) {
       const raw = await getMetadata("macro_variables");
       const global = raw?.global;
       const legacy = global && typeof global === "object" ? Object.fromEntries(Object.entries(global).map(([key, value]) => [key, toStr(value)])) : {};
-      return readEffectiveGlobals(uid, legacy, presetToggleValues(chatId, uid));
+      return readEffectiveGlobals(uid, legacy, baseToggleValues(chatId, uid));
     },
     chat: {
       upsertLocalLore: async (entry) => {
@@ -29137,7 +29254,7 @@ async function buildBackendPipelineInput(chatId, characterId, userId, deps, pers
     },
     variables: {
       ...mv.local ? { local: mv.local } : {},
-      global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId)),
       ...chatVars ? { chat: chatVars } : {}
     },
     legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -29919,7 +30036,7 @@ function createLumiInterceptors(deps) {
         local: ctx.env.variables.local,
         promptVariables: envExtra?.promptVariables
       });
-      const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, presetToggleValues(chatId, ownerUserId));
+      const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, baseToggleValues(chatId, ownerUserId));
       const micDynForKey = ctx.env.dynamicMacros;
       const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${JSON.stringify(effectiveGlobals)}`;
       const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
@@ -30676,10 +30793,10 @@ function varRecord(raw) {
   return null;
 }
 function presetToggleLayer(ctx, promptVariables, userId) {
-  if (promptVariables)
-    return collectLegacyGlobals({ promptVariables });
   const chatId = readChatId(ctx);
-  return chatId ? presetToggleValues(chatId, userId) : {};
+  if (promptVariables)
+    return { ...toggleDefinitionDefaults(chatId, userId), ...collectLegacyGlobals({ promptVariables }) };
+  return chatId ? baseToggleValues(chatId, userId) : {};
 }
 function readChatId(ctx) {
   const c = ctx;
@@ -31090,7 +31207,7 @@ function createReadonlyResolver(deps) {
       },
       variables: {
         ...mv.local ? { local: mv.local } : {},
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, presetToggleValues(chatId, userId)),
+        global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId)),
         ...chatVars ? { chat: chatVars } : {}
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -31538,7 +31655,7 @@ function createFrontendLuaBackend(host, bootstrap, onConfigFailure) {
   const rpc = createFrontendLuaRpc(send);
   async function readState(chatId, characterId, userId) {
     const state = await host.runtimeState.read(chatId, characterId, userId);
-    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, presetToggleValues(chatId, userId)) };
+    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, baseToggleValues(chatId, userId)) };
   }
   return {
     async call(chatId, characterId, operation, userId, sessionId, signal) {
@@ -33427,6 +33544,7 @@ function createActiveCardLoader(deps) {
     const characterOwnedWbIds = allWbIds.filter((id) => !moduleWbIdSet.has(id));
     pending.get(chatId).active = active;
     activeCardByChat.set(chatId, active);
+    recordToggleDefaults(chatId, userId, card.toggle_defaults);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
     let loreEntries;
     try {
@@ -33458,6 +33576,7 @@ var init_active_card = __esm(() => {
   init_modules_store();
   init_global_modules_cache();
   init_lorebook_fetch();
+  init_preset_toggle_values();
 });
 
 // src/boot/svg-raster-apply.ts
@@ -33694,89 +33813,6 @@ var init_misc2 = __esm(() => {
   init_image_cache();
 });
 
-// src/core/toggle-syntax.ts
-function parseToggleSyntax(template) {
-  try {
-    if (!template)
-      return [];
-    const out = [];
-    const lines = template.split(`
-`);
-    for (const line of lines) {
-      const [keyRaw, valueRaw, typeRaw, optionRaw] = line.split("=");
-      const key = keyRaw ?? "";
-      const value = valueRaw ?? "";
-      const type = typeRaw ?? "";
-      if (type === "group") {
-        out.push({
-          ...key !== "" ? { key } : {},
-          ...value !== "" ? { value } : {},
-          type: "group",
-          children: []
-        });
-      } else if (type === "groupEnd") {
-        out.push({
-          ...key !== "" ? { key } : {},
-          ...value !== "" ? { value } : {},
-          type: "groupEnd"
-        });
-      } else if (type === "divider") {
-        out.push({
-          ...key !== "" ? { key } : {},
-          ...value !== "" ? { value } : {},
-          type: "divider"
-        });
-      } else if (type === "caption" && value !== "") {
-        out.push({
-          ...key !== "" ? { key } : {},
-          value,
-          type: "caption"
-        });
-      } else if (key !== "" && value !== "") {
-        if (type === "select") {
-          out.push({
-            key,
-            value,
-            type: "select",
-            options: optionRaw !== undefined && optionRaw !== "" ? optionRaw.split(",") : []
-          });
-        } else if (type === "text" || type === "textarea") {
-          out.push({
-            key,
-            value,
-            type,
-            options: optionRaw !== undefined && optionRaw !== "" ? optionRaw.split(",") : []
-          });
-        } else {
-          out.push({
-            key,
-            value,
-            type: undefined,
-            options: optionRaw !== undefined && optionRaw !== "" ? optionRaw.split(",") : []
-          });
-        }
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-function extractToggleKeys(flat) {
-  const seen = new Set;
-  const out = [];
-  for (const t of flat) {
-    if (t.type === "group" || t.type === "groupEnd" || t.type === "caption" || t.type === "divider") {
-      continue;
-    }
-    if (t.key && !seen.has(t.key)) {
-      seen.add(t.key);
-      out.push(t.key);
-    }
-  }
-  return out;
-}
-
 // src/state/variables-toggles.ts
 function sanitizeVarMap(raw) {
   if (!raw || typeof raw !== "object")
@@ -33800,13 +33836,6 @@ function sanitizeVarMap(raw) {
     }
   }
   return out;
-}
-function readCharacterToggleDsl(data, risuai) {
-  const sourceDsl = readSourceRisuai(data)?.["toggles"];
-  if (typeof sourceDsl === "string")
-    return sourceDsl;
-  const storedDsl = risuai["toggles"];
-  return typeof storedDsl === "string" ? storedDsl : "";
 }
 function toggleToWire(t, moduleId, toggleTranslations) {
   const tx = (s) => {
@@ -34096,7 +34125,7 @@ function createDisplayDelivery(deps) {
       ...displayInputs(deps, active, chatId, ownerUserId),
       cardVersion,
       togglePreferences,
-      presetToggles: presetToggleValues(chatId, ownerUserId)
+      presetToggles: baseToggleValues(chatId, ownerUserId)
     };
   }
   function measure(kind, snapshot) {
