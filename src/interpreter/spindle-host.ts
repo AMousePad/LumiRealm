@@ -22,6 +22,7 @@ import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state
 import { baseToggleValues } from '../state/variables/preset-toggle-values.js';
 import { pinnedToggleValues } from '../state/variables/local-toggles.js';
 import { toStr } from '../util/coerce.js';
+import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
 import { expectChatChange } from '../state/chat/own-chat-change.js';
 import { expectCharacterEdit } from '../state/characters/own-character-edit.js';
 import { makeSafeLogger } from '../log/safe-log.js';
@@ -102,6 +103,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     return meta[key];
   }
 
+  /** Replaces the whole metadata, so callers hold the chat's metadata queue. */
   async function setMetadata(key: string, value: unknown): Promise<void> {
     const chat = await spindle.chats.get(chatId, uid);
     const currentMeta = (chat?.metadata ?? {}) as Record<string, unknown>;
@@ -112,16 +114,18 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
   }
 
   async function inject(id: string, content: string, opts?: InjectOpts): Promise<void> {
-    const chat = await spindle.chats.get(chatId, uid);
-    const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-    const pending = Array.isArray(meta['_risu_pending_injections'])
-      ? [...(meta['_risu_pending_injections'] as unknown[])]
-      : [];
-    pending.push({ id, content, opts });
-    expectChatChange(chatId);
-    await spindle.chats.update(chatId, {
-      metadata: { ...meta, _risu_pending_injections: pending },
-    }, uid);
+    await runChatMetadataExclusive(chatId, async () => {
+      const chat = await spindle.chats.get(chatId, uid);
+      const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
+      const pending = Array.isArray(meta['_risu_pending_injections'])
+        ? [...(meta['_risu_pending_injections'] as unknown[])]
+        : [];
+      pending.push({ id, content, opts });
+      expectChatChange(chatId);
+      await spindle.chats.update(chatId, {
+        metadata: { ...meta, _risu_pending_injections: pending },
+      }, uid);
+    });
   }
 
   async function charGet(id: string): Promise<HostCharacter> {

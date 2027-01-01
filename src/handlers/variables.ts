@@ -8,6 +8,7 @@ export interface VariablesHandlerDeps {
     value: string | null,
     userId: string,
   ) => Promise<{ ok: boolean; reason?: string }>;
+  readonly getChat: (chatId: string, userId: string) => Promise<unknown>;
   readonly ensureActiveCardForChat: (
     chatId: string,
     characterId: string | null,
@@ -52,6 +53,8 @@ export function createVariablesHandlers(deps: VariablesHandlerDeps): {
       if (active) {
         await deps.refreshVariables(active, msg.chatId, ctx.userId, { force: true, required: true });
       } else {
+        // The card loader reports a failed read as no card, which must not look like an empty chat.
+        await deps.getChat(msg.chatId, ctx.userId);
         ctx.send({
           type: 'set_variables',
           chatId: msg.chatId,

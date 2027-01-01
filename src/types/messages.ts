@@ -770,8 +770,8 @@ export type BackendToFrontend =
       /** ms-since-epoch when assembled. */
       ts: number;
     }
-  /** `request` is the type of the message that failed. */
-  | { type: 'error'; message: string; request?: FrontendToBackend['type'] }
+  /** `request` and `chatId` come from the message that failed. */
+  | { type: 'error'; message: string; request?: FrontendToBackend['type']; chatId?: string }
   // Sent at import time when the translated card has non-templated inline SVGs to rasterize.
   // FE canvas-rasterizes each (with theme-color injection for `theme-reactive` ones),
   // POSTs each PNG to `/api/v1/images`, and replies with `register_svg_raster_index`.

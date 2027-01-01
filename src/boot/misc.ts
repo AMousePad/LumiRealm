@@ -3,9 +3,9 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 import type { BackendToFrontend, CardSummary } from '../types/messages.js';
 import type { PendingImportCompletion } from '../handlers/import.js';
 import { computeDepthPromptSeed } from '../state/characters/depth-prompt-seed.js';
+import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
 import { expectChatChange } from '../state/chat/own-chat-change.js';
 import { setActivePersonaImage, imageUrlFromId } from '../interpreter/image-cache.js';
-import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
 
 // Force a synchronous GC pass after large uploads. JSC's incremental GC otherwise leaves upload-pipeline garbage rooted for minutes without slack.
 export function makeNudgeGc(log: { info(m: string): void; warn(m: string): void }, errMsg: (e: unknown) => string): (reason: string) => void {

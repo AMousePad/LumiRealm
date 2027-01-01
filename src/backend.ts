@@ -938,6 +938,7 @@ const handlers = createHandlerRegistry({
   listCards,
   pushCards,
   ensureActiveCardForChat,
+  getChat: (chatId, userId) => spindle.chats.get(chatId, userId),
   sendSetActiveChat,
   setChatStyleMode,
   invalidateMacroInterceptorForChat,
@@ -1081,7 +1082,7 @@ spindle.onFrontendMessage(userScoped(async (raw, userId, frontendSessionId) => {
   if (await receiveHostService(raw, userId, frontendSessionId)) return;
   if (await frontendLua.receive(raw, userId, frontendSessionId)) return;
   const base: HandlerCallCtx = { userId, send, log, errMsg, ...(frontendSessionId ? { frontendSessionId } : {}) };
-  const run = (): Promise<void> => runHandler(msg.type, base, async (ctx) => {
+  const run = (): Promise<void> => runHandler(msg, base, async (ctx) => {
     if (isRealmFrontendMessage(msg)) return realm.handle(msg, userId);
     const handler = handlers[msg.type] as Handler<typeof msg.type>;
     await handler(msg as never, ctx);

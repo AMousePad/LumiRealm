@@ -75,7 +75,9 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
     tab.setAttribute('aria-controls', views[id].id);
   }
   const failures = el('div');
-  const content = el('div', 'lr-stack', pills.root, failures, toggles.root, variables.root);
+  // Kept apart from unsaved changes, because that message can hold the only copy of what the user entered.
+  const loadFailures = { toggles: el('div'), variables: el('div') };
+  const content = el('div', 'lr-stack', pills.root, failures, loadFailures.toggles, loadFailures.variables, toggles.root, variables.root);
   const noChat = emptyState('chat', 'No LumiRealm chat open', 'Open a chat with a character from your LumiRealm library. Its toggles and variables appear here.');
   root.append(noChat, content);
 
@@ -98,14 +100,19 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
     failures.hidden = false;
   }
 
-  function showLoadFailure(what: 'toggles' | 'variables', message: string): void {
-    const held = what === 'toggles' ? definitions : snapshot;
-    showFailure({
-      title: `Could not load the ${what}`,
-      body: el('div', 'lr-stack lr-stack-tight', message, el('div', 'lr-actions',
-        button('Try again', () => { clearFailure(); requestState(); }, { small: true, icon: 'refresh' }))),
-      resolved: () => (what === 'toggles' ? definitions : snapshot) !== held,
-    });
+  function setLoadFailure(what: ViewId, message: string | null): void {
+    const slot = loadFailures[what];
+    slot.hidden = message === null;
+    slot.replaceChildren(...(message === null ? [] : [notice(message, {
+      tone: 'bad', title: `Could not load the ${what}`,
+      actions: [button('Try again', () => { setLoadFailure(what, null); requestState(); }, { small: true, icon: 'refresh' })],
+    })]));
+  }
+
+  function clearFailures(): void {
+    clearFailure();
+    setLoadFailure('toggles', null);
+    setLoadFailure('variables', null);
   }
 
   function requestState(): void {
@@ -135,7 +142,7 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
     return (chatId === null || next.chatId === chatId) && !isOutdated(held, next);
   }
 
-  clearFailure();
+  clearFailures();
   show('toggles');
   showChat();
 
@@ -145,7 +152,7 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
       chatId = next;
       if (definitions?.chatId !== next) definitions = null;
       if (snapshot?.chatId !== next) snapshot = null;
-      clearFailure();
+      clearFailures();
       toggles.reset();
       variables.reset();
       applyDefinitions();
@@ -162,13 +169,13 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
       if (msg.type === 'set_toggle_definitions') {
         if (!accepts(definitions, msg)) return;
         definitions = msg;
-        if (chatId === null) return;
-        applyDefinitions();
-        if (failure?.resolved()) clearFailure();
+        setLoadFailure('toggles', null);
+        if (chatId !== null) applyDefinitions();
       } else if (msg.type === 'set_variables') {
         if (!accepts(snapshot, msg)) return;
         const { seq, scopes, defaults, defaultsCardSide = defaults, characterId = null, ts, localToggles } = msg;
         snapshot = { chatId: msg.chatId, seq, scopes, defaults, defaultsCardSide, characterId, ts, ...(localToggles ? { localToggles } : {}) };
+        setLoadFailure('variables', null);
         if (chatId === null) return;
         applySnapshot();
         if (failure?.resolved()) clearFailure();
@@ -176,11 +183,11 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
         // The writing chat gets its own push, and every other chat has to ask.
         if (chatId !== null && msg.chatId !== chatId) sendToBackend({ type: 'request_variables_snapshot', chatId });
       } else if (msg.type === 'error') {
-        if (errorOwner(msg) !== 'chat') return;
-        if (msg.request === 'request_toggle_definitions') { showLoadFailure('toggles', errorText(msg)); return; }
+        if (errorOwner(msg) !== 'chat' || (msg.chatId && msg.chatId !== chatId)) return;
+        if (msg.request === 'request_toggle_definitions') { setLoadFailure('toggles', errorText(msg)); return; }
         if (msg.request === 'request_variables_snapshot') {
           variables.stopRefreshing();
-          showLoadFailure('variables', errorText(msg));
+          setLoadFailure('variables', errorText(msg));
           return;
         }
         const variable = msg.request === 'set_variable' || msg.request === 'delete_variable';

@@ -1,4 +1,5 @@
 import type { ActiveCard } from '../interpreter/dispatch.js';
+import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
 import { expectChatChange } from '../state/chat/own-chat-change.js';
 import { invalidateRecentFlush } from '../state/chat/recent-flush-cache.js';
 import { readLocalLore } from '../interpreter/runtime/local-lore.js';
@@ -165,32 +166,35 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
     }
 
     // Persist sticky var writes via a single chats.update RMW. expectChatChange suppresses the resulting CHAT_CHANGED echo.
-    if (outcome.stickyWrites.length > 0 && ctx.userId) {
+    const stickyUserId = ctx.userId;
+    if (outcome.stickyWrites.length > 0 && stickyUserId) {
       try {
-        const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
-        const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-        const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
-          ? { ...(meta['chat_variables'] as Record<string, unknown>) }
-          : {}) as Record<string, unknown>;
-        let changed = 0;
-        for (const w of outcome.stickyWrites) {
-          if (cv[w.varName] === w.value) continue;
-          cv[w.varName] = w.value;
-          changed += 1;
-        }
-        if (changed > 0) {
-          expectChatChange(ctx.chatId);
-          await spindle.chats.update(
-            ctx.chatId,
-            { metadata: { ...meta, chat_variables: cv } as never },
-            ctx.userId,
-          );
-          invalidateRecentFlush(ctx.chatId);
-          log.info(
-            `[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} ` +
-              `keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(',')}${outcome.stickyWrites.length > 3 ? ',…' : ''}]`,
-          );
-        }
+        await runChatMetadataExclusive(ctx.chatId, async () => {
+          const chat = await spindle.chats.get(ctx.chatId, stickyUserId);
+          const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
+          const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
+            ? { ...(meta['chat_variables'] as Record<string, unknown>) }
+            : {}) as Record<string, unknown>;
+          let changed = 0;
+          for (const w of outcome.stickyWrites) {
+            if (cv[w.varName] === w.value) continue;
+            cv[w.varName] = w.value;
+            changed += 1;
+          }
+          if (changed > 0) {
+            expectChatChange(ctx.chatId);
+            await spindle.chats.update(
+              ctx.chatId,
+              { metadata: { ...meta, chat_variables: cv } as never },
+              stickyUserId,
+            );
+            invalidateRecentFlush(ctx.chatId);
+            log.info(
+              `[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} ` +
+                `keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(',')}${outcome.stickyWrites.length > 3 ? ',…' : ''}]`,
+            );
+          }
+        });
       } catch (err) {
         log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
       }

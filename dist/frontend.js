@@ -18907,6 +18907,24 @@ function invalidateAuthorsNoteCache(chatId) {
     notesByChat.delete(chatId);
 }
 
+// src/state/chat/chat-metadata-queue.ts
+var chains = new Map;
+function runChatMetadataExclusive(chatId, fn) {
+  const prev = chains.get(chatId) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(() => {
+    return;
+  }, () => {
+    return;
+  });
+  chains.set(chatId, tail);
+  tail.then(() => {
+    if (chains.get(chatId) === tail)
+      chains.delete(chatId);
+  });
+  return run;
+}
+
 // src/interpreter/runtime/character-note.ts
 function makeCharacterNoteApi(api, state, vars, afterCharacterSave) {
   return {
@@ -18972,12 +18990,15 @@ function makeCharacterNoteApi(api, state, vars, afterCharacterSave) {
       invalidateAuthorsNoteCache();
       vars.setVar("__risu_author_note__", v);
       try {
-        const prev = await api.chat.getMetadata("authors_note");
-        const depth = typeof prev?.depth === "number" && Number.isFinite(prev.depth) ? Math.max(0, Math.floor(prev.depth)) : 4;
-        const rawRole = typeof prev?.role === "string" ? prev.role : "system";
-        const role = rawRole === "user" || rawRole === "assistant" ? rawRole : "system";
-        const position = typeof prev?.position === "number" && Number.isFinite(prev.position) ? prev.position : 0;
-        await api.chat.setMetadata("authors_note", { content: v, depth, role, position });
+        const write = async () => {
+          const prev = await api.chat.getMetadata("authors_note");
+          const depth = typeof prev?.depth === "number" && Number.isFinite(prev.depth) ? Math.max(0, Math.floor(prev.depth)) : 4;
+          const rawRole = typeof prev?.role === "string" ? prev.role : "system";
+          const role = rawRole === "user" || rawRole === "assistant" ? rawRole : "system";
+          const position = typeof prev?.position === "number" && Number.isFinite(prev.position) ? prev.position : 0;
+          await api.chat.setMetadata("authors_note", { content: v, depth, role, position });
+        };
+        await (state.chatId ? runChatMetadataExclusive(state.chatId, write) : write());
       } catch {}
     }
   };
@@ -19220,24 +19241,6 @@ function getRecentFlush(chatId) {
   cache2.delete(chatId);
   cache2.set(chatId, entry);
   return entry;
-}
-
-// src/state/chat/chat-metadata-queue.ts
-var chains = new Map;
-function runChatMetadataExclusive(chatId, fn) {
-  const prev = chains.get(chatId) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  const tail = run.then(() => {
-    return;
-  }, () => {
-    return;
-  });
-  chains.set(chatId, tail);
-  tail.then(() => {
-    if (chains.get(chatId) === tail)
-      chains.delete(chatId);
-  });
-  return run;
 }
 
 // src/interpreter/runtime/chat-state.ts
@@ -21419,7 +21422,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
       }
     };
   }
-  const _charNote = makeCharacterNoteApi(api, { characterId, data }, _vars, adoptCharacterLocalLore);
+  const _charNote = makeCharacterNoteApi(api, { characterId, chatId: portalChatId, data }, _vars, adoptCharacterLocalLore);
   const {
     getCharacterDesc,
     setCharacterDesc,
@@ -35995,7 +35998,8 @@ function mountChat({ root, sendToBackend, log }) {
     tab.setAttribute("aria-controls", views[id].id);
   }
   const failures = el("div");
-  const content = el("div", "lr-stack", pills.root, failures, toggles.root, variables.root);
+  const loadFailures = { toggles: el("div"), variables: el("div") };
+  const content = el("div", "lr-stack", pills.root, failures, loadFailures.toggles, loadFailures.variables, toggles.root, variables.root);
   const noChat = emptyState("chat", "No LumiRealm chat open", "Open a chat with a character from your LumiRealm library. Its toggles and variables appear here.");
   root.append(noChat, content);
   function show(id) {
@@ -36014,16 +36018,22 @@ function mountChat({ root, sendToBackend, log }) {
     failures.replaceChildren(notice(next.body, { tone: "bad", title: next.title, onDismiss: clearFailure }));
     failures.hidden = false;
   }
-  function showLoadFailure(what, message) {
-    const held = what === "toggles" ? definitions : snapshot;
-    showFailure({
+  function setLoadFailure(what, message) {
+    const slot = loadFailures[what];
+    slot.hidden = message === null;
+    slot.replaceChildren(...message === null ? [] : [notice(message, {
+      tone: "bad",
       title: `Could not load the ${what}`,
-      body: el("div", "lr-stack lr-stack-tight", message, el("div", "lr-actions", button("Try again", () => {
-        clearFailure();
+      actions: [button("Try again", () => {
+        setLoadFailure(what, null);
         requestState();
-      }, { small: true, icon: "refresh" }))),
-      resolved: () => (what === "toggles" ? definitions : snapshot) !== held
-    });
+      }, { small: true, icon: "refresh" })]
+    })]);
+  }
+  function clearFailures() {
+    clearFailure();
+    setLoadFailure("toggles", null);
+    setLoadFailure("variables", null);
   }
   function requestState() {
     if (chatId === null)
@@ -36048,7 +36058,7 @@ function mountChat({ root, sendToBackend, log }) {
   function accepts(held, next) {
     return (chatId === null || next.chatId === chatId) && !isOutdated(held, next);
   }
-  clearFailure();
+  clearFailures();
   show("toggles");
   showChat();
   return {
@@ -36060,7 +36070,7 @@ function mountChat({ root, sendToBackend, log }) {
         definitions = null;
       if (snapshot?.chatId !== next)
         snapshot = null;
-      clearFailure();
+      clearFailures();
       toggles.reset();
       variables.reset();
       applyDefinitions();
@@ -36078,16 +36088,15 @@ function mountChat({ root, sendToBackend, log }) {
         if (!accepts(definitions, msg))
           return;
         definitions = msg;
-        if (chatId === null)
-          return;
-        applyDefinitions();
-        if (failure?.resolved())
-          clearFailure();
+        setLoadFailure("toggles", null);
+        if (chatId !== null)
+          applyDefinitions();
       } else if (msg.type === "set_variables") {
         if (!accepts(snapshot, msg))
           return;
         const { seq, scopes, defaults, defaultsCardSide = defaults, characterId = null, ts, localToggles } = msg;
         snapshot = { chatId: msg.chatId, seq, scopes, defaults, defaultsCardSide, characterId, ts, ...localToggles ? { localToggles } : {} };
+        setLoadFailure("variables", null);
         if (chatId === null)
           return;
         applySnapshot();
@@ -36097,15 +36106,15 @@ function mountChat({ root, sendToBackend, log }) {
         if (chatId !== null && msg.chatId !== chatId)
           sendToBackend({ type: "request_variables_snapshot", chatId });
       } else if (msg.type === "error") {
-        if (errorOwner(msg) !== "chat")
+        if (errorOwner(msg) !== "chat" || msg.chatId && msg.chatId !== chatId)
           return;
         if (msg.request === "request_toggle_definitions") {
-          showLoadFailure("toggles", errorText(msg));
+          setLoadFailure("toggles", errorText(msg));
           return;
         }
         if (msg.request === "request_variables_snapshot") {
           variables.stopRefreshing();
-          showLoadFailure("variables", errorText(msg));
+          setLoadFailure("variables", errorText(msg));
           return;
         }
         const variable = msg.request === "set_variable" || msg.request === "delete_variable";

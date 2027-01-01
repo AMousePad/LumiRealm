@@ -410,6 +410,20 @@ test.each([
   expect(h.root.querySelector('[role=alert]')).toBeNull();
 });
 
+test('a load failure leaves the message about an unsaved change alone, and other chats are ignored', () => {
+  const h = loaded();
+  h.control('Background music').click();
+  h.push({ type: 'error', request: 'set_toggle', chatId: 'chat-a', message: 'set_toggle: disk full' });
+  h.push({ type: 'error', request: 'request_variables_snapshot', chatId: 'chat-b', message: 'unreadable' });
+  expect(h.root.querySelectorAll('[role=alert]')).toHaveLength(1);
+  h.push({ type: 'error', request: 'request_variables_snapshot', chatId: 'chat-a', message: 'unreadable' });
+  h.push({ type: 'error', request: 'request_toggle_definitions', chatId: 'chat-a', message: 'unreadable' });
+  expect([...h.root.querySelectorAll('[role=alert]')].map(node => node.querySelector('strong')!.textContent))
+    .toEqual(['"Background music" was not saved', 'Could not load the toggles', 'Could not load the variables']);
+  h.values(3, { global: BASE });
+  expect(h.root.querySelectorAll('[role=alert]')).toHaveLength(2);
+});
+
 describe('unconfirmed writes', () => {
   let timers: ReturnType<typeof holdTimers>;
   beforeEach(() => { timers = holdTimers(CONFIRM_MS); });

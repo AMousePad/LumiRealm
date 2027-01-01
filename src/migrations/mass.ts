@@ -2,6 +2,7 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { ModuleEnvelope, ModuleIndexEntry } from '../state/modules/modules-store.js';
+import { runChatMetadataExclusive } from '../state/chat/chat-metadata-queue.js';
 import {
   readMigrationState,
   writeMigrationState,
@@ -367,27 +368,29 @@ export function createMassMigrationsRunner(deps: MassMigrationsDeps): MassMigrat
         const page = await spindle.chats.list({ characterId: character.id, limit: 100, offset, userId });
         for (const chatRow of page.data) {
           try {
-            const chat = await spindle.chats.get(chatRow.id, userId);
-            const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-            const mv = (meta['macro_variables'] && typeof meta['macro_variables'] === 'object'
-              ? { ...(meta['macro_variables'] as Record<string, unknown>) }
-              : null);
-            const local = (mv && mv['local'] && typeof mv['local'] === 'object'
-              ? (mv['local'] as Record<string, unknown>)
-              : null);
-            if (!local || Object.keys(local).length === 0) continue;
-            const existingCv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
-              ? { ...(meta['chat_variables'] as Record<string, unknown>) }
-              : {}) as Record<string, unknown>;
-            const mergedCv = { ...existingCv, ...local };
-            const newMv = { ...mv };
-            delete newMv['local'];
-            await spindle.chats.update(
-              chatRow.id,
-              { metadata: { ...meta, chat_variables: mergedCv, macro_variables: newMv } as never },
-              userId,
-            );
-            migratedChats += 1;
+            if (await runChatMetadataExclusive(chatRow.id, async () => {
+              const chat = await spindle.chats.get(chatRow.id, userId);
+              const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
+              const mv = (meta['macro_variables'] && typeof meta['macro_variables'] === 'object'
+                ? { ...(meta['macro_variables'] as Record<string, unknown>) }
+                : null);
+              const local = (mv && mv['local'] && typeof mv['local'] === 'object'
+                ? (mv['local'] as Record<string, unknown>)
+                : null);
+              if (!local || Object.keys(local).length === 0) return false;
+              const existingCv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
+                ? { ...(meta['chat_variables'] as Record<string, unknown>) }
+                : {}) as Record<string, unknown>;
+              const mergedCv = { ...existingCv, ...local };
+              const newMv = { ...mv };
+              delete newMv['local'];
+              await spindle.chats.update(
+                chatRow.id,
+                { metadata: { ...meta, chat_variables: mergedCv, macro_variables: newMv } as never },
+                userId,
+              );
+              return true;
+            })) migratedChats += 1;
           } catch (err) {
             failed += 1;
             failures.push(`${chatRow.id}: ${errMsg(err)}`);

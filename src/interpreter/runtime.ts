@@ -694,7 +694,7 @@ export async function makeRisuTriggerRuntime(
     };
   }
 
-  const _charNote = makeCharacterNoteApi(api, { characterId, data: data as { characterId?: string } & Record<string, unknown> }, _vars, adoptCharacterLocalLore);
+  const _charNote = makeCharacterNoteApi(api, { characterId, chatId: portalChatId, data: data as { characterId?: string } & Record<string, unknown> }, _vars, adoptCharacterLocalLore);
   const {
     getCharacterDesc, setCharacterDesc,
     getPersonaDesc, setPersonaDesc,

@@ -13452,9 +13452,9 @@ function makeMaybeFinalizeImport(deps) {
   };
 }
 var init_misc = __esm(() => {
+  init_chat_metadata_queue();
   init_own_chat_change();
   init_image_cache();
-  init_chat_metadata_queue();
 });
 
 // src/boot/svg-raster-apply.ts
@@ -15977,14 +15977,16 @@ function makeSpindleHost(ctx) {
     }, uid);
   }
   async function inject(id, content, opts) {
-    const chat = await spindle.chats.get(chatId, uid);
-    const meta = chat?.metadata ?? {};
-    const pending = Array.isArray(meta["_risu_pending_injections"]) ? [...meta["_risu_pending_injections"]] : [];
-    pending.push({ id, content, opts });
-    expectChatChange(chatId);
-    await spindle.chats.update(chatId, {
-      metadata: { ...meta, _risu_pending_injections: pending }
-    }, uid);
+    await runChatMetadataExclusive(chatId, async () => {
+      const chat = await spindle.chats.get(chatId, uid);
+      const meta = chat?.metadata ?? {};
+      const pending = Array.isArray(meta["_risu_pending_injections"]) ? [...meta["_risu_pending_injections"]] : [];
+      pending.push({ id, content, opts });
+      expectChatChange(chatId);
+      await spindle.chats.update(chatId, {
+        metadata: { ...meta, _risu_pending_injections: pending }
+      }, uid);
+    });
   }
   async function charGet(id) {
     const ch = await spindle.characters.get(id, uid);
@@ -16352,6 +16354,7 @@ var init_spindle_host = __esm(() => {
   init_local_lore2();
   init_preset_toggle_values();
   init_local_toggles();
+  init_chat_metadata_queue();
   init_own_chat_change();
   init_own_character_edit();
   init_safe_log();
@@ -19019,6 +19022,7 @@ function createTogglesHandlers(deps) {
       if (active) {
         await deps.refreshToggleDefinitions(active, msg.chatId, ctx.userId, { force: true });
       } else {
+        await deps.getChat(msg.chatId, ctx.userId);
         ctx.send({
           type: "set_toggle_definitions",
           chatId: msg.chatId,
@@ -19072,6 +19076,7 @@ function createVariablesHandlers(deps) {
       if (active) {
         await deps.refreshVariables(active, msg.chatId, ctx.userId, { force: true, required: true });
       } else {
+        await deps.getChat(msg.chatId, ctx.userId);
         ctx.send({
           type: "set_variables",
           chatId: msg.chatId,
@@ -19328,16 +19333,22 @@ var init_registry = __esm(() => {
 });
 
 // src/handlers/run-handler.ts
-async function runHandler(type, base, run) {
+async function runHandler(msg, base, run) {
   const ctx = {
     ...base,
-    send: (out, userId, frontendSessionId) => base.send(out.type === "error" ? { ...out, request: type } : out, userId, frontendSessionId)
+    send: (out, userId, frontendSessionId) => {
+      if (out.type !== "error") {
+        base.send(out, userId, frontendSessionId);
+        return;
+      }
+      base.send({ ...out, request: msg.type, ...typeof msg.chatId === "string" ? { chatId: msg.chatId } : {} }, userId, base.frontendSessionId);
+    }
   };
   try {
     await run(ctx);
   } catch (err) {
     const message = ctx.errMsg(err);
-    ctx.log.error(`Frontend message handler error (type=${type}): ${message}`);
+    ctx.log.error(`Frontend message handler error (type=${msg.type}): ${message}`);
     ctx.send({ type: "error", message }, ctx.userId);
   }
 }
@@ -28290,24 +28301,27 @@ function registerWorldInfoInterceptor(deps) {
       const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(",");
       log.info(`[decorators] worldInfoInterceptor chat=${ctx.chatId} entries_in=${ctx.entries.length} dec_carriers=stashed:${stashedDecCount}+inline:${inlineDecCount} outcome: disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} stickyWrites=${outcome.stickyWrites.length} positionPt=[${ptNames}] injectAt=[${injAtLocs}]`);
     }
-    if (outcome.stickyWrites.length > 0 && ctx.userId) {
+    const stickyUserId = ctx.userId;
+    if (outcome.stickyWrites.length > 0 && stickyUserId) {
       try {
-        const chat = await spindle.chats.get(ctx.chatId, ctx.userId);
-        const meta = chat?.metadata ?? {};
-        const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
-        let changed = 0;
-        for (const w of outcome.stickyWrites) {
-          if (cv[w.varName] === w.value)
-            continue;
-          cv[w.varName] = w.value;
-          changed += 1;
-        }
-        if (changed > 0) {
-          expectChatChange(ctx.chatId);
-          await spindle.chats.update(ctx.chatId, { metadata: { ...meta, chat_variables: cv } }, ctx.userId);
-          invalidateRecentFlush(ctx.chatId);
-          log.info(`[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(",")}${outcome.stickyWrites.length > 3 ? ",\u2026" : ""}]`);
-        }
+        await runChatMetadataExclusive(ctx.chatId, async () => {
+          const chat = await spindle.chats.get(ctx.chatId, stickyUserId);
+          const meta = chat?.metadata ?? {};
+          const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
+          let changed = 0;
+          for (const w of outcome.stickyWrites) {
+            if (cv[w.varName] === w.value)
+              continue;
+            cv[w.varName] = w.value;
+            changed += 1;
+          }
+          if (changed > 0) {
+            expectChatChange(ctx.chatId);
+            await spindle.chats.update(ctx.chatId, { metadata: { ...meta, chat_variables: cv } }, stickyUserId);
+            invalidateRecentFlush(ctx.chatId);
+            log.info(`[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(",")}${outcome.stickyWrites.length > 3 ? ",\u2026" : ""}]`);
+          }
+        });
       } catch (err) {
         log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
       }
@@ -28375,6 +28389,7 @@ function registerWorldInfoInterceptor(deps) {
   log.info("worldInfoInterceptor: registered");
 }
 var init_world_info = __esm(() => {
+  init_chat_metadata_queue();
   init_own_chat_change();
   init_recent_flush_cache();
   init_local_lore();
@@ -28668,6 +28683,7 @@ var init_authors_note_cache = __esm(() => {
 // src/interpreter/runtime/character-note.ts
 var init_character_note = __esm(() => {
   init_authors_note_cache();
+  init_chat_metadata_queue();
 });
 
 // src/interpreter/runtime/dispatch-context.ts
@@ -29681,18 +29697,21 @@ function createMassMigrationsRunner(deps) {
         const page = await spindle.chats.list({ characterId: character.id, limit: 100, offset, userId });
         for (const chatRow of page.data) {
           try {
-            const chat = await spindle.chats.get(chatRow.id, userId);
-            const meta = chat?.metadata ?? {};
-            const mv = meta["macro_variables"] && typeof meta["macro_variables"] === "object" ? { ...meta["macro_variables"] } : null;
-            const local = mv && mv["local"] && typeof mv["local"] === "object" ? mv["local"] : null;
-            if (!local || Object.keys(local).length === 0)
-              continue;
-            const existingCv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
-            const mergedCv = { ...existingCv, ...local };
-            const newMv = { ...mv };
-            delete newMv["local"];
-            await spindle.chats.update(chatRow.id, { metadata: { ...meta, chat_variables: mergedCv, macro_variables: newMv } }, userId);
-            migratedChats += 1;
+            if (await runChatMetadataExclusive(chatRow.id, async () => {
+              const chat = await spindle.chats.get(chatRow.id, userId);
+              const meta = chat?.metadata ?? {};
+              const mv = meta["macro_variables"] && typeof meta["macro_variables"] === "object" ? { ...meta["macro_variables"] } : null;
+              const local = mv && mv["local"] && typeof mv["local"] === "object" ? mv["local"] : null;
+              if (!local || Object.keys(local).length === 0)
+                return false;
+              const existingCv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
+              const mergedCv = { ...existingCv, ...local };
+              const newMv = { ...mv };
+              delete newMv["local"];
+              await spindle.chats.update(chatRow.id, { metadata: { ...meta, chat_variables: mergedCv, macro_variables: newMv } }, userId);
+              return true;
+            }))
+              migratedChats += 1;
           } catch (err) {
             failed += 1;
             failures.push(`${chatRow.id}: ${errMsg(err)}`);
@@ -29850,6 +29869,7 @@ function createMassMigrationsRunner(deps) {
   };
 }
 var init_mass = __esm(() => {
+  init_chat_metadata_queue();
   init_state();
   init_retired_macro();
 });
@@ -38847,6 +38867,7 @@ var init_backend4 = __esm(() => {
     listCards,
     pushCards,
     ensureActiveCardForChat,
+    getChat: (chatId, userId) => spindle.chats.get(chatId, userId),
     sendSetActiveChat,
     setChatStyleMode,
     invalidateMacroInterceptorForChat,
@@ -38989,7 +39010,7 @@ var init_backend4 = __esm(() => {
     if (await frontendLua.receive(raw, userId, frontendSessionId))
       return;
     const base = { userId, send, log, errMsg, ...frontendSessionId ? { frontendSessionId } : {} };
-    const run = () => runHandler(msg.type, base, async (ctx) => {
+    const run = () => runHandler(msg, base, async (ctx) => {
       if (isRealmFrontendMessage(msg))
         return realm.handle(msg, userId);
       const handler = handlers[msg.type];
