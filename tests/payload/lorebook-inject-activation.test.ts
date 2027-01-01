@@ -99,6 +99,34 @@ describe('additional and exclude keys also read activated entries, like Risu sea
   });
 });
 
+describe('chats shorter than the scan depth', () => {
+  const chat = ['first dragon', 'second', 'third'].map(content => ({ role: 'user' as const, content }));
+  const scan = (fields: Partial<WorldInfoEntryView>, defaultScanDepth: number | null, messages = chat) => runWorldInfoInterceptor({
+    entries: [entry('e', { key: ['dragon'], extensions: { _risu_source_hash: 'x' }, ...fields })],
+    messages: [{ role: 'assistant', content: 'greeting', is_greeting: true }, ...messages], chatTurn: 1, chatMetadata: {}, defaultScanDepth,
+  }).disabled;
+
+  test('only the newest messages count, as in Risu', () => {
+    expect(scan({}, 3)).toEqual([]);
+    expect(scan({}, 4)).toEqual(['e']);
+    expect(scan({}, 5)).toEqual(['e']);
+    expect(scan({}, 6)).toEqual([]);
+    expect(scan({}, null)).toEqual([]);
+    expect(scan({}, 4, chat.slice(0, 1))).toEqual([]);
+  });
+
+  test('secondary keys, scan depth and matches inside the window', () => {
+    expect(scan({ key: ['third'], selective: true, selective_logic: 2, keysecondary: ['dragon'] }, 4)).toEqual(['e']);
+    expect(scan({ scan_depth: 5 }, 3)).toEqual(['e']);
+    expect(scan({ key: ['dragon', 'third'] }, 4)).toEqual([]);
+  });
+
+  test('always-active entries and entries not imported from Risu are left alone', () => {
+    expect(scan({ constant: true }, 4)).toEqual([]);
+    expect(scan({ extensions: {} }, 4)).toEqual([]);
+  });
+});
+
 describe('key matching', () => {
   test('ignores case, spaces and comment macros', () => {
     expect(active({ key: ['Dra gon'] })).toBe(true);

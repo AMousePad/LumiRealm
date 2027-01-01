@@ -26618,7 +26618,11 @@ function createLoreMatcher(input) {
   let rolled;
   return {
     beforeProbability: () => certain ??= evaluate(false),
-    final: () => rolled ??= rolls ? evaluate(true) : certain ??= evaluate(false)
+    final: () => rolled ??= rolls ? evaluate(true) : certain ??= evaluate(false),
+    mentionsKeys(id, texts) {
+      const item = prepared.get(id);
+      return item !== undefined && [item.primary, ...item.secondary].some((query) => matches(query, item.mode, texts.map(textOf), NO_RECURSION));
+    }
   };
 }
 var COMMENT_MACROS, prefixOf = (text, at) => text.charCodeAt(at) << 16 | text.charCodeAt(at + 1), NO_RECURSION;
@@ -26736,16 +26740,12 @@ function getStickyState(metadata, prefix, entryId) {
   return v === "true" || v === "1" || v === true;
 }
 function buildScanWindow(messages, scanDepth) {
-  const effectiveDepth = scanDepth === undefined ? RISU_FALLBACK_SCAN_DEPTH : scanDepth;
-  const start = effectiveDepth === null ? 0 : Math.max(0, messages.length - Math.max(0, effectiveDepth));
-  const out = [];
-  for (let i = start;i < messages.length; i++) {
-    const m = messages[i];
-    if (!m || m.is_greeting === true)
-      continue;
-    out.push(m.content);
-  }
-  return out;
+  const texts = messages.filter((message) => message.is_greeting !== true).map((message) => message.content);
+  return scanDepth === null ? texts : texts.slice(shortChatSkip(texts.length, scanDepth ?? RISU_FALLBACK_SCAN_DEPTH));
+}
+function shortChatSkip(length, depth) {
+  const start = length - Math.max(0, depth);
+  return start >= 0 ? start : Math.max(0, length + start);
 }
 function scanKeysMatch(windowMessages, keys) {
   const packed = (text) => text.toLocaleLowerCase().replace(/ /g, "");
@@ -27081,10 +27081,28 @@ function runWorldInfoInterceptor(ctx, verbose) {
     scanWindow: (entry) => buildScanWindow(ctx.messages, entry.scan_depth ?? ctx.defaultScanDepth),
     contentOf: getStrippedContent
   });
+  const reject = (index, id, name, reason) => {
+    disabled.push(id);
+    disabledSet.add(id);
+    reasonCounts[name] = (reasonCounts[name] ?? 0) + 1;
+    perEntry[index] = { entryId: id, keep: false, reason };
+  };
+  const history = ctx.messages.filter((message) => message.is_greeting !== true).map((message) => message.content);
+  const hostOnlyMessages = (entry) => {
+    const depth = entry.scan_depth ?? ctx.defaultScanDepth;
+    if (depth == null || depth <= history.length || typeof entry.extensions["_risu_source_hash"] !== "string")
+      return [];
+    return history.slice(0, shortChatSkip(history.length, depth));
+  };
   for (const [index, entry] of ctx.entries.entries()) {
     if (entry.disabled || gated.has(entry.id))
       continue;
     const decorators = readDecorators(entry);
+    const skipped = entry.constant === true || forcedSet.has(entry.id) ? [] : hostOnlyMessages(entry);
+    if (skipped.length > 0 && lore().mentionsKeys(entry.id, skipped) && !lore().beforeProbability().isActive(entry.id)) {
+      reject(index, entry.id, "scan_window", "scan_window:outside_risu_window");
+      continue;
+    }
     if (decorators.length === 0)
       continue;
     const placed = decorators.some((record) => INJECT_DECORATOR_NAMES.has(record.name)) || readPositionPtName(decorators) !== null;
@@ -27093,10 +27111,7 @@ function runWorldInfoInterceptor(ctx, verbose) {
       const activity = lore().beforeProbability();
       const failed = activity.isActive(entry.id) ? undefined : queries[activity.failedQuery(entry.id)];
       if (failed) {
-        disabled.push(entry.id);
-        disabledSet.add(entry.id);
-        reasonCounts[failed.name] = (reasonCounts[failed.name] ?? 0) + 1;
-        perEntry[index] = { entryId: entry.id, keep: false, reason: QUERY_FAILURES[failed.name] };
+        reject(index, entry.id, failed.name, QUERY_FAILURES[failed.name]);
         verbose?.(`entry=${entry.id} dec=${failed.name}(${failed.keys.join(",")}) keep=false`);
         continue;
       }

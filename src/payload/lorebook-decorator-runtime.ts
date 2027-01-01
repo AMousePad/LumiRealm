@@ -259,19 +259,17 @@ function buildScanWindow(
   messages: readonly WorldInfoMessageView[],
   scanDepth?: number | null,
 ): readonly string[] {
-  const effectiveDepth = scanDepth === undefined
-    ? RISU_FALLBACK_SCAN_DEPTH
-    : scanDepth;
-  const start = effectiveDepth === null
-    ? 0
-    : Math.max(0, messages.length - Math.max(0, effectiveDepth));
-  const out: string[] = [];
-  for (let i = start; i < messages.length; i++) {
-    const m = messages[i];
-    if (!m || m.is_greeting === true) continue;
-    out.push(m.content);
-  }
-  return out;
+  const texts = messages.filter((message) => message.is_greeting !== true).map((message) => message.content);
+  return scanDepth === null ? texts : texts.slice(shortChatSkip(texts.length, scanDepth ?? RISU_FALLBACK_SCAN_DEPTH));
+}
+
+/**
+ * Risu slices from length minus depth. Below zero that counts from the end again,
+ * so a chat shorter than the depth loses its oldest messages.
+ */
+function shortChatSkip(length: number, depth: number): number {
+  const start = length - Math.max(0, depth);
+  return start >= 0 ? start : Math.max(0, length + start);
 }
 
 function scanKeysMatch(windowMessages: readonly string[], keys: readonly string[]): boolean {
@@ -710,9 +708,28 @@ export function runWorldInfoInterceptor(
     contentOf: getStrippedContent,
   });
 
+  const reject = (index: number, id: string, name: string, reason: string): void => {
+    disabled.push(id);
+    disabledSet.add(id);
+    reasonCounts[name] = (reasonCounts[name] ?? 0) + 1;
+    perEntry[index] = { entryId: id, keep: false, reason };
+  };
+  const history = ctx.messages.filter((message) => message.is_greeting !== true).map((message) => message.content);
+  /** Messages the host scans for an imported entry and Risu does not. */
+  const hostOnlyMessages = (entry: WorldInfoEntryView): readonly string[] => {
+    const depth = entry.scan_depth ?? ctx.defaultScanDepth;
+    if (depth == null || depth <= history.length || typeof entry.extensions['_risu_source_hash'] !== 'string') return [];
+    return history.slice(0, shortChatSkip(history.length, depth));
+  };
+
   for (const [index, entry] of ctx.entries.entries()) {
     if (entry.disabled || gated.has(entry.id)) continue;
     const decorators = readDecorators(entry);
+    const skipped = entry.constant === true || forcedSet.has(entry.id) ? [] : hostOnlyMessages(entry);
+    if (skipped.length > 0 && lore().mentionsKeys(entry.id, skipped) && !lore().beforeProbability().isActive(entry.id)) {
+      reject(index, entry.id, 'scan_window', 'scan_window:outside_risu_window');
+      continue;
+    }
     if (decorators.length === 0) continue;
     // The host never sees placed entries, so their full activation is decided below.
     const placed = decorators.some((record) => INJECT_DECORATOR_NAMES.has(record.name)) || readPositionPtName(decorators) !== null;
@@ -721,10 +738,7 @@ export function runWorldInfoInterceptor(
       const activity = lore().beforeProbability();
       const failed = activity.isActive(entry.id) ? undefined : queries[activity.failedQuery(entry.id)];
       if (failed) {
-        disabled.push(entry.id);
-        disabledSet.add(entry.id);
-        reasonCounts[failed.name] = (reasonCounts[failed.name] ?? 0) + 1;
-        perEntry[index] = { entryId: entry.id, keep: false, reason: QUERY_FAILURES[failed.name]! };
+        reject(index, entry.id, failed.name, QUERY_FAILURES[failed.name]!);
         verbose?.(`entry=${entry.id} dec=${failed.name}(${failed.keys.join(',')}) keep=false`);
         continue;
       }

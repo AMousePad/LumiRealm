@@ -236,6 +236,10 @@ export function createLoreMatcher(input: LoreMatcherInput) {
     /** For entries whose probability the host rolls itself. */
     beforeProbability: (): LoreActivity => certain ??= evaluate(false),
     final: (): LoreActivity => rolled ??= rolls ? evaluate(true) : (certain ??= evaluate(false)),
+    mentionsKeys(id: string, texts: readonly string[]): boolean {
+      const item = prepared.get(id);
+      return item !== undefined && [item.primary, ...item.secondary].some(query => matches(query, item.mode, texts.map(textOf), NO_RECURSION));
+    },
 
   };
 }
