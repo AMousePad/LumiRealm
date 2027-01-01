@@ -263,3 +263,20 @@ describe('createViewerAssembly: assembleCharacter', () => {
     expect(result).not.toBeNull();
   });
 });
+
+test('overlapping reads are stamped in the order they started', async () => {
+  let release = (): void => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  const { deps } = makeMockDeps({
+    readModule: async () => {
+      if (calls++ === 0) await gate;
+      return { module: { name: 'M' }, asset_index: {} } as never;
+    },
+  });
+  const va = createViewerAssembly(deps);
+  const first = va.assembleModule('m-1', 'u-1');
+  const second = await va.assembleModule('m-1', 'u-1');
+  release();
+  expect((await first)!.ts).toBeLessThan(second!.ts);
+});

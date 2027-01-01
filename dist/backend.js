@@ -37531,6 +37531,42 @@ function computeDefaultsText(cardDefaults, masterText, legacyOverrides) {
   }
   return { defaultVariablesText: serializeDefaultsToText(cardDefaults), defaultVariablesUserEdited: false };
 }
+function readWorldBookEntry(raw) {
+  const { id, key, content, comment, disabled, constant, order_value: orderValue, priority, position, depth, extensions } = raw;
+  if (typeof id !== "string")
+    return null;
+  return {
+    id,
+    key: (Array.isArray(key) ? key : [key]).filter((x) => typeof x === "string"),
+    content: typeof content === "string" ? content : "",
+    ...typeof comment === "string" ? { comment } : {},
+    ...typeof disabled === "boolean" ? { disabled } : {},
+    ...typeof constant === "boolean" ? { constant } : {},
+    ...typeof orderValue === "number" ? { orderValue } : {},
+    ...typeof priority === "number" ? { priority } : {},
+    ...typeof position === "number" ? { position } : {},
+    ...typeof depth === "number" ? { depth } : {},
+    extensions: extensions && typeof extensions === "object" && !Array.isArray(extensions) ? extensions : null
+  };
+}
+function toViewerLoreEntry({ extensions, ...entry }, translate) {
+  const ext = extensions ?? {};
+  const arrayIndex = ext["_risu_array_index"];
+  const risuMode = ext["risu_mode"];
+  const folder = ext["risu_folder"];
+  const sourceHash = ext["_risu_source_hash"];
+  const translatedComment = typeof sourceHash === "string" ? translate(sourceHash) : undefined;
+  return {
+    ...entry,
+    arrayIndex: typeof arrayIndex === "number" ? arrayIndex : null,
+    fromRisu: typeof sourceHash === "string",
+    ...typeof risuMode === "string" ? { risuMode } : {},
+    ...risuMode === "folder" && entry.key[0] ? { risuFolderKey: entry.key[0] } : {},
+    ...typeof folder === "string" && folder.length > 0 ? { risuFolderRef: folder } : {},
+    ...typeof sourceHash === "string" ? { sourceHash } : {},
+    ...translatedComment !== undefined ? { translatedComment } : {}
+  };
+}
 function buildCharacterViewerData(input) {
   const triggers = [];
   const trArr = input.data.payload.triggers;
@@ -37560,40 +37596,7 @@ function buildCharacterViewerData(input) {
   for (const wb of input.worldBooks ?? []) {
     if (wb.entries.length === 0)
       continue;
-    const entries = wb.entries.map((e) => {
-      const ext = e.extensions ?? {};
-      const arrIdxRaw = ext["_risu_array_index"];
-      const arrayIndex = typeof arrIdxRaw === "number" ? arrIdxRaw : null;
-      const fromRisu = typeof ext["_risu_source_hash"] === "string";
-      const risuModeRaw = ext["risu_mode"];
-      const risuMode = typeof risuModeRaw === "string" ? risuModeRaw : undefined;
-      const risuFolderRaw = ext["risu_folder"];
-      const risuFolderRef = typeof risuFolderRaw === "string" && risuFolderRaw.length > 0 ? risuFolderRaw : undefined;
-      const risuFolderKey = risuMode === "folder" && e.key.length > 0 && e.key[0].length > 0 ? e.key[0] : undefined;
-      const sourceHashRaw = ext["_risu_source_hash"];
-      const sourceHash = typeof sourceHashRaw === "string" ? sourceHashRaw : undefined;
-      const translatedComment = sourceHash !== undefined ? input.translatedCommentBySourceHash?.get(sourceHash) : undefined;
-      const built = {
-        id: e.id,
-        key: e.key,
-        content: e.content,
-        ...e.comment !== undefined ? { comment: e.comment } : {},
-        ...e.disabled !== undefined ? { disabled: e.disabled } : {},
-        ...e.constant !== undefined ? { constant: e.constant } : {},
-        arrayIndex,
-        ...e.orderValue !== undefined ? { orderValue: e.orderValue } : {},
-        ...e.priority !== undefined ? { priority: e.priority } : {},
-        ...e.position !== undefined ? { position: e.position } : {},
-        ...e.depth !== undefined ? { depth: e.depth } : {},
-        fromRisu,
-        ...risuMode !== undefined ? { risuMode } : {},
-        ...risuFolderKey !== undefined ? { risuFolderKey } : {},
-        ...risuFolderRef !== undefined ? { risuFolderRef } : {},
-        ...sourceHash !== undefined ? { sourceHash } : {},
-        ...translatedComment !== undefined ? { translatedComment } : {}
-      };
-      return built;
-    });
+    const entries = wb.entries.map((e) => toViewerLoreEntry(e, (hash) => input.translatedCommentBySourceHash?.get(hash)));
     sortLorebookEntries(entries);
     const tx = input.translatedGroupNameByWbId?.get(wb.id);
     const moduleId = input.moduleIdByWbId?.get(wb.id);
@@ -37665,30 +37668,13 @@ function buildModuleViewerData(input) {
   const moduleName = typeof m.name === "string" && m.name.length > 0 ? m.name : env.id;
   const lang = "en";
   const moduleLore = env.translations?.[lang]?.lorebook;
+  const translatedComment = (sourceHash) => moduleLore?.[sourceHash]?.comment;
   const lorebookEntries = [];
   if (input.worldBook && input.worldBook.entries.length > 0) {
-    for (const e of input.worldBook.entries) {
-      const ext = e.extensions ?? {};
-      const sourceHashRaw = ext["_risu_source_hash"];
-      const sourceHash = typeof sourceHashRaw === "string" ? sourceHashRaw : undefined;
-      const translatedComment = sourceHash !== undefined && moduleLore ? moduleLore[sourceHash]?.comment : undefined;
-      const arrIdxRaw = ext["_risu_array_index"];
-      const arrayIndex = typeof arrIdxRaw === "number" ? arrIdxRaw : null;
-      lorebookEntries.push({
-        id: e.id,
-        key: e.key,
-        content: e.content,
-        ...e.comment !== undefined ? { comment: e.comment } : {},
-        ...e.disabled !== undefined ? { disabled: e.disabled } : {},
-        ...e.constant !== undefined ? { constant: e.constant } : {},
-        arrayIndex,
-        ...sourceHash !== undefined ? { sourceHash, fromRisu: true } : {},
-        ...translatedComment !== undefined ? { translatedComment } : {}
-      });
-    }
+    lorebookEntries.push(...input.worldBook.entries.map((e) => toViewerLoreEntry(e, translatedComment)));
     sortLorebookEntries(lorebookEntries);
   } else if (Array.isArray(m.lorebook)) {
-    const projectedHashByIndex = new Map;
+    const projectedByIndex = new Map;
     const valid = [];
     const validIndexes = [];
     for (let i = 0;i < m.lorebook.length; i++) {
@@ -37703,33 +37689,24 @@ function buildModuleViewerData(input) {
     }
     if (valid.length > 0) {
       const projected = mapLoreBookWithStats(valid, { worldBookId: "module-viewer" }).entries;
-      for (let j = 0;j < projected.length; j++) {
-        const ext = projected[j].extensions;
-        const hash = ext?.["_risu_source_hash"];
-        if (typeof hash === "string") {
-          projectedHashByIndex.set(validIndexes[j], hash);
-        }
+      for (const [j, entry] of projected.entries()) {
+        const index = validIndexes[j];
+        const fetched = readWorldBookEntry({ ...entry, id: `mod-lore-${index}` });
+        if (fetched)
+          projectedByIndex.set(index, toViewerLoreEntry(fetched, translatedComment));
       }
     }
     for (let i = 0;i < m.lorebook.length; i++) {
       const e = m.lorebook[i];
       if (!e || typeof e !== "object")
         continue;
-      const eo = e;
-      const keyRaw = eo["key"];
-      const key = Array.isArray(keyRaw) ? keyRaw.filter((x) => typeof x === "string") : typeof keyRaw === "string" ? [keyRaw] : [];
-      const sourceHash = projectedHashByIndex.get(i);
-      const translatedComment = sourceHash !== undefined && moduleLore ? moduleLore[sourceHash]?.comment : undefined;
-      lorebookEntries.push({
-        id: `mod-lore-${i}`,
-        key,
-        content: typeof eo["content"] === "string" ? eo["content"] : "",
-        ...typeof eo["comment"] === "string" ? { comment: eo["comment"] } : {},
-        ...typeof eo["disabled"] === "boolean" ? { disabled: eo["disabled"] } : {},
-        ...typeof eo["constant"] === "boolean" ? { constant: eo["constant"] } : {},
-        ...sourceHash !== undefined ? { sourceHash, fromRisu: true } : {},
-        ...translatedComment !== undefined ? { translatedComment } : {}
-      });
+      const projected = projectedByIndex.get(i);
+      if (projected) {
+        lorebookEntries.push(projected);
+        continue;
+      }
+      const { extensions: _, ...fields } = readWorldBookEntry({ ...e, id: `mod-lore-${i}` });
+      lorebookEntries.push(fields);
     }
   }
   const translatedModuleName = env.translations?.[lang]?.name;
@@ -37829,6 +37806,8 @@ var init_viewer_data = __esm(() => {
 
 // src/state/viewer/viewer-assembly.ts
 function createViewerAssembly(deps) {
+  let lastStart = 0;
+  const stamp = () => lastStart = Math.max(lastStart + 1, Date.now());
   async function buildTranslatedGroupNameByWbId(characterName, data, worldBooks, userId) {
     const out = new Map;
     const moduleWbMap = data.user_overrides.attached_module_world_books ?? {};
@@ -37893,26 +37872,9 @@ function createViewerAssembly(deps) {
     while (true) {
       const page = await deps.listWorldBookEntries(wbId, { limit: 200, offset, userId });
       for (const e of page.data) {
-        const ee = e;
-        const id = typeof ee["id"] === "string" ? ee["id"] : null;
-        if (id === null)
-          continue;
-        const keyRaw = ee["key"];
-        const key = Array.isArray(keyRaw) ? keyRaw.filter((x) => typeof x === "string") : typeof keyRaw === "string" ? [keyRaw] : [];
-        const ext = ee["extensions"] && typeof ee["extensions"] === "object" && !Array.isArray(ee["extensions"]) ? ee["extensions"] : null;
-        entries.push({
-          id,
-          key,
-          content: typeof ee["content"] === "string" ? ee["content"] : "",
-          ...typeof ee["comment"] === "string" ? { comment: ee["comment"] } : {},
-          ...typeof ee["disabled"] === "boolean" ? { disabled: ee["disabled"] } : {},
-          ...typeof ee["constant"] === "boolean" ? { constant: ee["constant"] } : {},
-          ...typeof ee["order_value"] === "number" ? { orderValue: ee["order_value"] } : {},
-          ...typeof ee["priority"] === "number" ? { priority: ee["priority"] } : {},
-          ...typeof ee["position"] === "number" ? { position: ee["position"] } : {},
-          ...typeof ee["depth"] === "number" ? { depth: ee["depth"] } : {},
-          extensions: ext
-        });
+        const entry = readWorldBookEntry(e);
+        if (entry)
+          entries.push(entry);
       }
       if (page.data.length < 200)
         break;
@@ -37942,6 +37904,7 @@ function createViewerAssembly(deps) {
     return out;
   }
   async function assembleCharacter(characterId, userId) {
+    const ts = stamp();
     const fetched = await deps.readLumirealm(characterId, userId);
     if (!fetched || !fetched.data)
       return null;
@@ -37956,6 +37919,7 @@ function createViewerAssembly(deps) {
         moduleIdByWbId.set(wbId, moduleId);
     }
     return buildCharacterViewerData({
+      ts,
       characterId,
       characterName: fetched.character.name,
       data: fetched.data,
@@ -37968,6 +37932,7 @@ function createViewerAssembly(deps) {
     });
   }
   async function assembleModule(moduleId, userId) {
+    const ts = stamp();
     const env = await deps.readModule(moduleId, userId);
     if (!env)
       return null;
@@ -37980,7 +37945,7 @@ function createViewerAssembly(deps) {
         deps.log.warn(`assembleModule: fetch wb=${wbId} failed for module=${moduleId}: ${deps.errMsg(err)}`);
       }
     }
-    return buildModuleViewerData({ envelope: env, ...worldBook ? { worldBook } : {} });
+    return buildModuleViewerData({ ts, envelope: env, ...worldBook ? { worldBook } : {} });
   }
   return { assembleCharacter, assembleModule };
 }

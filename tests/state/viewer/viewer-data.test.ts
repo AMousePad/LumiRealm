@@ -459,6 +459,33 @@ describe('buildModuleViewerData — lorebook', () => {
   });
 });
 
+describe('buildModuleViewerData — lorebook structure', () => {
+  const folderKey = '\uf000folder:f1';
+  const lorebook = [
+    { key: folderKey, id: 'f1', mode: 'folder', comment: 'Folder', content: '', insertorder: 5 },
+    { key: 'k', mode: 'normal', comment: 'Child', content: 'c', insertorder: 7, folder: folderKey },
+  ];
+  const env = moduleEnvelope({ module: { id: 'mod-A', name: 'M', description: '', lorebook } as never });
+
+  test('envelope entries keep their folders and order', () => {
+    const [folder, child] = buildModuleViewerData({ envelope: env }).lorebook[0]!.entries;
+    expect(folder).toMatchObject({ id: 'mod-lore-0', risuMode: 'folder', risuFolderKey: folderKey, fromRisu: true });
+    expect(child).toMatchObject({ id: 'mod-lore-1', risuMode: 'normal', risuFolderRef: folderKey, orderValue: 7, position: 0 });
+  });
+
+  test('installed entries carry the same fields, and user additions are marked', () => {
+    const worldBook = { id: 'wb', name: 'M', entries: [
+      { id: 'e0', key: [folderKey], content: '', extensions: { _risu_array_index: 0, _risu_source_hash: 'h0', risu_mode: 'folder' } },
+      { id: 'e1', key: ['k'], content: 'c', orderValue: 7, position: 4, depth: 2, extensions: { _risu_array_index: 1, _risu_source_hash: 'h1', risu_folder: folderKey } },
+      { id: 'own', key: ['x'], content: 'mine', extensions: null },
+    ] };
+    const [folder, child, own] = buildModuleViewerData({ envelope: env, worldBook }).lorebook[0]!.entries;
+    expect(folder).toMatchObject({ risuMode: 'folder', risuFolderKey: folderKey, fromRisu: true });
+    expect(child).toMatchObject({ risuFolderRef: folderKey, orderValue: 7, position: 4, depth: 2 });
+    expect(own).toMatchObject({ id: 'own', fromRisu: false });
+  });
+});
+
 describe('buildModuleViewerData — regex', () => {
   test('module.regex → ViewerRegexEntry tagged with envelope moduleId', () => {
     const env = moduleEnvelope({

@@ -3,6 +3,7 @@ import type { LumirealmCharacterData } from '../../core/payload/types.js';
 import {
   buildCharacterViewerData,
   buildModuleViewerData,
+  readWorldBookEntry,
   type FetchedWorldBook,
   type FetchedWorldBookEntry,
 } from './viewer-data.js';
@@ -44,6 +45,10 @@ export interface ViewerAssembly {
 }
 
 export function createViewerAssembly(deps: ViewerAssemblyDeps): ViewerAssembly {
+  let lastStart = 0;
+  /** Assemblies overlap, so each is stamped when it starts to read: the later stamp never holds older data. */
+  const stamp = (): number => lastStart = Math.max(lastStart + 1, Date.now());
+
   async function buildTranslatedGroupNameByWbId(
     characterName: string,
     data: LumirealmCharacterData,
@@ -118,29 +123,8 @@ export function createViewerAssembly(deps: ViewerAssemblyDeps): ViewerAssembly {
     while (true) {
       const page = await deps.listWorldBookEntries(wbId, { limit: 200, offset, userId });
       for (const e of page.data) {
-        const ee = e as unknown as Record<string, unknown>;
-        const id = typeof ee['id'] === 'string' ? ee['id'] : null;
-        if (id === null) continue;
-        const keyRaw = ee['key'];
-        const key = Array.isArray(keyRaw)
-          ? keyRaw.filter((x): x is string => typeof x === 'string')
-          : typeof keyRaw === 'string' ? [keyRaw] : [];
-        const ext = ee['extensions'] && typeof ee['extensions'] === 'object' && !Array.isArray(ee['extensions'])
-          ? ee['extensions'] as Record<string, unknown>
-          : null;
-        entries.push({
-          id,
-          key,
-          content: typeof ee['content'] === 'string' ? ee['content'] : '',
-          ...(typeof ee['comment'] === 'string' ? { comment: ee['comment'] } : {}),
-          ...(typeof ee['disabled'] === 'boolean' ? { disabled: ee['disabled'] } : {}),
-          ...(typeof ee['constant'] === 'boolean' ? { constant: ee['constant'] } : {}),
-          ...(typeof ee['order_value'] === 'number' ? { orderValue: ee['order_value'] } : {}),
-          ...(typeof ee['priority'] === 'number' ? { priority: ee['priority'] } : {}),
-          ...(typeof ee['position'] === 'number' ? { position: ee['position'] } : {}),
-          ...(typeof ee['depth'] === 'number' ? { depth: ee['depth'] } : {}),
-          extensions: ext,
-        });
+        const entry = readWorldBookEntry(e as Record<string, unknown>);
+        if (entry) entries.push(entry);
       }
       if (page.data.length < 200) break;
       offset += 200;
@@ -176,6 +160,7 @@ export function createViewerAssembly(deps: ViewerAssemblyDeps): ViewerAssembly {
   }
 
   async function assembleCharacter(characterId: string, userId: string): Promise<ViewerData | null> {
+    const ts = stamp();
     const fetched = await deps.readLumirealm(characterId, userId);
     if (!fetched || !fetched.data) return null;
     const fetchWarnings: string[] = [];
@@ -193,6 +178,7 @@ export function createViewerAssembly(deps: ViewerAssemblyDeps): ViewerAssembly {
       if (typeof wbId === 'string') moduleIdByWbId.set(wbId, moduleId);
     }
     return buildCharacterViewerData({
+      ts,
       characterId,
       characterName: fetched.character.name,
       data: fetched.data,
@@ -206,6 +192,7 @@ export function createViewerAssembly(deps: ViewerAssemblyDeps): ViewerAssembly {
   }
 
   async function assembleModule(moduleId: string, userId: string): Promise<ViewerData | null> {
+    const ts = stamp();
     const env = await deps.readModule(moduleId, userId);
     if (!env) return null;
     let worldBook: FetchedWorldBook | undefined;
@@ -216,7 +203,7 @@ export function createViewerAssembly(deps: ViewerAssemblyDeps): ViewerAssembly {
         deps.log.warn(`assembleModule: fetch wb=${wbId} failed for module=${moduleId}: ${deps.errMsg(err)}`);
       }
     }
-    return buildModuleViewerData({ envelope: env as never, ...(worldBook ? { worldBook } : {}) });
+    return buildModuleViewerData({ ts, envelope: env as never, ...(worldBook ? { worldBook } : {}) });
   }
 
   return { assembleCharacter, assembleModule };
