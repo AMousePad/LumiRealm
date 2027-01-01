@@ -29,6 +29,7 @@ import {
 } from './runtime/lorebook.js';
 import { makeDisplayStateApi } from './runtime/display-state.js';
 import { makeLuaRequest } from './runtime/request.js';
+import { isNaiCharacterList, naiCharacterRequest, orientResolution } from './runtime/nai-characters.js';
 import { runLLM as _runLLM, parseLuaPromptArg, axLLMMode, AX_LLM_MODES } from './runtime/llm.js';
 import {
   extractRegex,
@@ -1303,6 +1304,14 @@ export async function makeRisuTriggerRuntime(
             callerParameters = optionsVal as Record<string, unknown>;
           }
 
+          const { orientation, characters, use_coords, name, ...callerRest } = callerParameters ?? {};
+          if (orientation !== undefined && orientation !== 'landscape' && orientation !== 'portrait') {
+            return 'Error: Image orientation must be landscape or portrait, received ' + String(orientation);
+          }
+          if (!isNaiCharacterList(characters)) return 'Error: Image characters must be a list with no gaps or named keys';
+          const novelAiRequest = naiCharacterRequest({ characters, use_coords });
+          const imageName = typeof name === 'string' && name ? name : undefined;
+
           const baseParameters: Record<string, unknown> = {};
           if (naiSettings) {
             if (naiSettings.resolution) baseParameters.resolution = naiSettings.resolution;
@@ -1319,10 +1328,8 @@ export async function makeRisuTriggerRuntime(
             }
           }
 
-          const parameters = {
-            ...baseParameters,
-            ...(callerParameters || {}),
-          };
+          const parameters: Record<string, unknown> = { ...baseParameters, ...callerRest };
+          if (orientation !== undefined && parameters.resolution !== undefined) parameters.resolution = orientResolution(parameters.resolution, orientation);
           if (typeof parameters.seed === 'number' && parameters.seed < 0) {
             delete parameters.seed;
           }
@@ -1337,12 +1344,13 @@ export async function makeRisuTriggerRuntime(
             ...(imageConnectionId ? { connectionId: imageConnectionId } : {}),
             ...(imageModelOverride ? { model: imageModelOverride } : (naiSettings?.model ? { model: naiSettings.model } : {})),
             ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+            ...(novelAiRequest ? { novelAiRequest } : {}),
           });
           let imageId: string | undefined;
           if (typeof res === 'string') {
             if (res.startsWith('data:')) {
               if (api.images?.uploadFromDataUrl) {
-                const up = await api.images.uploadFromDataUrl(res);
+                const up = await api.images.uploadFromDataUrl(res, imageName);
                 imageId = typeof up === 'string' ? up : up?.id;
               }
             } else {
@@ -1353,7 +1361,7 @@ export async function makeRisuTriggerRuntime(
             if (r.imageId) {
               imageId = r.imageId;
             } else if (r.imageDataUrl && api.images?.uploadFromDataUrl) {
-              const up = await api.images.uploadFromDataUrl(r.imageDataUrl);
+              const up = await api.images.uploadFromDataUrl(r.imageDataUrl, imageName);
               imageId = typeof up === 'string' ? up : up?.id;
             }
           }

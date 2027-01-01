@@ -16656,8 +16656,12 @@ var init_metadata = __esm(() => {
     return makeArray(ctx.character.additionalAssets.map((a) => a.name));
   }, "JSON array of additional asset names. '' for group characters.");
   register11("prefillsupported", (ctx) => {
-    return ctx.aiModel.startsWith("claude") ? "1" : "0";
-  }, "'1' if the current AI model id starts with 'claude' (Claude supports prefill).");
+    if (!ctx.aiModel.startsWith("claude"))
+      return "0";
+    const version = /^claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(ctx.aiModel);
+    const major = Number(version?.[1] ?? 0);
+    return major > 4 || major === 4 && Number(version?.[2] ?? 0) >= 6 ? "0" : "1";
+  }, "'1' if the current AI model is a Claude model that accepts a prefilled reply.");
   register11("file", (ctx, a) => {
     const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
     if (visualize)
@@ -21482,7 +21486,6 @@ var init_request = __esm(() => {
   _logRequest = makeSafeLogger("runtime.lua.request");
   _clock = Date.now;
 });
-
 // src/interpreter/runtime/llm.ts
 var _log2, AX_LLM_MODES;
 var init_llm = __esm(() => {
@@ -28508,13 +28511,20 @@ ${instruction}` }
   {
     host.imageGen = {
       async generate(prompt, opts) {
+        let parameters = opts?.parameters;
+        if (opts?.novelAiRequest) {
+          const connections = await spindle.imageGen.listConnections(uid);
+          const connection = connections.find((row) => opts.connectionId ? row.id === opts.connectionId : row.is_default);
+          if (connection?.provider === "novelai")
+            parameters = { ...parameters, rawRequestOverride: JSON.stringify(opts.novelAiRequest) };
+        }
         const input = {
           prompt,
           owner_chat_id: chatId,
           negativePrompt: opts?.negativePrompt,
           ...opts?.connectionId ? { connection_id: opts.connectionId } : {},
           ...opts?.model ? { model: opts.model } : {},
-          ...opts?.parameters ? { parameters: opts.parameters } : {},
+          ...parameters ? { parameters } : {},
           ...uid !== undefined ? { userId: uid } : {},
           ...opts?.includeDataUrl !== undefined ? { includeDataUrl: opts.includeDataUrl } : {}
         };

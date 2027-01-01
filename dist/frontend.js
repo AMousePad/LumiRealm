@@ -1532,8 +1532,12 @@ var init_metadata = __esm(() => {
     return makeArray(ctx.character.additionalAssets.map((a) => a.name));
   }, "JSON array of additional asset names. '' for group characters.");
   register11("prefillsupported", (ctx) => {
-    return ctx.aiModel.startsWith("claude") ? "1" : "0";
-  }, "'1' if the current AI model id starts with 'claude' (Claude supports prefill).");
+    if (!ctx.aiModel.startsWith("claude"))
+      return "0";
+    const version = /^claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(ctx.aiModel);
+    const major = Number(version?.[1] ?? 0);
+    return major > 4 || major === 4 && Number(version?.[2] ?? 0) >= 6 ? "0" : "1";
+  }, "'1' if the current AI model is a Claude model that accepts a prefilled reply.");
   register11("file", (ctx, a) => {
     const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
     if (visualize)
@@ -18714,6 +18718,37 @@ function makeLuaRequest(deps) {
   };
 }
 
+// src/interpreter/runtime/nai-characters.ts
+var position = (value) => typeof value === "number" && Number.isFinite(value) ? Math.min(0.9, Math.max(0, value)) : 0;
+var emphasis = (text) => text.replace(/\\([()])|[()]/g, (token, escaped) => escaped ?? (token === "(" ? "{" : "}"));
+function isNaiCharacterList(value) {
+  return value === undefined || Array.isArray(value) || typeof value === "object" && value !== null && Object.keys(value).length === 0;
+}
+function naiCharacterRequest(options) {
+  const characters = Array.isArray(options.characters) ? options.characters : [];
+  if (characters.length === 0)
+    return;
+  const rows = characters.map((character) => ({
+    prompt: emphasis(character?.prompt ?? ""),
+    negative: character?.negative ?? "",
+    center: { x: position(character?.x), y: position(character?.y) }
+  }));
+  const useCoords = typeof options.use_coords === "boolean" ? options.use_coords : rows.some(({ center }) => center.x !== 0 || center.y !== 0);
+  return { parameters: {
+    use_coords: useCoords,
+    characterPrompts: rows.map(({ prompt, negative, center }) => ({ prompt, uc: negative, center, enabled: true })),
+    v4_prompt: { caption: { char_captions: rows.map(({ prompt, center }) => ({ char_caption: prompt, centers: [center] })) }, use_coords: useCoords },
+    v4_negative_prompt: { caption: { char_captions: rows.map(({ negative, center }) => ({ char_caption: negative, centers: [center] })) } }
+  } };
+}
+function orientResolution(resolution, orientation) {
+  const edges = typeof resolution === "string" ? /^(\d+)x(\d+)$/.exec(resolution.trim()) : null;
+  if (!edges)
+    return resolution;
+  const [short, long] = [Number(edges[1]), Number(edges[2])].sort((a, b) => a - b);
+  return orientation === "landscape" ? `${long}x${short}` : `${short}x${long}`;
+}
+
 // src/interpreter/runtime/llm.ts
 var _log2 = makeSafeLogger("runtime.runLLM");
 async function runLLM(api, routing, value, model, _streaming) {
@@ -20401,6 +20436,14 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
           } else if (typeof optionsVal === "object" && optionsVal !== null) {
             callerParameters = optionsVal;
           }
+          const { orientation, characters, use_coords, name, ...callerRest } = callerParameters ?? {};
+          if (orientation !== undefined && orientation !== "landscape" && orientation !== "portrait") {
+            return "Error: Image orientation must be landscape or portrait, received " + String(orientation);
+          }
+          if (!isNaiCharacterList(characters))
+            return "Error: Image characters must be a list with no gaps or named keys";
+          const novelAiRequest = naiCharacterRequest({ characters, use_coords });
+          const imageName = typeof name === "string" && name ? name : undefined;
           const baseParameters = {};
           if (naiSettings) {
             if (naiSettings.resolution)
@@ -20425,10 +20468,9 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
               baseParameters.negativePrompt = naiSettings.negativePrompt;
             }
           }
-          const parameters = {
-            ...baseParameters,
-            ...callerParameters || {}
-          };
+          const parameters = { ...baseParameters, ...callerRest };
+          if (orientation !== undefined && parameters.resolution !== undefined)
+            parameters.resolution = orientResolution(parameters.resolution, orientation);
           if (typeof parameters.seed === "number" && parameters.seed < 0) {
             delete parameters.seed;
           }
@@ -20438,13 +20480,14 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
             ...effectiveNegativePrompt !== undefined ? { negativePrompt: effectiveNegativePrompt } : {},
             ...imageConnectionId ? { connectionId: imageConnectionId } : {},
             ...imageModelOverride ? { model: imageModelOverride } : naiSettings?.model ? { model: naiSettings.model } : {},
-            ...Object.keys(parameters).length > 0 ? { parameters } : {}
+            ...Object.keys(parameters).length > 0 ? { parameters } : {},
+            ...novelAiRequest ? { novelAiRequest } : {}
           });
           let imageId;
           if (typeof res === "string") {
             if (res.startsWith("data:")) {
               if (api.images?.uploadFromDataUrl) {
-                const up = await api.images.uploadFromDataUrl(res);
+                const up = await api.images.uploadFromDataUrl(res, imageName);
                 imageId = typeof up === "string" ? up : up?.id;
               }
             } else {
@@ -20455,7 +20498,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
             if (r.imageId) {
               imageId = r.imageId;
             } else if (r.imageDataUrl && api.images?.uploadFromDataUrl) {
-              const up = await api.images.uploadFromDataUrl(r.imageDataUrl);
+              const up = await api.images.uploadFromDataUrl(r.imageDataUrl, imageName);
               imageId = typeof up === "string" ? up : up?.id;
             }
           }

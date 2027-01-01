@@ -460,13 +460,19 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
   {
     (host as { imageGen?: HostApi['imageGen'] }).imageGen = {
       async generate(prompt: string, opts) {
+        let parameters = opts?.parameters;
+        if (opts?.novelAiRequest) {
+          const connections = await spindle.imageGen.listConnections(uid);
+          const connection = connections.find(row => opts.connectionId ? row.id === opts.connectionId : row.is_default);
+          if (connection?.provider === 'novelai') parameters = { ...parameters, rawRequestOverride: JSON.stringify(opts.novelAiRequest) };
+        }
         const input: Record<string, unknown> = {
           prompt,
           owner_chat_id: chatId,
           negativePrompt: opts?.negativePrompt,
           ...(opts?.connectionId ? { connection_id: opts.connectionId } : {}),
           ...(opts?.model ? { model: opts.model } : {}),
-          ...(opts?.parameters ? { parameters: opts.parameters } : {}),
+          ...(parameters ? { parameters } : {}),
           ...(uid !== undefined ? { userId: uid } : {}),
           ...(opts?.includeDataUrl !== undefined ? { includeDataUrl: opts.includeDataUrl } : {}),
         };

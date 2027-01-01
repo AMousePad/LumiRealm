@@ -152,6 +152,8 @@ export interface HostApi {
       connectionId?: string;
       model?: string;
       parameters?: Record<string, unknown>;
+      /** Raw request fields that only a NovelAI connection understands. */
+      novelAiRequest?: Record<string, unknown>;
       includeDataUrl?: boolean;
     }): Promise<{ imageId?: string; imageUrl?: string; imageDataUrl?: string } | string>;
   };
