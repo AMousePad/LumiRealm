@@ -114,6 +114,8 @@ export interface RepairApplyResult {
   readonly modulesReattached: number;
   /** (char, module) pairs where the module envelope was missing, scrubbed. Only set when applyForceRetranslate is true. */
   readonly modulesScrubbed: number;
+  /** One line per part that could not be repaired. */
+  readonly failures: readonly string[];
   readonly elapsedMs: number;
 }
 
@@ -455,7 +457,9 @@ export type FrontendToBackend =
   | { type: 'request_orphan_scan' }
   | { type: 'delete_orphan_assets'; imageIds: readonly string[] }
   | { type: 'request_repair_scan' }
-  | { type: 'apply_repair'; options: RepairApplyOptions }
+  | { type: 'apply_repair'; requestId: string; options: RepairApplyOptions }
+  // Asked after a reconnect, which drops the result of a repair that ended in between.
+  | { type: 'request_repair_result'; requestId: string }
   | { type: 'log_request_state' }
   | {
       type: 'log_set_state';

@@ -3,6 +3,7 @@ import { currentTask, finishTask, setButtonBusy, startTask } from '../busy.js';
 import { createChipMultiSelect, type ChipMultiSelectHandle, type ChipMultiSelectItem } from '../chip-multi-select.js';
 import type { FrontendLogger } from '../../log/frontend-log.js';
 import type { BackendToFrontend, FrontendToBackend, RepairApplyResult, RepairScanSummary } from '../../types/messages.js';
+import { newUuid } from '../../util/uuid.js';
 import type { Activity } from './activity.js';
 import { plural, sentence } from './controls.js';
 
@@ -13,6 +14,7 @@ const TASK_ID = 'repair';
 export interface RepairHandle {
   readonly root: HTMLElement;
   handleBackendMessage(msg: BackendToFrontend): void;
+  onReconnect(): void;
   destroy(): void;
 }
 
@@ -33,13 +35,16 @@ function resultText(result: RepairApplyResult, error: string | undefined): strin
     [result.modulesScrubbed, 'dangling reference', 'removed'],
   ] as const).filter(([count]) => count > 0).map(([count, noun, done]) => `${plural(count, noun)} ${done}`).join(', ');
   if (error !== undefined) return `Repair failed: ${sentence(error)}${details ? ` ${details}.` : ''}`;
-  return `Repair complete (${result.elapsedMs}ms): ${details ? `${details}.` : 'Nothing to repair.'}`;
+  const problems = result.failures.length;
+  return `${problems ? `Repair finished with ${plural(problems, 'problem')}` : 'Repair complete'} (${result.elapsedMs}ms): `
+    + (details ? `${details}.` : problems ? 'Nothing was repaired.' : 'Nothing to repair.');
 }
 
 export function mountRepair({ activity, sendToBackend, log }: RepairDeps): RepairHandle {
   const choices: Record<ChoiceKey, boolean> = {
     applyStaleCharRegex: true, applyStaleModuleRegex: true, applyDeadJournals: true, applyForceRetranslate: false,
   };
+  let requestId = '';
   let summary: RepairScanSummary | null = null;
   let cards: ChipMultiSelectHandle | null = null;
   let modules: ChipMultiSelectHandle | null = null;
@@ -189,15 +194,16 @@ export function mountRepair({ activity, sendToBackend, log }: RepairDeps): Repai
     status.textContent = 'Applying…';
     activity.set('repair-apply', true);
     // The backend reads missing id lists as "all", so both are always sent.
-    sendToBackend({ type: 'apply_repair', options: { ...choices, characterIds: [...cardIds()], moduleIds: [...moduleIds()] } });
+    requestId = newUuid();
+    sendToBackend({ type: 'apply_repair', requestId, options: { ...choices, characterIds: [...cardIds()], moduleIds: [...moduleIds()] } });
   }
 
   function onApplied(result: RepairApplyResult, error: string | undefined): void {
     log.info(`settings: repair result elapsed=${result.elapsedMs}ms${error ? ` error=${error}` : ''}`);
     clearBody();
-    const tone: Tone = error === undefined ? 'good' : 'bad';
+    const tone: Tone = error !== undefined ? 'bad' : result.failures.length > 0 ? 'warn' : 'good';
     status.textContent = '';
-    body.append(notice(resultText(result, error), { tone }));
+    body.append(notice(el('div', 'lr-stack lr-stack-tight', resultText(result, error), ...result.failures.map(failure => el('div', '', failure))), { tone }));
     finishTask(TASK_ID);
     activity.set('repair-apply', false);
     refresh();
@@ -210,7 +216,8 @@ export function mountRepair({ activity, sendToBackend, log }: RepairDeps): Repai
     root,
     handleBackendMessage(msg) {
       if (msg.type === 'repair_apply_result') onApplied(msg.result, msg.error);
-      else if (msg.type === 'repair_scan_result') {
+      // A scan that was asked for again after a reconnect can answer twice.
+      else if (msg.type === 'repair_scan_result' && !activity.running('repair-apply')) {
         log.info(`settings: repair scan result${msg.error ? ` error=${msg.error}` : ''}`);
         clearBody();
         if (msg.error) status.textContent = `Scan failed: ${sentence(msg.error)}`;
@@ -218,6 +225,10 @@ export function mountRepair({ activity, sendToBackend, log }: RepairDeps): Repai
         activity.set('repair-scan', false);
         refresh();
       }
+    },
+    onReconnect() {
+      if (activity.running('repair-apply')) sendToBackend({ type: 'request_repair_result', requestId });
+      if (activity.running('repair-scan')) sendToBackend({ type: 'request_repair_scan' });
     },
     destroy() { cards?.destroy(); modules?.destroy(); },
   };

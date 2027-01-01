@@ -16,6 +16,7 @@ export interface CleanupHandle {
   readonly root: HTMLElement;
   handleBackendMessage(msg: BackendToFrontend): void;
   reveal(): void;
+  onReconnect(): void;
   destroy(): void;
 }
 
@@ -188,12 +189,21 @@ export function mountCleanup({ activity, sendToBackend, log }: CleanupDeps): Cle
     root,
     handleBackendMessage(msg) {
       if (msg.type === 'orphan_scan_started') activity.set('orphan-scan', true);
-      else if (msg.type === 'orphan_scan_result') onScanResult(msg);
+      // A scan that was asked for again after a reconnect can answer twice.
+      else if (msg.type === 'orphan_scan_result' && !activity.running('orphan-delete')) onScanResult(msg);
       else if (msg.type === 'orphan_delete_result') onDeleteResult(msg);
     },
     reveal() {
       root.scrollIntoView?.({ block: 'start' });
       scan();
+    },
+    onReconnect() {
+      if (activity.running('orphan-scan')) sendToBackend({ type: 'request_orphan_scan' });
+      if (!activity.running('orphan-delete')) return;
+      submitted = null;
+      activity.set('orphan-delete', false);
+      scan();
+      status.textContent = `The connection dropped before the result of the deletion arrived. ${activity.running('orphan-scan') ? 'Scanning for what is left…' : 'Scan again to see what is left.'}`;
     },
     destroy() { grid?.destroy(); },
   };

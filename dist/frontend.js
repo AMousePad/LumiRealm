@@ -36383,7 +36383,7 @@ owner: ${orphan.ownerCharacterId}` : ""}`;
     handleBackendMessage(msg) {
       if (msg.type === "orphan_scan_started")
         activity.set("orphan-scan", true);
-      else if (msg.type === "orphan_scan_result")
+      else if (msg.type === "orphan_scan_result" && !activity.running("orphan-delete"))
         onScanResult(msg);
       else if (msg.type === "orphan_delete_result")
         onDeleteResult(msg);
@@ -36391,6 +36391,16 @@ owner: ${orphan.ownerCharacterId}` : ""}`;
     reveal() {
       root.scrollIntoView?.({ block: "start" });
       scan();
+    },
+    onReconnect() {
+      if (activity.running("orphan-scan"))
+        sendToBackend({ type: "request_orphan_scan" });
+      if (!activity.running("orphan-delete"))
+        return;
+      submitted = null;
+      activity.set("orphan-delete", false);
+      scan();
+      status.textContent = `The connection dropped before the result of the deletion arrived. ${activity.running("orphan-scan") ? "Scanning for what is left…" : "Scan again to see what is left."}`;
     },
     destroy() {
       grid?.destroy();
@@ -36973,7 +36983,8 @@ function resultText(result, error) {
   ].filter(([count]) => count > 0).map(([count, noun, done]) => `${plural2(count, noun)} ${done}`).join(", ");
   if (error !== undefined)
     return `Repair failed: ${sentence2(error)}${details ? ` ${details}.` : ""}`;
-  return `Repair complete (${result.elapsedMs}ms): ${details ? `${details}.` : "Nothing to repair."}`;
+  const problems = result.failures.length;
+  return `${problems ? `Repair finished with ${plural2(problems, "problem")}` : "Repair complete"} (${result.elapsedMs}ms): ` + (details ? `${details}.` : problems ? "Nothing was repaired." : "Nothing to repair.");
 }
 function mountRepair({ activity, sendToBackend, log }) {
   const choices = {
@@ -36982,6 +36993,7 @@ function mountRepair({ activity, sendToBackend, log }) {
     applyDeadJournals: true,
     applyForceRetranslate: false
   };
+  let requestId = "";
   let summary = null;
   let cards = null;
   let modules = null;
@@ -37132,14 +37144,15 @@ ${warnings}`.trim()))
       input.disabled = true;
     status.textContent = "Applying…";
     activity.set("repair-apply", true);
-    sendToBackend({ type: "apply_repair", options: { ...choices, characterIds: [...cardIds()], moduleIds: [...moduleIds()] } });
+    requestId = newUuid();
+    sendToBackend({ type: "apply_repair", requestId, options: { ...choices, characterIds: [...cardIds()], moduleIds: [...moduleIds()] } });
   }
   function onApplied(result, error) {
     log.info(`settings: repair result elapsed=${result.elapsedMs}ms${error ? ` error=${error}` : ""}`);
     clearBody();
-    const tone = error === undefined ? "good" : "bad";
+    const tone = error !== undefined ? "bad" : result.failures.length > 0 ? "warn" : "good";
     status.textContent = "";
-    body.append(notice(resultText(result, error), { tone }));
+    body.append(notice(el("div", "lr-stack lr-stack-tight", resultText(result, error), ...result.failures.map((failure) => el("div", "", failure))), { tone }));
     finishTask(TASK_ID);
     activity.set("repair-apply", false);
     refresh();
@@ -37151,7 +37164,7 @@ ${warnings}`.trim()))
     handleBackendMessage(msg) {
       if (msg.type === "repair_apply_result")
         onApplied(msg.result, msg.error);
-      else if (msg.type === "repair_scan_result") {
+      else if (msg.type === "repair_scan_result" && !activity.running("repair-apply")) {
         log.info(`settings: repair scan result${msg.error ? ` error=${msg.error}` : ""}`);
         clearBody();
         if (msg.error)
@@ -37161,6 +37174,12 @@ ${warnings}`.trim()))
         activity.set("repair-scan", false);
         refresh();
       }
+    },
+    onReconnect() {
+      if (activity.running("repair-apply"))
+        sendToBackend({ type: "request_repair_result", requestId });
+      if (activity.running("repair-scan"))
+        sendToBackend({ type: "request_repair_scan" });
     },
     destroy() {
       cards?.destroy();
@@ -37352,6 +37371,8 @@ function mountSettings({ root, sendToBackend, log }) {
       log.info("settings: reconnected");
       store.resend();
       diagnostics.onReconnect();
+      cleanup.onReconnect();
+      repair.onReconnect();
       requestSettings();
     },
     destroy() {

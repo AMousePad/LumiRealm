@@ -170,3 +170,26 @@ describe('repair regex cleanup', () => {
     expect(result).toMatchObject({ modulesScrubbed: 1, modulesReattached: 0 });
   });
 });
+
+test('every part that fails is named in the result', async () => {
+  const messages: string[] = [];
+  const data = repairData(['module-1', 'module-2']);
+  const repair = createRepairOrchestrator({
+    listLumirealmCharacters: async () => [{ character: { id: 'char-a', name: 'A' }, data }],
+    retranslateCharacter: async () => ({ kind: 'failed', error: 'bad source', consentRequired: false }),
+    readModuleEnvelope: async (_userId: string, id: string) => {
+      if (id === 'module-2') throw new Error('unreadable');
+      return { id, module: { name: 'One' } } as ModuleEnvelope;
+    },
+    refreshAttachedModule: async () => { throw new Error('host down'); },
+    clearDeadJournals: async () => { throw new Error('disk full'); },
+    emitOperationProgress: (_user: string, _id: string, _phase: string, _title: string, message: string) => { messages.push(message); },
+    log: { info: () => {}, warn: () => {} },
+    errMsg: (error: unknown) => (error as Error).message,
+  } as unknown as RepairOrchestratorDeps);
+  const result = await repair.applyRepair('user-1', {
+    applyStaleCharRegex: false, applyStaleModuleRegex: false, applyDeadJournals: true, applyForceRetranslate: true,
+  });
+  expect(result.failures).toEqual(['Dead image journals: disk full', 'A: bad source', 'A, module One: host down', 'Module module-2: unreadable']);
+  expect(messages.at(-1)).toBe('Repair finished. Failed parts: 4.');
+});

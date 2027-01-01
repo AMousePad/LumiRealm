@@ -164,6 +164,8 @@ export function mountSettings({ root, sendToBackend, log }: PanelDeps): Settings
       log.info('settings: reconnected');
       store.resend();
       diagnostics.onReconnect();
+      cleanup.onReconnect();
+      repair.onReconnect();
       requestSettings();
     },
     destroy() {

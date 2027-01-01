@@ -100,7 +100,7 @@ test('consent failure reaches the existing repair error result instead of report
     scanRepairTargets: async () => { throw new Error('unused'); },
     applyRepair: repair.applyRepair, log, errMsg: (error) => error instanceof Error ? error.message : String(error),
   });
-  await handlers.apply_repair({ type: 'apply_repair', options: {
+  await handlers.apply_repair({ type: 'apply_repair', requestId: 'r', options: {
     applyStaleCharRegex: false, applyStaleModuleRegex: false, applyDeadJournals: false, applyForceRetranslate: true,
   } }, { userId: args.userId, send: (message) => { messages.push(message); }, log, errMsg: String });
   expect(messages).toHaveLength(1);

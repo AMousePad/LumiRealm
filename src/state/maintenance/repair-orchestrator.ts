@@ -18,6 +18,8 @@ interface ForceRetranslateResult {
 }
 
 interface ForceRetranslateOpts {
+  /** Receives what failed, and why. */
+  readonly fail: (what: string, err: unknown) => void;
   /** Omitted means every character, preserving the original repair behavior. */
   readonly characterIds?: readonly string[];
   /** Omitted means every attached module, preserving the original repair behavior. */
@@ -141,15 +143,9 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
 
   async function forceRetranslateAll(
     userId: string,
-    opts: ForceRetranslateOpts = {},
+    opts: ForceRetranslateOpts,
   ): Promise<ForceRetranslateResult> {
-    let entries: Awaited<ReturnType<typeof listLumirealmCharacters>>;
-    try {
-      entries = await listLumirealmCharacters(userId);
-    } catch (err) {
-      log.warn(`forceRetranslateAll: listLumirealmCharacters failed: ${errMsg(err)}`);
-      return { retranslated: 0, skippedLegacy: 0, modulesReattached: 0, modulesScrubbed: 0 };
-    }
+    const entries = await listLumirealmCharacters(userId);
     let retranslated = 0;
     let skippedLegacy = 0;
     let modulesReattached = 0;
@@ -179,7 +175,7 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
           const env = await readModuleEnvelope(userId, moduleId);
           return env ? { kind: 'found', env } : { kind: 'missing' };
         } catch (err) {
-          log.warn(`forceRetranslateAll: readModuleEnvelope(${moduleId}) threw: ${errMsg(err)}`);
+          opts.fail(`Module ${moduleId}`, err);
           return { kind: 'error' };
         }
       })();
@@ -209,11 +205,11 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
               skippedLegacy++;
             } else {
               if (result.consentRequired) throw new RisuConsentRequiredError(charName);
-              log.warn(`forceRetranslateAll: retranslateCharacter(${charId}) failed: ${result.error}`);
+              opts.fail(charName, result.error);
             }
           } catch (err) {
             if (err instanceof RisuConsentRequiredError) throw err;
-            log.warn(`forceRetranslateAll: retranslateCharacter(${charId}) threw: ${errMsg(err)}`);
+            opts.fail(charName, err);
           }
         }
         processed++;
@@ -235,7 +231,7 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
             await refreshAttachedModule(charId, lookup.env, userId);
             modulesReattached++;
           } catch (err) {
-            log.warn(`forceRetranslateAll: refreshAttachedModule(${charId}, ${moduleId}) failed: ${errMsg(err)}`);
+            opts.fail(`${charName}, module ${lookup.env.module.name || moduleId}`, err);
           }
         }
         processed++;
@@ -245,7 +241,7 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
           await scrubDanglingModuleRefs(charId, danglingIds, userId);
           modulesScrubbed += danglingIds.length;
         } catch (err) {
-          log.warn(`forceRetranslateAll: scrubDanglingModuleRefs(${charId}) failed: ${errMsg(err)}`);
+          opts.fail(`${charName}, references to missing modules`, err);
         }
       }
     }
@@ -264,6 +260,12 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
     let charactersSkippedLegacy = 0;
     let modulesReattached = 0;
     let modulesScrubbed = 0;
+    const failures: string[] = [];
+    const fail = (what: string, err: unknown): void => {
+      const reason = typeof err === 'string' ? err : errMsg(err);
+      log.warn(`applyRepair: ${what}: ${reason}`);
+      failures.push(`${what}: ${reason}`);
+    };
     const opId = `repair-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const opTitle = 'Repairing extension state';
     emitOperationProgress(userId, opId, 'started', opTitle, 'Sweeping stale rows…', 0);
@@ -274,7 +276,7 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
         staleCharRegexDeleted = await deleteRegexRows(userId, ids);
         log.info(`applyRepair: deleted ${staleCharRegexDeleted}/${ids.length} stale char regex`);
       } catch (err) {
-        log.warn(`applyRepair: stale char regex sweep failed: ${errMsg(err)}`);
+        fail('Stale character regex rows', err);
       }
     }
     if (options.applyStaleModuleRegex) {
@@ -283,7 +285,7 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
         const ids = await listStaleModuleRegexIds(userId);
         staleModuleRegexDeleted = await deleteRegexRows(userId, ids);
       } catch (err) {
-        log.warn(`applyRepair: stale module regex sweep failed: ${errMsg(err)}`);
+        fail('Stale module regex rows', err);
       }
     }
     if (options.applyDeadJournals) {
@@ -291,12 +293,13 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
         emitOperationProgress(userId, opId, 'progress', opTitle, 'Clearing dead journals…', 0.25);
         deadJournalsCleared = await clearDeadJournals(userId);
       } catch (err) {
-        log.warn(`applyRepair: dead journal clear failed: ${errMsg(err)}`);
+        fail('Dead image journals', err);
       }
     }
     if (options.applyForceRetranslate) {
       try {
         const r = await forceRetranslateAll(userId, {
+          fail,
           ...(options.characterIds !== undefined ? { characterIds: options.characterIds } : {}),
           ...(options.moduleIds !== undefined ? { moduleIds: options.moduleIds } : {}),
           onProgress: (processed, total, name) => {
@@ -322,10 +325,10 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
           emitOperationProgress(userId, opId, 'error', opTitle, err.message, null, err.message);
           throw err;
         }
-        log.warn(`applyRepair: force retranslate failed: ${errMsg(err)}`);
+        fail('Force re-translate', err);
       }
     }
-    emitOperationProgress(userId, opId, 'done', opTitle, 'Repair complete.', 1);
+    emitOperationProgress(userId, opId, 'done', opTitle, failures.length > 0 ? `Repair finished. Failed parts: ${failures.length}.` : 'Repair complete.', 1);
     return {
       staleCharRegexDeleted,
       staleModuleRegexDeleted,
@@ -334,6 +337,7 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
       charactersSkippedLegacy,
       modulesReattached,
       modulesScrubbed,
+      failures,
       elapsedMs: Date.now() - t0,
     };
   }
