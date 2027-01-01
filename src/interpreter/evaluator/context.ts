@@ -1,7 +1,6 @@
 import { evaluate } from "./scanner.js";
 import { getCurrentTriggerId } from '../current-trigger-id.js';
 import type {
-  FunctionRegistry,
   LorebookEntry,
   Message,
   VarScope,
@@ -24,16 +23,6 @@ declare const spindle: import("lumiverse-spindle-types").SpindleAPI | undefined;
 
 const spindleGlobal: import("lumiverse-spindle-types").SpindleAPI | undefined =
   typeof spindle !== "undefined" ? spindle : undefined;
-
-function makeFunctionRegistry(): FunctionRegistry {
-  const table = new Map<string, { body: string; argNames: readonly string[] }>();
-  return {
-    define: (name, body, argNames) => { table.set(name, { body, argNames }); },
-    get: (name) => table.get(name) ?? null,
-    delete: (name) => { table.delete(name); },
-    has: (name) => table.has(name),
-  };
-}
 
 interface VarOverlay {
   readonly local: Map<string, string>;
@@ -219,18 +208,10 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
       }
       // Risu: unset returns "null", not "".
       // Character defaults shadow "null" on local scope.
-      if (scope === "global") return envGlobal[name] ?? "null";
-      const fromChat = envChat[name];
-      if (fromChat != null) return fromChat;
-      const fromLocal = envLocal[name];
-      if (fromLocal != null) return fromLocal;
-      if (Object.prototype.hasOwnProperty.call(defaults, name)) {
-        const fromDefaults = defaults[name];
-        if (fromDefaults !== undefined) return fromDefaults;
-      }
-      if (Object.prototype.hasOwnProperty.call(presetDefaults, name)) {
-        const fromPreset = presetDefaults[name];
-        if (fromPreset !== undefined) return fromPreset;
+      const layers = scope === "global" ? [envGlobal] : [envChat, envLocal, defaults, presetDefaults];
+      for (const layer of layers) {
+        const value = Object.hasOwn(layer, name) ? layer[name] : undefined;
+        if (value != null) return value;
       }
       return "null";
     },
@@ -392,7 +373,6 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
     screenHeight: Number(input.screenHeight ?? 0),
     commit,
     legacyMediaFindings: input.legacyMediaFindings === true,
-    callStack: 0,
     ...(input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {}),
     ...(input.positionPt ? { positionPt: input.positionPt } : {}),
     ...(input.cbsContext ? { cbsContext: true } : {}),
@@ -403,7 +383,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
   });
 }
 
-export function freshParserContext(base: Omit<EvaluatorCtx, 'functions' | 'tempVars'>): EvaluatorCtx {
+export function freshParserContext(base: Omit<EvaluatorCtx, 'tempVars'>): EvaluatorCtx {
   const temp = new Map<string, string>();
   const vars: EvaluatorCtx['vars'] = {
     get: (scope, name) => scope === 'temp' ? temp.get(name) ?? '' : base.vars.get(scope, name),
@@ -421,16 +401,6 @@ export function freshParserContext(base: Omit<EvaluatorCtx, 'functions' | 'tempV
       else base.vars.delete(scope, name);
     },
   };
-  const out: EvaluatorCtx = { ...base, vars, tempVars: {}, functions: makeFunctionRegistry() };
-  (out as { evaluate?: (text: string) => string }).evaluate = function (this: { callStack?: number }, text: string) {
-    if (typeof text !== "string" || text.length === 0) return "";
-    if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0) return text;
-    const nested = {
-      ...out, functions: makeFunctionRegistry(), ...(out.visualize === true ? { visualize: false } : {}),
-    };
-    const callStack = this.callStack ?? 0;
-    if (callStack > 1) this.callStack = callStack + 1;
-    return evaluate(text, nested, { callStack });
-  };
+  const out: EvaluatorCtx = { ...base, vars, tempVars: {}, evaluate: (text) => evaluate(text, out) };
   return out;
 }

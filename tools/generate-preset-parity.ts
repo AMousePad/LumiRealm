@@ -106,7 +106,12 @@ function resolvePosition(text: string, positions: Record<string, string>, maxDep
   return result.replace(re, '');
 }
 
-beforeAll(() => {
+beforeAll(async () => {
+  const rapidcbs = await import(${JSON.stringify(toPosix(join(risuDir, 'src/ts/parser/rapidcbs.ts')))});
+  const wasm = readFileSync(${JSON.stringify(toPosix(join(risuDir, 'node_modules/@panpka/rapidcbs/dist/rcbs.wasm')))});
+  if (!(await rapidcbs.initRapidCBS(wasm)) || !rapidcbs.isRapidCBSReady()) {
+    throw new Error('RapidCBS did not start, so RisuAI would fall back to its legacy parser');
+  }
   vi.useFakeTimers();
   vi.setSystemTime(new Date(payload.fixedClockMs));
   vi.spyOn(Math, 'random').mockReturnValue(payload.fixedRandom);
@@ -299,7 +304,12 @@ import * as processIndex from ${m('ts/process/index.svelte.ts')};
 
 const payload = JSON.parse(readFileSync(${JSON.stringify(toPosix(inputsPath))}, 'utf8'));
 
-beforeAll(() => {
+beforeAll(async () => {
+  const rapidcbs = await import(${JSON.stringify(toPosix(join(risuDir, 'src/ts/parser/rapidcbs.ts')))});
+  const wasm = readFileSync(${JSON.stringify(toPosix(join(risuDir, 'node_modules/@panpka/rapidcbs/dist/rcbs.wasm')))});
+  if (!(await rapidcbs.initRapidCBS(wasm)) || !rapidcbs.isRapidCBSReady()) {
+    throw new Error('RapidCBS did not start, so RisuAI would fall back to its legacy parser');
+  }
   vi.useFakeTimers();
   vi.setSystemTime(new Date(payload.fixedClockMs));
   vi.spyOn(Math, 'random').mockReturnValue(payload.fixedRandom);

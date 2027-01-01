@@ -18,14 +18,14 @@ function leaveVarLiteral(ctx: { commit: boolean; promptRegexLiteralVars?: boolea
   return !ctx.commit || ctx.promptRegexLiteralVars === true;
 }
 
-register("getvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""),
+register("getvar", (ctx, a) => ctx.vars.get("local", String(a[0])),
   "Reads a local chat variable. Empty string if unset.");
 
 register("setvar", (ctx, a, raw) => {
   const mode = setvarMode(ctx);
   if (mode === "hide") return "";
   if (mode === "literal") return `{{${raw}}}`;
-  ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
+  ctx.vars.set("local", String(a[0]), a[1] ?? "null");
   return "";
 }, "Sets a local chat variable.");
 
@@ -33,7 +33,7 @@ register("addvar", (ctx, a, raw) => {
   const mode = setvarMode(ctx);
   if (mode === "hide") return "";
   if (mode === "literal") return `{{${raw}}}`;
-  ctx.vars.add("local", a[0] ?? "", Number(a[1]));
+  ctx.vars.add("local", String(a[0]), Number(a[1]));
   return "";
 }, "Adds delta to a local chat variable (coerces current value to number).");
 
@@ -41,15 +41,15 @@ register("setdefaultvar", (ctx, a, raw) => {
   const mode = setvarMode(ctx);
   if (mode === "hide") return "";
   if (mode === "literal") return `{{${raw}}}`;
-  const name = a[0] ?? "";
+  const name = String(a[0]);
   const current = ctx.vars.get("local", name);
   if (!current || current === "null") {
-    ctx.vars.set("local", name, a[1] ?? "");
+    ctx.vars.set("local", name, a[1] ?? "null");
   }
   return "";
 }, "Sets a local chat variable only if its current value is the empty string (Risu falsy check).");
 
-register("getglobalvar", (ctx, a) => ctx.vars.get("global", a[0] ?? ""),
+register("getglobalvar", (ctx, a) => ctx.vars.get("global", String(a[0])),
   "Reads a global chat variable.");
 
 register("tempvar", (ctx, a) => ctx.tempVars[String(a[0])] ?? "",

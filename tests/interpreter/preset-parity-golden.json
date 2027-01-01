@@ -1,5 +1,5 @@
 {
-  "risuCommit": "7b2e80bdfd534dcf7a4eabc1f0907a552a448ac4",
+  "risuCommit": "d7eba892987eba60e12b33cd63ef6d8e993ee869",
   "tier1": {
     "dynamic_name_replace": "HeLLo",
     "dynamic_name_mixed_case": "HeLLo",
@@ -40,7 +40,7 @@
     "when_unknown_operator_fallback": "T|F",
     "when_modes_whitespace": "[  A  \n  B  ]|[\n  A\n]|[A\nB]",
     "when_legacy_false_short_circuits": "|",
-    "when_normal_false_eager_side_effect": "b|ran",
+    "when_normal_false_skips_untaken_arm": "b|",
     "when_multiline_else_nested": "innerB",
     "if_vs_if_pure_whitespace": "[A\nB]|[\n  A\n  B\n]",
     "if_leading_space_and_tail": "[]|[B]",
@@ -59,7 +59,7 @@
     "collision_join_array_first": "a, b, c",
     "collision_split_json_array": "[\"a\",\"b\",\"c\"]",
     "collision_startswith_endswith": "1|0|1|0",
-    "collision_date_time_iso": "2026-3-5|9:4:7|1772701447|2026|1970|1970",
+    "collision_date_time_iso": "2026-3-5|9:4:7|1772701447|2026|2023|2023",
     "collision_range_filter": "[\"1\",\"3\"]|[\"a\",\"b\"]|[\"a\",\"b\",\"a\"]|[\"a\",\"\",\"b\"]",
     "collision_pick_stable": "alpha|alpha|3",
     "collision_min_max_sum": "0|0|5|10",

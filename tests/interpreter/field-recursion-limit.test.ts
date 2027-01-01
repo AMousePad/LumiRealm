@@ -8,19 +8,10 @@ const render = (template: string, extra: Partial<RunPipelineInput> = {}): string
 
 const LIMIT = "ERROR: Call stack limit reached";
 
-test("a field that references itself stops at the call stack limit", () => {
-  expect(render("{{description}}", { character: { description: "A {{description}}" } }))
-    .toBe("A ".repeat(19) + LIMIT);
-});
-
-test("mutually recursive fields stop at the call stack limit", () => {
-  expect(render("{{description}}", { character: { description: "d{{personality}}", personality: "p{{description}}" } }))
-    .toBe("dp".repeat(9) + "d" + LIMIT);
-});
-
-test("branching self-references stay bounded", () => {
-  const out = render("{{description}}", { character: { description: "A {{description}} {{description}}" } });
-  expect(out.length).toBe(372161);
+test("unbounded recursion replaces the whole output with the error", () => {
+  expect(render("before {{description}}", { character: { description: "A {{description}}" } })).toBe(LIMIT);
+  expect(render("{{description}}", { character: { description: "d{{personality}}", personality: "p{{description}}" } })).toBe(LIMIT);
+  expect(render("{{description}}", { character: { description: "A {{description}} {{description}}" } })).toBe(LIMIT);
 });
 
 test("separate top-level field reads do not consume the limit", () => {

@@ -1,315 +1,276 @@
-// Port of Risu's risuChatParser. #each splices its expanded body back into the source for the main scan to
-// continue over, so do not replace it with recursion.
-
-import type { EvaluatorCtx, EvaluatorOptions, BlockMatch } from "./types.js";
-import { blockStartMatcher, blockEndMatcher } from "./scoped.js";
+import type { Block, EvaluatorBudget, EvaluatorCtx } from "./types.js";
+import { closeBlock, cropWhenArm, escapeDisplay, isOpaque, openBlock, trimLines } from "./scoped.js";
 import { legacyBlockMatcher } from "./legacy.js";
 import { parseArray } from "./parse-array.js";
 import { lookup } from "./dispatch.js";
 import { normalizeMacroName } from "../../core/cbs/index.js";
 
-const CALL_STACK_LIMIT = 20;
+const DEPTH_LIMIT = 10_000;
+const ALLOC_LIMIT = 64 << 20;
+const DEPTH_ERROR = "ERROR: Call stack limit reached";
+const ALLOC_ERROR = "ERROR: Allocation limit reached";
 
+class BudgetError extends Error {}
+
+interface Scope {
+  // null is an unclosed `{{`.
+  readonly block: Block | null;
+  text: string;
+}
+
+interface Frame {
+  source: string;
+  pointer: number;
+  readonly scopes: Scope[];
+  opaque: boolean;
+  readonly ctx: EvaluatorCtx;
+}
+
+type Functions = Map<string, string>;
 
 function splitMacroArgs(payload: string): { name: string; args: string[] } {
   const colon = payload.indexOf(":");
-  let parts: string[];
-  if (colon !== -1 && payload[colon + 1] === ":") {
-    parts = payload.split("::");
-  } else {
-    parts = payload.split(":");
-  }
+  const parts = payload.split(colon !== -1 && payload[colon + 1] === ":" ? "::" : ":");
   return { name: parts[0] ?? "", args: parts.slice(1) };
 }
 
-function tryCalcShortcut(payload: string, ctx: EvaluatorCtx): string | null {
-  if (!payload.startsWith("? ")) return null;
-  const expr = payload.substring(2);
-  const entry = lookup("calc");
+function spend(budget: EvaluatorBudget, units: number): void {
+  budget.alloc -= units;
+  // Negated so a NaN charge fails too.
+  if (!(budget.alloc >= 0)) throw new BudgetError(ALLOC_ERROR);
+}
+
+function callHandler(payload: string, name: string, args: string[], ctx: EvaluatorCtx): string | null {
+  const entry = lookup(name);
   if (!entry) return null;
   try {
-    return entry.handler(ctx, [expr], "calc::" + expr);
-  } catch {
+    return entry.handler(ctx, args, payload);
+  } catch (error) {
+    if (error instanceof BudgetError || isStackOverflow(error)) throw error;
     return null;
   }
 }
 
-function dispatchLeaf(
-  payload: string,
-  ctx: EvaluatorCtx,
-  callStack: number,
-): string | null {
-  const calc = tryCalcShortcut(payload, ctx);
-  if (calc !== null) return calc;
+function isStackOverflow(error: unknown): boolean {
+  return error instanceof RangeError && /call stack|too much recursion/i.test(error.message);
+}
+
+function dispatchLeaf(payload: string, ctx: EvaluatorCtx): string | null {
+  const isRaw = (text: string): boolean => text === `{{${payload}}}`;
+  if (payload.startsWith("? ")) return callHandler("calc::" + payload.slice(2), "calc", [payload.slice(2)], ctx);
 
   const { name, args } = splitMacroArgs(payload);
   const resolved = ctx.resolveLeaf?.(name, args, payload);
   if (resolved) {
-    return !resolved.terminal && resolved.text.includes('{{') && resolved.text !== `{{${payload}}}`
-      ? evaluate(resolved.text, ctx, { callStack }) : resolved.text;
+    return !resolved.terminal && resolved.text.includes("{{") && !isRaw(resolved.text)
+      ? evaluate(resolved.text, ctx) : resolved.text;
   }
-  const entry = lookup(name);
-  if (!entry) return null;
-
-  try {
-    const result = entry.handler(ctx, args, payload);
-    if (ctx.reparseMacroResults === true && typeof result === "string" && result.includes("{{") && result !== `{{${payload}}}`) {
-      return evaluate(result, ctx, { callStack });
-    }
-    return result;
-  } catch {
-    return null;
-  }
+  const result = callHandler(payload, name, args, ctx);
+  return ctx.reparseMacroResults === true && typeof result === "string" && result.includes("{{") && !isRaw(result)
+    ? evaluate(result, ctx) : result;
 }
 
 function rewindLastWord(root: string): string {
-  if (!root) return root;
   const trimmed = root.trimEnd();
-  let trimPointer = trimmed.length - 1;
-  for (; trimPointer >= 0; trimPointer--) {
-    const char = trimmed[trimPointer];
-    if (trimPointer === 0 || char === " " || char === "\n" || char === "\t") break;
-  }
-  if (trimPointer === -1) trimPointer = 0;
-  return trimmed.substring(0, trimPointer).trimEnd();
+  let at = trimmed.length - 1;
+  while (at > 0 && trimmed[at] !== " " && trimmed[at] !== "\n" && trimmed[at] !== "\t") at--;
+  return trimmed.slice(0, Math.max(at, 0)).trimEnd();
 }
 
 function rewindLastSentence(root: string): string {
-  if (!root) return root;
   const trimmed = root.trimEnd();
-  let trimPointer = trimmed.length - 1;
-  let sentenceEndFound = false;
-  for (; trimPointer >= 0; trimPointer--) {
-    const char = trimmed[trimPointer];
-    if (char === "." || char === "!" || char === "?" || char === "\n") {
-      sentenceEndFound = true;
-      break;
-    }
-    if (trimPointer === 0) break;
-  }
-  if (trimPointer === -1) trimPointer = 0;
-  else if (sentenceEndFound) trimPointer += 1;
-  return trimmed.substring(0, trimPointer).trimEnd();
+  let at = trimmed.length - 1;
+  while (at >= 0 && !".!?\n".includes(trimmed[at]!)) at--;
+  return trimmed.slice(0, at + 1).trimEnd();
 }
 
-export function evaluate(
-  template: string,
-  ctx: EvaluatorCtx,
-  opts: EvaluatorOptions = {},
-): string {
-  const calls = opts.calls ?? { count: opts.callStack ?? ctx.callStack ?? 0 };
-  const callStack = ++calls.count;
-  if (callStack > CALL_STACK_LIMIT) {
-    return "ERROR: Call stack limit reached";
-  }
-  const tempVars: EvaluatorCtx['tempVars'] = {};
-  const innerCtx: EvaluatorCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx) ?? null), ctx, {
-    callStack, tempVars,
+function newFrame(template: string, ctx: EvaluatorCtx, budget: EvaluatorBudget): Frame {
+  if (budget.depth >= DEPTH_LIMIT) throw new BudgetError(DEPTH_ERROR);
+  const source = template.replace(/<(user|char|bot)>/gi, "{{$1}}");
+  spend(budget, source.length);
+  budget.depth++;
+  const frameCtx: EvaluatorCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx) ?? null), ctx, {
+    budget,
+    tempVars: Object.create(null) as EvaluatorCtx["tempVars"],
+    evaluate: (text: string) => evaluate(text, frameCtx),
+    charge: (units: number) => spend(budget, units),
   });
+  return { source, pointer: 0, scopes: [{ block: null, text: "" }], opaque: false, ctx: frameCtx };
+}
 
-  let da = template.replace(/<(user|char|bot)>/gi, "{{$1}}");
+const top = (frame: Frame): Scope => frame.scopes[frame.scopes.length - 1]!;
 
-  let pointer = 0;
-  const nested: string[] = [""];
+function unwind(frame: Frame): string {
+  let out = frame.scopes[0]!.text;
+  for (const scope of frame.scopes.slice(1)) out += (scope.block ? "<" : "{{") + scope.text;
+  return out;
+}
 
-  const stackType: number[] = new Array(512).fill(0);
-  const pureModeNest = new Map<number, boolean>();
-  const blockNestType = new Map<number, BlockMatch>();
+function swapWhenArm(frame: Frame, when: Extract<Block, { type: "when" }>): void {
+  const { text } = frame.scopes.pop()!;
+  if (when.truthy) top(frame).text += cropWhenArm(text, when.keep, true, false);
+  frame.scopes.push({ block: { ...when, evaluated: !when.truthy }, text: "" });
+  frame.opaque = when.truthy;
+}
 
-  const isPureMode = () => pureModeNest.size > 0;
+function open(frame: Frame, tag: string): void {
+  const { block: current } = top(frame);
+  if (tag === ":else" && current?.type === "when" && current.truthy === current.evaluated) {
+    swapWhenArm(frame, current);
+    return;
+  }
+  if (frame.opaque) {
+    top(frame).text += `{{${tag}}}`;
+    if (tag !== ":else") frame.scopes.push({ block: { type: "marker" }, text: "" });
+    return;
+  }
+  const block = openBlock(tag, frame.ctx);
+  if (!block) {
+    top(frame).text += `{{${tag}}}`;
+    return;
+  }
+  frame.scopes.push({ block, text: "" });
+  frame.opaque = isOpaque(block);
+}
 
-  while (pointer < da.length) {
-    const ch = da[pointer]!;
-    switch (ch) {
-      case "{": {
-        if (da[pointer + 1] !== "{" && da[pointer + 1] !== "#") {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        nested.unshift("");
-        stackType[nested.length] = 1;
-        break;
-      }
-      case "#": {
-        if (
-          da[pointer + 1] !== "}"
-          || nested.length === 1
-          || stackType[nested.length] !== 1
-        ) {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        const dat = nested.shift()!;
-        const mc = legacyBlockMatcher(dat);
-        nested[0] += mc ?? `{#${dat}#}`;
-        break;
-      }
-      case "}": {
-        if (
-          da[pointer + 1] !== "}"
-          || nested.length === 1
-          || stackType[nested.length] !== 1
-        ) {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        const dat = nested.shift()!;
+function close(frame: Frame, tag: string, functions: Functions, budget: EvaluatorBudget): void {
+  const { block, text } = frame.scopes.pop()!;
+  const parent = top(frame);
+  if (block!.type === "marker") {
+    parent.text += `${text}{{${tag}}}`;
+    return;
+  }
+  frame.opaque = false;
+  if (block!.type === "function") {
+    functions.set(block!.name, text.trim());
+  } else if (block!.type === "each") {
+    // Spliced back into the source, so the items are parsed in place as part of this scan.
+    const items = expandEach(block!, text, budget);
+    frame.source = items + frame.source.slice(frame.pointer);
+    frame.pointer = 0;
+  } else if (block!.type === "pure-display") {
+    parent.text += escapeDisplay(text);
+  } else {
+    parent.text += closeBlock(text, block!);
+  }
+}
 
-        if (dat.startsWith("#") || dat.startsWith(":")) {
-          if (isPureMode()) {
-            nested[0] += `{{${dat}}}`;
-            if (dat !== ":else") {
-              nested.unshift("");
-              stackType[nested.length] = 6;
-            }
-            break;
-          }
-          const matchResult = blockStartMatcher(dat, innerCtx);
-          if (matchResult.type === "nothing") {
-            nested[0] += `{{${dat}}}`;
-            break;
-          }
-          nested.unshift("");
-          stackType[nested.length] = 5;
-          blockNestType.set(nested.length, matchResult);
-          if (
-            matchResult.type === "ignore"
-            || matchResult.type === "pure"
-            || matchResult.type === "each"
-            || matchResult.type === "function"
-            || matchResult.type === "pure-display"
-            || matchResult.type === "escape"
-          ) {
-            pureModeNest.set(nested.length, true);
-          }
-          break;
-        }
+function expandEach(block: Extract<Block, { type: "each" }>, text: string, budget: EvaluatorBudget): string {
+  const at = block.spec.lastIndexOf(" as ");
+  const cut = at === -1 ? block.spec.lastIndexOf(" ") : at;
+  if (cut === -1) return "";
+  const slot = `{{slot::${at === -1 ? block.spec.slice(cut + 1) : block.spec.slice(at + 4).trim()}}}`;
+  const body = block.keep ? text : trimLines(text);
+  let out = "";
+  for (const item of parseArray(block.spec.slice(0, cut))) {
+    const expanded = body.replaceAll(slot, typeof item === "string" ? item : JSON.stringify(item));
+    spend(budget, expanded.length);
+    out += expanded;
+  }
+  return block.keep ? out : out.trim();
+}
 
-        if (dat.startsWith("/") && !dat.startsWith("//")) {
-          if (stackType[nested.length] === 5) {
-            const blockType = blockNestType.get(nested.length)!;
-            if (
-              blockType.type === "ignore"
-              || blockType.type === "pure"
-              || blockType.type === "each"
-              || blockType.type === "function"
-              || blockType.type === "pure-display"
-              || blockType.type === "escape"
-            ) {
-              pureModeNest.delete(nested.length);
-            }
-            blockNestType.delete(nested.length);
-            const body = nested.shift()!;
-            const matchResult = blockEndMatcher(body, blockType);
+function functionBody(tag: string, functions: Functions): string | undefined {
+  const args = tag.split("::").slice(1);
+  let body = functions.get(args[0] ?? "");
+  if (body === undefined) return undefined;
+  for (const [i, arg] of args.entries()) body = body.replaceAll(`{{arg::${i}}}`, arg);
+  return body;
+}
 
-            if (blockType.type === "each") {
-              const type2 = blockType.type2 ?? "";
-              const asIndex = type2.lastIndexOf(" as ");
-              let sub: string;
-              let array: unknown[];
-              if (asIndex === -1) {
-                const subind = type2.lastIndexOf(" ");
-                if (subind === -1) {
-                  break;
-                }
-                sub = type2.substring(subind + 1);
-                array = parseArray(type2.substring(0, subind));
-              } else {
-                sub = type2.substring(asIndex + 4).trim();
-                array = parseArray(type2.substring(0, asIndex));
-              }
-              let added = "";
-              for (let i = 0; i < array.length; i++) {
-                const v = array[i];
-                const valueStr = typeof v === "string" ? v : JSON.stringify(v);
-                added += matchResult.replaceAll(`{{slot::${sub}}}`, valueStr);
-              }
-              const toInsert = blockType.mode === "keep" ? added : added.trim();
-              da = da.substring(0, pointer + 1) + toInsert + da.substring(pointer + 1);
-              break;
-            }
-            if (blockType.type === "function") {
-              const funcArg = blockType.funcArg ?? [];
-              innerCtx.functions.define(
-                funcArg[0] ?? "",
-                matchResult,
-                funcArg.slice(1),
-              );
-              break;
-            }
-            if (blockType.type === "ignore") {
-              break;
-            }
-            if (blockType.type === "pure-display") {
-              nested[0] += matchResult
-                .replaceAll("{{", "\\{\\{")
-                .replaceAll("}}", "\\}\\}");
-              break;
-            }
-            if (matchResult === "") break;
-            nested[0] += matchResult;
-            break;
-          }
-          if (stackType[nested.length] === 6) {
-            const sft = nested.shift()!;
-            nested[0] += sft + `{{${dat}}}`;
-            break;
-          }
-        }
+function run(template: string, ctx: EvaluatorCtx, budget: EvaluatorBudget): string {
+  const functions: Functions = new Map();
+  const frames = [newFrame(template, ctx, budget)];
+  const token = /\{[{#]|\}\}|#\}/g;
 
-        if (dat.startsWith("call::")) {
-          if (calls.count > CALL_STACK_LIMIT) {
-            nested[0] += "ERROR: Call stack limit reached";
-            break;
-          }
-          const argData = dat.split("::").slice(1);
-          const funcName = argData[0] ?? "";
-          const func = innerCtx.functions.get(funcName);
-          if (func) {
-            let data = func.body;
-            for (let i = 0; i < argData.length; i++) {
-              data = data.replaceAll(`{{arg::${i}}}`, argData[i] ?? "");
-            }
-            nested[0] += evaluate(data, innerCtx, { calls });
-            break;
-          }
-        }
+  const finish = (output: string): void => {
+    frames.pop();
+    budget.depth--;
+    const caller = frames[frames.length - 1];
+    if (caller) top(caller).text += output;
+  };
 
-        const leafName = normalizeMacroName(splitMacroArgs(dat).name);
-        if (!isPureMode() && leafName === "bkspc") {
-          nested[0] = rewindLastWord(nested[0] ?? "");
-          break;
-        }
-        if (!isPureMode() && leafName === "erase") {
-          nested[0] = rewindLastSentence(nested[0] ?? "");
-          break;
-        }
-
-        const mc = isPureMode() ? null : dispatchLeaf(dat, innerCtx, callStack);
-        if (mc == null) {
-          nested[0] += `{{${dat}}}`;
-        } else {
-          nested[0] += mc;
-        }
-        if (tempVars.__force_return__) return tempVars.__return__ ?? "null";
-        break;
-      }
-      default:
-        nested[0] += ch;
+  for (;;) {
+    const frame = frames[frames.length - 1]!;
+    token.lastIndex = frame.pointer;
+    const match = token.exec(frame.source);
+    if (!match) {
+      top(frame).text += frame.source.slice(frame.pointer);
+      const output = unwind(frame);
+      finish(output);
+      if (frames.length === 0) return output;
+      continue;
     }
-    pointer++;
-  }
+    top(frame).text += frame.source.slice(frame.pointer, match.index);
+    frame.pointer = match.index + 2;
 
-  if (nested.length === 1) {
-    return nested[0]!;
+    if (match[0][0] === "{") {
+      frame.scopes.push({ block: null, text: "" });
+      continue;
+    }
+    if (frame.scopes.length === 1 || top(frame).block) {
+      top(frame).text += match[0];
+      continue;
+    }
+    const tag = frame.scopes.pop()!.text;
+    const scope = top(frame);
+
+    if (match[0] === "#}") {
+      scope.text += legacyBlockMatcher(tag) ?? `{#${tag}#}`;
+      continue;
+    }
+    if (tag[0] === "#" || tag[0] === ":") {
+      open(frame, tag);
+      continue;
+    }
+    if (tag[0] === "/" && tag[1] !== "/" && scope.block) {
+      close(frame, tag, functions, budget);
+      continue;
+    }
+    if (frame.opaque) {
+      scope.text += `{{${tag}}}`;
+      continue;
+    }
+    if (tag.startsWith("call::")) {
+      const body = functionBody(tag, functions);
+      if (body === undefined) scope.text += `{{${tag}}}`;
+      else frames.push(newFrame(body, frame.ctx, budget));
+      continue;
+    }
+
+    const name = normalizeMacroName(splitMacroArgs(tag).name);
+    if (name === "bkspc" || name === "erase") {
+      scope.text = name === "bkspc" ? rewindLastWord(scope.text) : rewindLastSentence(scope.text);
+      continue;
+    }
+    const result = dispatchLeaf(tag, frame.ctx);
+    const { tempVars } = frame.ctx;
+    if (tempVars.__force_return__) {
+      const output = tempVars.__return__ ?? "null";
+      finish(output);
+      if (frames.length === 0) return output;
+      continue;
+    }
+    scope.text += result ?? `{{${tag}}}`;
+    spend(budget, result?.length ?? 0);
   }
-  let result = "";
-  while (nested.length > 1) {
-    const dat = (stackType[nested.length] === 1 ? "{{" : "<") + nested.shift()!;
-    result = dat + result;
+}
+
+export function evaluate(template: string, ctx: EvaluatorCtx): string {
+  if (typeof template !== "string" || !/\{[{#]|<(?:user|char|bot)>/i.test(template)) return template ?? "";
+  if (ctx.budget) {
+    const { depth } = ctx.budget;
+    try {
+      return run(template, ctx, ctx.budget);
+    } finally {
+      ctx.budget.depth = depth;
+    }
   }
-  return nested[0] + result;
+  try {
+    return run(template, ctx, { depth: 0, alloc: ALLOC_LIMIT });
+  } catch (error) {
+    if (error instanceof BudgetError) return error.message;
+    if (isStackOverflow(error)) return DEPTH_ERROR;
+    throw error;
+  }
 }

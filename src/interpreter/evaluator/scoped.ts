@@ -1,11 +1,11 @@
-import type { BlockMatch, EvaluatorCtx, BlockKind } from "./types.js";
+import type { Block, EvaluatorCtx } from "./types.js";
 
 function isTruthy(s: string | undefined): boolean {
   return s === "true" || s === "1";
 }
 
-function trimLines(p1: string): string {
-  return p1.split("\n").map((v) => v.trimStart()).join("\n").trim();
+export function trimLines(p1: string): string {
+  return p1.trim().split("\n").map((v) => v.trimStart()).join("\n").trim();
 }
 
 export function risuEscape(text: string): string {
@@ -20,9 +20,23 @@ export function risuEscape(text: string): string {
   });
 }
 
-export function blockStartMatcher(input: string, ctx: EvaluatorCtx): BlockMatch {
-  const p1 = input;
-  if (p1.startsWith("#if") || p1.startsWith("#if_pure ")) {
+function when(truthy: boolean, keep = false): Block {
+  return { type: "when", truthy, keep, evaluated: truthy };
+}
+
+export function isOpaque(block: Block): boolean {
+  switch (block.type) {
+    case "ignore": case "pure": case "pure-display": case "escape": case "each": case "function":
+      return true;
+    case "when":
+      return !block.evaluated;
+    default:
+      return false;
+  }
+}
+
+export function openBlock(p1: string, ctx: EvaluatorCtx): Block | null {
+  if (p1.startsWith("#if")) {
     const statement = p1.split(" ", 2);
     const state = statement[1];
     if (state === "true" || state === "1") {
@@ -35,12 +49,12 @@ export function blockStartMatcher(input: string, ctx: EvaluatorCtx): BlockMatch 
     if (p1.startsWith("#when ")) {
       const statement = p1.split(" ", 2);
       const state = statement[1];
-      return { type: (state === "true" || state === "1") ? "newif" : "newif-falsy" };
+      return when(isTruthy(state));
     } else if (p1.startsWith("#when::")) {
       const statement = p1.split("::").slice(1);
       if (statement.length === 1) {
         const state = statement[0]!;
-        return { type: (state === "true" || state === "1") ? "newif" : "newif-falsy" };
+        return when(isTruthy(state));
       }
       let mode: "normal" | "keep" | "legacy" = "normal";
       while (statement.length > 1) {
@@ -132,103 +146,61 @@ export function blockStartMatcher(input: string, ctx: EvaluatorCtx): BlockMatch 
             statement.push(isTruthy(condition) ? "1" : "0");
         }
       }
-      const finalCondition = statement[0]!;
-      if (isTruthy(finalCondition)) {
-        if (mode === "keep") return { type: "newif", type2: "keep" };
-        if (mode === "legacy") return { type: "parse" };
-        return { type: "newif" };
-      }
-      if (mode === "keep") return { type: "newif-falsy", type2: "keep" };
-      if (mode === "legacy") return { type: "ignore" };
-      return { type: "newif-falsy" };
+      const truthy = isTruthy(statement[0]);
+      if (mode === "legacy") return { type: truthy ? "parse" : "ignore" };
+      return when(truthy, mode === "keep");
     }
-    return { type: "newif-falsy" };
+    return when(false);
   }
 
   if (p1 === "#pure") return { type: "pure" };
   if (p1 === "#pure_display" || p1 === "#puredisplay") return { type: "pure-display" };
   if (p1 === "#code") return { type: "normalize" };
-  if (p1.startsWith("#escape")) {
-    const t2 = p1.substring(7).trim();
-    const mode = t2 === "::keep" ? "keep" : undefined;
-    return { type: "escape", ...(mode ? { mode } : {}) };
-  }
+  if (p1.startsWith("#escape")) return { type: "escape", keep: p1.substring(7).trim() === "::keep" };
   if (p1.startsWith("#each")) {
-    let t2 = p1.substring(5).trim();
-    let mode: string | undefined;
-    if (t2.startsWith("::keep ")) {
-      mode = "keep";
-      t2 = t2.substring(7).trim();
-    }
-    if (t2.startsWith("as ")) {
-      t2 = t2.substring(3).trim();
-    }
-    return { type: "each", type2: t2, ...(mode ? { mode } : {}) };
+    let spec = p1.substring(5).trim();
+    const keep = spec.startsWith("::keep ");
+    if (keep) spec = spec.substring(7).trim();
+    if (spec.startsWith("as ")) spec = spec.substring(3).trim();
+    return { type: "each", spec, keep };
   }
-  if (p1.startsWith("#func")) {
-    const statement = p1.split(" ");
-    if (statement.length > 1) {
-      return { type: "function", funcArg: statement.slice(1) };
-    }
-  }
+  if (p1.startsWith("#func") && p1.includes(" ")) return { type: "function", name: p1.split(" ")[1]! };
 
-  return { type: "nothing" };
+  return null;
 }
 
-export function blockEndMatcher(
-  p1: string,
-  type: { type: BlockKind; type2?: string; mode?: string },
-): string {
-  const p1Trimmed = p1.trim();
-  switch (type.type) {
-    case "pure":
-    case "pure-display":
-    case "function":
-      return p1Trimmed;
-    case "parse":
-      return trimLines(p1Trimmed);
-    case "each":
-      if (type.mode === "keep") return p1;
-      return trimLines(p1Trimmed);
-    case "ifpure":
-      return p1;
-    case "newif":
-    case "newif-falsy": {
-      const findElse = (s: string): { index: number; len: number } => {
-        const index = s.indexOf("{{:else}}");
-        return { index, len: index === -1 ? 0 : 9 };
-      };
-      const isElseLine = (v: string): boolean => {
-        return v.trim() === "{{:else}}";
-      };
-      const lines = p1.split("\n");
-      if (lines.length === 1) {
-        const hit = findElse(p1);
-        if (hit.index !== -1) {
-          if (type.type === "newif") return p1.substring(0, hit.index);
-          if (type.type === "newif-falsy") return p1.substring(hit.index + hit.len);
-        } else {
-          if (type.type === "newif") return p1;
-          if (type.type === "newif-falsy") return "";
-        }
-      }
-      const elseLine = lines.findIndex(isElseLine);
-      if (elseLine !== -1 && type.type === "newif") {
-        lines.splice(elseLine);
-      }
-      if (elseLine !== -1 && type.type === "newif-falsy") {
-        lines.splice(0, elseLine + 1);
-      }
-      if (elseLine === -1 && type.type === "newif-falsy") return "";
+// An arm loses the line that held only `{{:else}}`, and its blank outer lines unless the block keeps them.
+export function cropWhenArm(text: string, keep: boolean, beforeElse: boolean, afterElse: boolean): string {
+  const first = text.indexOf("\n");
+  if (first === -1) return text;
+  const last = text.lastIndexOf("\n");
+  if (beforeElse && text.slice(last + 1).trim() === "") text = text.slice(0, last);
+  if (afterElse && text.slice(0, first).trim() === "") text = text.slice(first + 1);
+  if (keep) return text;
+  const lines = text.split("\n");
+  let start = 0;
+  let end = lines.length;
+  while (start < end && lines[start]!.trim() === "") start++;
+  while (end > start && lines[end - 1]!.trim() === "") end--;
+  return lines.slice(start, end).join("\n");
+}
 
-      if (type.type2 !== "keep") {
-        while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
-        while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
-      }
-      return lines.join("\n");
-    }
+export function escapeDisplay(text: string): string {
+  return text.trim().replaceAll("{{", "\\{\\{").replaceAll("}}", "\\}\\}");
+}
+
+export function closeBlock(text: string, block: Block): string {
+  switch (block.type) {
+    case "pure":
+      return text.trim();
+    case "parse":
+      return trimLines(text);
+    case "ifpure":
+      return text;
+    case "when":
+      return block.evaluated ? cropWhenArm(text, block.keep, false, !block.truthy) : "";
     case "normalize":
-      return p1Trimmed
+      return text.trim()
         .replaceAll("\n", "")
         .replaceAll("\t", "")
         .replaceAll(/\\u([0-9A-Fa-f]{4})/g, (_m, p) => String.fromCharCode(parseInt(p, 16)))
@@ -245,7 +217,7 @@ export function blockEndMatcher(
           }
         });
     case "escape":
-      return risuEscape(type.mode === "keep" ? p1 : p1Trimmed);
+      return risuEscape(block.keep ? text : text.trim());
     default:
       return "";
   }

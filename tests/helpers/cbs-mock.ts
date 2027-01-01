@@ -1,6 +1,6 @@
 import type {
   RisuRuntimeContext, VariableStore, VarScope, MessageHistory, Message,
-  IdentityFields, CharacterFields, RandomSource, Clock, FunctionRegistry,
+  IdentityFields, CharacterFields, RandomSource, Clock,
   LorebookEntry,
 } from "../../src/core/cbs/runtime/context.js";
 
@@ -63,18 +63,6 @@ export class SeededRng implements RandomSource {
 export class FixedClock implements Clock {
   constructor(private readonly t: number) {}
   now(): number { return this.t; }
-}
-
-export class MockFunctionRegistry implements FunctionRegistry {
-  private readonly table = new Map<string, { body: string; argNames: readonly string[] }>();
-  define(name: string, body: string, argNames: readonly string[]): void {
-    this.table.set(name, { body, argNames });
-  }
-  get(name: string): { body: string; argNames: readonly string[] } | null {
-    return this.table.get(name) ?? null;
-  }
-  delete(name: string): void { this.table.delete(name); }
-  has(name: string): boolean { return this.table.has(name); }
 }
 
 export interface MockContextOptions {
@@ -147,7 +135,6 @@ export function makeMockContext(opts: MockContextOptions = {}): RisuRuntimeConte
     clock: new FixedClock(opts.now ?? 1_700_000_000_000),
     triggerId: opts.triggerId ?? null,
     role: opts.role ?? null,
-    functions: new MockFunctionRegistry(),
     aiModel: opts.aiModel ?? "",
     axModel: opts.axModel ?? "",
     isFirstMessage: opts.isFirstMessage ?? false,

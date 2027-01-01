@@ -95,7 +95,6 @@ export interface RisuRuntimeContext {
   readonly triggerId: string | null;
   readonly role: Message["role"] | null;
   readonly promptBlockRole?: "system" | "user" | "bot";
-  readonly functions: FunctionRegistry;
   readonly aiModel: string;
   readonly axModel: string;
   readonly isFirstMessage: boolean;
@@ -118,13 +117,8 @@ export interface RisuRuntimeContext {
   readonly rmVar?: boolean;
   readonly runVar?: boolean;
   readonly evaluate?: (text: string) => string;
-}
-
-export interface FunctionRegistry {
-  define(name: string, body: string, argNames: readonly string[]): void;
-  get(name: string): { body: string; argNames: readonly string[] } | null;
-  delete(name: string): void;
-  has(name: string): boolean;
+  // Counts work that grows with a macro argument against the limit of the evaluation.
+  readonly charge?: (units: number) => void;
 }
 
 export type MacroHandler = (

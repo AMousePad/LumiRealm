@@ -75,7 +75,7 @@ export function dateTimeFormat(main: string, time = 0, now: () => number = Date.
 }
 
 export function formatDateTimeArgs(args: readonly string[], now: () => number): string {
-  const time = args[1] ? Number(args[1]) / 1000 : 0;
+  const time = args[1] ? Number(args[1]) : 0;
   return dateTimeFormat(args[0] ?? '', Number.isNaN(time) ? 0 : time, now);
 }
 

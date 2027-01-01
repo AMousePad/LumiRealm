@@ -47,6 +47,7 @@ register("roll", (ctx, a) => {
     sides = Number(notation[0]);
   }
   if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1) return "NaN";
+  ctx.charge?.(Math.max(0, Math.ceil(num)));
   let total = 0;
   for (let i = 0; i < num; i++) total += Math.floor(ctx.rng.random() * sides) + 1;
   return total.toString();
@@ -64,6 +65,7 @@ register("rollp", (ctx, a) => {
     sides = Number(notation[0]);
   }
   if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1) return "NaN";
+  ctx.charge?.(Math.max(0, Math.ceil(num)));
   let total = 0;
   for (let i = 0; i < num; i++) {
     const cid = ctx.messages.count() + (i * 15);
@@ -79,6 +81,7 @@ register("dice", (ctx, a) => {
   const num = Number(notation[0]);
   const sides = Number(notation[1]);
   if (isNaN(num) || isNaN(sides)) return "NaN";
+  ctx.charge?.(Math.max(0, Math.ceil(num)));
   let total = 0;
   for (let i = 0; i < num; i++) total += Math.floor(ctx.rng.random() * sides) + 1;
   return total.toString();

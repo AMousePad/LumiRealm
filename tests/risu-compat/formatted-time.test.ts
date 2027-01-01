@@ -6,14 +6,14 @@ import { runPipeline } from '../../src/interpreter/evaluator/pipeline.js';
 import { dateTimeFormat } from '../../src/risu-compat/risu-helpers.js';
 
 for (const name of ['date', 'datetimeformat', 'time']) {
-  test(`${name} preserves Risu timestamp scaling and current-clock fallback`, () => {
+  test(`${name} reads the timestamp as milliseconds and falls back to the current clock`, () => {
     const ctx = makeMockContext({ now: 1700000000000 });
     const call = (args: string[]) => registry.get(name)!.handler(ctx, args, '');
-    expect(call(['x', '1700000000000'])).toBe('1700000000');
+    expect(call(['x', '1600000000000'])).toBe('1600000000000');
     for (const timestamp of ['', '0', ' ', 'invalid']) expect(call(['x', timestamp])).toBe('1700000000000');
     expect(call(['x'])).toBe('1700000000000');
-    expect(call(['x', '-1000'])).toBe('-1');
-    expect(call(['x', '1000.9'])).toBe('1');
+    expect(call(['x', '-1000'])).toBe('-1000');
+    expect(call(['x', '1000.9'])).toBe('1000');
   });
 
   test(`${name} reports volatility only when reading the current clock`, () => {

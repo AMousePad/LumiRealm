@@ -437,11 +437,11 @@ export const tier1Cases: readonly Tier1ParityInput[] = [
     risuRef: 'blockStartMatcher(#when::legacy) ignore pure mode',
   },
   {
-    id: 'when_normal_false_eager_side_effect',
+    id: 'when_normal_false_skips_untaken_arm',
     category: 'when-blocks',
-    description: 'false non-legacy when evaluates body eagerly before selecting else',
+    description: 'false non-legacy when does not run the arm it skips',
     template: '{{#when::0}}{{settempvar::side::ran}}a{{:else}}b{{/}}|{{tempvar::side}}',
-    risuRef: 'risuChatParser newif-falsy eager body evaluation',
+    risuRef: 'RapidCBS lazy when arms',
   },
   {
     id: 'when_multiline_else_nested',

@@ -20,9 +20,9 @@ const temporaryCases = [
   ['explicit empty values remain empty', '{{settempvar::__return__::}}{{settempvar::__force_return__::1}}after', ''],
   ['omitted names use the undefined property', '{{settempvar::undefined::value}}{{tempvar}}', 'value'],
   ['omitted names do not use the empty property', '{{settempvar::::value}}{{tempvar}}|{{tempvar::}}', '|value'],
-  ['ordinary object prototype reads remain visible', '{{tempvar::hasOwnProperty}}', String(Object.prototype.hasOwnProperty)],
+  ['object prototype members are not variables', '{{tempvar::hasOwnProperty}}', ''],
   ['undefined assignment shadows the prototype', '{{settempvar::toString}}{{tempvar::toString}}', ''],
-  ['string proto assignment is ignored', '{{settempvar::__proto__::value}}{{tempvar::__proto__}}', '[object Object]'],
+  ['a proto name is an ordinary variable', '{{settempvar::__proto__::value}}{{tempvar::__proto__}}', 'value'],
 ] as const;
 
 test.each(temporaryCases)('Risu temporary variables: %s', (_name, template, expected) => {

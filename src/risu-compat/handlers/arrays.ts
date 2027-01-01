@@ -33,10 +33,13 @@ register("arraysplice", (_c, a) => {
   return makeArray(arr);
 }, "Risu-style splice: (array, start, deleteCount, newElement).");
 
-register("arrayassert", (_c, a) => {
+register("arrayassert", (ctx, a) => {
   const arr = parseArray(a[0]!);
   const idx = Number(a[1]);
-  if (idx >= arr.length) arr[idx] = a[2];
+  if (idx >= arr.length) {
+    if (idx < 2 ** 32 - 1) ctx.charge?.((idx - arr.length) * 5);
+    arr[idx] = a[2];
+  }
   return makeArray(arr);
 }, "Sets arr[idx] = value if idx is out of bounds; else leaves array unchanged.");
 
@@ -57,8 +60,9 @@ register("objectassert", (_c, a) => {
 }, "Sets obj[key] = value if missing or falsy; returns JSON.");
 
 register("element", (_c, a) => {
+  if (a.length === 0) throw new TypeError("element needs a value");
   try {
-    let current: unknown = a[0] ?? "";
+    let current: unknown = a[0];
     for (const step of a.slice(1)) {
       const parsed = JSON.parse(current as string);
       if (parsed === null || (typeof parsed !== "object" && !Array.isArray(parsed))) return "null";
@@ -83,14 +87,16 @@ register("makedict", (_c, a) => {
   return JSON.stringify(d);
 }, "Creates a JSON object from key=value arguments.");
 
-register("range", (_c, a) => {
+register("range", (ctx, a) => {
   const arr = parseArray(a[0]!);
   const start = arr.length > 1 ? Number(arr[0]) : 0;
   const end = arr.length > 1 ? Number(arr[1]) : Number(arr[0]);
   const step = arr.length > 2 ? Number(arr[2]) : 1;
   const out: string[] = [];
-  if (step !== 0) {
-    for (let i = start; i < end; i += step) out.push(i.toString());
+  for (let i = start; i < end; i += step) {
+    const item = i.toString();
+    ctx.charge?.(item.length + 3);
+    out.push(item);
   }
   return makeArray(out);
 }, "Creates a range. [n] → [0,1,…,n-1]. [a,b] → [a,…,b-1]. [a,b,s] → step s.");

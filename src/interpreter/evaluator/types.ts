@@ -5,34 +5,21 @@ import type {
 
 export type { MacroHandler };
 
+// Shared by every nested evaluation of one template.
+export interface EvaluatorBudget {
+  depth: number;
+  alloc: number;
+}
+
 export interface EvaluatorCtx extends RisuRuntimeContext {
   readonly resolveLeaf?: (name: string, args: readonly string[], raw?: string) => { text: string; terminal: boolean } | undefined;
   readonly reparseMacroResults?: boolean;
-  readonly callStack?: number;
+  readonly budget?: EvaluatorBudget;
 }
 
-export interface EvaluatorOptions {
-  readonly callStack?: number;
-  readonly calls?: { count: number };
-}
-
-export type BlockKind =
-  | "ignore"
-  | "parse"
-  | "nothing"
-  | "ifpure"
-  | "pure"
-  | "each"
-  | "function"
-  | "pure-display"
-  | "normalize"
-  | "escape"
-  | "newif"
-  | "newif-falsy";
-
-export interface BlockMatch {
-  readonly type: BlockKind;
-  readonly type2?: string;
-  readonly funcArg?: readonly string[];
-  readonly mode?: string;
-}
+export type Block =
+  | { readonly type: "parse" | "ifpure" | "ignore" | "pure" | "pure-display" | "normalize" | "marker" }
+  | { readonly type: "when"; readonly truthy: boolean; readonly keep: boolean; readonly evaluated: boolean }
+  | { readonly type: "escape"; readonly keep: boolean }
+  | { readonly type: "each"; readonly spec: string; readonly keep: boolean }
+  | { readonly type: "function"; readonly name: string };

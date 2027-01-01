@@ -7,14 +7,14 @@ function register(name: string, handler: MacroHandler, description: string): voi
   registry.register({ name, handler, description, category: "Risu / Misc", scoped: false });
 }
 
-register("u", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)),
+register("u", (_c, a) => String.fromCharCode(parseInt(a[0]!, 16)),
   "Returns the character for a hex codepoint.");
-register("ue", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)),
+register("ue", (_c, a) => String.fromCharCode(parseInt(a[0]!, 16)),
   "Alias for {{u}}.");
 
 register("unicodeencode", (_c, a) => a[0]!.charCodeAt(a[1] ? Number(a[1]) : 0).toString(),
   "Returns the Unicode code point of a character at the given index (default 0).");
-register("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0] ?? "0")),
+register("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0])),
   "Converts a Unicode code point back to a character.");
 
 register("fromhex", (_c, a) => Number.parseInt(a[0]!, 16).toString(),
@@ -29,7 +29,7 @@ register("xor", (_c, a) => {
 }, "XOR-encrypts a string with 0xFF and base64-encodes.");
 
 register("xordecrypt", (_c, a) => {
-  const bytes = base64ToBytes(a[0]!);
+  const bytes = base64ToBytes(a[0]!.split("=")[0]!);
   for (let i = 0; i < bytes.length; i++) bytes[i]! ^= 0xFF;
   return new TextDecoder().decode(bytes);
 }, "Decrypts an XOR-encrypted base64 string.");
@@ -71,12 +71,12 @@ register("hiddenkey", () => "",
 register("comment", (ctx, a) => {
   const visualize = ctx.visualize ?? !(ctx.commit || ctx.cbsContext);
   if (!visualize) return "";
-  return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
+  return `<div class="risu-comment x-risu-risu-comment">${a[0]}</div>`;
 }, "Comment macro. Shown only when the parser caller enables visualization.");
 
-register("tex", (_c, a) => `$$${a[0] ?? ""}$$`,
+register("tex", (_c, a) => `$$${a[0]}$$`,
   "LaTeX/math block.");
-register("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`,
+register("ruby", (_c, a) => `<ruby>${a[0]}<rp> (</rp><rt>${a[1]}</rt><rp>) </rp></ruby>`,
   "Ruby (furigana) HTML wrapper.");
 register("codeblock", (_c, a) => {
   const code = a[a.length - 1]!
