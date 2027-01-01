@@ -18914,6 +18914,796 @@ function compareTriggerCondition(source, target, operator) {
   }
 }
 
+// src/interpreter/runtime/load-lorebook.ts
+async function loadRuntimeLorebook(api, input) {
+  const lorebook = { entries: [], primaryBookId: null };
+  const timing = { characterMs: 0, loreMs: 0, books: 0, entries: 0, source: "fetched" };
+  if (input.preloaded) {
+    lorebook.entries = input.preloaded.entries;
+    lorebook.primaryBookId = input.preloaded.primaryBookId;
+    timing.source = "preloaded";
+    timing.entries = lorebook.entries.length;
+    timing.books = lorebook.primaryBookId ? 1 : 0;
+  } else {
+    try {
+      if (input.characterId) {
+        const characterStart = Date.now();
+        const char = await api.characters.get(input.characterId);
+        timing.characterMs = Date.now() - characterStart;
+        const bookIds = char && Array.isArray(char.worldBookIds) ? char.worldBookIds : [];
+        timing.books = bookIds.length;
+        if (bookIds.length > 0 && api.worldInfo && api.worldInfo.entries) {
+          lorebook.primaryBookId = bookIds[0] ?? null;
+          const loreStart = Date.now();
+          for (const bid of bookIds) {
+            try {
+              const res = await api.worldInfo.entries.list(bid, { limit: 1000 });
+              if (res && Array.isArray(res.data)) {
+                timing.entries += res.data.length;
+                lorebook.entries.push(...sortLorebookEntriesBySourceOrder(res.data.map((e) => ({ ...e, worldBookId: e.worldBookId || bid }))));
+              }
+            } catch {}
+          }
+          timing.loreMs = Date.now() - loreStart;
+        }
+      }
+    } catch {}
+  }
+  const modules = input.moduleLorebooks ?? [];
+  const extra = Array.isArray(modules) ? modules : modules && typeof modules === "object" ? Object.values(modules).flat() : [];
+  lorebook.entries = withModuleLorebooks(lorebook.entries, extra);
+  return { lorebook, timing };
+}
+
+// src/interpreter/runtime/lua-chat.ts
+var _logSetChat = makeSafeLogger("runtime.setChat");
+var _logSetFullChat = makeSafeLogger("runtime.setFullChat");
+var _logAddChat = makeSafeLogger("runtime.addChat");
+function createLuaChat(deps) {
+  const { api, messages, shared, chatId, rememberOurWrite } = deps;
+  const pendingSendIds = new WeakMap;
+  let chatMutationTail = Promise.resolve();
+  let cutChatFailure;
+  let chatMutationFailures = [];
+  function enqueueChatMutation(label, operation) {
+    const next = shared?.enqueue ? shared.enqueue(operation) : chatMutationTail.then(operation);
+    chatMutationTail = next.catch((err) => {
+      _logSetFullChat.warn(`${label} failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (!shared?.enqueue)
+        chatMutationFailures.push(err);
+    });
+    return chatMutationTail;
+  }
+  async function drainChatMutations() {
+    await chatMutationTail;
+    const failures = chatMutationFailures;
+    chatMutationFailures = [];
+    if (failures.length === 1)
+      throw failures[0];
+    if (failures.length > 1)
+      throw new AggregateError(failures, "Lua chat writes failed");
+    if (cutChatFailure) {
+      const { cause, previous } = cutChatFailure;
+      cutChatFailure = undefined;
+      await recoverFailedChatCut(api, messages, previous, cause);
+    }
+  }
+  function trackPendingSend(entry, completion) {
+    pendingSendIds.set(entry, completion.then(() => entry.id));
+  }
+  function inheritPendingSend(previous, next) {
+    const pendingId = pendingSendIds.get(previous);
+    if (!pendingId)
+      return;
+    pendingSendIds.set(next, pendingId);
+    pendingId.then((id) => {
+      if (id)
+        next.id = id;
+    });
+  }
+  async function resolveHostMessageId(entry) {
+    return pendingSendIds.get(entry) ?? entry.id;
+  }
+  async function persistChatSend(entry, before) {
+    const beforeId = before ? await resolveHostMessageId(before) : undefined;
+    const result = await (shared?.persistence ?? api.chat).sendMessage(entry.content, {
+      role: entry.role,
+      createdAt: entry.createdAt ?? 0,
+      ...entry.luaData ? { luaData: entry.luaData } : {},
+      ...beforeId ? { beforeId } : {},
+      ...shared?.enqueue ? { messageId: entry.id } : {}
+    });
+    const id = result && typeof result.id === "string" ? result.id : "";
+    if (id)
+      entry.id = id;
+  }
+  async function persistChatDelete(entry) {
+    const id = await resolveHostMessageId(entry);
+    if (id)
+      await (shared?.persistence ?? api.chat).deleteMessage(id);
+  }
+  async function persistChatEdit(previous, next) {
+    const id = await resolveHostMessageId(previous);
+    if (!id)
+      return;
+    if (rememberOurWrite && chatId) {
+      try {
+        rememberOurWrite(chatId, id, next.content);
+      } catch {}
+    }
+    const edit = luaMessageEdit(previous, next);
+    if (edit)
+      await (shared?.persistence ?? api.chat).editMessage(id, edit.content, edit.options);
+  }
+  function reconcileFullChat(value) {
+    const parsed = JSON.parse(value);
+    const previous = [...messages];
+    const desired = parsed.map((raw) => ({
+      role: risuRoleToLumi(toStr(raw.role)),
+      ...luaMessageFields(raw.data ?? "")
+    }));
+    const indexById = new Map;
+    previous.forEach((message, index) => {
+      if (message.id)
+        indexById.set(message.id, index);
+    });
+    const matches = parsed.map(({ chatId }) => {
+      const index = indexById.get(chatId);
+      indexById.delete(chatId);
+      return index;
+    });
+    const inPlace = longestIncreasingPositions(matches);
+    const claimed = new Set(matches);
+    const edits = [];
+    const deletes = [];
+    const next = [];
+    const added = new Set;
+    function keep(oldEntry, wanted, createdAt) {
+      if (luaMessageData(oldEntry) === luaMessageData(wanted) && oldEntry.role === wanted.role && (oldEntry.createdAt ?? 0) === (createdAt ?? 0)) {
+        next.push(oldEntry);
+        return;
+      }
+      const replacement = { ...oldEntry, ...wanted, ...createdAt !== undefined ? { createdAt } : {} };
+      inheritPendingSend(oldEntry, replacement);
+      edits.push({ previous: oldEntry, next: replacement });
+      next.push(replacement);
+    }
+    function add(wanted, createdAt) {
+      const entry = { id: "", ...wanted, ...createdAt !== undefined ? { createdAt } : {} };
+      added.add(entry);
+      next.push(entry);
+    }
+    let desiredStart = 0, previousStart = 0;
+    for (const position of [...inPlace, desired.length]) {
+      const previousEnd = position < desired.length ? matches[position] : previous.length;
+      const unclaimed = previous.slice(previousStart, previousEnd).filter((_, offset) => !claimed.has(previousStart + offset));
+      let reused = 0, reusing = true;
+      for (let i = desiredStart;i < position; i++) {
+        const match = matches[i];
+        if (match !== undefined) {
+          add(desired[i], previous[match].createdAt);
+          continue;
+        }
+        const candidate = unclaimed[reused];
+        reusing &&= candidate?.role === desired[i].role;
+        if (reusing) {
+          keep(candidate, desired[i], 0);
+          reused++;
+        } else
+          add(desired[i]);
+      }
+      deletes.push(...unclaimed.slice(reused));
+      if (position === desired.length)
+        break;
+      keep(previous[previousEnd], desired[position], previous[previousEnd].createdAt);
+      desiredStart = position + 1;
+      previousStart = previousEnd + 1;
+    }
+    const kept = new Set(inPlace);
+    matches.forEach((match, i) => {
+      if (match !== undefined && !kept.has(i))
+        deletes.push(previous[match]);
+    });
+    const sends = [];
+    for (let i = next.length - 1, before;i >= 0; i--) {
+      if (added.has(next[i]))
+        sends.unshift({ entry: next[i], before });
+      else
+        before = next[i];
+    }
+    messages.splice(0, messages.length, ...next);
+    if (edits.length > 0 || deletes.length > 0 || sends.length > 0) {
+      const completion = enqueueChatMutation("setFullChat", async () => {
+        for (const edit of edits)
+          await persistChatEdit(edit.previous, edit.next);
+        for (const entry of deletes)
+          await persistChatDelete(entry);
+        for (const { entry, before } of sends)
+          await persistChatSend(entry, before);
+      });
+      for (const { entry } of sends)
+        trackPendingSend(entry, completion);
+    }
+    _logSetFullChat.info(`reconciled old=${previous.length} new=${next.length} edits=${edits.length} ` + `deletes=${deletes.length} sends=${sends.length} chatId=${chatId ?? "<none>"}`);
+  }
+  function readMessages() {
+    deps.onMessageRead?.();
+    return messages;
+  }
+  return {
+    drain: drainChatMutations,
+    globals: {
+      getChatMain: (_id, index) => {
+        const m = readMessages().at(Number(index));
+        return JSON.stringify(m ? luaMessageRow(m) : null);
+      },
+      setChat: (_id, index, value) => {
+        const n = Math.trunc(Number(index)) || 0;
+        const real = n >= 0 ? n : messages.length + n;
+        if (!messages[real]) {
+          _logSetChat.warn(`out-of-range index=${index} ` + `(real=${real}, messages.length=${messages.length}): ignored`);
+          return;
+        }
+        const fields = luaMessageFields(value ?? "");
+        const raw = fields.content;
+        const msgId = messages[real].id;
+        const prevContent = luaMessageData(messages[real]);
+        if ((value ?? "") === prevContent) {
+          _logSetChat.info(`index=${index} (real=${real}) msgId=${msgId} len=${raw.length} ` + `chatId=${chatId ?? "<none>"} no-op (raw === prev) — ` + `skipped editMessage`);
+          return;
+        }
+        const oldEntry = messages[real];
+        const newEntry = { ...oldEntry, ...fields };
+        messages[real] = newEntry;
+        _logSetChat.info(`index=${index} (real=${real}) msgId=${msgId} ` + `len=${raw.length} chatId=${chatId ?? "<none>"}`);
+        inheritPendingSend(oldEntry, newEntry);
+        enqueueChatMutation("setChat", () => persistChatEdit(oldEntry, newEntry));
+      },
+      setChatRole: (_id, index, value) => {
+        const rawIndex = Math.trunc(Number(index)) || 0;
+        const n = rawIndex < 0 ? messages.length + Math.trunc(rawIndex) : Math.trunc(rawIndex);
+        if (!messages[n])
+          return;
+        const previous = messages[n];
+        const role = value === "user" ? "user" : "assistant";
+        if (previous.role === role)
+          return;
+        const next = { ...previous, role };
+        messages[n] = next;
+        inheritPendingSend(previous, next);
+        enqueueChatMutation("setChatRole", () => persistChatEdit(previous, next));
+      },
+      cutChat: (_id, start, end) => {
+        const previous = [...messages];
+        const kept = retainedChatMessages(previous, start, end);
+        const keep = new Set(kept);
+        const removed = messages.filter((message) => !keep.has(message)).reverse();
+        messages.splice(0, messages.length, ...kept);
+        enqueueChatMutation("cutChat", async () => {
+          if (cutChatFailure) {
+            cutChatFailure.previous.push(...removed);
+            return;
+          }
+          try {
+            for (const message of removed) {
+              const id = await resolveHostMessageId(message);
+              if (!id)
+                throw new Error("Cut message has no persisted ID");
+              await api.chat.deleteMessage(id);
+            }
+          } catch (cause) {
+            cutChatFailure = { cause, previous };
+          }
+        });
+      },
+      removeChat: (_id, index) => {
+        const [m] = messages.splice(Number(index), 1);
+        if (m)
+          enqueueChatMutation("removeChat", () => persistChatDelete(m));
+      },
+      addChat: (_id, role, value) => {
+        const fields = luaMessageFields(value ?? "");
+        const raw = fields.content;
+        const lumiRole = risuRoleToLumi(toStr(role));
+        const entry = { id: "", role: lumiRole, ...fields };
+        messages.push(entry);
+        _logAddChat.info(`role=${toStr(role)} len=${raw.length} chatId=${chatId ?? "<none>"}`);
+        trackPendingSend(entry, enqueueChatMutation("addChat", () => persistChatSend(entry)));
+      },
+      insertChat: (_id, index, role, value) => {
+        const n = Math.trunc(Number(index)) || 0;
+        const at = n < 0 ? Math.max(0, messages.length + n) : Math.min(n, messages.length);
+        const before = messages[at];
+        const entry = { id: "", role: role === "user" ? "user" : "assistant", ...luaMessageFields(value ?? ""), createdAt: 0 };
+        messages.splice(at, 0, entry);
+        trackPendingSend(entry, enqueueChatMutation("insertChat", () => persistChatSend(entry, before)));
+      },
+      getChatData: (_id, index) => {
+        const message = readMessages().at(index);
+        return message ? luaMessageData(message) ?? "" : "";
+      },
+      getChatRole: (_id, index) => {
+        const message = readMessages().at(index);
+        return message ? lumiRoleToRisu(message.role) : "";
+      },
+      getRecentChatsMain: (_id, count) => JSON.stringify(readMessages().slice(Math.max(0, messages.length - Math.max(0, Math.floor(count || 0)))).map(luaMessageRow)),
+      getChatLength: (_id) => readMessages().length,
+      getFullChatMain: (_id) => JSON.stringify(readMessages().map(luaMessageRow)),
+      getFullChatPartsMain: (_id) => encodeFullChatParts(readMessages().map(luaMessageRow)),
+      setFullChatMain: (_id, value) => {
+        reconcileFullChat(value);
+      }
+    }
+  };
+}
+
+// src/interpreter/runtime/nai-characters.ts
+var position = (value) => typeof value === "number" && Number.isFinite(value) ? Math.min(0.9, Math.max(0, value)) : 0;
+var emphasis = (text) => text.replace(/\\([()])|[()]/g, (token, escaped) => escaped ?? (token === "(" ? "{" : "}"));
+function isNaiCharacterList(value) {
+  return value === undefined || Array.isArray(value) || typeof value === "object" && value !== null && Object.keys(value).length === 0;
+}
+function naiCharacterRequest(options) {
+  const characters = Array.isArray(options.characters) ? options.characters : [];
+  if (characters.length === 0)
+    return;
+  const rows = characters.map((character) => ({
+    prompt: emphasis(character?.prompt ?? ""),
+    negative: character?.negative ?? "",
+    center: { x: position(character?.x), y: position(character?.y) }
+  }));
+  const useCoords = typeof options.use_coords === "boolean" ? options.use_coords : rows.some(({ center }) => center.x !== 0 || center.y !== 0);
+  return { parameters: {
+    use_coords: useCoords,
+    characterPrompts: rows.map(({ prompt, negative, center }) => ({ prompt, uc: negative, center, enabled: true })),
+    v4_prompt: { caption: { char_captions: rows.map(({ prompt, center }) => ({ char_caption: prompt, centers: [center] })) }, use_coords: useCoords },
+    v4_negative_prompt: { caption: { char_captions: rows.map(({ negative, center }) => ({ char_caption: negative, centers: [center] })) } }
+  } };
+}
+function orientResolution(resolution, orientation) {
+  const edges = typeof resolution === "string" ? /^(\d+)x(\d+)$/.exec(resolution.trim()) : null;
+  if (!edges)
+    return resolution;
+  const [short, long] = [Number(edges[1]), Number(edges[2])].sort((a, b) => a - b);
+  return orientation === "landscape" ? `${long}x${short}` : `${short}x${long}`;
+}
+
+// src/interpreter/runtime/lua-images.ts
+var _logImageGen = makeSafeLogger("runtime.imageGen");
+function createLuaImages({ api, lowLevelAccess, characterId, routing }) {
+  const { imageConnectionId, imageModelOverride, naiSettings } = routing;
+  return {
+    generateImage: async (_id, promptVal, negVal, optionsVal) => {
+      if (!lowLevelAccess) {
+        return "Error: lowLevelAccess required";
+      }
+      if (!api.imageGen?.generate) {
+        return "Error: image generation not available on this host";
+      }
+      try {
+        const prompt = toStr(promptVal);
+        const negativePrompt = negVal ? toStr(negVal) : undefined;
+        let callerParameters = undefined;
+        if (typeof optionsVal === "string" && optionsVal.trim().startsWith("{")) {
+          try {
+            callerParameters = JSON.parse(optionsVal);
+          } catch {}
+        } else if (typeof optionsVal === "object" && optionsVal !== null) {
+          callerParameters = optionsVal;
+        }
+        const { orientation, characters, use_coords, name, ...callerRest } = callerParameters ?? {};
+        if (orientation !== undefined && orientation !== "landscape" && orientation !== "portrait") {
+          return "Error: Image orientation must be landscape or portrait, received " + String(orientation);
+        }
+        if (!isNaiCharacterList(characters))
+          return "Error: Image characters must be a list with no gaps or named keys";
+        const novelAiRequest = naiCharacterRequest({ characters, use_coords });
+        const imageName = typeof name === "string" && name ? name : undefined;
+        const baseParameters = {};
+        if (naiSettings) {
+          if (naiSettings.resolution)
+            baseParameters.resolution = naiSettings.resolution;
+          if (naiSettings.sampler)
+            baseParameters.sampler = naiSettings.sampler;
+          if (typeof naiSettings.steps === "number")
+            baseParameters.steps = naiSettings.steps;
+          if (typeof naiSettings.guidance === "number")
+            baseParameters.guidance = naiSettings.guidance;
+          if (typeof naiSettings.smea === "boolean")
+            baseParameters.smea = naiSettings.smea;
+          if (typeof naiSettings.smeaDyn === "boolean")
+            baseParameters.smeaDyn = naiSettings.smeaDyn;
+          if (typeof naiSettings.seed === "number")
+            baseParameters.seed = naiSettings.seed;
+          if (typeof naiSettings.qualityToggle === "boolean")
+            baseParameters.qualityToggle = naiSettings.qualityToggle;
+          if (typeof naiSettings.ucPreset === "number")
+            baseParameters.ucPreset = naiSettings.ucPreset;
+          if (naiSettings.negativePrompt && !negativePrompt) {
+            baseParameters.negativePrompt = naiSettings.negativePrompt;
+          }
+        }
+        const parameters = { ...baseParameters, ...callerRest };
+        if (orientation !== undefined && parameters.resolution !== undefined)
+          parameters.resolution = orientResolution(parameters.resolution, orientation);
+        if (typeof parameters.seed === "number" && parameters.seed < 0) {
+          delete parameters.seed;
+        }
+        const effectiveNegativePrompt = negativePrompt ?? (typeof parameters.negativePrompt === "string" ? parameters.negativePrompt : undefined) ?? (naiSettings?.negativePrompt || undefined);
+        _logImageGen.info(`generateImage: dispatching prompt="${prompt.slice(0, 100)}" conn=${imageConnectionId ?? "<default>"}`);
+        const res = await api.imageGen.generate(prompt, {
+          ...effectiveNegativePrompt !== undefined ? { negativePrompt: effectiveNegativePrompt } : {},
+          ...imageConnectionId ? { connectionId: imageConnectionId } : {},
+          ...imageModelOverride ? { model: imageModelOverride } : naiSettings?.model ? { model: naiSettings.model } : {},
+          ...Object.keys(parameters).length > 0 ? { parameters } : {},
+          ...novelAiRequest ? { novelAiRequest } : {}
+        });
+        let imageId;
+        if (typeof res === "string") {
+          if (res.startsWith("data:")) {
+            if (api.images?.uploadFromDataUrl) {
+              const up = await api.images.uploadFromDataUrl(res, imageName);
+              imageId = typeof up === "string" ? up : up?.id;
+            }
+          } else {
+            imageId = res;
+          }
+        } else if (typeof res === "object" && res !== null) {
+          const r = res;
+          if (r.imageId) {
+            imageId = r.imageId;
+          } else if (r.imageDataUrl && api.images?.uploadFromDataUrl) {
+            const up = await api.images.uploadFromDataUrl(r.imageDataUrl, imageName);
+            imageId = typeof up === "string" ? up : up?.id;
+          }
+        }
+        if (imageId) {
+          _logImageGen.info(`generateImage: success imageId=${imageId}`);
+          return `{{inlay::${imageId}}}`;
+        }
+        _logImageGen.warn(`generateImage: failed — no image returned`);
+        return "Error: image generation returned no image";
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        _logImageGen.warn(`generateImage: threw — ${msg}`);
+        return `Error: image generation failed: ${msg}`;
+      }
+    },
+    getCharacterImageMain: async (_id) => {
+      try {
+        if (!characterId)
+          return "";
+        const char = await api.characters.get(characterId);
+        const imgId = char?.imageId;
+        if (!imgId)
+          return "";
+        return `<div class="risu-inlay-image"><img src="/api/v1/images/${imgId}" /></div>
+
+`;
+      } catch {
+        return "";
+      }
+    },
+    getPersonaImageMain: async (_id) => {
+      try {
+        if (!api.personas?.getActive)
+          return "";
+        const persona = await api.personas.getActive();
+        const imgId = persona?.imageId;
+        if (!imgId)
+          return "";
+        return `<div class="risu-inlay-image"><img src="/api/v1/images/${imgId}" /></div>
+
+`;
+      } catch {
+        return "";
+      }
+    }
+  };
+}
+
+// src/interpreter/runtime/llm.ts
+var _log2 = makeSafeLogger("runtime.runLLM");
+async function runLLM(api, routing, value, model, _streaming) {
+  if (!api.llm)
+    return "Error: api.llm not available";
+  const useSubmodel = model === "submodel";
+  const connId = useSubmodel ? routing.submodelConnectionId : null;
+  const modelOverride = useSubmodel ? routing.submodelModelOverride : null;
+  const paramsWire = useSubmodel ? routing.submodelParamsWire : null;
+  const prefillCompat = useSubmodel ? routing.submodelPrefillCompat : routing.auxPrefillCompat;
+  const req = {
+    messages: [{ role: "user", content: toStr(value) }],
+    ...connId ? { connectionId: connId } : {},
+    ...modelOverride ? { model: modelOverride } : {},
+    ...paramsWire ? { parameters: paramsWire } : {},
+    ...prefillCompat ? { prefillCompat: true } : {}
+  };
+  _log2.info(`channel=${model} useSubmodel=${useSubmodel} ` + `submodelConn=${routing.submodelConnectionId ?? "<inherit-aux>"} ` + `submodelModel=${routing.submodelModelOverride ?? "<connection>"}`);
+  const captureChannel = useSubmodel ? "submodel" : null;
+  const tStart = Date.now();
+  if (captureChannel && routing.auxDebugCapture) {
+    try {
+      routing.auxDebugCapture({
+        kind: "request",
+        channel: captureChannel,
+        auxConnectionId: connId,
+        auxModelOverride: modelOverride,
+        elapsedMs: null,
+        payload: req
+      });
+    } catch {}
+  }
+  try {
+    const result = await api.llm.generate(req);
+    const content = toStr(result && result.content);
+    if (captureChannel && routing.auxDebugCapture) {
+      try {
+        routing.auxDebugCapture({
+          kind: "response",
+          channel: captureChannel,
+          auxConnectionId: connId,
+          auxModelOverride: modelOverride,
+          elapsedMs: Date.now() - tStart,
+          payload: { content }
+        });
+      } catch {}
+    }
+    return content;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (captureChannel && routing.auxDebugCapture) {
+      try {
+        routing.auxDebugCapture({
+          kind: "error",
+          channel: captureChannel,
+          auxConnectionId: connId,
+          auxModelOverride: modelOverride,
+          elapsedMs: Date.now() - tStart,
+          payload: { message }
+        });
+      } catch {}
+    }
+    return "Error: " + message;
+  }
+}
+var AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
+function axLLMMode(optionsStr) {
+  let options;
+  try {
+    options = JSON.parse(toStr(optionsStr));
+  } catch {}
+  return options?.mode ?? "otherAx";
+}
+function parseLuaPromptArg(promptStr) {
+  let parsed;
+  try {
+    parsed = JSON.parse(toStr(promptStr));
+  } catch {
+    parsed = toStr(promptStr);
+  }
+  if (typeof parsed === "string") {
+    return [{ role: "user", content: parsed }];
+  }
+  if (Array.isArray(parsed)) {
+    return parsed.map((m) => {
+      const o = m;
+      return {
+        role: typeof o.role === "string" ? o.role : "user",
+        content: typeof o.content === "string" ? o.content : ""
+      };
+    });
+  }
+  return [{ role: "user", content: JSON.stringify(parsed) }];
+}
+
+// src/interpreter/runtime/lua-llm.ts
+var _logLLMMain = makeSafeLogger("runtime.LLMMain");
+var _logAxLLMMain = makeSafeLogger("runtime.axLLMMain");
+function createLuaLlm({ api, lowLevelAccess, chatId, routing }) {
+  const {
+    auxConnectionId,
+    auxModelOverride,
+    auxParamsWire,
+    auxPrefillCompat,
+    submodelConnectionId,
+    submodelModelOverride,
+    submodelParamsWire,
+    submodelPrefillCompat,
+    auxDebugCapture
+  } = routing;
+  return {
+    LLMMain: async (_id, promptStr, _useMulti, _optionsStr) => {
+      if (!lowLevelAccess) {
+        JSON.parse(promptStr);
+        return;
+      }
+      if (!api.llm?.generate) {
+        return JSON.stringify({
+          success: false,
+          result: "risu-compat: api.llm.generate not available on this host"
+        });
+      }
+      const msgs = parseLuaPromptArg(promptStr);
+      const tStart = Date.now();
+      try {
+        const r = await api.llm.generate({ messages: msgs, ...auxPrefillCompat ? { prefillCompat: true } : {} });
+        const out = toStr(r && r.content);
+        _logLLMMain.info(`msgs=${msgs.length} elapsed=${Date.now() - tStart}ms ` + `out_len=${out.length} chatId=${chatId ?? "<none>"}`);
+        return JSON.stringify({ success: true, result: out });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        _logLLMMain.warn(`failed elapsed=${Date.now() - tStart}ms: ${msg}`);
+        return JSON.stringify({ success: false, result: "Error: " + msg });
+      }
+    },
+    axLLMMain: async (_id, promptStr, _useMulti, optionsStr) => {
+      if (!lowLevelAccess) {
+        JSON.parse(promptStr);
+        return;
+      }
+      const mode = axLLMMode(optionsStr);
+      if (!AX_LLM_MODES.has(mode)) {
+        return JSON.stringify({ result: "Error: Invalid axLLM mode: " + String(mode), success: false });
+      }
+      const channel = mode === "submodel" ? "submodel" : "aux";
+      const route = mode === "submodel" ? { connectionId: submodelConnectionId, model: submodelModelOverride, params: submodelParamsWire, prefill: submodelPrefillCompat } : { connectionId: auxConnectionId, model: auxModelOverride, params: auxParamsWire, prefill: auxPrefillCompat };
+      if (!api.llm?.generate) {
+        return JSON.stringify({
+          success: false,
+          result: "risu-compat: api.llm.generate not available on this host"
+        });
+      }
+      const msgs = parseLuaPromptArg(promptStr);
+      const tStart = Date.now();
+      const generateReq = {
+        messages: msgs,
+        ...route.connectionId ? { connectionId: route.connectionId } : {},
+        ...route.model ? { model: route.model } : {},
+        ...route.params ? { parameters: route.params } : {},
+        ...route.prefill ? { prefillCompat: true } : {}
+      };
+      if (auxDebugCapture) {
+        try {
+          auxDebugCapture({
+            kind: "request",
+            channel,
+            auxConnectionId: route.connectionId,
+            auxModelOverride: route.model,
+            elapsedMs: null,
+            payload: generateReq
+          });
+        } catch {}
+      }
+      try {
+        const r = await api.llm.generate(generateReq);
+        const out = toStr(r && r.content);
+        const elapsed = Date.now() - tStart;
+        _logAxLLMMain.info(`msgs=${msgs.length} elapsed=${elapsed}ms ` + `out_len=${out.length} chatId=${chatId ?? "<none>"} ` + `mode=${mode} conn=${route.connectionId ?? "<default>"} model=${route.model ?? "<connection>"}`);
+        if (auxDebugCapture) {
+          try {
+            auxDebugCapture({
+              kind: "response",
+              channel,
+              auxConnectionId: route.connectionId,
+              auxModelOverride: route.model,
+              elapsedMs: elapsed,
+              payload: { content: out }
+            });
+          } catch {}
+        }
+        return JSON.stringify({ success: true, result: out });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const elapsed = Date.now() - tStart;
+        _logAxLLMMain.warn(`failed elapsed=${elapsed}ms: ${errMsg}`);
+        if (auxDebugCapture) {
+          try {
+            auxDebugCapture({
+              kind: "error",
+              channel,
+              auxConnectionId: route.connectionId,
+              auxModelOverride: route.model,
+              elapsedMs: elapsed,
+              payload: { message: errMsg }
+            });
+          } catch {}
+        }
+        return JSON.stringify({ success: false, result: "Error: " + errMsg });
+      }
+    },
+    simpleLLM: async (_id, prompt) => {
+      if (!lowLevelAccess)
+        return;
+      if (!api.llm?.generate) {
+        throw new Error("risu-compat: lua.simpleLLM requires api.llm.generate");
+      }
+      const r = await api.llm.generate({ messages: [{ role: "user", content: toStr(prompt) }], ...auxPrefillCompat ? { prefillCompat: true } : {} });
+      return { success: true, result: toStr(r && r.content) };
+    }
+  };
+}
+
+// src/state/settings/settings-store.ts
+var SAMPLER_KEYS = [
+  "temperature",
+  "maxTokens",
+  "contextSize",
+  "topP",
+  "minP",
+  "topK",
+  "frequencyPenalty",
+  "presencePenalty",
+  "repetitionPenalty"
+];
+var DEFAULT_NAI_SETTINGS = {
+  model: null,
+  resolution: "832x1216",
+  sampler: "k_euler_ancestral",
+  steps: 28,
+  guidance: 5,
+  negativePrompt: null,
+  smea: false,
+  smeaDyn: false,
+  seed: null,
+  qualityToggle: true,
+  ucPreset: 0
+};
+
+// src/interpreter/runtime/samplers-wire.ts
+var SAMPLER_WIRE_KEYS = {
+  temperature: "temperature",
+  maxTokens: "max_tokens",
+  contextSize: "max_context_length",
+  topP: "top_p",
+  minP: "min_p",
+  topK: "top_k",
+  frequencyPenalty: "frequency_penalty",
+  presencePenalty: "presence_penalty",
+  repetitionPenalty: "repetition_penalty"
+};
+function samplersToWire(samplers) {
+  if (!samplers)
+    return null;
+  const out = {};
+  for (const k of SAMPLER_KEYS) {
+    const v = samplers[k];
+    if (v !== null)
+      out[SAMPLER_WIRE_KEYS[k]] = v;
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+var ALL_SAMPLER_WIRE_KEYS = new Set(Object.values(SAMPLER_WIRE_KEYS));
+var BASE_SAMPLER_KEYS = new Set([
+  "temperature",
+  "max_tokens",
+  "max_context_length",
+  "top_p",
+  "top_k"
+]);
+
+// src/interpreter/runtime/model-routing.ts
+function resolveModelRouting(opts, context) {
+  const auxConnectionId = opts.auxConnectionId ?? context.auxConnectionId ?? null;
+  const auxModelOverride = opts.auxModelOverride ?? context.auxModelOverride ?? null;
+  const auxSamplers = opts.auxSamplers ?? context.auxSamplers ?? null;
+  const auxPrefillCompat = Boolean(opts.auxPrefillCompat ?? context.auxPrefillCompat ?? false);
+  return {
+    auxConnectionId,
+    auxModelOverride,
+    auxParamsWire: samplersToWire(auxSamplers),
+    auxPrefillCompat,
+    submodelConnectionId: opts.submodelConnectionId ?? context.submodelConnectionId ?? auxConnectionId,
+    submodelModelOverride: opts.submodelModelOverride ?? context.submodelModelOverride ?? auxModelOverride,
+    submodelParamsWire: samplersToWire(opts.submodelSamplers ?? context.submodelSamplers ?? auxSamplers),
+    submodelPrefillCompat: Boolean(opts.submodelPrefillCompat ?? context.submodelPrefillCompat ?? auxPrefillCompat),
+    imageConnectionId: opts.imageConnectionId ?? context.imageConnectionId ?? null,
+    imageModelOverride: opts.imageModelOverride ?? context.imageModelOverride ?? null,
+    naiSettings: opts.naiSettings ?? context.naiSettings ?? null,
+    auxDebugCapture: opts.auxDebugCapture ?? context.auxDebugCapture
+  };
+}
+
 // src/interpreter/runtime/display-state.ts
 function makeDisplayStateApi(initialDisplayState = "", initialRequestState = []) {
   const displayState = { text: toStr(initialDisplayState) };
@@ -19018,132 +19808,6 @@ function makeLuaRequest(deps) {
   };
 }
 
-// src/interpreter/runtime/nai-characters.ts
-var position = (value) => typeof value === "number" && Number.isFinite(value) ? Math.min(0.9, Math.max(0, value)) : 0;
-var emphasis = (text) => text.replace(/\\([()])|[()]/g, (token, escaped) => escaped ?? (token === "(" ? "{" : "}"));
-function isNaiCharacterList(value) {
-  return value === undefined || Array.isArray(value) || typeof value === "object" && value !== null && Object.keys(value).length === 0;
-}
-function naiCharacterRequest(options) {
-  const characters = Array.isArray(options.characters) ? options.characters : [];
-  if (characters.length === 0)
-    return;
-  const rows = characters.map((character) => ({
-    prompt: emphasis(character?.prompt ?? ""),
-    negative: character?.negative ?? "",
-    center: { x: position(character?.x), y: position(character?.y) }
-  }));
-  const useCoords = typeof options.use_coords === "boolean" ? options.use_coords : rows.some(({ center }) => center.x !== 0 || center.y !== 0);
-  return { parameters: {
-    use_coords: useCoords,
-    characterPrompts: rows.map(({ prompt, negative, center }) => ({ prompt, uc: negative, center, enabled: true })),
-    v4_prompt: { caption: { char_captions: rows.map(({ prompt, center }) => ({ char_caption: prompt, centers: [center] })) }, use_coords: useCoords },
-    v4_negative_prompt: { caption: { char_captions: rows.map(({ negative, center }) => ({ char_caption: negative, centers: [center] })) } }
-  } };
-}
-function orientResolution(resolution, orientation) {
-  const edges = typeof resolution === "string" ? /^(\d+)x(\d+)$/.exec(resolution.trim()) : null;
-  if (!edges)
-    return resolution;
-  const [short, long] = [Number(edges[1]), Number(edges[2])].sort((a, b) => a - b);
-  return orientation === "landscape" ? `${long}x${short}` : `${short}x${long}`;
-}
-
-// src/interpreter/runtime/llm.ts
-var _log2 = makeSafeLogger("runtime.runLLM");
-async function runLLM(api, routing, value, model, _streaming) {
-  if (!api.llm)
-    return "Error: api.llm not available";
-  const useSubmodel = model === "submodel";
-  const connId = useSubmodel ? routing.submodelConnectionId : null;
-  const modelOverride = useSubmodel ? routing.submodelModelOverride : null;
-  const paramsWire = useSubmodel ? routing.submodelParamsWire : null;
-  const prefillCompat = useSubmodel ? routing.submodelPrefillCompat : routing.auxPrefillCompat;
-  const req = {
-    messages: [{ role: "user", content: toStr(value) }],
-    ...connId ? { connectionId: connId } : {},
-    ...modelOverride ? { model: modelOverride } : {},
-    ...paramsWire ? { parameters: paramsWire } : {},
-    ...prefillCompat ? { prefillCompat: true } : {}
-  };
-  _log2.info(`channel=${model} useSubmodel=${useSubmodel} ` + `submodelConn=${routing.submodelConnectionId ?? "<inherit-aux>"} ` + `submodelModel=${routing.submodelModelOverride ?? "<connection>"}`);
-  const captureChannel = useSubmodel ? "submodel" : null;
-  const tStart = Date.now();
-  if (captureChannel && routing.auxDebugCapture) {
-    try {
-      routing.auxDebugCapture({
-        kind: "request",
-        channel: captureChannel,
-        auxConnectionId: connId,
-        auxModelOverride: modelOverride,
-        elapsedMs: null,
-        payload: req
-      });
-    } catch {}
-  }
-  try {
-    const result = await api.llm.generate(req);
-    const content = toStr(result && result.content);
-    if (captureChannel && routing.auxDebugCapture) {
-      try {
-        routing.auxDebugCapture({
-          kind: "response",
-          channel: captureChannel,
-          auxConnectionId: connId,
-          auxModelOverride: modelOverride,
-          elapsedMs: Date.now() - tStart,
-          payload: { content }
-        });
-      } catch {}
-    }
-    return content;
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    if (captureChannel && routing.auxDebugCapture) {
-      try {
-        routing.auxDebugCapture({
-          kind: "error",
-          channel: captureChannel,
-          auxConnectionId: connId,
-          auxModelOverride: modelOverride,
-          elapsedMs: Date.now() - tStart,
-          payload: { message }
-        });
-      } catch {}
-    }
-    return "Error: " + message;
-  }
-}
-var AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
-function axLLMMode(optionsStr) {
-  let options;
-  try {
-    options = JSON.parse(toStr(optionsStr));
-  } catch {}
-  return options?.mode ?? "otherAx";
-}
-function parseLuaPromptArg(promptStr) {
-  let parsed;
-  try {
-    parsed = JSON.parse(toStr(promptStr));
-  } catch {
-    parsed = toStr(promptStr);
-  }
-  if (typeof parsed === "string") {
-    return [{ role: "user", content: parsed }];
-  }
-  if (Array.isArray(parsed)) {
-    return parsed.map((m) => {
-      const o = m;
-      return {
-        role: typeof o.role === "string" ? o.role : "user",
-        content: typeof o.content === "string" ? o.content : ""
-      };
-    });
-  }
-  return [{ role: "user", content: JSON.stringify(parsed) }];
-}
-
 // src/interpreter/runtime/strings-regex.ts
 function formatResult(template, capture) {
   return template.replace(/\$[0-9]+/g, (token) => capture(Number(token.slice(1)))).replace(/\$&/g, capture(0)).replace(/\$\$/g, "$");
@@ -19208,78 +19872,14 @@ function splitString(source, delimiter, kind) {
   return toStr(source).split(d);
 }
 
-// src/state/settings/settings-store.ts
-var SAMPLER_KEYS = [
-  "temperature",
-  "maxTokens",
-  "contextSize",
-  "topP",
-  "minP",
-  "topK",
-  "frequencyPenalty",
-  "presencePenalty",
-  "repetitionPenalty"
-];
-var DEFAULT_NAI_SETTINGS = {
-  model: null,
-  resolution: "832x1216",
-  sampler: "k_euler_ancestral",
-  steps: 28,
-  guidance: 5,
-  negativePrompt: null,
-  smea: false,
-  smeaDyn: false,
-  seed: null,
-  qualityToggle: true,
-  ucPreset: 0
-};
-
-// src/interpreter/runtime/samplers-wire.ts
-var SAMPLER_WIRE_KEYS = {
-  temperature: "temperature",
-  maxTokens: "max_tokens",
-  contextSize: "max_context_length",
-  topP: "top_p",
-  minP: "min_p",
-  topK: "top_k",
-  frequencyPenalty: "frequency_penalty",
-  presencePenalty: "presence_penalty",
-  repetitionPenalty: "repetition_penalty"
-};
-function samplersToWire(samplers) {
-  if (!samplers)
-    return null;
-  const out = {};
-  for (const k of SAMPLER_KEYS) {
-    const v = samplers[k];
-    if (v !== null)
-      out[SAMPLER_WIRE_KEYS[k]] = v;
-  }
-  return Object.keys(out).length === 0 ? null : out;
-}
-var ALL_SAMPLER_WIRE_KEYS = new Set(Object.values(SAMPLER_WIRE_KEYS));
-var BASE_SAMPLER_KEYS = new Set([
-  "temperature",
-  "max_tokens",
-  "max_context_length",
-  "top_p",
-  "top_k"
-]);
-
 // src/interpreter/runtime.ts
 var _logStateChanged = makeSafeLogger("runtime.stateChanged");
 var _logMake = makeSafeLogger("runtime.makeRisuTriggerRuntime");
 var _logTriggercode = makeSafeLogger("runtime.triggercode");
 var _logRunLua = makeSafeLogger("runtime.runLua");
 var _logAlert = makeSafeLogger("runtime.showAlert");
-var _logSetChat = makeSafeLogger("runtime.setChat");
-var _logSetFullChat = makeSafeLogger("runtime.setFullChat");
-var _logAddChat = makeSafeLogger("runtime.addChat");
-var _logLLMMain = makeSafeLogger("runtime.LLMMain");
-var _logAxLLMMain = makeSafeLogger("runtime.axLLMMain");
 var _logFlush = makeSafeLogger("runtime.flush");
 var _logLuaPrint = makeSafeLogger("runtime.lua");
-var _logImageGen = makeSafeLogger("runtime.imageGen");
 var _wasmoonExec = null;
 function setWasmoonExecutor(fn) {
   _wasmoonExec = fn;
@@ -19294,20 +19894,8 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
   const portalChatId = opts.chatId ?? dispatchCtx.chatId;
   const rememberOurWrite = opts.rememberOurWrite ?? dispatchCtx.rememberOurWrite;
   const stateChanged = opts.stateChanged ?? dispatchCtx.stateChanged;
-  const auxConnectionId = opts.auxConnectionId ?? dispatchCtx.auxConnectionId ?? null;
-  const auxModelOverride = opts.auxModelOverride ?? dispatchCtx.auxModelOverride ?? null;
-  const auxSamplers = opts.auxSamplers ?? dispatchCtx.auxSamplers ?? null;
-  const submodelConnectionId = opts.submodelConnectionId ?? dispatchCtx.submodelConnectionId ?? auxConnectionId;
-  const submodelModelOverride = opts.submodelModelOverride ?? dispatchCtx.submodelModelOverride ?? auxModelOverride;
-  const submodelSamplers = opts.submodelSamplers ?? dispatchCtx.submodelSamplers ?? auxSamplers;
-  const auxDebugCapture = opts.auxDebugCapture ?? dispatchCtx.auxDebugCapture;
-  const imageConnectionId = opts.imageConnectionId ?? dispatchCtx.imageConnectionId ?? null;
-  const imageModelOverride = opts.imageModelOverride ?? dispatchCtx.imageModelOverride ?? null;
-  const naiSettings = opts.naiSettings ?? dispatchCtx.naiSettings ?? null;
-  const auxParamsWire = samplersToWire(auxSamplers);
-  const submodelParamsWire = samplersToWire(submodelSamplers);
-  const auxPrefillCompat = Boolean(opts.auxPrefillCompat ?? dispatchCtx.auxPrefillCompat ?? false);
-  const submodelPrefillCompat = Boolean(opts.submodelPrefillCompat ?? dispatchCtx.submodelPrefillCompat ?? auxPrefillCompat);
+  const routing = resolveModelRouting(opts, dispatchCtx);
+  const { auxConnectionId, auxModelOverride, auxParamsWire, submodelConnectionId, submodelModelOverride, submodelParamsWire } = routing;
   function notifyStateChanged(source, index) {
     if (!stateChanged) {
       _logStateChanged.info(`source=${source} → <no-callback> (no-op)`);
@@ -19396,214 +19984,21 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
   });
   api = opts.invocationState ? invocationHostApi(invocation) : invocation.live.api;
   const _tMsgs = _msgsSrc === "preloaded" ? 0 : Date.now() - _tMsgsStart;
-  const lorebook = { entries: [], primaryBookId: null };
-  let _tCharGet = 0;
-  let _tLore = 0;
-  let _bookCount = 0;
-  let _entryCount = 0;
-  let _loreSrc = "fetched";
-  if (preloaded?.lorebook) {
-    _loreSrc = "preloaded";
-    lorebook.entries = preloaded.lorebook.entries;
-    lorebook.primaryBookId = preloaded.lorebook.primaryBookId;
-    _entryCount = lorebook.entries.length;
-    _bookCount = lorebook.primaryBookId ? 1 : 0;
-  } else {
-    try {
-      const cid = characterId || data && data.characterId;
-      if (cid) {
-        const _tCharStart = Date.now();
-        const char = await api.characters.get(cid);
-        _tCharGet = Date.now() - _tCharStart;
-        const bookIds = char && Array.isArray(char.worldBookIds) ? char.worldBookIds : [];
-        _bookCount = bookIds.length;
-        if (bookIds.length > 0 && api.worldInfo && api.worldInfo.entries) {
-          lorebook.primaryBookId = bookIds[0] ?? null;
-          const _tLoreStart = Date.now();
-          for (const bid of bookIds) {
-            try {
-              const res = await api.worldInfo.entries.list(bid, { limit: 1000 });
-              if (res && Array.isArray(res.data)) {
-                _entryCount += res.data.length;
-                lorebook.entries.push(...sortLorebookEntriesBySourceOrder(res.data.map((e) => ({ ...e, worldBookId: e.worldBookId || bid }))));
-              }
-            } catch {}
-          }
-          _tLore = Date.now() - _tLoreStart;
-        }
-      }
-    } catch {}
-  }
-  const rawExtra = preloaded?.lorebook ? opts.moduleLorebooks ?? [] : opts.moduleLorebooks ?? dispatchCtx.moduleLorebooks ?? [];
-  const extraLorebooks = Array.isArray(rawExtra) ? rawExtra : rawExtra && typeof rawExtra === "object" ? Object.values(rawExtra).flat() : [];
-  lorebook.entries = withModuleLorebooks(lorebook.entries, extraLorebooks);
+  const { lorebook, timing: loreTiming } = await loadRuntimeLorebook(api, {
+    characterId: characterId || data?.characterId,
+    preloaded: preloaded?.lorebook,
+    moduleLorebooks: opts.moduleLorebooks ?? (preloaded?.lorebook ? undefined : dispatchCtx.moduleLorebooks)
+  });
   const _factoryTotal = Date.now() - _factoryStart;
-  _logMake.info(`factory.timing total=${_factoryTotal}ms vars=${_tVars}ms (src=${_varsSrc}) ` + `msgs=${_tMsgs}ms (n=${_msgsCount} src=${_msgsSrc}) chars.get=${_tCharGet}ms ` + `lore=${_tLore}ms (books=${_bookCount} entries=${_entryCount} src=${_loreSrc}) ` + `inherited=${isInheritedVarsCache} chatId=${portalChatId ?? "<none>"} ` + `binding=${binding} characterId=${characterId ?? "<none>"}`);
-  const pendingSendIds = new WeakMap;
-  let chatMutationTail = Promise.resolve();
-  let cutChatFailure;
-  let chatMutationFailures = [];
-  function enqueueChatMutation(label, operation) {
-    const next = opts.luaChat?.enqueue ? opts.luaChat.enqueue(operation) : chatMutationTail.then(operation);
-    chatMutationTail = next.catch((err) => {
-      _logSetFullChat.warn(`${label} failed: ${err instanceof Error ? err.message : String(err)}`);
-      if (!opts.luaChat?.enqueue)
-        chatMutationFailures.push(err);
-    });
-    return chatMutationTail;
-  }
-  async function drainChatMutations() {
-    await chatMutationTail;
-    const failures = chatMutationFailures;
-    chatMutationFailures = [];
-    if (failures.length === 1)
-      throw failures[0];
-    if (failures.length > 1)
-      throw new AggregateError(failures, "Lua chat writes failed");
-    if (cutChatFailure) {
-      const { cause, previous } = cutChatFailure;
-      cutChatFailure = undefined;
-      await recoverFailedChatCut(api, messagesCache, previous, cause);
-    }
-  }
-  function trackPendingSend(entry, completion) {
-    pendingSendIds.set(entry, completion.then(() => entry.id));
-  }
-  function inheritPendingSend(previous, next) {
-    const pendingId = pendingSendIds.get(previous);
-    if (!pendingId)
-      return;
-    pendingSendIds.set(next, pendingId);
-    pendingId.then((id) => {
-      if (id)
-        next.id = id;
-    });
-  }
-  async function resolveHostMessageId(entry) {
-    return pendingSendIds.get(entry) ?? entry.id;
-  }
-  async function persistChatSend(entry, before) {
-    const beforeId = before ? await resolveHostMessageId(before) : undefined;
-    const result = await (opts.luaChat?.persistence ?? api.chat).sendMessage(entry.content, {
-      role: entry.role,
-      createdAt: entry.createdAt ?? 0,
-      ...entry.luaData ? { luaData: entry.luaData } : {},
-      ...beforeId ? { beforeId } : {},
-      ...opts.luaChat?.enqueue ? { messageId: entry.id } : {}
-    });
-    const id = result && typeof result.id === "string" ? result.id : "";
-    if (id)
-      entry.id = id;
-  }
-  async function persistChatDelete(entry) {
-    const id = await resolveHostMessageId(entry);
-    if (id)
-      await (opts.luaChat?.persistence ?? api.chat).deleteMessage(id);
-  }
-  async function persistChatEdit(previous, next) {
-    const id = await resolveHostMessageId(previous);
-    if (!id)
-      return;
-    if (rememberOurWrite && portalChatId) {
-      try {
-        rememberOurWrite(portalChatId, id, next.content);
-      } catch {}
-    }
-    const edit = luaMessageEdit(previous, next);
-    if (edit)
-      await (opts.luaChat?.persistence ?? api.chat).editMessage(id, edit.content, edit.options);
-  }
-  function reconcileFullChat(value) {
-    const parsed = JSON.parse(value);
-    const previous = [...messagesCache];
-    const desired = parsed.map((raw) => ({
-      role: risuRoleToLumi(toStr(raw.role)),
-      ...luaMessageFields(raw.data ?? "")
-    }));
-    const indexById = new Map;
-    previous.forEach((message, index) => {
-      if (message.id)
-        indexById.set(message.id, index);
-    });
-    const matches = parsed.map(({ chatId }) => {
-      const index = indexById.get(chatId);
-      indexById.delete(chatId);
-      return index;
-    });
-    const inPlace = longestIncreasingPositions(matches);
-    const claimed = new Set(matches);
-    const edits = [];
-    const deletes = [];
-    const next = [];
-    const added = new Set;
-    function keep(oldEntry, wanted, createdAt) {
-      if (luaMessageData(oldEntry) === luaMessageData(wanted) && oldEntry.role === wanted.role && (oldEntry.createdAt ?? 0) === (createdAt ?? 0)) {
-        next.push(oldEntry);
-        return;
-      }
-      const replacement = { ...oldEntry, ...wanted, ...createdAt !== undefined ? { createdAt } : {} };
-      inheritPendingSend(oldEntry, replacement);
-      edits.push({ previous: oldEntry, next: replacement });
-      next.push(replacement);
-    }
-    function add(wanted, createdAt) {
-      const entry = { id: "", ...wanted, ...createdAt !== undefined ? { createdAt } : {} };
-      added.add(entry);
-      next.push(entry);
-    }
-    let desiredStart = 0, previousStart = 0;
-    for (const position of [...inPlace, desired.length]) {
-      const previousEnd = position < desired.length ? matches[position] : previous.length;
-      const unclaimed = previous.slice(previousStart, previousEnd).filter((_, offset) => !claimed.has(previousStart + offset));
-      let reused = 0, reusing = true;
-      for (let i = desiredStart;i < position; i++) {
-        const match = matches[i];
-        if (match !== undefined) {
-          add(desired[i], previous[match].createdAt);
-          continue;
-        }
-        const candidate = unclaimed[reused];
-        reusing &&= candidate?.role === desired[i].role;
-        if (reusing) {
-          keep(candidate, desired[i], 0);
-          reused++;
-        } else
-          add(desired[i]);
-      }
-      deletes.push(...unclaimed.slice(reused));
-      if (position === desired.length)
-        break;
-      keep(previous[previousEnd], desired[position], previous[previousEnd].createdAt);
-      desiredStart = position + 1;
-      previousStart = previousEnd + 1;
-    }
-    const kept = new Set(inPlace);
-    matches.forEach((match, i) => {
-      if (match !== undefined && !kept.has(i))
-        deletes.push(previous[match]);
-    });
-    const sends = [];
-    for (let i = next.length - 1, before;i >= 0; i--) {
-      if (added.has(next[i]))
-        sends.unshift({ entry: next[i], before });
-      else
-        before = next[i];
-    }
-    messagesCache.splice(0, messagesCache.length, ...next);
-    if (edits.length > 0 || deletes.length > 0 || sends.length > 0) {
-      const completion = enqueueChatMutation("setFullChat", async () => {
-        for (const edit of edits)
-          await persistChatEdit(edit.previous, edit.next);
-        for (const entry of deletes)
-          await persistChatDelete(entry);
-        for (const { entry, before } of sends)
-          await persistChatSend(entry, before);
-      });
-      for (const { entry } of sends)
-        trackPendingSend(entry, completion);
-    }
-    _logSetFullChat.info(`reconciled old=${previous.length} new=${next.length} edits=${edits.length} ` + `deletes=${deletes.length} sends=${sends.length} chatId=${portalChatId ?? "<none>"}`);
-  }
+  _logMake.info(`factory.timing total=${_factoryTotal}ms vars=${_tVars}ms (src=${_varsSrc}) ` + `msgs=${_tMsgs}ms (n=${_msgsCount} src=${_msgsSrc}) chars.get=${loreTiming.characterMs}ms ` + `lore=${loreTiming.loreMs}ms (books=${loreTiming.books} entries=${loreTiming.entries} src=${loreTiming.source}) ` + `inherited=${isInheritedVarsCache} chatId=${portalChatId ?? "<none>"} ` + `binding=${binding} characterId=${characterId ?? "<none>"}`);
+  const luaChat = createLuaChat({
+    api,
+    messages: messagesCache,
+    shared: opts.luaChat,
+    chatId: portalChatId,
+    rememberOurWrite,
+    onMessageRead: opts.onMessageRead
+  });
   const dirty = invocation.live.dirty;
   const localState = opts.localState ?? createTriggerLocalState();
   const tempVars = displayMode ? {} : undefined;
@@ -19666,7 +20061,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     quickSearchChat
   } = _chat;
   async function cutChat(start, end, defaultInvalidEnd = false) {
-    await drainChatMutations();
+    await luaChat.drain();
     await cutChatMessages(start, end, defaultInvalidEnd);
   }
   function compare(a, b, op) {
@@ -19734,15 +20129,8 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     }
     return unsupported("alertSelect", "requires api.ui.pick");
   }
-  async function runLLM2(value, model, _streaming) {
-    return runLLM(api, {
-      submodelConnectionId,
-      submodelModelOverride,
-      submodelParamsWire,
-      submodelPrefillCompat,
-      auxPrefillCompat,
-      ...auxDebugCapture ? { auxDebugCapture } : {}
-    }, value, model, _streaming);
+  async function runLLM2(value, model, streaming) {
+    return runLLM(api, routing, value, model, streaming);
   }
   async function checkSimilarity(value, source) {
     return unsupported("checkSimilarity", "requires HypaProcessor / vector-store equivalent; corpus usage = 0 effects");
@@ -19751,7 +20139,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     return unsupported("runImgGen", "requires Lumiverse-side image-gen pipeline; corpus usage = 0 effects");
   }
   async function runTrigger(name) {
-    await drainChatMutations();
+    await luaChat.drain();
     const mod = await scriptNs.require("risu-manual-" + toStr(name));
     if (!mod || typeof mod.run !== "function")
       return;
@@ -19945,10 +20333,6 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     }
   }
   function makeRisuLuaGlobals() {
-    function readMessages() {
-      opts.onMessageRead?.();
-      return messagesCache;
-    }
     function luaReject(name, reason) {
       return function() {
         return Promise.reject(new Error("risu-compat: lua." + name + " unavailable: " + reason));
@@ -20015,106 +20399,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
           return Promise.reject(new Error("risu-compat: lua.alertConfirm requires api.ui.confirm"));
         return api.ui.confirm(toStr(value), "");
       },
-      getChatMain: (_id, index) => {
-        const m = readMessages().at(Number(index));
-        return JSON.stringify(m ? luaMessageRow(m) : null);
-      },
-      setChat: (_id, index, value) => {
-        const n = Math.trunc(Number(index)) || 0;
-        const real = n >= 0 ? n : messagesCache.length + n;
-        if (!messagesCache[real]) {
-          _logSetChat.warn(`out-of-range index=${index} ` + `(real=${real}, messagesCache.length=${messagesCache.length}): ignored`);
-          return;
-        }
-        const fields = luaMessageFields(value ?? "");
-        const raw = fields.content;
-        const msgId = messagesCache[real].id;
-        const prevContent = luaMessageData(messagesCache[real]);
-        if ((value ?? "") === prevContent) {
-          _logSetChat.info(`index=${index} (real=${real}) msgId=${msgId} len=${raw.length} ` + `chatId=${portalChatId ?? "<none>"} no-op (raw === prev) — ` + `skipped editMessage`);
-          return;
-        }
-        const oldEntry = messagesCache[real];
-        const newEntry = { ...oldEntry, ...fields };
-        messagesCache[real] = newEntry;
-        _logSetChat.info(`index=${index} (real=${real}) msgId=${msgId} ` + `len=${raw.length} chatId=${portalChatId ?? "<none>"}`);
-        inheritPendingSend(oldEntry, newEntry);
-        enqueueChatMutation("setChat", () => persistChatEdit(oldEntry, newEntry));
-      },
-      setChatRole: (_id, index, value) => {
-        const rawIndex = Math.trunc(Number(index)) || 0;
-        const n = rawIndex < 0 ? messagesCache.length + Math.trunc(rawIndex) : Math.trunc(rawIndex);
-        if (!messagesCache[n])
-          return;
-        const previous = messagesCache[n];
-        const role = value === "user" ? "user" : "assistant";
-        if (previous.role === role)
-          return;
-        const next = { ...previous, role };
-        messagesCache[n] = next;
-        inheritPendingSend(previous, next);
-        enqueueChatMutation("setChatRole", () => persistChatEdit(previous, next));
-      },
-      cutChat: (_id, start, end) => {
-        const previous = [...messagesCache];
-        const kept = retainedChatMessages(previous, start, end);
-        const keep = new Set(kept);
-        const removed = messagesCache.filter((message) => !keep.has(message)).reverse();
-        messagesCache.splice(0, messagesCache.length, ...kept);
-        enqueueChatMutation("cutChat", async () => {
-          if (cutChatFailure) {
-            cutChatFailure.previous.push(...removed);
-            return;
-          }
-          try {
-            for (const message of removed) {
-              const id = await resolveHostMessageId(message);
-              if (!id)
-                throw new Error("Cut message has no persisted ID");
-              await api.chat.deleteMessage(id);
-            }
-          } catch (cause) {
-            cutChatFailure = { cause, previous };
-          }
-        });
-      },
-      removeChat: (_id, index) => {
-        const [m] = messagesCache.splice(Number(index), 1);
-        if (m)
-          enqueueChatMutation("removeChat", () => persistChatDelete(m));
-      },
-      addChat: (_id, role, value) => {
-        const fields = luaMessageFields(value ?? "");
-        const raw = fields.content;
-        const lumiRole = risuRoleToLumi(toStr(role));
-        const entry = { id: "", role: lumiRole, ...fields };
-        messagesCache.push(entry);
-        _logAddChat.info(`role=${toStr(role)} len=${raw.length} chatId=${portalChatId ?? "<none>"}`);
-        trackPendingSend(entry, enqueueChatMutation("addChat", () => persistChatSend(entry)));
-      },
-      insertChat: (_id, index, role, value) => {
-        const n = Math.trunc(Number(index)) || 0;
-        const at = n < 0 ? Math.max(0, messagesCache.length + n) : Math.min(n, messagesCache.length);
-        const before = messagesCache[at];
-        const entry = { id: "", role: role === "user" ? "user" : "assistant", ...luaMessageFields(value ?? ""), createdAt: 0 };
-        messagesCache.splice(at, 0, entry);
-        trackPendingSend(entry, enqueueChatMutation("insertChat", () => persistChatSend(entry, before)));
-      },
-      getChatData: (_id, index) => {
-        const message = readMessages().at(index);
-        return message ? luaMessageData(message) ?? "" : "";
-      },
-      getChatRole: (_id, index) => {
-        const message = readMessages().at(index);
-        return message ? lumiRoleToRisu(message.role) : "";
-      },
-      getRecentChatsMain: (_id, count) => JSON.stringify(readMessages().slice(Math.max(0, messagesCache.length - Math.max(0, Math.floor(count || 0)))).map(luaMessageRow)),
-      getChatLength: (_id) => readMessages().length,
-      getFullChatMain: (_id) => JSON.stringify(readMessages().map(luaMessageRow)),
-      getFullChatPartsMain: (_id) => encodeFullChatParts(readMessages().map(luaMessageRow)),
-      setFullChatMain: (_id, value) => {
-        reconcileFullChat(value);
-      },
+      ...luaChat.globals,
       sleep: (_id, ms) => new Promise((resolve) => setTimeout(() => resolve(true), ms)),
       cbs: luaCbs,
       logMain: (value) => {
@@ -20168,121 +20453,14 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
         return true;
       },
       getCharacterLastMessage: (_id) => {
-        readMessages();
+        opts.onMessageRead?.();
         return getLastCharMessage(selectedGreetingText());
       },
       getUserLastMessage: (_id) => {
-        readMessages();
+        opts.onMessageRead?.();
         return getLastUserMessage("");
       },
-      LLMMain: async (_id, promptStr, _useMulti, _optionsStr) => {
-        if (!lowLevelAccess) {
-          JSON.parse(promptStr);
-          return;
-        }
-        if (!api.llm?.generate) {
-          return JSON.stringify({
-            success: false,
-            result: "risu-compat: api.llm.generate not available on this host"
-          });
-        }
-        const msgs = parseLuaPromptArg(promptStr);
-        const tStart = Date.now();
-        try {
-          const r = await api.llm.generate({ messages: msgs, ...auxPrefillCompat ? { prefillCompat: true } : {} });
-          const out = toStr(r && r.content);
-          _logLLMMain.info(`msgs=${msgs.length} elapsed=${Date.now() - tStart}ms ` + `out_len=${out.length} chatId=${portalChatId ?? "<none>"}`);
-          return JSON.stringify({ success: true, result: out });
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          _logLLMMain.warn(`failed elapsed=${Date.now() - tStart}ms: ${msg}`);
-          return JSON.stringify({ success: false, result: "Error: " + msg });
-        }
-      },
-      axLLMMain: async (_id, promptStr, _useMulti, optionsStr) => {
-        if (!lowLevelAccess) {
-          JSON.parse(promptStr);
-          return;
-        }
-        const mode = axLLMMode(optionsStr);
-        if (!AX_LLM_MODES.has(mode)) {
-          return JSON.stringify({ result: "Error: Invalid axLLM mode: " + String(mode), success: false });
-        }
-        const channel = mode === "submodel" ? "submodel" : "aux";
-        const route = mode === "submodel" ? { connectionId: submodelConnectionId, model: submodelModelOverride, params: submodelParamsWire, prefill: submodelPrefillCompat } : { connectionId: auxConnectionId, model: auxModelOverride, params: auxParamsWire, prefill: auxPrefillCompat };
-        if (!api.llm?.generate) {
-          return JSON.stringify({
-            success: false,
-            result: "risu-compat: api.llm.generate not available on this host"
-          });
-        }
-        const msgs = parseLuaPromptArg(promptStr);
-        const tStart = Date.now();
-        const generateReq = {
-          messages: msgs,
-          ...route.connectionId ? { connectionId: route.connectionId } : {},
-          ...route.model ? { model: route.model } : {},
-          ...route.params ? { parameters: route.params } : {},
-          ...route.prefill ? { prefillCompat: true } : {}
-        };
-        if (auxDebugCapture) {
-          try {
-            auxDebugCapture({
-              kind: "request",
-              channel,
-              auxConnectionId: route.connectionId,
-              auxModelOverride: route.model,
-              elapsedMs: null,
-              payload: generateReq
-            });
-          } catch {}
-        }
-        try {
-          const r = await api.llm.generate(generateReq);
-          const out = toStr(r && r.content);
-          const elapsed = Date.now() - tStart;
-          _logAxLLMMain.info(`msgs=${msgs.length} elapsed=${elapsed}ms ` + `out_len=${out.length} chatId=${portalChatId ?? "<none>"} ` + `mode=${mode} conn=${route.connectionId ?? "<default>"} model=${route.model ?? "<connection>"}`);
-          if (auxDebugCapture) {
-            try {
-              auxDebugCapture({
-                kind: "response",
-                channel,
-                auxConnectionId: route.connectionId,
-                auxModelOverride: route.model,
-                elapsedMs: elapsed,
-                payload: { content: out }
-              });
-            } catch {}
-          }
-          return JSON.stringify({ success: true, result: out });
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          const elapsed = Date.now() - tStart;
-          _logAxLLMMain.warn(`failed elapsed=${elapsed}ms: ${errMsg}`);
-          if (auxDebugCapture) {
-            try {
-              auxDebugCapture({
-                kind: "error",
-                channel,
-                auxConnectionId: route.connectionId,
-                auxModelOverride: route.model,
-                elapsedMs: elapsed,
-                payload: { message: errMsg }
-              });
-            } catch {}
-          }
-          return JSON.stringify({ success: false, result: "Error: " + errMsg });
-        }
-      },
-      simpleLLM: async (_id, prompt) => {
-        if (!lowLevelAccess)
-          return;
-        if (!api.llm?.generate) {
-          throw new Error("risu-compat: lua.simpleLLM requires api.llm.generate");
-        }
-        const r = await api.llm.generate({ messages: [{ role: "user", content: toStr(prompt) }], ...auxPrefillCompat ? { prefillCompat: true } : {} });
-        return { success: true, result: toStr(r && r.content) };
-      },
+      ...createLuaLlm({ api, lowLevelAccess, chatId: portalChatId, routing }),
       hash: (_id, value) => Promise.resolve(sha256Hex(new TextEncoder().encode(toStr(value)))),
       getTokens: async (_id, value) => {
         const text = toStr(value);
@@ -20301,132 +20479,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
           return;
         return _luaRequest(urlVal);
       },
-      generateImage: async (_id, promptVal, negVal, optionsVal) => {
-        if (!lowLevelAccess) {
-          return "Error: lowLevelAccess required";
-        }
-        if (!api.imageGen?.generate) {
-          return "Error: image generation not available on this host";
-        }
-        try {
-          const prompt = toStr(promptVal);
-          const negativePrompt = negVal ? toStr(negVal) : undefined;
-          let callerParameters = undefined;
-          if (typeof optionsVal === "string" && optionsVal.trim().startsWith("{")) {
-            try {
-              callerParameters = JSON.parse(optionsVal);
-            } catch {}
-          } else if (typeof optionsVal === "object" && optionsVal !== null) {
-            callerParameters = optionsVal;
-          }
-          const { orientation, characters, use_coords, name, ...callerRest } = callerParameters ?? {};
-          if (orientation !== undefined && orientation !== "landscape" && orientation !== "portrait") {
-            return "Error: Image orientation must be landscape or portrait, received " + String(orientation);
-          }
-          if (!isNaiCharacterList(characters))
-            return "Error: Image characters must be a list with no gaps or named keys";
-          const novelAiRequest = naiCharacterRequest({ characters, use_coords });
-          const imageName = typeof name === "string" && name ? name : undefined;
-          const baseParameters = {};
-          if (naiSettings) {
-            if (naiSettings.resolution)
-              baseParameters.resolution = naiSettings.resolution;
-            if (naiSettings.sampler)
-              baseParameters.sampler = naiSettings.sampler;
-            if (typeof naiSettings.steps === "number")
-              baseParameters.steps = naiSettings.steps;
-            if (typeof naiSettings.guidance === "number")
-              baseParameters.guidance = naiSettings.guidance;
-            if (typeof naiSettings.smea === "boolean")
-              baseParameters.smea = naiSettings.smea;
-            if (typeof naiSettings.smeaDyn === "boolean")
-              baseParameters.smeaDyn = naiSettings.smeaDyn;
-            if (typeof naiSettings.seed === "number")
-              baseParameters.seed = naiSettings.seed;
-            if (typeof naiSettings.qualityToggle === "boolean")
-              baseParameters.qualityToggle = naiSettings.qualityToggle;
-            if (typeof naiSettings.ucPreset === "number")
-              baseParameters.ucPreset = naiSettings.ucPreset;
-            if (naiSettings.negativePrompt && !negativePrompt) {
-              baseParameters.negativePrompt = naiSettings.negativePrompt;
-            }
-          }
-          const parameters = { ...baseParameters, ...callerRest };
-          if (orientation !== undefined && parameters.resolution !== undefined)
-            parameters.resolution = orientResolution(parameters.resolution, orientation);
-          if (typeof parameters.seed === "number" && parameters.seed < 0) {
-            delete parameters.seed;
-          }
-          const effectiveNegativePrompt = negativePrompt ?? (typeof parameters.negativePrompt === "string" ? parameters.negativePrompt : undefined) ?? (naiSettings?.negativePrompt || undefined);
-          _logImageGen.info(`generateImage: dispatching prompt="${prompt.slice(0, 100)}" conn=${imageConnectionId ?? "<default>"}`);
-          const res = await api.imageGen.generate(prompt, {
-            ...effectiveNegativePrompt !== undefined ? { negativePrompt: effectiveNegativePrompt } : {},
-            ...imageConnectionId ? { connectionId: imageConnectionId } : {},
-            ...imageModelOverride ? { model: imageModelOverride } : naiSettings?.model ? { model: naiSettings.model } : {},
-            ...Object.keys(parameters).length > 0 ? { parameters } : {},
-            ...novelAiRequest ? { novelAiRequest } : {}
-          });
-          let imageId;
-          if (typeof res === "string") {
-            if (res.startsWith("data:")) {
-              if (api.images?.uploadFromDataUrl) {
-                const up = await api.images.uploadFromDataUrl(res, imageName);
-                imageId = typeof up === "string" ? up : up?.id;
-              }
-            } else {
-              imageId = res;
-            }
-          } else if (typeof res === "object" && res !== null) {
-            const r = res;
-            if (r.imageId) {
-              imageId = r.imageId;
-            } else if (r.imageDataUrl && api.images?.uploadFromDataUrl) {
-              const up = await api.images.uploadFromDataUrl(r.imageDataUrl, imageName);
-              imageId = typeof up === "string" ? up : up?.id;
-            }
-          }
-          if (imageId) {
-            _logImageGen.info(`generateImage: success imageId=${imageId}`);
-            return `{{inlay::${imageId}}}`;
-          }
-          _logImageGen.warn(`generateImage: failed — no image returned`);
-          return "Error: image generation returned no image";
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          _logImageGen.warn(`generateImage: threw — ${msg}`);
-          return `Error: image generation failed: ${msg}`;
-        }
-      },
-      getCharacterImageMain: async (_id) => {
-        try {
-          if (!characterId)
-            return "";
-          const char = await api.characters.get(characterId);
-          const imgId = char?.imageId;
-          if (!imgId)
-            return "";
-          return `<div class="risu-inlay-image"><img src="/api/v1/images/${imgId}" /></div>
-
-`;
-        } catch {
-          return "";
-        }
-      },
-      getPersonaImageMain: async (_id) => {
-        try {
-          if (!api.personas?.getActive)
-            return "";
-          const persona = await api.personas.getActive();
-          const imgId = persona?.imageId;
-          if (!imgId)
-            return "";
-          return `<div class="risu-inlay-image"><img src="/api/v1/images/${imgId}" /></div>
-
-`;
-        } catch {
-          return "";
-        }
-      },
+      ...createLuaImages({ api, lowLevelAccess, characterId, routing }),
       loadLoreBooksMain: async (_id, reserve) => {
         if (!lowLevelAccess)
           return;
@@ -20525,7 +20578,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
       flog(`saveVars OK`);
     }
     dirty.value = false;
-    await drainChatMutations();
+    await luaChat.drain();
     const writes = await Promise.allSettled(identityWrites.splice(0));
     const errors = writes.filter((result) => result.status === "rejected").map((result) => result.reason);
     if (errors.length === 1)

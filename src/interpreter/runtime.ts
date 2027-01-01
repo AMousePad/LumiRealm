@@ -13,17 +13,11 @@ import { currentUserId } from './runtime/als.js';
 import { hasTriggerTemplate } from '../core/triggers/templates.js';
 import { advanceTriggerControl } from '../core/triggers/control-flow.js';
 import { runCollectionEffect } from './runtime/arrays-dicts.js';
-import { makeChatApi, retainedChatMessages, recoverFailedChatCut } from './runtime/chat.js';
+import { makeChatApi } from './runtime/chat.js';
 import { makeCharacterNoteApi } from './runtime/character-note.js';
-import {
-  makeLorebookApi,
-  sortLorebookEntriesBySourceOrder,
-  withModuleLorebooks,
-  type LorebookCache,
-} from './runtime/lorebook.js';
+import { makeLorebookApi } from './runtime/lorebook.js';
 import {
   type DispatchContext,
-  type AuxDebugCaptureEvent,
   getDispatchContext,
 } from './runtime/dispatch-context.js';
 import { loadGlobalVars, loadVars, saveVars } from './runtime/chat-state.js';
@@ -32,10 +26,14 @@ import { calculate } from './runtime/calc.js';
 import { compareValues, compareTriggerCondition } from './runtime/compare.js';
 import { unsupported } from './runtime/unsupported.js';
 import { LOCAL_LORE_KEY, readLocalLore, upsertLocalLore, createLocalLoreFrame, publishLocalLoreFrame, upsertFrameLocalLore } from './runtime/local-lore.js';
+import { loadRuntimeLorebook } from './runtime/load-lorebook.js';
+import { createLuaChat } from './runtime/lua-chat.js';
+import { createLuaImages } from './runtime/lua-images.js';
+import { createLuaLlm } from './runtime/lua-llm.js';
+import { resolveModelRouting } from './runtime/model-routing.js';
 import { makeDisplayStateApi } from './runtime/display-state.js';
 import { makeLuaRequest } from './runtime/request.js';
-import { isNaiCharacterList, naiCharacterRequest, orientResolution } from './runtime/nai-characters.js';
-import { runLLM as _runLLM, parseLuaPromptArg, axLLMMode, AX_LLM_MODES } from './runtime/llm.js';
+import { runLLM as _runLLM } from './runtime/llm.js';
 import {
   extractRegex,
   runRegexEffect,
@@ -44,9 +42,7 @@ import {
   splitString,
 } from './runtime/strings-regex.js';
 import { toStr } from '../util/coerce.js';
-import { encodeFullChatParts, longestIncreasingPositions, luaMessageData, luaMessageEdit, luaMessageFields, luaMessageRow } from './lua-message-data.js';
 import { makeSafeLogger } from '../log/safe-log.js';
-import { samplersToWire } from './runtime/samplers-wire.js';
 import { risuRoleToLumi, lumiRoleToRisu } from '../util/role-coerce.js';
 
 const _logStateChanged    = makeSafeLogger('runtime.stateChanged');
@@ -54,14 +50,8 @@ const _logMake            = makeSafeLogger('runtime.makeRisuTriggerRuntime');
 const _logTriggercode     = makeSafeLogger('runtime.triggercode');
 const _logRunLua          = makeSafeLogger('runtime.runLua');
 const _logAlert           = makeSafeLogger('runtime.showAlert');
-const _logSetChat         = makeSafeLogger('runtime.setChat');
-const _logSetFullChat     = makeSafeLogger('runtime.setFullChat');
-const _logAddChat         = makeSafeLogger('runtime.addChat');
-const _logLLMMain         = makeSafeLogger('runtime.LLMMain');
-const _logAxLLMMain       = makeSafeLogger('runtime.axLLMMain');
 const _logFlush           = makeSafeLogger('runtime.flush');
 const _logLuaPrint        = makeSafeLogger('runtime.lua');
-const _logImageGen        = makeSafeLogger('runtime.imageGen');
 
 type WasmoonExec = (
   code: string,
@@ -95,30 +85,8 @@ export async function makeRisuTriggerRuntime(
     opts.rememberOurWrite ?? dispatchCtx.rememberOurWrite;
   const stateChanged: ((source?: string, index?: unknown) => void) | undefined =
     opts.stateChanged ?? dispatchCtx.stateChanged;
-  const auxConnectionId: string | null =
-    (opts.auxConnectionId ?? dispatchCtx.auxConnectionId ?? null);
-  const auxModelOverride: string | null =
-    (opts.auxModelOverride ?? dispatchCtx.auxModelOverride ?? null);
-  const auxSamplers = opts.auxSamplers ?? dispatchCtx.auxSamplers ?? null;
-  // Submodel falls back to aux config when unset (single-connection users keep prior behaviour).
-  const submodelConnectionId: string | null =
-    (opts.submodelConnectionId ?? dispatchCtx.submodelConnectionId ?? auxConnectionId);
-  const submodelModelOverride: string | null =
-    (opts.submodelModelOverride ?? dispatchCtx.submodelModelOverride ?? auxModelOverride);
-  const submodelSamplers = opts.submodelSamplers ?? dispatchCtx.submodelSamplers ?? auxSamplers;
-  const auxDebugCapture: ((event: AuxDebugCaptureEvent) => void) | undefined =
-    opts.auxDebugCapture ?? dispatchCtx.auxDebugCapture;
-  const imageConnectionId: string | null =
-    (opts.imageConnectionId ?? dispatchCtx.imageConnectionId ?? null);
-  const imageModelOverride: string | null =
-    (opts.imageModelOverride ?? dispatchCtx.imageModelOverride ?? null);
-  const naiSettings = opts.naiSettings ?? dispatchCtx.naiSettings ?? null;
-  const auxParamsWire = samplersToWire(auxSamplers);
-  const submodelParamsWire = samplersToWire(submodelSamplers);
-  const auxPrefillCompat: boolean =
-    Boolean(opts.auxPrefillCompat ?? dispatchCtx.auxPrefillCompat ?? false);
-  const submodelPrefillCompat: boolean =
-    Boolean(opts.submodelPrefillCompat ?? dispatchCtx.submodelPrefillCompat ?? auxPrefillCompat);
+  const routing = resolveModelRouting(opts, dispatchCtx);
+  const { auxConnectionId, auxModelOverride, auxParamsWire, submodelConnectionId, submodelModelOverride, submodelParamsWire } = routing;
   function notifyStateChanged(source: string, index?: unknown): void {
     if (!stateChanged) {
       _logStateChanged.info(`source=${source} → <no-callback> (no-op)`);
@@ -227,62 +195,13 @@ export async function makeRisuTriggerRuntime(
   api = opts.invocationState ? invocationHostApi(invocation) : invocation.live!.api;
   const _tMsgs = _msgsSrc === 'preloaded' ? 0 : Date.now() - _tMsgsStart;
 
-  const lorebook: LorebookCache = { entries: [], primaryBookId: null };
-  let _tCharGet = 0;
-  let _tLore = 0;
-  let _bookCount = 0;
-  let _entryCount = 0;
-  let _loreSrc: 'preloaded' | 'fetched' = 'fetched';
-  if (preloaded?.lorebook) {
-    _loreSrc = 'preloaded';
-    // Reuse the entries array by reference , entries are read-only in the
-    // listenEdit case (editDisplay can't write lorebook). The primaryBookId
-    // carries through for `getLorebookCount`/etc.
-    lorebook.entries = preloaded.lorebook.entries;
-    lorebook.primaryBookId = preloaded.lorebook.primaryBookId;
-    _entryCount = lorebook.entries.length;
-    _bookCount = lorebook.primaryBookId ? 1 : 0;
-  } else {
-    try {
-      const cid = characterId || (data && (data as { characterId?: string }).characterId);
-      if (cid) {
-        const _tCharStart = Date.now();
-        const char = await api.characters.get(cid);
-        _tCharGet = Date.now() - _tCharStart;
-        const bookIds = char && Array.isArray(char.worldBookIds) ? char.worldBookIds : [];
-        _bookCount = bookIds.length;
-        if (bookIds.length > 0 && api.worldInfo && api.worldInfo.entries) {
-          lorebook.primaryBookId = bookIds[0] ?? null;
-          const _tLoreStart = Date.now();
-          for (const bid of bookIds) {
-            try {
-              const res = await api.worldInfo.entries.list(bid, { limit: 1000 });
-              if (res && Array.isArray(res.data)) {
-                _entryCount += res.data.length;
-                lorebook.entries.push(...sortLorebookEntriesBySourceOrder(
-                  res.data.map((e) => ({ ...e, worldBookId: e.worldBookId || bid })),
-                ));
-              }
-            } catch { /* skip */ }
-          }
-          _tLore = Date.now() - _tLoreStart;
-        }
-      }
-    } catch { /* world_books permission not granted */ }
-  }
-  // A preloaded snapshot carries only the character's own books, so listenEdit
-  // chains pass their module lore rows through opts. The fetched path can also
-  // read them from the dispatch context.
-  const rawExtra = preloaded?.lorebook
-    ? opts.moduleLorebooks ?? []
-    : opts.moduleLorebooks ?? dispatchCtx.moduleLorebooks ?? [];
-  const extraLorebooks = Array.isArray(rawExtra)
-    ? rawExtra
-    : (rawExtra && typeof rawExtra === 'object')
-    ? Object.values(rawExtra as unknown as Record<string, unknown>).flat()
-    : [];
-  lorebook.entries = withModuleLorebooks(lorebook.entries, extraLorebooks);
-
+  const { lorebook, timing: loreTiming } = await loadRuntimeLorebook(api, {
+    characterId: characterId || data?.characterId,
+    preloaded: preloaded?.lorebook,
+    // A preloaded snapshot carries only the character's own books, so listenEdit
+    // chains pass their module lore through opts instead of the dispatch context.
+    moduleLorebooks: opts.moduleLorebooks ?? (preloaded?.lorebook ? undefined : dispatchCtx.moduleLorebooks),
+  });
   const _factoryTotal = Date.now() - _factoryStart;
   // Always emit so we capture per-trigger factory cost in editDisplay chains.
   // The chain creates a fresh runtime per trigger; with 16 triggers and an
@@ -291,166 +210,20 @@ export async function makeRisuTriggerRuntime(
   // fetched vs. inherited from a parent runTrigger).
   _logMake.info(
     `factory.timing total=${_factoryTotal}ms vars=${_tVars}ms (src=${_varsSrc}) ` +
-      `msgs=${_tMsgs}ms (n=${_msgsCount} src=${_msgsSrc}) chars.get=${_tCharGet}ms ` +
-      `lore=${_tLore}ms (books=${_bookCount} entries=${_entryCount} src=${_loreSrc}) ` +
+      `msgs=${_tMsgs}ms (n=${_msgsCount} src=${_msgsSrc}) chars.get=${loreTiming.characterMs}ms ` +
+      `lore=${loreTiming.loreMs}ms (books=${loreTiming.books} entries=${loreTiming.entries} src=${loreTiming.source}) ` +
       `inherited=${isInheritedVarsCache} chatId=${portalChatId ?? '<none>'} ` +
       `binding=${binding} characterId=${characterId ?? '<none>'}`,
   );
 
-  // Lumi stores chat messages as individual rows, while Risu mutates one
-  // in-memory array and commits its final state. Serialize every row mutation
-  // and track IDs assigned to new rows so later edits/deletes cannot race them.
-  const pendingSendIds = new WeakMap<HostMessage, Promise<string>>();
-  let chatMutationTail: Promise<void> = Promise.resolve();
-  let cutChatFailure: { cause: unknown; previous: HostMessage[] } | undefined;
-  let chatMutationFailures: unknown[] = [];
-
-  function enqueueChatMutation(label: string, operation: () => Promise<void>): Promise<void> {
-    const next = opts.luaChat?.enqueue ? opts.luaChat.enqueue(operation) : chatMutationTail.then(operation);
-    chatMutationTail = next.catch((err) => {
-      _logSetFullChat.warn(
-        `${label} failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      // Frontend state records its own write failures and raises them from its flush.
-      if (!opts.luaChat?.enqueue) chatMutationFailures.push(err);
-    });
-    return chatMutationTail;
-  }
-
-  async function drainChatMutations(): Promise<void> {
-    await chatMutationTail;
-    const failures = chatMutationFailures;
-    chatMutationFailures = [];
-    if (failures.length === 1) throw failures[0];
-    if (failures.length > 1) throw new AggregateError(failures, 'Lua chat writes failed');
-    if (cutChatFailure) {
-      const { cause, previous } = cutChatFailure;
-      cutChatFailure = undefined;
-      await recoverFailedChatCut(api, messagesCache, previous, cause);
-    }
-  }
-
-  function trackPendingSend(entry: HostMessage, completion: Promise<void>): void {
-    pendingSendIds.set(entry, completion.then(() => entry.id));
-  }
-
-  function inheritPendingSend(previous: HostMessage, next: HostMessage): void {
-    const pendingId = pendingSendIds.get(previous);
-    if (!pendingId) return;
-    pendingSendIds.set(next, pendingId);
-    void pendingId.then((id) => {
-      if (id) (next as { id: string }).id = id;
-    });
-  }
-
-  async function resolveHostMessageId(entry: HostMessage): Promise<string> {
-    return pendingSendIds.get(entry) ?? entry.id;
-  }
-
-  async function persistChatSend(entry: HostMessage, before?: HostMessage): Promise<void> {
-    const beforeId = before ? await resolveHostMessageId(before) : undefined;
-    const result = await (opts.luaChat?.persistence ?? api.chat).sendMessage(entry.content, { role: entry.role, createdAt: entry.createdAt ?? 0,
-      ...(entry.luaData ? { luaData: entry.luaData } : {}),
-      ...(beforeId ? { beforeId } : {}), ...(opts.luaChat?.enqueue ? { messageId: entry.id } : {}) });
-    const id = result && typeof result.id === 'string' ? result.id : '';
-    if (id) (entry as { id: string }).id = id;
-  }
-
-  async function persistChatDelete(entry: HostMessage): Promise<void> {
-    const id = await resolveHostMessageId(entry);
-    if (id) await (opts.luaChat?.persistence ?? api.chat).deleteMessage(id);
-  }
-
-  async function persistChatEdit(previous: HostMessage, next: HostMessage): Promise<void> {
-    const id = await resolveHostMessageId(previous);
-    if (!id) return;
-    if (rememberOurWrite && portalChatId) {
-      try { rememberOurWrite(portalChatId, id, next.content); } catch { /* */ }
-    }
-    const edit = luaMessageEdit(previous, next);
-    if (edit) await (opts.luaChat?.persistence ?? api.chat).editMessage(id, edit.content, edit.options);
-  }
-
-  function reconcileFullChat(value: unknown): void {
-    const parsed = JSON.parse(value as string);
-
-    const previous = [...messagesCache];
-    const desired: Pick<HostMessage, 'role' | 'content' | 'luaData'>[] = parsed.map((raw: { role?: unknown; data?: unknown }) => ({
-      role: risuRoleToLumi(toStr(raw.role)),
-      ...luaMessageFields(raw.data ?? ''),
-    }));
-    const indexById = new Map<unknown, number>();
-    previous.forEach((message, index) => { if (message.id) indexById.set(message.id, index); });
-    const matches: (number | undefined)[] = parsed.map(({ chatId }: { chatId?: unknown }) => {
-      const index = indexById.get(chatId);
-      indexById.delete(chatId);
-      return index;
-    });
-    // The host cannot reorder rows, so a matched row that moved is deleted and sent again.
-    const inPlace = longestIncreasingPositions(matches);
-    const claimed = new Set(matches);
-    const edits: Array<{ previous: HostMessage; next: HostMessage }> = [];
-    const deletes: HostMessage[] = [];
-    const next: HostMessage[] = [];
-    const added = new Set<HostMessage>();
-
-    function keep(oldEntry: HostMessage, wanted: typeof desired[number], createdAt: number | undefined): void {
-      if (luaMessageData(oldEntry) === luaMessageData(wanted) && oldEntry.role === wanted.role && (oldEntry.createdAt ?? 0) === (createdAt ?? 0)) {
-        next.push(oldEntry);
-        return;
-      }
-      const replacement: HostMessage = { ...oldEntry, ...wanted, ...(createdAt !== undefined ? { createdAt } : {}) };
-      inheritPendingSend(oldEntry, replacement);
-      edits.push({ previous: oldEntry, next: replacement });
-      next.push(replacement);
-    }
-    function add(wanted: typeof desired[number], createdAt?: number): void {
-      const entry: HostMessage = { id: '', ...wanted, ...(createdAt !== undefined ? { createdAt } : {}) };
-      added.add(entry);
-      next.push(entry);
-    }
-
-    let desiredStart = 0, previousStart = 0;
-    for (const position of [...inPlace, desired.length]) {
-      const previousEnd = position < desired.length ? matches[position]! : previous.length;
-      // Rows without a known chatId reuse the host rows at their place until the roles diverge.
-      const unclaimed = previous.slice(previousStart, previousEnd).filter((_, offset) => !claimed.has(previousStart + offset));
-      let reused = 0, reusing = true;
-      for (let i = desiredStart; i < position; i++) {
-        const match = matches[i];
-        if (match !== undefined) { add(desired[i]!, previous[match]!.createdAt); continue; }
-        const candidate = unclaimed[reused];
-        reusing &&= candidate?.role === desired[i]!.role;
-        if (reusing) { keep(candidate!, desired[i]!, 0); reused++; } else add(desired[i]!);
-      }
-      deletes.push(...unclaimed.slice(reused));
-      if (position === desired.length) break;
-      keep(previous[previousEnd]!, desired[position]!, previous[previousEnd]!.createdAt);
-      desiredStart = position + 1;
-      previousStart = previousEnd + 1;
-    }
-    const kept = new Set(inPlace);
-    matches.forEach((match, i) => { if (match !== undefined && !kept.has(i)) deletes.push(previous[match]!); });
-    const sends: { entry: HostMessage; before: HostMessage | undefined }[] = [];
-    for (let i = next.length - 1, before: HostMessage | undefined; i >= 0; i--) {
-      if (added.has(next[i]!)) sends.unshift({ entry: next[i]!, before });
-      else before = next[i];
-    }
-    messagesCache.splice(0, messagesCache.length, ...next);
-
-    if (edits.length > 0 || deletes.length > 0 || sends.length > 0) {
-      const completion = enqueueChatMutation('setFullChat', async () => {
-        for (const edit of edits) await persistChatEdit(edit.previous, edit.next);
-        for (const entry of deletes) await persistChatDelete(entry);
-        for (const { entry, before } of sends) await persistChatSend(entry, before);
-      });
-      for (const { entry } of sends) trackPendingSend(entry, completion);
-    }
-    _logSetFullChat.info(
-      `reconciled old=${previous.length} new=${next.length} edits=${edits.length} ` +
-        `deletes=${deletes.length} sends=${sends.length} chatId=${portalChatId ?? '<none>'}`,
-    );
-  }
+  const luaChat = createLuaChat({
+    api,
+    messages: messagesCache,
+    shared: opts.luaChat,
+    chatId: portalChatId,
+    rememberOurWrite,
+    onMessageRead: opts.onMessageRead,
+  });
 
   // `dirty` boxed so flush() observes setVar writes across the closure boundary.
   const dirty = invocation.live!.dirty;
@@ -503,7 +276,7 @@ export async function makeRisuTriggerRuntime(
   } = _chat;
 
   async function cutChat(start: unknown, end: unknown, defaultInvalidEnd = false): Promise<void> {
-    await drainChatMutations();
+    await luaChat.drain();
     await cutChatMessages(start, end, defaultInvalidEnd);
   }
 
@@ -573,21 +346,8 @@ export async function makeRisuTriggerRuntime(
     return unsupported('alertSelect', 'requires api.ui.pick');
   }
 
-  async function runLLM(value: unknown, model: string, _streaming?: boolean): Promise<string> {
-    return _runLLM(
-      api,
-      {
-        submodelConnectionId,
-        submodelModelOverride,
-        submodelParamsWire,
-        submodelPrefillCompat,
-        auxPrefillCompat,
-        ...(auxDebugCapture ? { auxDebugCapture } : {}),
-      },
-      value,
-      model,
-      _streaming,
-    );
+  async function runLLM(value: unknown, model: string, streaming?: boolean): Promise<string> {
+    return _runLLM(api, routing, value, model, streaming);
   }
 
   async function checkSimilarity(value: unknown, source: unknown): Promise<never> {
@@ -601,7 +361,7 @@ export async function makeRisuTriggerRuntime(
   }
 
   async function runTrigger(name: unknown): Promise<void> {
-    await drainChatMutations();
+    await luaChat.drain();
     const mod = await scriptNs.require('risu-manual-' + toStr(name)) as { run?: (ctx: unknown) => Promise<{ aborted?: boolean } | 'abort' | void> } | null;
     if (!mod || typeof mod.run !== 'function') return;
     const child = cloneInvocation(invocation);
@@ -785,7 +545,6 @@ export async function makeRisuTriggerRuntime(
   }
 
   function makeRisuLuaGlobals(): Record<string, unknown> {
-    function readMessages(): HostMessage[] { opts.onMessageRead?.(); return messagesCache; }
     function luaReject(name: string, reason: string): () => Promise<never> {
       return function () {
         return Promise.reject(new Error('risu-compat: lua.' + name + ' unavailable: ' + reason));
@@ -840,132 +599,7 @@ export async function makeRisuTriggerRuntime(
         if (!api.ui?.confirm) return Promise.reject(new Error('risu-compat: lua.alertConfirm requires api.ui.confirm'));
         return api.ui.confirm(toStr(value), '');
       },
-      getChatMain: (_id: unknown, index: unknown) => {
-        const m = readMessages().at(Number(index));
-        // Risu chat.message[i].role is 'user' | 'char' (scriptings.ts:154-165,182).
-        // Cards branch on `msg.role == "char"`; surface Lumi roles in Risu shape.
-        return JSON.stringify(m ? luaMessageRow(m) : null);
-      },
-      setChat: (_id: unknown, index: unknown, value: unknown) => {
-        const n = Math.trunc(Number(index)) || 0;
-        const real = n >= 0 ? n : messagesCache.length + n;
-        if (!messagesCache[real]) {
-          // Risu silently no-ops on out-of-range; log for diagnosis (off-by-one callers).
-          _logSetChat.warn(
-            `out-of-range index=${index} ` +
-              `(real=${real}, messagesCache.length=${messagesCache.length}): ignored`,
-          );
-          return;
-        }
-        // Persist verbatim, Risu parity. Normalizing here stripped card
-        // pseudo-markup like <title> and baked the style wrap into storage.
-        const fields = luaMessageFields(value ?? '');
-        const raw = fields.content;
-        const msgId = messagesCache[real]!.id;
-        const prevContent = luaMessageData(messagesCache[real]!);
-
-        // No-op write: Lua read the message via `getChat(N)`, did some logic
-        // that didn't actually mutate the body, then wrote the same string
-        // back. Cards do this routinely as part of "set var X then nudge"
-        // patterns (a settings-toggle trigger flips `ui_sys_stat` and
-        // re-writes the same already-resolved greeting, expecting the next
-        // render to re-evaluate `{{getvar::ui_sys_stat}}` in the
-        // display-regex panel rule).
-        //
-        // Skip when the value is identical to what's already stored. Lua's
-        // intent ("nudge a re-render") is satisfied by the
-        // `notifyStateChanged` calls earlier in the same trigger body
-        // (reloadDisplay / v2UpdateGUI). The chat row stays unchanged.
-        if ((value ?? '') === prevContent) {
-          _logSetChat.info(
-            `index=${index} (real=${real}) msgId=${msgId} len=${raw.length} ` +
-              `chatId=${portalChatId ?? '<none>'} no-op (raw === prev) — ` +
-              `skipped editMessage`,
-          );
-          return;
-        }
-
-        const oldEntry = messagesCache[real]!;
-        const newEntry = { ...oldEntry, ...fields };
-        messagesCache[real] = newEntry;
-
-        _logSetChat.info(
-          `index=${index} (real=${real}) msgId=${msgId} ` +
-            `len=${raw.length} chatId=${portalChatId ?? '<none>'}`,
-        );
-
-        // Editing an addChat'd message before its sendMessage resolved: id is
-        // still ''. Carry the pending mapping to the replacement object (so a
-        // later removeChat can still delete the row) and apply the edit once
-        // the real id lands instead of dropping it on editMessage('').
-        inheritPendingSend(oldEntry, newEntry);
-        enqueueChatMutation('setChat', () => persistChatEdit(oldEntry, newEntry));
-      },
-      setChatRole: (_id: unknown, index: unknown, value: unknown) => {
-        const rawIndex = Math.trunc(Number(index)) || 0;
-        const n = rawIndex < 0 ? messagesCache.length + Math.trunc(rawIndex) : Math.trunc(rawIndex);
-        if (!messagesCache[n]) return;
-        const previous = messagesCache[n]!;
-        const role = value === 'user' ? 'user' : 'assistant';
-        if (previous.role === role) return;
-        const next = { ...previous, role };
-        messagesCache[n] = next;
-        inheritPendingSend(previous, next);
-        enqueueChatMutation('setChatRole', () => persistChatEdit(previous, next));
-      },
-      cutChat: (_id: unknown, start: unknown, end: unknown) => {
-        const previous = [...messagesCache];
-        const kept = retainedChatMessages(previous, start, end);
-        const keep = new Set(kept);
-        const removed = messagesCache.filter(message => !keep.has(message)).reverse();
-        messagesCache.splice(0, messagesCache.length, ...kept);
-        enqueueChatMutation('cutChat', async () => {
-          if (cutChatFailure) {
-            cutChatFailure.previous.push(...removed);
-            return;
-          }
-          try {
-            for (const message of removed) {
-              const id = await resolveHostMessageId(message);
-              if (!id) throw new Error('Cut message has no persisted ID');
-              await api.chat.deleteMessage(id);
-            }
-          } catch (cause) { cutChatFailure = { cause, previous }; }
-        });
-      },
-      removeChat: (_id: unknown, index: unknown) => {
-        const [m] = messagesCache.splice(Number(index), 1);
-        if (m) enqueueChatMutation('removeChat', () => persistChatDelete(m));
-      },
-      addChat: (_id: unknown, role: unknown, value: unknown) => {
-        const fields = luaMessageFields(value ?? '');
-        const raw = fields.content;
-        const lumiRole = risuRoleToLumi(toStr(role));
-        const entry: HostMessage = { id: '', role: lumiRole, ...fields };
-        messagesCache.push(entry);
-        _logAddChat.info(
-          `role=${toStr(role)} len=${raw.length} chatId=${portalChatId ?? '<none>'}`,
-        );
-        trackPendingSend(
-          entry,
-          enqueueChatMutation('addChat', () => persistChatSend(entry)),
-        );
-      },
-      insertChat: (_id: unknown, index: unknown, role: unknown, value: unknown) => {
-        const n = Math.trunc(Number(index)) || 0;
-        const at = n < 0 ? Math.max(0, messagesCache.length + n) : Math.min(n, messagesCache.length);
-        const before = messagesCache[at];
-        const entry: HostMessage = { id: '', role: role === 'user' ? 'user' : 'assistant', ...luaMessageFields(value ?? ''), createdAt: 0 };
-        messagesCache.splice(at, 0, entry);
-        trackPendingSend(entry, enqueueChatMutation('insertChat', () => persistChatSend(entry, before)));
-      },
-      getChatData: (_id: unknown, index: number) => { const message = readMessages().at(index); return message ? luaMessageData(message) ?? '' : ''; },
-      getChatRole: (_id: unknown, index: number) => { const message = readMessages().at(index); return message ? lumiRoleToRisu(message.role) : ''; },
-      getRecentChatsMain: (_id: unknown, count: number) => JSON.stringify(readMessages().slice(Math.max(0, messagesCache.length - Math.max(0, Math.floor(count || 0)))).map(luaMessageRow)),
-      getChatLength: (_id: unknown) => readMessages().length,
-      getFullChatMain: (_id: unknown) => JSON.stringify(readMessages().map(luaMessageRow)),
-      getFullChatPartsMain: (_id: unknown) => encodeFullChatParts(readMessages().map(luaMessageRow)),
-      setFullChatMain: (_id: unknown, value: unknown) => { reconcileFullChat(value); },
+      ...luaChat.globals,
       sleep: (_id: unknown, ms: number) => new Promise<boolean>(resolve => setTimeout(() => resolve(true), ms)),
       cbs: luaCbs,
       logMain: (value: string) => { _logLuaPrint.debug(JSON.parse(value)); },
@@ -1010,132 +644,9 @@ export async function makeRisuTriggerRuntime(
         updateLuaCharacter({ backgroundHTML });
         return true;
       },
-      getCharacterLastMessage: (_id: unknown) => { readMessages(); return getLastCharMessage(selectedGreetingText()); },
-      getUserLastMessage: (_id: unknown) => { readMessages(); return getLastUserMessage(''); },
-      // Returns {success,result} JSON. Gated on lowLevelAccess.
-      LLMMain: async (_id: unknown, promptStr: unknown, _useMulti: unknown, _optionsStr: unknown): Promise<string | undefined> => {
-        if (!lowLevelAccess) {
-          JSON.parse(promptStr as string);
-          return undefined;
-        }
-        if (!api.llm?.generate) {
-          return JSON.stringify({
-            success: false,
-            result: 'risu-compat: api.llm.generate not available on this host',
-          });
-        }
-        const msgs = parseLuaPromptArg(promptStr);
-        const tStart = Date.now();
-        try {
-          const r = await api.llm.generate({ messages: msgs, ...(auxPrefillCompat ? { prefillCompat: true } : {}) });
-          const out = toStr(r && r.content);
-          _logLLMMain.info(
-            `msgs=${msgs.length} elapsed=${Date.now() - tStart}ms ` +
-              `out_len=${out.length} chatId=${portalChatId ?? '<none>'}`,
-          );
-          return JSON.stringify({ success: true, result: out });
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          _logLLMMain.warn(`failed elapsed=${Date.now() - tStart}ms: ${msg}`);
-          return JSON.stringify({ success: false, result: 'Error: ' + msg });
-        }
-      },
-      // Same shape as LLMMain. Every mode but submodel uses the aux connection, the only other model setting here.
-      axLLMMain: async (_id: unknown, promptStr: unknown, _useMulti: unknown, optionsStr: unknown): Promise<string | undefined> => {
-        if (!lowLevelAccess) {
-          JSON.parse(promptStr as string);
-          return undefined;
-        }
-        const mode = axLLMMode(optionsStr);
-        if (!AX_LLM_MODES.has(mode)) {
-          return JSON.stringify({ result: 'Error: Invalid axLLM mode: ' + String(mode), success: false });
-        }
-        const channel = mode === 'submodel' ? 'submodel' : 'aux';
-        const route = mode === 'submodel'
-          ? { connectionId: submodelConnectionId, model: submodelModelOverride, params: submodelParamsWire, prefill: submodelPrefillCompat }
-          : { connectionId: auxConnectionId, model: auxModelOverride, params: auxParamsWire, prefill: auxPrefillCompat };
-        if (!api.llm?.generate) {
-          return JSON.stringify({
-            success: false,
-            result: 'risu-compat: api.llm.generate not available on this host',
-          });
-        }
-        const msgs = parseLuaPromptArg(promptStr);
-        const tStart = Date.now();
-        const generateReq: {
-          messages: { role: string; content: string }[];
-          model?: string;
-          connectionId?: string;
-          parameters?: Record<string, number>;
-          prefillCompat?: boolean;
-        } = {
-          messages: msgs,
-          ...(route.connectionId ? { connectionId: route.connectionId } : {}),
-          ...(route.model ? { model: route.model } : {}),
-          ...(route.params ? { parameters: route.params } : {}),
-          ...(route.prefill ? { prefillCompat: true } : {}),
-        };
-        if (auxDebugCapture) {
-          try {
-            auxDebugCapture({
-              kind: 'request',
-              channel,
-              auxConnectionId: route.connectionId,
-              auxModelOverride: route.model,
-              elapsedMs: null,
-              payload: generateReq,
-            });
-          } catch { /* never crash trigger work for diagnostic plumbing */ }
-        }
-        try {
-          const r = await api.llm.generate(generateReq);
-          const out = toStr(r && r.content);
-          const elapsed = Date.now() - tStart;
-          _logAxLLMMain.info(
-            `msgs=${msgs.length} elapsed=${elapsed}ms ` +
-              `out_len=${out.length} chatId=${portalChatId ?? '<none>'} ` +
-              `mode=${mode} conn=${route.connectionId ?? '<default>'} model=${route.model ?? '<connection>'}`,
-          );
-          if (auxDebugCapture) {
-            try {
-              auxDebugCapture({
-                kind: 'response',
-                channel,
-                auxConnectionId: route.connectionId,
-                auxModelOverride: route.model,
-                elapsedMs: elapsed,
-                payload: { content: out },
-              });
-            } catch { /* */ }
-          }
-          return JSON.stringify({ success: true, result: out });
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : String(err);
-          const elapsed = Date.now() - tStart;
-          _logAxLLMMain.warn(`failed elapsed=${elapsed}ms: ${errMsg}`);
-          if (auxDebugCapture) {
-            try {
-              auxDebugCapture({
-                kind: 'error',
-                channel,
-                auxConnectionId: route.connectionId,
-                auxModelOverride: route.model,
-                elapsedMs: elapsed,
-                payload: { message: errMsg },
-              });
-            } catch { /* */ }
-          }
-          return JSON.stringify({ success: false, result: 'Error: ' + errMsg });
-        }
-      },
-      simpleLLM: async (_id: unknown, prompt: unknown): Promise<{ success: true; result: string } | undefined> => {
-        if (!lowLevelAccess) return undefined;
-        if (!api.llm?.generate) {
-          throw new Error('risu-compat: lua.simpleLLM requires api.llm.generate');
-        }
-        const r = await api.llm.generate({ messages: [{ role: 'user', content: toStr(prompt) }], ...(auxPrefillCompat ? { prefillCompat: true } : {}) });
-        return { success: true, result: toStr(r && r.content) };
-      },
+      getCharacterLastMessage: (_id: unknown) => { opts.onMessageRead?.(); return getLastCharMessage(selectedGreetingText()); },
+      getUserLastMessage: (_id: unknown) => { opts.onMessageRead?.(); return getLastUserMessage(''); },
+      ...createLuaLlm({ api, lowLevelAccess, chatId: portalChatId, routing }),
       hash: (_id: unknown, value: unknown) => Promise.resolve(sha256Hex(new TextEncoder().encode(toStr(value)))),
       // Falls back to length/4 when host doesn't expose tokens.
       getTokens: async (_id: unknown, value: unknown): Promise<number> => {
@@ -1157,125 +668,7 @@ export async function makeRisuTriggerRuntime(
         if (!lowLevelAccess) return undefined;
         return _luaRequest(urlVal);
       },
-      generateImage: async (
-        _id: unknown,
-        promptVal: unknown,
-        negVal: unknown,
-        optionsVal: unknown,
-      ): Promise<string> => {
-        if (!lowLevelAccess) {
-          return 'Error: lowLevelAccess required';
-        }
-        if (!api.imageGen?.generate) {
-          return 'Error: image generation not available on this host';
-        }
-        try {
-          const prompt = toStr(promptVal);
-          const negativePrompt = negVal ? toStr(negVal) : undefined;
-          let callerParameters: Record<string, unknown> | undefined = undefined;
-          if (typeof optionsVal === 'string' && optionsVal.trim().startsWith('{')) {
-            try {
-              callerParameters = JSON.parse(optionsVal);
-            } catch {
-              // ignore json parse error
-            }
-          } else if (typeof optionsVal === 'object' && optionsVal !== null) {
-            callerParameters = optionsVal as Record<string, unknown>;
-          }
-
-          const { orientation, characters, use_coords, name, ...callerRest } = callerParameters ?? {};
-          if (orientation !== undefined && orientation !== 'landscape' && orientation !== 'portrait') {
-            return 'Error: Image orientation must be landscape or portrait, received ' + String(orientation);
-          }
-          if (!isNaiCharacterList(characters)) return 'Error: Image characters must be a list with no gaps or named keys';
-          const novelAiRequest = naiCharacterRequest({ characters, use_coords });
-          const imageName = typeof name === 'string' && name ? name : undefined;
-
-          const baseParameters: Record<string, unknown> = {};
-          if (naiSettings) {
-            if (naiSettings.resolution) baseParameters.resolution = naiSettings.resolution;
-            if (naiSettings.sampler) baseParameters.sampler = naiSettings.sampler;
-            if (typeof naiSettings.steps === 'number') baseParameters.steps = naiSettings.steps;
-            if (typeof naiSettings.guidance === 'number') baseParameters.guidance = naiSettings.guidance;
-            if (typeof naiSettings.smea === 'boolean') baseParameters.smea = naiSettings.smea;
-            if (typeof naiSettings.smeaDyn === 'boolean') baseParameters.smeaDyn = naiSettings.smeaDyn;
-            if (typeof naiSettings.seed === 'number') baseParameters.seed = naiSettings.seed;
-            if (typeof naiSettings.qualityToggle === 'boolean') baseParameters.qualityToggle = naiSettings.qualityToggle;
-            if (typeof naiSettings.ucPreset === 'number') baseParameters.ucPreset = naiSettings.ucPreset;
-            if (naiSettings.negativePrompt && !negativePrompt) {
-              baseParameters.negativePrompt = naiSettings.negativePrompt;
-            }
-          }
-
-          const parameters: Record<string, unknown> = { ...baseParameters, ...callerRest };
-          if (orientation !== undefined && parameters.resolution !== undefined) parameters.resolution = orientResolution(parameters.resolution, orientation);
-          if (typeof parameters.seed === 'number' && parameters.seed < 0) {
-            delete parameters.seed;
-          }
-
-          const effectiveNegativePrompt = negativePrompt
-            ?? (typeof parameters.negativePrompt === 'string' ? parameters.negativePrompt : undefined)
-            ?? (naiSettings?.negativePrompt || undefined);
-
-          _logImageGen.info(`generateImage: dispatching prompt="${prompt.slice(0, 100)}" conn=${imageConnectionId ?? '<default>'}`);
-          const res = await api.imageGen.generate(prompt, {
-            ...(effectiveNegativePrompt !== undefined ? { negativePrompt: effectiveNegativePrompt } : {}),
-            ...(imageConnectionId ? { connectionId: imageConnectionId } : {}),
-            ...(imageModelOverride ? { model: imageModelOverride } : (naiSettings?.model ? { model: naiSettings.model } : {})),
-            ...(Object.keys(parameters).length > 0 ? { parameters } : {}),
-            ...(novelAiRequest ? { novelAiRequest } : {}),
-          });
-          let imageId: string | undefined;
-          if (typeof res === 'string') {
-            if (res.startsWith('data:')) {
-              if (api.images?.uploadFromDataUrl) {
-                const up = await api.images.uploadFromDataUrl(res, imageName);
-                imageId = typeof up === 'string' ? up : up?.id;
-              }
-            } else {
-              imageId = res;
-            }
-          } else if (typeof res === 'object' && res !== null) {
-            const r = res as { imageId?: string; imageUrl?: string; imageDataUrl?: string };
-            if (r.imageId) {
-              imageId = r.imageId;
-            } else if (r.imageDataUrl && api.images?.uploadFromDataUrl) {
-              const up = await api.images.uploadFromDataUrl(r.imageDataUrl, imageName);
-              imageId = typeof up === 'string' ? up : up?.id;
-            }
-          }
-          if (imageId) {
-            _logImageGen.info(`generateImage: success imageId=${imageId}`);
-            return `{{inlay::${imageId}}}`;
-          }
-          _logImageGen.warn(`generateImage: failed — no image returned`);
-          return 'Error: image generation returned no image';
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          _logImageGen.warn(`generateImage: threw — ${msg}`);
-          return `Error: image generation failed: ${msg}`;
-        }
-      },
-      // Emits resolved HTML directly. Sentinel wouldn't survive DB write without a re-parse pass.
-      getCharacterImageMain: async (_id: unknown) => {
-        try {
-          if (!characterId) return '';
-          const char = await api.characters.get(characterId);
-          const imgId = char?.imageId;
-          if (!imgId) return '';
-          return `<div class="risu-inlay-image"><img src="/api/v1/images/${imgId}" /></div>\n\n`;
-        } catch { return ''; }
-      },
-      // Same shape. Reads active persona avatar.
-      getPersonaImageMain: async (_id: unknown) => {
-        try {
-          if (!api.personas?.getActive) return '';
-          const persona = await api.personas.getActive();
-          const imgId = persona?.imageId;
-          if (!imgId) return '';
-          return `<div class="risu-inlay-image"><img src="/api/v1/images/${imgId}" /></div>\n\n`;
-        } catch { return ''; }
-      },
+      ...createLuaImages({ api, lowLevelAccess, characterId, routing }),
       loadLoreBooksMain: async (_id: unknown, reserve: unknown) => {
         if (!lowLevelAccess) return undefined;
         if (!api.worldInfo?.resolveForChat) throw new RisuCompatUnsupportedError('loadLoreBooks', 'requires native resolved world info');
@@ -1351,7 +744,7 @@ export async function makeRisuTriggerRuntime(
       flog(`saveVars OK`);
     }
     dirty.value = false;
-    await drainChatMutations();
+    await luaChat.drain();
     const writes = await Promise.allSettled(identityWrites.splice(0));
     const errors = writes.filter(result => result.status === 'rejected').map(result => result.reason);
     if (errors.length === 1) throw errors[0];

@@ -28302,6 +28302,51 @@ var init_calc = __esm(() => {
 // src/interpreter/runtime/compare.ts
 var init_compare = () => {};
 
+// src/interpreter/runtime/load-lorebook.ts
+var init_load_lorebook = __esm(() => {
+  init_lorebook3();
+});
+
+// src/interpreter/runtime/lua-chat.ts
+var _logSetChat, _logSetFullChat, _logAddChat;
+var init_lua_chat = __esm(() => {
+  init_safe_log();
+  init_lua_message_data();
+  init_chat();
+  _logSetChat = makeSafeLogger("runtime.setChat");
+  _logSetFullChat = makeSafeLogger("runtime.setFullChat");
+  _logAddChat = makeSafeLogger("runtime.addChat");
+});
+
+// src/interpreter/runtime/lua-images.ts
+var _logImageGen;
+var init_lua_images = __esm(() => {
+  init_safe_log();
+  _logImageGen = makeSafeLogger("runtime.imageGen");
+});
+
+// src/interpreter/runtime/llm.ts
+var _log2, AX_LLM_MODES;
+var init_llm = __esm(() => {
+  init_safe_log();
+  _log2 = makeSafeLogger("runtime.runLLM");
+  AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
+});
+
+// src/interpreter/runtime/lua-llm.ts
+var _logLLMMain, _logAxLLMMain;
+var init_lua_llm = __esm(() => {
+  init_safe_log();
+  init_llm();
+  _logLLMMain = makeSafeLogger("runtime.LLMMain");
+  _logAxLLMMain = makeSafeLogger("runtime.axLLMMain");
+});
+
+// src/interpreter/runtime/model-routing.ts
+var init_model_routing = __esm(() => {
+  init_samplers_wire();
+});
+
 // src/interpreter/runtime/display-state.ts
 var init_display_state = () => {};
 
@@ -28313,19 +28358,11 @@ var init_request = __esm(() => {
   _clock = Date.now;
 });
 
-// src/interpreter/runtime/llm.ts
-var _log2, AX_LLM_MODES;
-var init_llm = __esm(() => {
-  init_safe_log();
-  _log2 = makeSafeLogger("runtime.runLLM");
-  AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
-});
-
 // src/interpreter/runtime/strings-regex.ts
 var init_strings_regex = () => {};
 
 // src/interpreter/runtime.ts
-var _logStateChanged, _logMake, _logTriggercode, _logRunLua, _logAlert, _logSetChat, _logSetFullChat, _logAddChat, _logLLMMain, _logAxLLMMain, _logFlush, _logLuaPrint, _logImageGen;
+var _logStateChanged, _logMake, _logTriggercode, _logRunLua, _logAlert, _logFlush, _logLuaPrint;
 var init_runtime2 = __esm(() => {
   init_errors();
   init_sha256();
@@ -28345,26 +28382,23 @@ var init_runtime2 = __esm(() => {
   init_compare();
   init_unsupported();
   init_local_lore();
+  init_load_lorebook();
+  init_lua_chat();
+  init_lua_images();
+  init_lua_llm();
+  init_model_routing();
   init_display_state();
   init_request();
   init_llm();
   init_strings_regex();
-  init_lua_message_data();
   init_safe_log();
-  init_samplers_wire();
   _logStateChanged = makeSafeLogger("runtime.stateChanged");
   _logMake = makeSafeLogger("runtime.makeRisuTriggerRuntime");
   _logTriggercode = makeSafeLogger("runtime.triggercode");
   _logRunLua = makeSafeLogger("runtime.runLua");
   _logAlert = makeSafeLogger("runtime.showAlert");
-  _logSetChat = makeSafeLogger("runtime.setChat");
-  _logSetFullChat = makeSafeLogger("runtime.setFullChat");
-  _logAddChat = makeSafeLogger("runtime.addChat");
-  _logLLMMain = makeSafeLogger("runtime.LLMMain");
-  _logAxLLMMain = makeSafeLogger("runtime.axLLMMain");
   _logFlush = makeSafeLogger("runtime.flush");
   _logLuaPrint = makeSafeLogger("runtime.lua");
-  _logImageGen = makeSafeLogger("runtime.imageGen");
 });
 
 // src/interpreter/dispatcher.ts
