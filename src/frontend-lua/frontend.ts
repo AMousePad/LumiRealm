@@ -11,6 +11,8 @@ import { createFrontendHost } from './host.js';
 import { createFrontendLuaUi } from './ui.js';
 import { runtimeDisplaySnapshot } from './snapshot.js';
 import { runFrontendLuaOperation } from './executor.js';
+import { requestReply } from './reply-request.js';
+import type { DispatchBindingOutcome } from '../interpreter/dispatcher.js';
 import { setDisplayLuaEnvironment } from '../display/lua-runner.js';
 import type { FrontendLuaCall, FrontendLuaOperation } from './protocol.js';
 import { FrontendLuaUnavailableError } from '../core/errors.js';
@@ -288,19 +290,36 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       async flush() { try { await entry.state.flush(); } finally { view.release(); } } };
   }, synchronize);
 
+  // Not awaited by the trigger: the new prompt runs its own Lua operations.
+  async function startReply(entry: Entry): Promise<void> {
+    try {
+      if (!ctx.composer) throw new FrontendLuaUnavailableError('The card asked for another reply, which requires the Lumiverse capability composer-v1');
+      await requestReply(ctx.composer, entry.state.chatId, entry.lifetime.signal);
+    } catch (error) {
+      report(error);
+      await ui.api(entry.lifetime.signal).alert!(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function run(chatId: string, characterId: string, operation: FrontendLuaOperation, signal: AbortSignal): Promise<unknown> {
     const entry = await ensure(chatId, characterId);
     signal = AbortSignal.any([signal, entry.lifetime.signal]);
     await synchronize(chatId);
     signal.throwIfAborted();
     const host = environment(entry, signal);
+    let result: unknown;
     try {
-      return await runFrontendLuaOperation(operation, {
+      result = await runFrontendLuaOperation(operation, {
         ...host, data: { characterId, characterName: entry.state.character().name ?? '', userName: entry.state.persona()?.name ?? '' },
         compiled: prepareTriggerSources(entry.config.luaTriggers.map(trigger => trigger.source), characterId),
         triggers: entry.config.luaTriggers, atActions: entry.config.atActions,
       }, signal);
     } finally { await entry.state.flush(); publish(entry); }
+    // Risu reads this flag only from the output trigger.
+    if (operation.kind === 'binding' && operation.binding === 'output' && (result as DispatchBindingOutcome).sendAIprompt) {
+      void startReply(entry).catch(report);
+    }
+    return result;
   }
   const createReceiver = () => createFrontendLuaReceiver(sessionId, (call, signal) => run(call.chatId, call.characterId, call.operation, signal), reply => ctx.sendToBackend(reply));
   let receiver = createReceiver();

@@ -274,3 +274,20 @@ test('low level access lifts the nested call limit', async () => {
   const result = await run([{ ...trigger('outer', Array.from({ length: 12 }, () => call)), lowLevelAccess: true }, trigger('child', [count])]);
   expect(result.saved).toEqual({ n: '12' });
 });
+
+const ask: TriggerEffect = { type: 'v2SendAIprompt', indent: 0 };
+const asking = (effect: TriggerEffect[], lowLevelAccess = true): TriggerScript => ({ ...trigger('ask', effect, 'output'), lowLevelAccess });
+
+test('a request for another reply reaches the output outcome only with low-level access', async () => {
+  const asked = async (sources: TriggerScript[]) => (await run(sources, {}, 'output')).flags as unknown as { sendAIprompt: boolean };
+  expect((await asked([asking([ask]), trigger('later', [], 'output')])).sendAIprompt).toBe(true);
+  expect((await asked([asking([{ type: 'sendAIprompt' }])])).sendAIprompt).toBe(true);
+  expect((await asked([asking([ask], false)])).sendAIprompt).toBe(false);
+  expect((await asked([asking([ask, abort])])).sendAIprompt).toBe(false);
+  expect((await asked([asking([])])).sendAIprompt).toBe(false);
+});
+
+test('a nested trigger cannot ask for another reply', async () => {
+  const child = { ...trigger('child', [ask]), lowLevelAccess: true };
+  expect((await run([asking([call]), child], {}, 'output')).flags).toMatchObject({ sendAIprompt: false });
+});

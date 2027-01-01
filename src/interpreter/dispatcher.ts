@@ -103,6 +103,8 @@ export function triggerMatchesBinding(
 export interface DispatchBindingOutcome {
   /** True when any trigger requested stopSending (Risu stopChat / v1 stop effect). */
   readonly stopSending: boolean;
+  /** True when any trigger asked for another reply. */
+  readonly sendAIprompt: boolean;
 }
 
 export async function dispatchBinding(
@@ -114,6 +116,7 @@ export async function dispatchBinding(
   const matches = ctx.compiledTriggers.filter((t) => triggerMatchesBinding(t, binding));
   dlog(`dispatchBinding: binding=${binding} matches=${matches.length}/${ctx.compiledTriggers.length} data=${JSON.stringify(ctx.data).slice(0, 200)}`);
   let stopSending = false;
+  let sendAIprompt = false;
   let varsFlushed = false;
   const localState = createTriggerLocalState();
   const invocationState = ctx.opts.invocationState ?? { stopSending: false };
@@ -121,7 +124,7 @@ export async function dispatchBinding(
   for (const entry of matches) {
     const tStart = Date.now();
     dlog(`→ trigger START name=${entry.name} binding=${entry.binding} triggers=${JSON.stringify(entry.triggers)} effects=${entry.source?.effect?.length ?? 0}`);
-    const flags = { stopSending: false, varsFlushed: false };
+    const flags = { stopSending: false, varsFlushed: false, sendAIprompt: false };
     try {
       const result = await runInterpretedTrigger(
         entry,
@@ -141,12 +144,13 @@ export async function dispatchBinding(
       break;
     } finally {
       if (flags.stopSending) stopSending = true;
+      if (flags.sendAIprompt) sendAIprompt = true;
       if (flags.varsFlushed) varsFlushed = true;
     }
   }
   if (!aborted && !ctx.opts.invocationState) await commitInvocation(invocationState, ctx.opts.chatId, binding === 'start', binding !== 'input');
   if (!aborted && varsFlushed) ctx.opts.stateChanged?.('variables');
-  return { stopSending: !aborted && stopSending };
+  return { stopSending: !aborted && stopSending, sendAIprompt: !aborted && sendAIprompt };
 }
 
 function makeMirroredConsole(name: string): InterpConsole {
@@ -181,7 +185,7 @@ async function runInterpretedTrigger(
   data: DispatchData,
   scriptNS: DispatcherScriptNS,
   invocation: TriggerInvocation,
-  outFlags?: { stopSending: boolean; varsFlushed?: boolean },
+  outFlags?: { stopSending: boolean; varsFlushed?: boolean; sendAIprompt?: boolean },
 ): Promise<'abort' | void> {
   return await withTriggerDepth(async () => {
     const rLog = makeSafeLogger(`runTrigger[${entry.name}]`);
@@ -209,6 +213,7 @@ async function runInterpretedTrigger(
       throw err;
     } finally {
       if (outFlags && rt.stopSending) outFlags.stopSending = true;
+      if (outFlags && rt.sendAIprompt) outFlags.sendAIprompt = true;
       const flushedDirty = await rt.flush();
       if (outFlags && flushedDirty) outFlags.varsFlushed = true;
     }

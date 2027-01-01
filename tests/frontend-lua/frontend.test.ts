@@ -864,3 +864,34 @@ test('late display configuration cannot restore old Lua sources after a newer co
   await runtime.manual(config.chatId, { kind: 'button', value: '' });
   expect(getDisplaySnapshot(config.chatId)!.vars.local.source).toBe('new');
 });
+
+test('an output trigger that sends the AI prompt starts one reply, other bindings start none', async () => {
+  const sent: string[] = [];
+  const operation = (binding: 'output' | 'start' | 'input'): FrontendLuaOperation => ({ kind: 'binding', binding });
+  for (const binding of ['start', 'input', 'output'] as const) {
+    const { ctx, runtime, config, failures } = await fixture('');
+    (ctx as unknown as { composer: unknown }).composer = {
+      getState: () => ({ mounted: true, chatId: config.chatId, text: '' }),
+      send: async () => { sent.push(binding); },
+    };
+    const source = { type: binding, comment: '', conditions: [], lowLevelAccess: true, effect: [{ type: 'v2SendAIprompt', indent: 0 }] } as unknown as TriggerScript;
+    await runtime.snapshot({ ...config, configVersion: 2, luaTriggers: [{ source, luaCode: '' }] });
+    await runtime.manual(config.chatId, operation(binding));
+    await Bun.sleep(0);
+    expect(failures).toEqual([]);
+  }
+  expect(sent).toEqual(['output']);
+});
+
+test('a reply that cannot start is reported', async () => {
+  const { ctx, runtime, config, failures } = await fixture('');
+  (ctx as unknown as { composer: unknown }).composer = { getState: () => ({ mounted: false, chatId: null, text: '' }) };
+  const alerts: string[] = [];
+  (ctx as unknown as { ui: unknown }).ui = { showModal: () => { alerts.push('shown'); throw new Error('no document'); } };
+  const source = { type: 'output', comment: '', conditions: [], lowLevelAccess: true, effect: [{ type: 'v2SendAIprompt', indent: 0 }] } as unknown as TriggerScript;
+  await runtime.snapshot({ ...config, configVersion: 2, luaTriggers: [{ source, luaCode: '' }] });
+  await runtime.manual(config.chatId, { kind: 'binding', binding: 'output' });
+  await Bun.sleep(0);
+  expect(String(failures[0])).toContain('no longer open');
+  expect(alerts).toEqual(['shown']);
+});

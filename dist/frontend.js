@@ -21645,6 +21645,7 @@ async function dispatchBinding(ctx, binding, onError) {
   const matches = ctx.compiledTriggers.filter((t) => triggerMatchesBinding(t, binding));
   dlog(`dispatchBinding: binding=${binding} matches=${matches.length}/${ctx.compiledTriggers.length} data=${JSON.stringify(ctx.data).slice(0, 200)}`);
   let stopSending = false;
+  let sendAIprompt = false;
   let varsFlushed = false;
   const localState = createTriggerLocalState();
   const invocationState = ctx.opts.invocationState ?? { stopSending: false };
@@ -21652,7 +21653,7 @@ async function dispatchBinding(ctx, binding, onError) {
   for (const entry of matches) {
     const tStart = Date.now();
     dlog(`→ trigger START name=${entry.name} binding=${entry.binding} triggers=${JSON.stringify(entry.triggers)} effects=${entry.source?.effect?.length ?? 0}`);
-    const flags = { stopSending: false, varsFlushed: false };
+    const flags = { stopSending: false, varsFlushed: false, sendAIprompt: false };
     try {
       const result = await runInterpretedTrigger(entry, ctx.api, ctx.data, ctx.scriptNS, { ...ctx.opts, binding, displayMode: binding === "display", localState, invocationState }, flags);
       if (result === "abort") {
@@ -21671,6 +21672,8 @@ async function dispatchBinding(ctx, binding, onError) {
     } finally {
       if (flags.stopSending)
         stopSending = true;
+      if (flags.sendAIprompt)
+        sendAIprompt = true;
       if (flags.varsFlushed)
         varsFlushed = true;
     }
@@ -21679,7 +21682,7 @@ async function dispatchBinding(ctx, binding, onError) {
     await commitInvocation(invocationState, ctx.opts.chatId, binding === "start", binding !== "input");
   if (!aborted && varsFlushed)
     ctx.opts.stateChanged?.("variables");
-  return { stopSending: !aborted && stopSending };
+  return { stopSending: !aborted && stopSending, sendAIprompt: !aborted && sendAIprompt };
 }
 function makeMirroredConsole(name) {
   const L = makeSafeLogger(`trigger[${name}]`);
@@ -21726,6 +21729,8 @@ ${err.stack ?? ""}`);
     } finally {
       if (outFlags && rt.stopSending)
         outFlags.stopSending = true;
+      if (outFlags && rt.sendAIprompt)
+        outFlags.sendAIprompt = true;
       const flushedDirty = await rt.flush();
       if (outFlags && flushedDirty)
         outFlags.varsFlushed = true;
@@ -24267,6 +24272,44 @@ function runtimeDisplaySnapshot({ moduleLorebooks, cardVersion: _card, togglePre
   };
 }
 
+// src/frontend-lua/reply-request.ts
+var BUSY_RETRY_MS = 250;
+var BUSY_TIMEOUT_MS = 1e4;
+async function sendEmpty(composer) {
+  const draft = composer.getState().text;
+  if (!draft)
+    return composer.send();
+  composer.setText("");
+  try {
+    const sent = composer.send();
+    composer.setText(draft);
+    await sent;
+  } catch (error) {
+    if (!composer.getState().text)
+      composer.setText(draft);
+    throw error;
+  }
+}
+async function requestReply(composer, chatId, signal, { retryMs, timeoutMs } = { retryMs: BUSY_RETRY_MS, timeoutMs: BUSY_TIMEOUT_MS }) {
+  const deadline = Date.now() + timeoutMs;
+  for (;; ) {
+    if (signal.aborted)
+      return;
+    const state = composer.getState();
+    if (!state.mounted || state.chatId !== chatId)
+      throw new Error("The card asked for another reply, but its chat is no longer open");
+    try {
+      return await sendEmpty(composer);
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith("COMPOSER_BUSY"))
+        throw error;
+      if (Date.now() >= deadline)
+        throw new Error("The card asked for another reply, but the chat is still busy", { cause: error });
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryMs));
+  }
+}
+
 // src/frontend-lua/frontend.ts
 function displayConfiguration(snapshot) {
   const { configVersion: _version, vars: _vars, chat: _chat, messagesHost: _messages, ...configuration } = snapshot;
@@ -24593,14 +24636,25 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       }
     };
   }, synchronize);
+  async function startReply(entry) {
+    try {
+      if (!ctx.composer)
+        throw new FrontendLuaUnavailableError("The card asked for another reply, which requires the Lumiverse capability composer-v1");
+      await requestReply(ctx.composer, entry.state.chatId, entry.lifetime.signal);
+    } catch (error) {
+      report(error);
+      await ui.api(entry.lifetime.signal).alert(error instanceof Error ? error.message : String(error));
+    }
+  }
   async function run(chatId, characterId, operation, signal) {
     const entry = await ensure(chatId, characterId);
     signal = AbortSignal.any([signal, entry.lifetime.signal]);
     await synchronize(chatId);
     signal.throwIfAborted();
     const host = environment(entry, signal);
+    let result;
     try {
-      return await runFrontendLuaOperation(operation, {
+      result = await runFrontendLuaOperation(operation, {
         ...host,
         data: { characterId, characterName: entry.state.character().name ?? "", userName: entry.state.persona()?.name ?? "" },
         compiled: prepareTriggerSources(entry.config.luaTriggers.map((trigger) => trigger.source), characterId),
@@ -24611,6 +24665,10 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       await entry.state.flush();
       publish(entry);
     }
+    if (operation.kind === "binding" && operation.binding === "output" && result.sendAIprompt) {
+      startReply(entry).catch(report);
+    }
+    return result;
   }
   const createReceiver = () => createFrontendLuaReceiver(sessionId, (call, signal) => run(call.chatId, call.characterId, call.operation, signal), (reply) => ctx.sendToBackend(reply));
   let receiver = createReceiver();
