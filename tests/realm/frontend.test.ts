@@ -218,3 +218,14 @@ test('Escape works from the host title bar but not from another dialog', () => {
   expect(h.key(close, 'Escape')).toBe(false);
   expect(detail()).toBeNull();
 });
+
+test('giving up on a download in the progress window frees the browser', () => {
+  accept = undefined;
+  h.cards()[0]!.click();
+  h.control('Import to Lumiverse').click();
+  startTask({ id: 'other', kind: 'import', label: 'Example' });
+  expect(h.control('Downloading…').disabled).toBe(true);
+  finishTask('other');
+  h.control('Import to Lumiverse').click();
+  expect(downloads()).toHaveLength(2);
+});

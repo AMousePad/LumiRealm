@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import type { RealmSort } from '../../src/realm/messages.js';
 import { CARD, createRealmHarness, type RealmHarness } from './realm-harness.js';
 
@@ -323,4 +323,40 @@ test('focus stays in the browser when its control goes away', () => {
   h.reply([]);
   expect(h.control('Next page').disabled).toBe(true);
   expect(document.activeElement).toBe(root);
+});
+
+test('a search without an answer ends with a retry, and a late answer is still shown', () => {
+  jest.useFakeTimers();
+  try {
+    h.control('Recent').click();
+    jest.advanceTimersByTime(31_000);
+    expect(h.text()).toContain('The server did not answer.');
+    expect(h.results().getAttribute('aria-busy')).toBe('false');
+    h.reply([{ ...CARD, name: 'Late' }]);
+    expect(h.text()).not.toContain('The server did not answer.');
+    expect(h.cards()[0]!.textContent).toContain('Late');
+  } finally { jest.useRealTimers(); }
+});
+
+test('a reconnect repeats only an unanswered search', () => {
+  const count = searches().length;
+  h.host.reconnect();
+  expect(searches()).toHaveLength(count);
+  h.control('Recent').click();
+  h.host.reconnect();
+  expect(searches()).toHaveLength(count + 2);
+  h.reply([{ ...CARD, name: 'After' }]);
+  expect(h.cards()[0]!.textContent).toContain('After');
+});
+
+test('the announcement of the hub is shown sanitised and stays until another one comes', () => {
+  h.reply([CARD]);
+  h.control('Recent').click();
+  h.reply([CARD], { additionalHTML: '<a href="https://example.test/event" onclick="x()"><img src="https://example.test/b.png"></a><script>bad()</script>' });
+  const image = scroller().querySelector('img[src="https://example.test/b.png"]')!;
+  expect(image.closest('a')!.getAttribute('onclick')).toBeNull();
+  expect(scroller().querySelector('script')).toBeNull();
+  h.control('Trending').click();
+  h.reply([CARD]);
+  expect(image.isConnected).toBe(true);
 });

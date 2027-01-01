@@ -29,6 +29,8 @@
 
 /* Results */
 .lr-realm-results { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; margin-right: 6px; padding: 12px 6px 76px 14px; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--lr-primary) transparent; }
+.lr-realm-banner { margin-bottom: 12px; overflow-wrap: anywhere; }
+.lr-realm-banner img { max-width: 100%; height: auto; border-radius: 13px; }
 .lr-realm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; transition: filter .3s ease, opacity .3s ease; }
 .lr-realm-grid[aria-busy=true]:has(> .lr-realm-card) { filter: blur(3px); opacity: .7; }
 .lr-realm-skeleton { height: 122px; border-radius: 13px; background: linear-gradient(100deg, var(--lr-soft) 30%, color-mix(in srgb, var(--lr-text) 10%, transparent) 50%, var(--lr-soft) 70%); background-size: 200% 100%; animation: lr-shimmer 1.8s ease-in-out infinite; }

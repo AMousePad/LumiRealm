@@ -23,6 +23,7 @@ const FIXTURE = `
   const ctx = {
     settings: { get: async () => localStorage.getItem('realm:view'), set: async (key, value) => { localStorage.setItem(key, value); } },
     dom: { addStyle },
+    events: { on: () => () => {} },
     ui: { showModal(options) {
       const backdrop = document.createElement('div');
       backdrop.style.cssText = 'position:fixed;inset:0;z-index:10003;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center';

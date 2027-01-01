@@ -2,6 +2,7 @@ import { button, el, emptyState, notice } from '../ui/kit/elements.js';
 import { createCard } from './cards.js';
 import { createLinkForm } from './link-form.js';
 import type { RealmCard } from './messages.js';
+import { sanitizeHtml } from './markdown.js';
 import { createPager } from './pager.js';
 import type { RealmState } from './state.js';
 import { createToolbar, type ToolbarActions } from './toolbar.js';
@@ -39,10 +40,13 @@ export function createBrowser(state: RealmState, actions: BrowserActions): Brows
   const status = el('div', 'lr-realm-status');
   status.setAttribute('role', 'status');
   const grid = el('div', 'lr-realm-grid');
-  const results = el('div', 'lr-realm-results', grid);
+  const banner = el('div', 'lr-realm-banner');
+  banner.hidden = true;
+  const results = el('div', 'lr-realm-results', banner, grid);
   const pager = createPager(page => actions.goToPage(page), by => actions.step(by), () => actions.focusRoot());
   const root = el('div', 'lr-realm-browser', toolbar.root, formSlot, status, results, pager.root);
   let shownStatus = '';
+  let shownBanner = '';
 
   function openLinkForm(): void {
     form = createLinkForm(id => actions.importLink(id), () => closeLinkForm());
@@ -105,6 +109,11 @@ export function createBrowser(state: RealmState, actions: BrowserActions): Brows
       toolbar.update(next);
       pager.update(next, change === 'search');
       updateStatus(next);
+      if (next.banner !== shownBanner) {
+        shownBanner = next.banner;
+        banner.replaceChildren(sanitizeHtml(next.banner));
+        banner.hidden = false;
+      }
       grid.dataset['view'] = next.view;
       grid.setAttribute('aria-busy', String(next.loading));
       grid.toggleAttribute('inert', next.loading);

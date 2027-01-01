@@ -31717,11 +31717,13 @@ function unwrapForms(body, range) {
   }
 }
 function renderDescription(raw) {
+  return sanitizeHtml(blockMarkdownToHtml(raw));
+}
+function sanitizeHtml(html) {
   const doc = document;
   const frag = doc.createDocumentFragment();
-  if (!raw)
+  if (!html)
     return frag;
-  const html = blockMarkdownToHtml(raw);
   const parsed = doc.implementation.createHTMLDocument("");
   const { body } = parsed;
   const range = parsed.createRange();
@@ -39082,10 +39084,13 @@ function createBrowser(state, actions) {
   const status = el("div", "lr-realm-status");
   status.setAttribute("role", "status");
   const grid = el("div", "lr-realm-grid");
-  const results = el("div", "lr-realm-results", grid);
+  const banner = el("div", "lr-realm-banner");
+  banner.hidden = true;
+  const results = el("div", "lr-realm-results", banner, grid);
   const pager = createPager((page) => actions.goToPage(page), (by) => actions.step(by), () => actions.focusRoot());
   const root = el("div", "lr-realm-browser", toolbar.root, formSlot, status, results, pager.root);
   let shownStatus = "";
+  let shownBanner = "";
   function openLinkForm() {
     form = createLinkForm((id) => actions.importLink(id), () => closeLinkForm());
     formSlot.append(form.root);
@@ -39150,6 +39155,11 @@ function createBrowser(state, actions) {
       toolbar.update(next);
       pager.update(next, change === "search");
       updateStatus(next);
+      if (next.banner !== shownBanner) {
+        shownBanner = next.banner;
+        banner.replaceChildren(sanitizeHtml(next.banner));
+        banner.hidden = false;
+      }
       grid.dataset["view"] = next.view;
       grid.setAttribute("aria-busy", String(next.loading));
       grid.toggleAttribute("inert", next.loading);
@@ -39242,6 +39252,8 @@ var styles_default = `/* The host modal sizes itself to its content and scrolls 
 
 /* Results */
 .lr-realm-results { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; margin-right: 6px; padding: 12px 6px 76px 14px; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--lr-primary) transparent; }
+.lr-realm-banner { margin-bottom: 12px; overflow-wrap: anywhere; }
+.lr-realm-banner img { max-width: 100%; height: auto; border-radius: 13px; }
 .lr-realm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; transition: filter .3s ease, opacity .3s ease; }
 .lr-realm-grid[aria-busy=true]:has(> .lr-realm-card) { filter: blur(3px); opacity: .7; }
 .lr-realm-skeleton { height: 122px; border-radius: 13px; background: linear-gradient(100deg, var(--lr-soft) 30%, color-mix(in srgb, var(--lr-text) 10%, transparent) 50%, var(--lr-soft) 70%); background-size: 200% 100%; animation: lr-shimmer 1.8s ease-in-out infinite; }
@@ -39356,6 +39368,7 @@ var REALM_STYLES = styles_default;
 // src/realm/frontend.ts
 var SEARCH_DEBOUNCE_MS2 = 350;
 var TOAST_MS2 = 4000;
+var SEARCH_TIMEOUT_MS = 30000;
 var VIEW_KEY = "realm:view";
 var REALM_MESSAGES = new Set(["realm_search_result", "realm_info_result", "realm_download_started"]);
 function isRealmBackendMessage(msg) {
@@ -39388,6 +39401,7 @@ function setupRealmModal(deps) {
     nsfw: false,
     view: "default",
     cards: null,
+    banner: "",
     error: null,
     loading: false,
     queryPending: false,
@@ -39400,6 +39414,7 @@ function setupRealmModal(deps) {
   let downloading = false;
   let viewTouched = false;
   let destroyed = false;
+  let stopWaiting = () => {};
   let debounce;
   let toastTimer;
   function render(change) {
@@ -39416,6 +39431,12 @@ function setupRealmModal(deps) {
     log.info("realm: search", { requestId: searchId, search, page, sort, nsfw });
     render("search");
     sendToBackend({ type: "realm_search", requestId: searchId, search, page, nsfw, sort });
+    stopWaiting();
+    stopWaiting = visibleTimeout(() => {
+      state.loading = false;
+      state.error = "The server did not answer.";
+      render();
+    }, SEARCH_TIMEOUT_MS);
   }
   function submitQuery() {
     if (state.sort === "recommended" || state.sort === "random")
@@ -39646,10 +39667,13 @@ function setupRealmModal(deps) {
         if (!searchId || msg.requestId !== searchId)
           return;
         searchId = null;
+        stopWaiting();
         state.loading = false;
         state.error = msg.ok ? null : msg.error || "Search failed";
-        if (msg.ok)
+        if (msg.ok) {
           state.cards = msg.cards;
+          state.banner = msg.additionalHTML || state.banner;
+        }
         render(msg.ok ? "results" : undefined);
         return;
       }
@@ -39678,7 +39702,15 @@ function setupRealmModal(deps) {
     }
   }
   const removeStyles = ctx.dom.addStyle(REALM_STYLES);
-  const unsubscribeTask = subscribeTask(() => render());
+  const unsubscribeTask = subscribeTask(() => {
+    if (currentTask() === null)
+      downloading = false;
+    render();
+  });
+  const offConnected = ctx.events.on("CONNECTED", () => {
+    if (searchId)
+      startSearch();
+  });
   loadView();
   return {
     open,
@@ -39688,7 +39720,8 @@ function setupRealmModal(deps) {
     destroy() {
       destroyed = true;
       clearTimeout(debounce);
-      for (const cleanup of [close, unsubscribeTask, removeStyles]) {
+      stopWaiting();
+      for (const cleanup of [close, unsubscribeTask, offConnected, removeStyles]) {
         try {
           cleanup();
         } catch (err) {

@@ -4,6 +4,7 @@ import { el } from '../ui/kit/elements.js';
 import { showToast } from '../ui/kit/toast.js';
 import { guardModalPressRelease } from '../ui/modal-press-guard.js';
 import { rememberFocus } from '../ui/owned-modal.js';
+import { visibleTimeout } from '../ui/visible-timeout.js';
 import { createBrowser, type BrowserHandle } from './browser.js';
 import { cardName } from './cards.js';
 import { createDetail, type DetailHandle } from './detail.js';
@@ -13,6 +14,7 @@ import { REALM_STYLES } from './styles.js';
 
 const SEARCH_DEBOUNCE_MS = 350;
 const TOAST_MS = 4000;
+const SEARCH_TIMEOUT_MS = 30_000;
 const VIEW_KEY = 'realm:view';
 
 interface RealmFrontendLog {
@@ -75,7 +77,7 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
 
   const state: RealmState = {
     search: '', page: 0, sort: 'recommended', nsfw: false, view: 'default',
-    cards: null, error: null, loading: false, queryPending: false, viewSaving: false, viewError: null,
+    cards: null, banner: '', error: null, loading: false, queryPending: false, viewSaving: false, viewError: null,
   };
   let session: Session | null = null;
   let searchId: string | null = null;
@@ -83,6 +85,7 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   let downloading = false;
   let viewTouched = false;
   let destroyed = false;
+  let stopWaiting = (): void => {};
   let debounce: ReturnType<typeof setTimeout> | undefined;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -101,6 +104,13 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     log.info('realm: search', { requestId: searchId, search, page, sort, nsfw });
     render('search');
     sendToBackend({ type: 'realm_search', requestId: searchId, search, page, nsfw, sort });
+    stopWaiting();
+    // The id stays, so a late result is still shown.
+    stopWaiting = visibleTimeout(() => {
+      state.loading = false;
+      state.error = 'The server did not answer.';
+      render();
+    }, SEARCH_TIMEOUT_MS);
   }
 
   function submitQuery(): void {
@@ -311,9 +321,13 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
       case 'realm_search_result': {
         if (!searchId || msg.requestId !== searchId) return;
         searchId = null;
+        stopWaiting();
         state.loading = false;
         state.error = msg.ok ? null : msg.error || 'Search failed';
-        if (msg.ok) state.cards = msg.cards;
+        if (msg.ok) {
+          state.cards = msg.cards;
+          state.banner = msg.additionalHTML || state.banner;
+        }
         render(msg.ok ? 'results' : undefined);
         return;
       }
@@ -340,7 +354,13 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   }
 
   const removeStyles = ctx.dom.addStyle(REALM_STYLES);
-  const unsubscribeTask = subscribeTask(() => render());
+  const unsubscribeTask = subscribeTask(() => {
+    // Dismissing the progress window gives up on the download.
+    if (currentTask() === null) downloading = false;
+    render();
+  });
+  // The host drops messages while its socket is down.
+  const offConnected = ctx.events.on('CONNECTED', () => { if (searchId) startSearch(); });
   void loadView();
 
   return {
@@ -351,7 +371,8 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     destroy() {
       destroyed = true;
       clearTimeout(debounce);
-      for (const cleanup of [close, unsubscribeTask, removeStyles]) {
+      stopWaiting();
+      for (const cleanup of [close, unsubscribeTask, offConnected, removeStyles]) {
         try { cleanup(); } catch (err) { log.error('realm: cleanup failed:', err); }
       }
     },

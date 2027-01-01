@@ -14,8 +14,8 @@ export interface RealmHarness {
   readonly sent: RealmFrontendToBackend[];
   readonly errors: unknown[][];
   readonly viewRead: ReturnType<typeof Promise.withResolvers<unknown>>;
-  readonly host: { saveError: Error | null; saved: unknown; full: boolean; modals: number };
-  reply(cards: readonly RealmCard[], options?: { requestId?: string; error?: string }): void;
+  readonly host: { saveError: Error | null; saved: unknown; full: boolean; modals: number; reconnect: () => void };
+  reply(cards: readonly RealmCard[], options?: { requestId?: string; error?: string; additionalHTML?: string }): void;
   /** A control found by accessible name, tooltip or exact text. */
   control<T extends HTMLElement = HTMLButtonElement>(name: string): T;
   cards(): HTMLElement[];
@@ -36,13 +36,14 @@ export function createRealmHarness(onImportStart?: RealmFrontendDeps['onImportSt
   const sent: RealmFrontendToBackend[] = [];
   const errors: unknown[][] = [];
   const viewRead = Promise.withResolvers<unknown>();
-  const host = { saveError: null as Error | null, saved: undefined as unknown, full: false, modals: 0 };
+  const host = { saveError: null as Error | null, saved: undefined as unknown, full: false, modals: 0, reconnect: () => {} };
   const ctx = {
     settings: {
       get: () => viewRead.promise,
       set: async (_key: string, value: unknown) => { if (host.saveError) throw host.saveError; host.saved = value; },
     },
     dom: { addStyle: () => () => {} },
+    events: { on: (name: string, handler: () => void) => { if (name === 'CONNECTED') host.reconnect = handler; return () => {}; } },
     ui: { showModal() {
       if (host.full) throw new Error('Maximum of 2 stacked modals per extension');
       host.modals++;
@@ -63,8 +64,8 @@ export function createRealmHarness(onImportStart?: RealmFrontendDeps['onImportSt
   const results = (): HTMLElement => document.querySelector<HTMLElement>('[aria-busy][data-view]')!;
   return {
     win, realm, sent, errors, viewRead, host, results,
-    reply(cards, { requestId = sent.filter(msg => msg.type === 'realm_search').at(-1)!.requestId, error } = {}) {
-      realm.handleBackendMessage({ type: 'realm_search_result', requestId, ok: !error, cards, ...(error ? { error } : {}) });
+    reply(cards, { requestId = sent.filter(msg => msg.type === 'realm_search').at(-1)!.requestId, error, additionalHTML } = {}) {
+      realm.handleBackendMessage({ type: 'realm_search_result', requestId, ok: !error, cards, ...(error ? { error } : {}), ...(additionalHTML ? { additionalHTML } : {}) });
     },
     control<T extends HTMLElement>(name: string): T {
       const found = Array.from(document.querySelectorAll<HTMLElement>('button, input'))

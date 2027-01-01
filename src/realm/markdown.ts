@@ -244,10 +244,13 @@ function unwrapForms(body: HTMLElement, range: Range): void {
 }
 
 export function renderDescription(raw: string): DocumentFragment {
+  return sanitizeHtml(blockMarkdownToHtml(raw));
+}
+
+export function sanitizeHtml(html: string): DocumentFragment {
   const doc = document;
   const frag = doc.createDocumentFragment();
-  if (!raw) return frag;
-  const html = blockMarkdownToHtml(raw);
+  if (!html) return frag;
   // Inert document rather than DOMParser: same no-script-execution guarantee,
   // one fewer global to depend on.
   const parsed = doc.implementation.createHTMLDocument('');
