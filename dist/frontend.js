@@ -9946,7 +9946,7 @@ var init_url = __esm(() => {
 
 // node_modules/wasmoon/dist/index.js
 var require_dist = __commonJS(function(exports, module) {
-  var __filename = "G:\\mousepad_git\\worktrees\\lr-backend-refactor\\node_modules\\wasmoon\\dist\\index.js";
+  var __filename = "";
   (function(global2, factory) {
     typeof exports === "object" && typeof module !== "undefined" ? factory(exports) : typeof define === "function" && define.amd ? define(["exports"], factory) : (global2 = typeof globalThis !== "undefined" ? globalThis : global2 || self, factory(global2.wasmoon = {}));
   })(exports, function(exports2) {

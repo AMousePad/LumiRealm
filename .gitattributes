@@ -1,0 +1,2 @@
+# Bundled Lua and CSS are inlined verbatim, so line endings must not depend on the checkout.
+* text=auto eol=lf
