@@ -5,6 +5,7 @@ import {
   decodeModuleCharx,
   readCharx,
 } from "../../src/core/charx/index.js";
+import { buildModuleArchivePlan } from "../../src/core/export/module-archive.js";
 import { encodeRisum } from "../../src/core/risum/index.js";
 import { risuModuleSchema } from "../../src/core/schemas/module.js";
 
@@ -59,7 +60,7 @@ describe("module CharX conversion", () => {
         first_mes: "First",
         alternate_greetings: ["Alt one", "Alt two"],
         creator_notes: "Module description",
-        post_history_instructions: "PHI is intentionally not converted",
+        post_history_instructions: "Global note",
         character_book: {
           entries: [{
             keys: ["card-only"],
@@ -76,6 +77,8 @@ describe("module CharX conversion", () => {
             lowLevelAccess: true,
             backgroundHTML: "<section>background</section>",
             toggles: "?weather|Weather",
+            moduleNamespace: "weather-kit",
+            hideChatIcon: true,
           },
         },
         assets: [
@@ -123,12 +126,17 @@ describe("module CharX conversion", () => {
     expect(parsed.lowLevelAccess).toBe(true);
     expect(parsed.backgroundEmbedding).toBe("<section>background</section>");
     expect(parsed.customModuleToggle).toBe("?weather|Weather");
-    expect(parsed.hideIcon).toBeUndefined();
+    expect(parsed.hideIcon).toBe(true);
+    expect(parsed.namespace).toBe("weather-kit");
     expect(parsed.assets).toEqual([["theme-song", "", "ogg"]]);
 
-    expect(parsed.lorebook).toHaveLength(2);
+    expect(parsed.lorebook).toHaveLength(3);
     expect(parsed.lorebook?.some((entry) => entry.content?.includes("card lore") ?? false)).toBe(false);
-    expect(parsed.lorebook?.some((entry) => entry.content?.includes("@@indicator phi") ?? false)).toBe(false);
+    expect(parsed.lorebook?.[2]).toMatchObject({
+      comment: "From Global Note Replacement",
+      content: "@@indicator replace_global_note\n\nGlobal note",
+      alwaysActive: true,
+    });
     expect(parsed.lorebook?.[0]?.content).toBe(
       "@@indicator character_desc\n\nCharacter description",
     );
@@ -143,6 +151,28 @@ describe("module CharX conversion", () => {
     expect([...decoded.assets[0]!]).toEqual([1, 2, 3, 4]);
     expect(decoded.icon?.ext).toBe("png");
     expect([...(decoded.icon?.data ?? [])]).toEqual([137, 80, 78, 71]);
+  });
+
+  test.each(["replace_global_note", "phi"])("exports the %s marker and module identity into card fields", (marker) => {
+    const lore = (content: string) => ({
+      key: "", secondkey: "", insertorder: 0, comment: "", content, mode: "constant", alwaysActive: true, selective: false,
+    });
+    const plan = buildModuleArchivePlan({
+      module: risuModuleSchema.parse({
+        name: "Kit", description: "", id: "kit", namespace: "weather-kit", hideIcon: true,
+        lorebook: [lore(`@@indicator ${marker}\n\nGlobal note`), lore("plain")],
+      }),
+      moduleId: "kit", filename: "kit.charx", extensionVersion: "0", assetIndex: {}, iconImageId: null, now: () => 0,
+    });
+    const entry = plan.entries.find((candidate) => candidate.path === "card.json") as { text: string };
+    const { data } = JSON.parse(entry.text);
+    expect(data.post_history_instructions).toBe("Global note");
+    expect(data.character_book.entries.map((row: { content: string }) => row.content)).toEqual(["plain"]);
+    expect(data.extensions.risuai).toMatchObject({ moduleNamespace: "weather-kit", hideChatIcon: true });
+
+    const back = risuModuleSchema.parse(convertModuleCharxBundle(readCharx(buildCharx(JSON.parse(entry.text)))).module);
+    expect([back.namespace, back.hideIcon]).toEqual(["weather-kit", true]);
+    expect(back.lorebook?.at(-1)?.content).toBe("@@indicator replace_global_note\n\nGlobal note");
   });
 
   test("preserves authored Risu lore, regex, and trigger strings verbatim", () => {

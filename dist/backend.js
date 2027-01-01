@@ -25193,8 +25193,8 @@ function hoistIndicatorEntries(entries) {
   let postHistoryInstructions = "";
   for (const entry of entries) {
     const content = typeof entry.content === "string" ? entry.content : "";
-    if (content.startsWith(INDICATOR_PHI)) {
-      postHistoryInstructions = content.slice(INDICATOR_PHI.length).trim();
+    if (INDICATOR_GLOBAL_NOTE.test(content)) {
+      postHistoryInstructions = content.replace(INDICATOR_GLOBAL_NOTE, "").trim();
       continue;
     }
     if (content.startsWith(INDICATOR_DESC)) {
@@ -25320,6 +25320,8 @@ function buildModuleArchivePlan(input) {
           additionalText: "",
           virtualscript: "",
           lowLevelAccess: module.lowLevelAccess === true,
+          hideChatIcon: module.hideIcon === true,
+          ...typeof module.namespace === "string" ? { moduleNamespace: module.namespace } : {},
           defaultVariables: "",
           toggles: typeof module.customModuleToggle === "string" ? module.customModuleToggle : ""
         }
@@ -25390,10 +25392,11 @@ function safeFileStem(name, fallback) {
   const cleaned = raw.replace(/[<>:"/\\|?*\x00-\x1F]/g, "_").replace(/[. ]+$/, "");
   return cleaned.length > 0 ? cleaned.slice(0, 100) : fallback;
 }
-var INDICATOR_DESC = "@@indicator character_desc", INDICATOR_FIRST_MESSAGE = "@@indicator character_first_message", INDICATOR_PHI = "@@indicator phi";
+var INDICATOR_DESC = "@@indicator character_desc", INDICATOR_FIRST_MESSAGE = "@@indicator character_first_message", INDICATOR_GLOBAL_NOTE;
 var init_module_archive = __esm(() => {
   init_codec2();
   init_asset_paths();
+  INDICATOR_GLOBAL_NOTE = /^@@indicator (?:replace_global_note|phi)/;
 });
 
 // src/core/export/lore-back-projection.ts
@@ -28594,6 +28597,21 @@ ${firstMessages}`,
       selective: false
     });
   }
+  const globalNote = string(data["post_history_instructions"]);
+  if (globalNote) {
+    out.push({
+      key: "",
+      secondkey: "",
+      insertorder: 0,
+      comment: "From Global Note Replacement",
+      content: `@@indicator replace_global_note
+
+${globalNote}`,
+      mode: "constant",
+      alwaysActive: true,
+      selective: false
+    });
+  }
   return out;
 }
 function restoreModuleFromSidecar(bundle) {
@@ -28699,10 +28717,11 @@ function convertModuleCharxBundle(bundle) {
     regex,
     trigger,
     lowLevelAccess: risu["lowLevelAccess"] ?? false,
-    hideIcon: undefined,
+    hideIcon: risu["hideChatIcon"] ?? false,
     backgroundEmbedding: risu["backgroundHTML"] ?? "",
     assets: moduleAssets,
     customModuleToggle: toggles,
+    ...typeof risu["moduleNamespace"] === "string" ? { namespace: risu["moduleNamespace"] } : {},
     id: sourceId,
     icon: ""
   });

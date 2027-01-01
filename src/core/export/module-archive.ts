@@ -19,7 +19,8 @@ import {
 
 const INDICATOR_DESC = "@@indicator character_desc";
 const INDICATOR_FIRST_MESSAGE = "@@indicator character_first_message";
-const INDICATOR_PHI = "@@indicator phi";
+// Risu also hoists phi, the marker older modules stored global notes under.
+const INDICATOR_GLOBAL_NOTE = /^@@indicator (?:replace_global_note|phi)/;
 
 export interface ResolvedModuleAsset {
   readonly imageId: string;
@@ -62,8 +63,8 @@ export function hoistIndicatorEntries(
 
   for (const entry of entries) {
     const content = typeof entry.content === "string" ? entry.content : "";
-    if (content.startsWith(INDICATOR_PHI)) {
-      postHistoryInstructions = content.slice(INDICATOR_PHI.length).trim();
+    if (INDICATOR_GLOBAL_NOTE.test(content)) {
+      postHistoryInstructions = content.replace(INDICATOR_GLOBAL_NOTE, "").trim();
       continue;
     }
     if (content.startsWith(INDICATOR_DESC)) {
@@ -237,6 +238,8 @@ export function buildModuleArchivePlan(input: BuildModuleArchiveInput): ArchiveP
           additionalText: "",
           virtualscript: "",
           lowLevelAccess: module.lowLevelAccess === true,
+          hideChatIcon: module.hideIcon === true,
+          ...(typeof module.namespace === "string" ? { moduleNamespace: module.namespace } : {}),
           defaultVariables: "",
           toggles: typeof module.customModuleToggle === "string"
             ? module.customModuleToggle

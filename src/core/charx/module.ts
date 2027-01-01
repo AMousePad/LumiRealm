@@ -214,10 +214,20 @@ function indicatorLore(data: UnknownRecord): unknown[] {
     });
   }
 
-  // Intentional current-Risu quirk: CCv3 import stores
-  // post_history_instructions in replaceGlobalNote, while
-  // convertCharacterToModule reads postHistoryInstructions. It therefore does
-  // not create an @@indicator phi entry here.
+  const globalNote = string(data["post_history_instructions"]);
+  if (globalNote) {
+    out.push({
+      key: "",
+      secondkey: "",
+      insertorder: 0,
+      comment: "From Global Note Replacement",
+      content: `@@indicator replace_global_note\n\n${globalNote}`,
+      mode: "constant",
+      alwaysActive: true,
+      selective: false,
+    });
+  }
+
   return out;
 }
 
@@ -364,11 +374,11 @@ export function convertModuleCharxBundle(bundle: CharxBundle): DecodedModuleChar
     regex,
     trigger,
     lowLevelAccess: risu["lowLevelAccess"] ?? false,
-    // Risu's CCv3 character importer does not restore hideChatIcon.
-    hideIcon: undefined,
+    hideIcon: risu["hideChatIcon"] ?? false,
     backgroundEmbedding: risu["backgroundHTML"] ?? "",
     assets: moduleAssets,
     customModuleToggle: toggles,
+    ...(typeof risu["moduleNamespace"] === "string" ? { namespace: risu["moduleNamespace"] } : {}),
     id: sourceId,
     // The uploader replaces this with the persisted image id after upload.
     icon: "",
