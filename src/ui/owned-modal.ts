@@ -12,6 +12,27 @@ export function rememberFocus(): () => void {
   return () => { if (previous?.isConnected && previous !== document.body) previous.focus({ preventScroll: true }); };
 }
 
+const escapable: (() => void)[] = [];
+
+function onEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.isComposing) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  escapable.at(-1)!();
+}
+
+/** The host gives persistent modals no way out of their own. Returns the function that stops listening. */
+export function dismissOnEscape(dismiss: () => void): () => void {
+  if (!escapable.length) document.addEventListener('keydown', onEscape, true);
+  escapable.push(dismiss);
+  return () => {
+    const at = escapable.indexOf(dismiss);
+    if (at < 0) return;
+    escapable.splice(at, 1);
+    if (!escapable.length) document.removeEventListener('keydown', onEscape, true);
+  };
+}
+
 /** Message, then actions. Shared by the backend dialogs and the card script dialogs. */
 export function dialogContent(body: readonly Child[], actions: readonly HTMLButtonElement[]): HTMLDivElement {
   return el('div', 'lr-surface lr-dialog', ...body, actions.length ? el('div', 'lr-actions lr-actions-end', ...actions) : null);
@@ -43,6 +64,8 @@ export interface OwnedModalRequest {
   onClosed?(): void;
   /** Gives up waiting for a free slot after this long. */
   readonly waitMs?: number;
+  /** Closes a modal that is still open after `waitMs`, and shows this as a toast. */
+  readonly expired?: string;
 }
 
 interface Waiting { readonly attempt: () => boolean; readonly expire: () => boolean }
@@ -96,7 +119,14 @@ export function openOwnedModal(request: OwnedModalRequest): () => void {
     content.setAttribute('aria-label', request.label);
     shown.root.append(content);
     const removeGuard = guardModalPressRelease(shown.root);
+    const stopEscape = request.options.persistent ? dismissOnEscape(() => shown.dismiss()) : null;
+    const expiry = request.expired === undefined ? undefined : setTimeout(() => {
+      shown.dismiss();
+      showToast(request.expired!);
+    }, deadline - Date.now());
     shown.onDismiss(() => {
+      clearTimeout(expiry);
+      stopEscape?.();
       removeGuard();
       restoreFocus();
       finish();

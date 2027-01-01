@@ -17289,14 +17289,12 @@ function createConsentHandlers(deps) {
       const r = deps.resolveAlertDismissal(msg.requestId, ctx.userId);
       if (!r.ok) {
         deps.log.warn(`alert_dismissed: ${r.reason} requestId=${msg.requestId} responder=${ctx.userId ?? "<none>"}`);
-        ctx.send({ type: "error", message: `alert: ${r.reason ?? "failed"}` }, ctx.userId);
       }
     },
     pick_resolved: async (msg, ctx) => {
       const r = deps.resolvePickResolution(msg.requestId, ctx.userId, msg.value);
       if (!r.ok) {
         deps.log.warn(`pick_resolved: ${r.reason} requestId=${msg.requestId} responder=${ctx.userId ?? "<none>"}`);
-        ctx.send({ type: "error", message: `pick: ${r.reason ?? "failed"}` }, ctx.userId);
       }
     }
   };

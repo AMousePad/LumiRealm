@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, setSystemTime, test } from 'bun:test';
 import type { SpindleModalOptions } from 'lumiverse-spindle-types';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 import { setupAlertModal } from '../../src/ui/alert-modal.js';
@@ -13,8 +13,8 @@ const LEGACY: BackendToFrontend = { type: 'notify_legacy_card_needs_reimport', c
 const missing = (...names: string[]): BackendToFrontend => ({ type: 'notify_missing_permissions', missing: names, purposes: { images: 'save card images' } });
 
 const cases: readonly { setup: typeof setupAlertModal; message: BackendToFrontend; expected: SpindleModalOptions }[] = [
-  { setup: setupAlertModal, message: ALERT, expected: { title: '', width: 380 } },
-  { setup: setupPickModal, message: PICK, expected: { title: 'Pick', width: 420 } },
+  { setup: setupAlertModal, message: ALERT, expected: { title: '', width: 380, persistent: true } },
+  { setup: setupPickModal, message: PICK, expected: { title: 'Pick', width: 420, persistent: true } },
   { setup: setupPermissionsModal, message: missing('images'), expected: { title: 'LumiRealm: missing permissions', width: 520 } },
   { setup: setupLegacyReimportModal, message: LEGACY, expected: { title: 'Legacy Card Detected', width: 460 } },
 ];
@@ -121,6 +121,30 @@ test('alerts show literal text, mark errors and answer once however they close',
   h.dismiss(h.roots()[0]!);
   alerts.destroy();
   expect(h.sent).toEqual(['alert-1', 'alert-2'].map(requestId => ({ type: 'alert_dismissed', requestId })));
+});
+
+test('Escape closes the newest script dialog, and only script dialogs', () => {
+  const escape = (): void => { document.dispatchEvent(new h.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event); };
+  setup(setupAlertModal).handleBackendMessage(ALERT);
+  setup(setupPickModal).handleBackendMessage(PICK);
+  escape();
+  expect(h.sent).toEqual([{ type: 'pick_resolved', requestId: 'pick-1', value: null }]);
+  escape();
+  expect(h.sent).toHaveLength(2);
+  setup(setupLegacyReimportModal).handleBackendMessage(LEGACY);
+  escape();
+  expect(h.roots()).toHaveLength(1);
+});
+
+test('a choice nobody makes closes with a message once the script stops waiting', () => {
+  jest.useFakeTimers();
+  try {
+    setup(setupPickModal).handleBackendMessage(PICK);
+    jest.advanceTimersByTime(116_000);
+    expect(h.roots()).toHaveLength(0);
+    expect(h.sent).toEqual([{ type: 'pick_resolved', requestId: 'pick-1', value: null }]);
+    expect(document.querySelector('[role=status]')!.textContent).toContain('The card stopped waiting for your choice.');
+  } finally { jest.useRealTimers(); }
 });
 
 test('closing a dialog returns focus to where it was', async () => {

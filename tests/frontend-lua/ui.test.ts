@@ -13,7 +13,9 @@ test('Lua dialogs keep their line breaks and independent cancellation', async ()
   style.textContent = readFileSync(new URL('../../src/ui/styles/overlays.css', import.meta.url), 'utf8');
   document.head.appendChild(style);
   const modals: { root: HTMLElement; dismissed: boolean; dismiss(): void; onDismiss(callback: () => void): void }[] = [];
-  const ctx = { ui: { showModal() {
+  const options: unknown[] = [];
+  const ctx = { ui: { showModal(input: unknown) {
+    options.push(input);
     const callbacks: (() => void)[] = [];
     const modal = { root: document.createElement('div'), dismissed: false,
       dismiss() { if (!this.dismissed) { this.dismissed = true; for (const callback of callbacks) callback(); } },
@@ -57,6 +59,13 @@ test('Lua dialogs keep their line breaks and independent cancellation', async ()
     const dismissed = ui.api().pick!('Pick', ['Same']);
     modals.at(-1)!.dismiss();
     expect(await dismissed).toBeNull();
+    const escaped = ui.api().pick!('Pick', ['Same']);
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(await escaped).toBeNull();
+    const empty = ui.api().pick!('Pick', []);
+    modals.at(-1)!.root.querySelector('button')!.click();
+    expect(await empty).toBeNull();
+    expect(options.every(item => (item as { persistent?: boolean }).persistent)).toBe(true);
   } finally {
     ui.dispose();
     if (previous) Object.defineProperty(globalThis, 'document', previous); else Reflect.deleteProperty(globalThis, 'document');

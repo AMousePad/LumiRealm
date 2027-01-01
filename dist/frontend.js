@@ -25179,6 +25179,27 @@ function rememberFocus() {
       previous.focus({ preventScroll: true });
   };
 }
+var escapable = [];
+function onEscape(event) {
+  if (event.key !== "Escape" || event.isComposing)
+    return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  escapable.at(-1)();
+}
+function dismissOnEscape(dismiss) {
+  if (!escapable.length)
+    document.addEventListener("keydown", onEscape, true);
+  escapable.push(dismiss);
+  return () => {
+    const at = escapable.indexOf(dismiss);
+    if (at < 0)
+      return;
+    escapable.splice(at, 1);
+    if (!escapable.length)
+      document.removeEventListener("keydown", onEscape, true);
+  };
+}
 function dialogContent(body, actions) {
   return el("div", "lr-surface lr-dialog", ...body, actions.length ? el("div", "lr-actions lr-actions-end", ...actions) : null);
 }
@@ -25240,7 +25261,14 @@ function openOwnedModal(request) {
     content.setAttribute("aria-label", request.label);
     shown.root.append(content);
     const removeGuard = guardModalPressRelease(shown.root);
+    const stopEscape = request.options.persistent ? dismissOnEscape(() => shown.dismiss()) : null;
+    const expiry = request.expired === undefined ? undefined : setTimeout(() => {
+      shown.dismiss();
+      showToast(request.expired);
+    }, deadline - Date.now());
     shown.onDismiss(() => {
+      clearTimeout(expiry);
+      stopEscape?.();
       removeGuard();
       restoreFocus();
       finish();
@@ -25307,8 +25335,10 @@ function createFrontendLuaUi(ctx) {
       signal?.addEventListener("abort", abort, { once: true });
       try {
         if (!modal) {
-          modal = ctx.ui.showModal({ title, width: 420 });
+          modal = ctx.ui.showModal({ title, width: 420, persistent: true });
+          const stopEscape = dismissOnEscape(() => modal?.dismiss());
           modal.onDismiss(() => {
+            stopEscape();
             modal = undefined;
             current = undefined;
             for (const call of pending)
@@ -25339,7 +25369,7 @@ function createFrontendLuaUi(ctx) {
         field.setAttribute("aria-label", message || title || "Answer");
       }
       const body = [message ? el("p", "lr-dialog-message", message) : null, field, mode === "select" ? optionList(choices, choose) : null];
-      const actions = mode === "select" ? [] : choices.map((choice, index) => button(choice, () => choose(index), index === 0 ? { variant: "primary" } : {}));
+      const actions = mode === "select" ? choices.length ? [] : [button("Close", () => modal.dismiss())] : choices.map((choice, index) => button(choice, () => choose(index), index === 0 ? { variant: "primary" } : {}));
       const content = dialogContent(body, actions);
       content.setAttribute("role", "dialog");
       content.setAttribute("aria-label", title || "Message from this card");
@@ -39744,7 +39774,7 @@ function setupAlertModal(opts) {
       log,
       name: "alert-modal",
       waitMs: WAIT_MS,
-      options: { title: "", width: 380 },
+      options: { title: "", width: 380, persistent: true },
       label: kind === "error" ? "Error from this card" : "Message from this card",
       failure: message,
       build(dismiss) {
@@ -39787,7 +39817,8 @@ function setupPickModal(opts) {
       log,
       name: "pick-modal",
       waitMs: WAIT_MS2,
-      options: { title: title || "", width: 420 },
+      options: { title: title || "", width: 420, persistent: true },
+      expired: "The card stopped waiting for your choice. Nothing was chosen.",
       label: title || "Choose an option",
       failure: "A card asked you to choose an option, but the dialog could not open. Nothing was chosen.",
       build(dismiss) {
