@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import { toggleDefaults } from '../../src/core/toggle-syntax.js';
-import { buildSyntheticStoredCard, type AttachedModuleForRuntime } from '../../src/state/characters/lumirealm-character.js';
-import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
+import { toggleDefaults } from '../../../src/core/toggle-syntax.js';
+import { buildSyntheticStoredCard, type AttachedModuleForRuntime } from '../../../src/state/characters/lumirealm-character.js';
+import type { LumirealmCharacterData } from '../../../src/core/payload/types.js';
 
 test('defaults follow the toggle type and skip layout rows', () => {
   expect(toggleDefaults('a=A\nb=B=select=x,y\nc=C=text\nd=D=textarea\ng=Group=group\n==groupEnd\n=Line=divider\nh=Note=caption\ne=E=unknown\nbroken\nf=')).toEqual({

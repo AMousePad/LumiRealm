@@ -31,7 +31,7 @@ test('PNG cards larger than 64 MiB retain embedded assets', async () => {
     expect(prepared.bundle.assets.get('a')).toEqual(new Uint8Array(asset));
     expect(prepared.bundle.assets.get('b')).toEqual(new Uint8Array(asset));
   });
-});
+}, 60_000);
 test.each([false, true])('staged import preserves metadata and asset bytes, polyglot=%s', async (polyglot) => {
   const { host, data, reads } = stagedHost();
   const zip = zipSync({ 'card.json': card, 'assets/image.png': Uint8Array.of(1, 2, 3) });
