@@ -214,7 +214,7 @@ describe("mapLoreBookEntry — field mapping", () => {
     );
     expect(withExistingSecondary.key).toEqual(["apple"]);
     expect(withExistingSecondary.keysecondary).toEqual(["fruit"]);
-    expect(withExistingSecondary.extensions["_risu_additional_keys"]).toEqual([["cherry", "durian"]]);
+    expect(withExistingSecondary.content).toBe("@@additional_keys cherry, durian\nbody");
   });
 
   test("entry with NO decorators leaves content + extensions untouched by decorator pass", () => {

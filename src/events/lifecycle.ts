@@ -79,6 +79,7 @@ export interface LifecycleEventHandlerDeps {
     activeChatId: string | null,
     activeCharacterId: string | null,
     userId: string | undefined,
+    openChatId?: string | null,
   ) => void;
   readonly setChatStyleMode: (
     chatId: string,
@@ -354,7 +355,7 @@ export function createLifecycleEventHandlers(deps: LifecycleEventHandlerDeps): L
       const active = await deps.ensureActiveCardForChat(chatId, characterId ?? null, userId);
       if (!isCurrent()) return;
       deps.log.info(`CHAT_SWITCHED: active=${active ? `characterId=${active.card.character_id} hasBgHtml=${!!active.card.risuPayload.background_html} triggers=${active.card.risuPayload.triggers?.length ?? 0}` : '<none>'}`);
-      deps.sendSetActiveChat(active ? chatId : null, active ? active.card.character_id : null, userId);
+      deps.sendSetActiveChat(active ? chatId : null, active ? active.card.character_id : null, userId, chatId);
       if (!active) {
         try { deps.send({ type: 'clear_bg_html', chatId }, userId); } catch { }
         return;

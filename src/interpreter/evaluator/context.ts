@@ -91,6 +91,8 @@ export interface BuildEvaluatorCtxInput {
   readonly characterId?: string;
   readonly userName: string;
   readonly charName: string;
+  /** Replaces the name of the character in macros, and nowhere else. */
+  readonly nickname?: string;
   readonly personaText?: string;
   readonly personaImage?: string;
   readonly character: {
@@ -110,6 +112,7 @@ export interface BuildEvaluatorCtxInput {
     readonly selectedGreeting?: string;
     readonly additionalAssets?: Readonly<Record<string, AssetIndexEntry>>;
     readonly emotionImages?: Readonly<Record<string, AssetIndexEntry>>;
+    readonly prebuiltAssetCommand?: boolean;
     readonly image?: string;
   };
   readonly chat: {
@@ -299,7 +302,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
   };
 
   const identity = {
-    charName: input.charName,
+    charName: input.nickname || input.charName,
     userName: input.userName,
     personaText: input.personaText ?? "",
     personaName: input.userName,
@@ -326,7 +329,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
     type: "character" as const,
     additionalAssets: indexToCharacterAssets(card.additionalAssets),
     emotionImages: indexToCharacterAssets(card.emotionImages),
-    prebuiltAssetCommand: false,
+    prebuiltAssetCommand: card.prebuiltAssetCommand === true,
     prebuiltAssetExclude: [] as readonly string[],
     chaId: input.characterId ?? "",
     image: card.image ?? "",

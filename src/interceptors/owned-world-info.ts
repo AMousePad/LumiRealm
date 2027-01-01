@@ -6,7 +6,7 @@ import type {
 } from 'lumiverse-spindle-types';
 import type { LumiWorldBookEntry } from '../core/lumiverse/types.js';
 import { readLoreDecorators } from '../core/mappers/lorebook-decorators.js';
-import { parseRisuDefaultVariables, type LumirealmPresetMetadata } from '../core/preset/owned-metadata.js';
+import { parseRisuDefaultVariables, withPromptSwitches, type LumirealmPresetMetadata } from '../core/preset/owned-metadata.js';
 import {
   extractAuthorsNoteText,
   extractRisuMessageFrame,
@@ -210,6 +210,7 @@ export async function interceptOwnedWorldInfo(
 
   if (ctx.userId && stamped.length > 0) {
     const preset = ctx.ownedPreset;
+    const note = extractAuthorsNoteText(ctx.chatMetadata?.['authors_note']);
     const contents = stamped.map((entry) => mutations.get(entry.id)?.content ?? entry.content);
     // Selection precedes the first block and must not commit preview values to the chat.
     const snapshot = preset && recordPresetToggleValues(
@@ -221,12 +222,12 @@ export async function interceptOwnedWorldInfo(
         toggles: snapshot?.values ?? {},
         overrides: snapshot?.overrides ?? {},
         defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
-        jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
+        jailbreakToggle: withPromptSwitches(preset.metadata, preset.promptVariables)?.promptSettings?.jailbreakToggle === true,
         userName: preset.userName,
         charName: preset.charName,
         personaText: preset.personaText,
         model: preset.model,
-        authorsNote: resolveAuthorNoteMacro(extractAuthorsNoteText(ctx.chatMetadata?.['authors_note']), preset.metadata),
+        authorsNote: resolveAuthorNoteMacro(note === active?.card.prompt_fields?.depthPrompt?.prompt ? '' : note, preset.metadata),
         frame: { messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables ?? {} },
       } } : {}),
     });
@@ -245,9 +246,11 @@ export async function interceptOwnedWorldInfo(
     const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite)
       ? [...prior as number[], effective.probability]
       : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
-    const placement = mutations.get(entry.id)?.placement ?? placements.get(entry.id) ?? storedPlacement(entry, views.get(entry.id)!);
+    const placement: OwnedPlacement | undefined = mutations.get(entry.id)?.placement ?? placements.get(entry.id) ?? storedPlacement(entry, views.get(entry.id)!);
+    // The host places depth lore before the prompt regex can empty a turn, and Risu does it after.
+    const chatDepth = placement?.type === 'chat_depth' ? `${placement.direction}:${placement.depth}` : undefined;
     merge(entry.id, {
-      ...(placement ? { placement } : {}),
+      ...(placement ? { placement: chatDepth ? { ...placement, ownerData: { ...placement.ownerData, chatDepth } } : placement } : {}),
       outputOrder: 'insertion',
       scan: {
         // An empty projection clears primary keys that an earlier import merged from additional_keys.

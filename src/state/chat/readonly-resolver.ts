@@ -189,6 +189,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
       userName: ownedPreset?.userName ?? persona?.name ?? '',
       charName: ownedPreset?.charName ?? character?.name ?? '',
+      ...(activeCard?.prompt_fields?.nickname ? { nickname: activeCard.prompt_fields.nickname } : {}),
       personaText: ownedPreset?.personaText ?? persona?.description ?? '',
       ...(personaImageUrl ? { personaImage: personaImageUrl } : {}),
       character: {

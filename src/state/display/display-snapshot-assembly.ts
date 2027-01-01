@@ -85,6 +85,7 @@ export function assembleRuntimeConfig(deps: RuntimeConfigDeps, active: ActiveCar
     hasEditAtActions,
     luaTriggers,
     atActions: coerceAtActions(active.card.risuPayload.at_actions as readonly unknown[]),
+    ...(active.card.prompt_fields?.nickname ? { nickname: active.card.prompt_fields.nickname } : {}),
     ...(active.card.onboarding ? { onboarding: active.card.onboarding } : {}),
   };
 }

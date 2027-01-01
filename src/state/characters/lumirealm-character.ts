@@ -4,6 +4,7 @@ import { isLumirealmData } from '../../payload/codec.js';
 import {
   LUMIREALM_EXT_KEY,
   type AssetIndexEntry,
+  type CardPromptFields,
   type LumirealmCharacterData,
   type LumirealmUserOverrides,
   type RisuPayload,
@@ -387,11 +388,36 @@ export function readSourceRisuai(data: LumirealmCharacterData): Readonly<Record<
   return objectRecord(objectRecord(cardData?.['extensions'])?.['risuai']);
 }
 
+const text = (value: unknown): string => typeof value === 'string' ? value : '';
+
+function readCardPromptFields(
+  data: LumirealmCharacterData,
+  risuai: RisuaiBlob,
+  extensions: Readonly<Record<string, unknown>>,
+): CardPromptFields {
+  const field = (key: string): unknown => risuai[key] ?? readSourceRisuai(data)?.[key];
+  const depthPrompt = objectRecord(extensions['depth_prompt']);
+  const images = objectRecord(field('newGenData'));
+  const viewInstruction = field('inlayViewScreen') !== true ? ''
+    : field('viewScreen') === 'emotion'
+      ? text(images?.['emotionInstructions']).replaceAll('{{slot}}', Object.keys(data.emotion_index).join(', '))
+      : field('viewScreen') === 'imggen' ? text(images?.['instructions']) : '';
+  // A name the user set in the host wins over the nickname of the card.
+  const nickname = text(extensions['alternate_character_name']).trim() ? '' : text(extensions['nickname']);
+  return {
+    ...(nickname ? { nickname } : {}),
+    ...(text(depthPrompt?.['prompt']) ? { depthPrompt: { prompt: text(depthPrompt!['prompt']), depth: Math.trunc(Number(depthPrompt!['depth'])) || 0 } } : {}),
+    ...(field('prebuiltAssetCommand') ? { prebuiltAssetCommand: true } : {}),
+    ...(viewInstruction ? { viewInstruction } : {}),
+  };
+}
+
 export function buildSyntheticStoredCard(
   characterId: string,
   data: LumirealmCharacterData,
   risuai: RisuaiBlob,
   attachedModules: readonly AttachedModuleForRuntime[] = [],
+  extensions: Readonly<Record<string, unknown>> = {},
 ): StoredRisuCard {
   const lumiDefaults = data.payload.scriptstate_defaults;
   const cardDefaults = lumiDefaults && Object.keys(lumiDefaults).length > 0
@@ -500,6 +526,7 @@ export function buildSyntheticStoredCard(
     ...attachedModules.map((m) => m.custom_module_toggle ?? ''),
     readCharacterToggleDsl(data, risuai),
   ].join('\n'));
+  const promptFields = readCardPromptFields(data, risuai, extensions);
   const onboarding = readActiveOnboarding(readSourceRisuai(data)?.['onboarding'] ?? risuai['onboarding']);
 
   return {
@@ -515,6 +542,7 @@ export function buildSyntheticStoredCard(
       : {}),
     ...(onboarding ? { onboarding } : {}),
     ...(Object.keys(toggles).length > 0 ? { toggle_defaults: toggles } : {}),
+    ...(Object.keys(promptFields).length > 0 ? { prompt_fields: promptFields } : {}),
   };
 }
 

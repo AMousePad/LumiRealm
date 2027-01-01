@@ -37,6 +37,14 @@ export interface RisuPayload {
   readonly untranslated?: UntranslatedCounters;
 }
 
+/** Card fields that only the prompt reads. */
+export interface CardPromptFields {
+  readonly nickname?: string;
+  readonly depthPrompt?: { readonly prompt: string; readonly depth: number };
+  readonly prebuiltAssetCommand?: true;
+  readonly viewInstruction?: string;
+}
+
 export interface StoredRisuCard {
   readonly schema_version: 1;
   readonly character_id: string;
@@ -48,6 +56,7 @@ export interface StoredRisuCard {
   readonly regex_scripts?: readonly StoredRegexScript[];
   readonly onboarding?: CardOnboarding;
   readonly toggle_defaults?: Readonly<Record<string, string>>;
+  readonly prompt_fields?: CardPromptFields;
 }
 
 export interface StoredRegexScript {

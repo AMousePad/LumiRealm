@@ -239,7 +239,7 @@ async function ensureLogStateLoaded(userId: string): Promise<void> {
 }
 
 const promptRegexRunnerClient = createPromptRegexRunnerClient({ log, errMsg });
-const { sendSetActiveChat, dropPromptRegexOwnershipForChat, isPromptRegexOwnedChat } = createActiveChat({
+const { sendSetActiveChat, dropPromptRegexOwnershipForChat, isPromptRegexOwnedChat, setRisuPresetActive } = createActiveChat({
   warmUpPromptRegexRunner: promptRegexRunnerClient.warmUp,
 });
 
@@ -992,6 +992,7 @@ const handlers = createHandlerRegistry({
   },
   setScreenDims,
   applyActivePreset: (userId, presetId) => applyActivePreset(spindle.regex_scripts, userId, presetId),
+  setRisuPresetActive,
   presetMigration: { presetsApi: spindle.presets, storage: spindle.userStorage },
   presetWarningStorage: spindle.userStorage,
   presetRegexApi: spindle.regex_scripts,

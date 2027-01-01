@@ -130,6 +130,7 @@ export async function buildBackendPipelineInput(
     ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
     userName: persona?.name ?? '',
     charName: character?.name ?? '',
+    ...(activeCard?.prompt_fields?.nickname ? { nickname: activeCard.prompt_fields.nickname } : {}),
     ...(persona?.description ? { personaText: persona.description } : {}),
     ...(personaImageUrl ? { personaImage: personaImageUrl } : {}),
     character: {
@@ -187,6 +188,8 @@ export async function applyPromptRegexToArray(
   onRuleTiming?: (script: RegexCoreScript, ms: number) => void,
 ): Promise<{ changed: boolean }> {
   if (scripts.length === 0) return { changed: false };
+  // Risu runs its rules on chat messages and the greeting, never on prompt blocks or lore.
+  const blockScripts = scripts.filter((script) => !script.historyOnly);
   const timing = onRuleTiming ? { onRuleTiming } : {};
 
   const hasHistoryFlag = messages.some(
@@ -235,6 +238,8 @@ export async function applyPromptRegexToArray(
   let changed = false;
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i]!;
+    const active = isHistory(msg) ? scripts : blockScripts;
+    if (active.length === 0) continue;
     const placement = placementForRole(msg.role);
     const depth = depthByIndex.get(i);
     const risuIdx = risuIndexByArrayIndex.has(i) ? risuIndexByArrayIndex.get(i)! : -1;
@@ -261,7 +266,7 @@ export async function applyPromptRegexToArray(
     })();
 
     if (typeof msg.content === 'string') {
-      const next = applyRegexScriptsCore(msg.content, scripts, {
+      const next = applyRegexScriptsCore(msg.content, active, {
         ...timing,
         placement,
         depth,
@@ -278,7 +283,7 @@ export async function applyPromptRegexToArray(
       let partsChanged = false;
       const nextParts = msg.content.map((part) => {
         if (part.type === 'text') {
-          const next = applyRegexScriptsCore(part.text, scripts, {
+          const next = applyRegexScriptsCore(part.text, active, {
             ...timing,
             placement,
             depth,
@@ -359,6 +364,7 @@ function rowToPromptScript(r: unknown): RegexCoreScript | null {
     max_depth: typeof row.max_depth === 'number' ? row.max_depth : null,
     trim_strings: Array.isArray(row.trim_strings) ? (row.trim_strings as string[]) : [],
     disabled: false,
+    ...(metadata?.['_risu'] ? { historyOnly: true } : {}),
     ...(matchActions.length > 0 ? { matchActions } : {}),
     ...(typeof metadata?.['repeat_position'] === 'string'
       ? { repeatPosition: metadata['repeat_position'] }

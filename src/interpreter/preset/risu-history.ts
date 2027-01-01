@@ -36,9 +36,10 @@ function isTurn(value: unknown): value is Turn {
 // runCurrentChatFunction updates earlier turns before later turns can reference them.
 export function prepareRisuMessageFrame(input: OwnedPresetBlockEvalInput, turns: unknown) {
   if (!Array.isArray(turns)) throw new TypeError('Missing preset message frame');
-  const messages = turns.map(turn => {
+  const times = input.chat.messages?.length === turns.length ? input.chat.messages : undefined;
+  const messages = turns.map((turn, index) => {
     if (!isTurn(turn) || turn.greeting) throw new TypeError('Invalid preset message frame');
-    return { role: turn.role, content: turn.content, createdAt: 0 };
+    return { role: turn.role, content: turn.content, createdAt: times?.[index]?.createdAt ?? 0 };
   });
   const chat: Record<string, string> = Object.assign(Object.create(null), input.variables.chat);
   const writes = new Map<string, string>();
@@ -84,7 +85,7 @@ export function renderRisuHistory(input: OwnedPresetBlockEvalInput, turns: unkno
         content = replaceSlotOnce(render(form), content);
         role = settings.groupOtherBotRole ?? 'assistant';
       }
-      return { role, content: content.replace(/<Thoughts>(.+)<\/Thoughts>/gms, '') };
+      return { role, content };
     }),
   };
 }

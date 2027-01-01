@@ -41,8 +41,9 @@ import {
   resolveRisuDisplayMessageIndex,
 } from './host-shim.js';
 import { buildModuleDisplayPlan } from './module-action-plan.js';
-import { deferDisplayAssets, displayAssetBaseline, finalizeDisplayAssets, parseDisplayCaller } from './caller-parser.js';
+import { displayAssetBaseline, finalizeDisplayAssets, parseDisplayCaller } from './caller-parser.js';
 import { evaluate } from '../interpreter/evaluator/scanner.js';
+import { keepAssetMacros } from '../interpreter/evaluator/asset-macros.js';
 import { stripDisplayStyleImports } from './style-imports.js';
 const log = makeSafeLogger('display-resolver');
 
@@ -99,6 +100,7 @@ function buildInput(
     characterId: snap.characterId,
     userName: snap.userName,
     charName: snap.charName,
+    ...(snap.nickname ? { nickname: snap.nickname } : {}),
     personaText: snap.personaText,
     personaImage: snap.personaImage,
     character: snap.character,
@@ -123,14 +125,14 @@ function evalTemplate(
 ): string {
   return runPipeline({
     ...buildInput(snap, text, context), visualize: false, rmVar: false, reparseMacroResults: false,
-  }, { recorder, resolveLeaf: deferDisplayAssets });
+  }, { recorder, resolveLeaf: keepAssetMacros });
 }
 
 export function renderOnboardingTemplate(snap: DisplaySnapshot, template: string): string {
   const recorder: VarReadRecorder = { touched: new Set<string>(), volatile: false };
   const input = { ...buildInput(snap, template, {} as SpindleDisplayContext), rmVar: false, currentMessageIndexOverride: -1 };
   return evaluate(finalizeDisplayAssets(input, recorder), buildEvaluatorContext({
-    ...input, recorder, commit: false, runVar: false, visualize: false, reparseMacroResults: false, resolveLeaf: deferDisplayAssets,
+    ...input, recorder, commit: false, runVar: false, visualize: false, reparseMacroResults: false, resolveLeaf: keepAssetMacros,
   }));
 }
 

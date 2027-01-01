@@ -43,7 +43,7 @@ export type RuntimeStateCommand =
 export type RuntimeSettings = Pick<RisuCompatSettings, 'auxConnectionId' | 'auxModelOverride' | 'auxSamplers' | 'auxPrefillCompat'
   | 'submodelConnectionId' | 'submodelModelOverride' | 'submodelSamplers' | 'submodelPrefillCompat' | 'auxDebugCaptureRequest' | 'auxDebugCaptureResponse'
   | 'imageConnectionId' | 'imageModelOverride' | 'naiSettings'>;
-export type RuntimeConfig = Pick<DisplaySnapshot, 'configVersion' | 'chatId' | 'characterId' | 'scriptstateDefaults'
+export type RuntimeConfig = Pick<DisplaySnapshot, 'configVersion' | 'nickname' | 'chatId' | 'characterId' | 'scriptstateDefaults'
   | 'screenWidth' | 'screenHeight' | 'legacyMediaFindings' | 'modulesByNamespace' | 'compiledLibraries'
   | 'hasEditDisplayLua' | 'hasEditAtActions' | 'luaTriggers' | 'atActions' | 'onboarding'> & {
     readonly cardVersion?: number;

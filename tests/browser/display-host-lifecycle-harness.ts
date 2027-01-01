@@ -39,7 +39,7 @@ for (const variant of ['before', 'after']) {
       b.onLoad({ filter: /.*/, namespace: 'audit-stub' }, args => ({ contents: modules[args.path]!, loader: 'js' }));
       b.onLoad({ filter: /.*/, namespace: 'audit-ui' }, args => ({ loader: 'js', contents: (ui.get(args.path) ?? []).map(name =>
         name === 'STYLES' ? 'export const STYLES = "";' : name === 'isRealmBackendMessage' ? 'export const isRealmBackendMessage = () => false;'
-          : `export const ${name} = () => new Proxy({}, {get: () => () => {}});`).join('\n') }));
+          : `export const ${name} = () => new Proxy(() => {}, {get: () => () => {}});`).join('\n') }));
       if (variant === 'before') b.onLoad({ filter: /[\\/]src[\\/]display[\\/]resolver\.ts$/ }, async args => ({ loader: 'ts', contents:
         (await Bun.file(args.path).text()).replace('if (liveSnap.luaTriggers.length > 0) {', 'if (liveSnap.luaTriggers.length > 0) { recorder.volatile = true;') }));
     } }] });

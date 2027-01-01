@@ -47,6 +47,7 @@ export interface DisplaySnapshot {
   readonly characterId: string;
   readonly userName: string;
   readonly charName: string;
+  readonly nickname?: string;
   readonly personaText: string;
   readonly personaImage: string;
   readonly personaImageId: string | null;

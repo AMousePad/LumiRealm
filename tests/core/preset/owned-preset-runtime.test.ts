@@ -377,7 +377,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
     ])).toMatchObject({ history: { turns: [
       { role: 'user', content: '{{//dragon}}' },
       { role: 'assistant', content: '' },
-      { role: 'assistant', content: 'null:Yes' },
+      { role: 'assistant', content: 'null:<Thoughts>hidden</Thoughts>Yes' },
       { role: 'user', content: 'null:Ask' },
     ] } });
     expect(await renderHistory(preset.metadata, [
@@ -699,7 +699,7 @@ describe('Runtime preset evaluation and runtime trap fixes', () => {
         const lead = blocks.find(b => b.name === 'Default instruction')!;
         expect(render(lead)).toBe(lead.content);
       }
-      expect(render(blocks[0]!)).toBe('G[J Extra] Extra');
+      expect(render(blocks.find(b => blockMeta[b.id]?.type === type)!)).toBe('G[J Extra] Extra');
     }
   });
 

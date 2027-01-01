@@ -1,3 +1,4 @@
+import { removeThoughts } from '../../core/preset/thoughts.js';
 import { toStr } from '../../util/coerce.js';
 import { makeSafeLogger } from '../../log/safe-log.js';
 import type { HostApi } from '../host.js';
@@ -24,8 +25,7 @@ function parseChatML(data: string): { role: string; content: string }[] | null {
     const body = (header ? part.slice(header[0].length) : part).trim();
     return {
       role: header?.[1] ?? 'user',
-      content: (body.endsWith('<|im_end|>') ? body.slice(0, -'<|im_end|>'.length) : body)
-        .replace(/<Thoughts>(.+)<\/Thoughts>/gms, ''),
+      content: removeThoughts(body.endsWith('<|im_end|>') ? body.slice(0, -'<|im_end|>'.length) : body),
     };
   });
 }

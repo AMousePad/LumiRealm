@@ -2,22 +2,10 @@ import { buildEvaluatorContext, type VarReadRecorder } from '../interpreter/eval
 import { evaluate } from '../interpreter/evaluator/scanner.js';
 import { lookup } from '../interpreter/evaluator/dispatch.js';
 import type { RunPipelineInput } from '../interpreter/evaluator/pipeline.js';
-import { normalizeMacroName } from '../core/cbs/index.js';
+import { ASSET_MACROS, keepMediaMacros } from '../interpreter/evaluator/asset-macros.js';
 import type { EvaluatorCtx } from '../interpreter/evaluator/types.js';
 
-const assetTypes = 'raw|path|img|image|video|audio|bgm|bg|emotion|asset|video-img|source';
-const assetPattern = new RegExp(`{{(${assetTypes})::(.+?)}}`, 'gms');
-const additionalAssets = new Set(assetTypes.split('|').map(normalizeMacroName));
-const callerAssets = new Set([...additionalAssets, 'inlay', 'inlayed', 'inlayeddata']);
-
-function deferAssets(names: ReadonlySet<string>): NonNullable<EvaluatorCtx['resolveLeaf']> {
-  return (name, _args, raw) => raw !== undefined && names.has(normalizeMacroName(name))
-    ? { text: `{{${raw}}}`, terminal: true }
-    : undefined;
-}
-
-export const deferDisplayAssets = deferAssets(additionalAssets);
-const deferCallerAssets = deferAssets(callerAssets);
+const assetPattern = new RegExp(`{{(${ASSET_MACROS})::(.+?)}}`, 'gms');
 
 function replaceAssets(body: string, getContext: () => EvaluatorCtx): string {
   if (!body.includes('{{')) return body;
@@ -46,7 +34,7 @@ export function parseDisplayCaller(input: RunPipelineInput, recorder: VarReadRec
     visualize: true,
     recorder,
     reparseMacroResults: false,
-    resolveLeaf: deferCallerAssets,
+    resolveLeaf: keepMediaMacros,
   });
   const body = evaluate(input.template, context);
   return replaceAssets(body, () => context);

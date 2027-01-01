@@ -31,6 +31,7 @@ export function runPipeline(input: RunPipelineInput, opts?: RunPipelineOptions):
     ...(input.characterId !== undefined ? { characterId: input.characterId } : {}),
     userName: input.userName,
     charName: input.charName,
+    ...(input.nickname ? { nickname: input.nickname } : {}),
     ...(input.personaText !== undefined ? { personaText: input.personaText } : {}),
     character: input.character,
     chat: input.chat,

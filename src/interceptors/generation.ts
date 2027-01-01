@@ -9,7 +9,7 @@ import { userIdAls } from '../interpreter/runtime/als.js';
 import type { InjectAtPlan } from '../payload/lorebook-decorator-runtime.js';
 import { buildBackendPipelineInput, listLivePromptRegexScripts } from './prompt-regex-apply.js';
 import { formatRuleTimings } from '../core/regex/regex-core.js';
-import { applyRisuChatRanges } from './risu-chat-ranges.js';
+import { applyRisuChatRanges, unescapeRequest } from './risu-chat-ranges.js';
 import { isOwnedVerbatimPreset } from '../core/preset/owned-metadata.js';
 import type { CreateLumiInterceptorsDeps } from './deps.js';
 
@@ -46,6 +46,57 @@ function createStageTimer(): StageTimer {
 export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
   const { log, errMsg, activeCardByChat } = deps;
 
+  // The host skips its own regex pass for every chat that LumiRealm owns.
+  async function runPromptRegex(
+    messages: LlmMessage[],
+    chatId: string,
+    characterId: string,
+    userId: string,
+    ctx: { readonly presetId?: string | null; readonly personaId?: string | null },
+  ): Promise<LlmMessage[]> {
+    if (!deps.isPromptRegexAuthoritative(chatId)) return messages;
+    try {
+      const start = Date.now();
+      const scripts = await listLivePromptRegexScripts(characterId, chatId, userId, ctx.presetId);
+      if (scripts.length === 0) return messages;
+      const listed = Date.now();
+      const prebuilt = await buildBackendPipelineInput(
+        chatId,
+        characterId,
+        userId,
+        {
+          activeCardByChat,
+          getCachedSettingsSync: deps.getCachedSettingsSync,
+          modulesByNamespaceFromCard: deps.modulesByNamespaceFromCard,
+          log,
+          errMsg,
+        },
+        ctx.personaId ?? undefined,
+      );
+      const built = Date.now();
+      const result = await deps.dispatchPromptRegex(prebuilt, scripts, messages.slice(), userId);
+      if (result.ruleMs) {
+        const ruleMs = result.ruleMs;
+        log.debug(
+          `interceptor.promptRegex.timing chat=${chatId} list=${listed - start}ms prebuilt=${built - listed}ms ` +
+            `runner=${Date.now() - built}ms regex=${ruleMs.reduce((sum, ms) => sum + ms, 0).toFixed(1)}ms ` +
+            `top=[${formatRuleTimings(scripts.map((script, index) => [script.name ?? `#${index}`, ruleMs[index] ?? 0] as const))}]`,
+        );
+      }
+      if (!result.ok || !result.changed) return messages;
+      log.info(
+        `interceptor.promptRegex: chat=${chatId} applied scripts=${scripts.length} messages=${result.messages.length} (via runner)`,
+      );
+      return result.messages;
+    } catch (err) {
+      log.error(
+        `interceptor.promptRegex threw for prompt-regex-owned chat=${chatId} (host skipped its pass): ` +
+          `${errMsg(err)}. Shipping an UN-REGEX'd prompt.`,
+      );
+      return messages;
+    }
+  }
+
   spindle.registerInterceptor(async (messages, ctx, signal) => {
     const { chatId, userId } = ctx;
     const cached = activeCardByChat.get(chatId);
@@ -61,12 +112,9 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
       userId,
     );
     if (!active) {
-      if (deps.isPromptRegexAuthoritative(chatId)) {
-        log.error(
-          `interceptor: chat=${chatId} is prompt-regex owned (host skipped its pass) but no active card resolved — shipping an UN-REGEX'd prompt.`,
-        );
-      }
-      return applyRisuChatRanges(messages, ctx.presetMetadata);
+      const ruled = await userIdAls.run(userId, () => runPromptRegex(messages, chatId, ctx.characterId ?? '', userId, ctx));
+      const ranged = applyRisuChatRanges(ruled, ctx.presetMetadata);
+      return isOwnedVerbatimPreset({ lumirealm: ctx.presetMetadata }) ? unescapeRequest(ranged) : ranged;
     }
 
     return userIdAls.run(userId, async () => {
@@ -98,50 +146,7 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
       });
       stage.mark('stripSetvar');
 
-      if (deps.isPromptRegexAuthoritative(chatId)) {
-        try {
-          const regexStart = Date.now();
-          const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId, ctx.presetId);
-          if (scripts.length > 0) {
-            const listed = Date.now();
-            const prebuilt = await buildBackendPipelineInput(
-              chatId,
-              active.card.character_id,
-              userId,
-              {
-                activeCardByChat,
-                getCachedSettingsSync: deps.getCachedSettingsSync,
-                modulesByNamespaceFromCard: deps.modulesByNamespaceFromCard,
-                log,
-                errMsg,
-              },
-              ctx.personaId ?? undefined,
-            );
-            const target = out === messages ? out.slice() : out;
-            const built = Date.now();
-            const result = await deps.dispatchPromptRegex(prebuilt, scripts, target, userId);
-            if (result.ruleMs) {
-              const ruleMs = result.ruleMs;
-              log.debug(
-                `interceptor.promptRegex.timing chat=${chatId} list=${listed - regexStart}ms prebuilt=${built - listed}ms ` +
-                  `runner=${Date.now() - built}ms regex=${ruleMs.reduce((sum, ms) => sum + ms, 0).toFixed(1)}ms ` +
-                  `top=[${formatRuleTimings(scripts.map((script, index) => [script.name ?? `#${index}`, ruleMs[index] ?? 0] as const))}]`,
-              );
-            }
-            if (result.ok && result.changed) {
-              log.info(
-                `interceptor.promptRegex: chat=${chatId} applied scripts=${scripts.length} messages=${result.messages.length} (via runner)`,
-              );
-              out = result.messages;
-            }
-          }
-        } catch (err) {
-          log.error(
-            `interceptor.promptRegex threw for prompt-regex-owned chat=${chatId} (host skipped its pass): ` +
-              `${errMsg(err)}. Shipping an UN-REGEX'd prompt.`,
-          );
-        }
-      }
+      out = await runPromptRegex(out, chatId, active.card.character_id, userId, ctx);
       stage.mark('promptRegex');
       // Risu slices its chat list after prompt regex and before editRequest triggers see the request.
       out = applyRisuChatRanges(out, ctx.presetMetadata);
@@ -221,6 +226,7 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
           { kind: 'intercept', messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
       }
       stage.mark('frontendLua');
+      out = unescapeRequest(out);
 
       const interceptorMs = stage.elapsed();
       if (interceptorMs >= SLOW_INTERCEPTOR_WARN_MS) {

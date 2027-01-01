@@ -39,6 +39,7 @@ export interface ActiveCardLoaderDeps {
     data: LumirealmCharacterData,
     risuai: Readonly<Record<string, unknown>>,
     attached: readonly AttachedModuleForRuntime[],
+    extensions: Readonly<Record<string, unknown>>,
   ) => StoredRisuCard;
   readonly setActiveAssetIndexes: (
     chatId: string,
@@ -311,6 +312,7 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
       fetched.data,
       fetched.risuai,
       attachedForRuntime,
+      fetched.character.extensions ?? {},
     );
     const tBuild = Date.now() - tBuild0;
     log.info(

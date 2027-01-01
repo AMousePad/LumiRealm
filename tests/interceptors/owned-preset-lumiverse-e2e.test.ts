@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mapLoreBookEntry } from '../../src/core/mappers/lorebook.js';
 import { loreBookSchema } from '../../src/core/schemas/lorebook.js';
+import { readLorePlace } from '../../src/core/preset/request-markers.js';
 import { translateRisuPreset } from '../../src/core/preset/risup-translator.js';
 import { OWNED_PRESET_CAPABILITY } from '../../src/core/preset/owned-metadata.js';
 import { createLumiInterceptors, type CreateLumiInterceptorsDeps } from '../../src/interceptors/lumi-hooks.js';
@@ -603,7 +604,8 @@ describe.if(hasLumiverse)('End-to-end owned preset evaluation through Lumiverse 
     const { messages } = await mods.assemblyMod.assemblePrompt({
       userId, chatId: chat.id, generationType: 'normal', presetOverride: saved, macroCommit: false,
     });
-    expect(messages.map((m: { role: string; content: string }) => [m.role, m.content])).toEqual([
+    // Depth lore carries an invisible place until the request interceptor runs.
+    expect(messages.map((m: { role: string; content: string }) => [m.role, readLorePlace(m.content)?.content ?? m.content])).toEqual([
       ['system', '[Title]Second Aria\n\n[Title]Before First'],
       ['user', '[Title]Base'],
       ['assistant', '[Title]End'],

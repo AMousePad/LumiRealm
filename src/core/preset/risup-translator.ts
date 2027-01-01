@@ -8,6 +8,7 @@ import { parseChatML } from './chat-ml.js';
 import type { RisuPresetRaw } from './risup-decoder.js';
 import {
   DEFAULT_COT_INSTRUCTION,
+  PROMPT_SWITCHES,
   PRESET_METADATA_SCHEMA_VERSION,
   hashBlockContent,
   hashRawPreset,
@@ -26,12 +27,14 @@ export interface ParsedToggleGroup {
   readonly variables: PromptVariableDefDTO[];
 }
 
+const GENERAL_TOGGLES = 'General Toggles';
+
 export function parseRisuToggleSyntax(template: string | undefined): ParsedToggleGroup[] {
   if (!template || typeof template !== 'string') return [];
   const lines = template.split('\n');
   const groups: ParsedToggleGroup[] = [];
   let currentGroup: { name: string; variables: PromptVariableDefDTO[] } = {
-    name: 'General Toggles',
+    name: GENERAL_TOGGLES,
     variables: [],
   };
   groups.push(currentGroup);
@@ -308,25 +311,47 @@ export type RisuChatRange = RisuChatRangeMeta;
 
 export const isFromEnd = (bound: unknown): bound is number => Number.isInteger(bound) && (bound as number) < 0;
 
+// Never matches, because it starts past every history.
+const EMPTY_RANGE = { start: Number.MAX_SAFE_INTEGER, end: 0 } as const;
+
+// The host inserts blocks between two chat items at a fixed distance from the newest turn, so that only works for
+// ranges that follow each other and end relative to the newest turn.
+function isAnchored(ranges: readonly RisuChatRange[]): boolean {
+  return ranges.every((range, i) => {
+    if (range.end > 0) return ranges.length === 1;
+    if (i === 0) return range.start === null || range.start >= 0 || range.start < (range.end || Infinity);
+    const previous = ranges[i - 1]!;
+    return range.start !== null && range.start < (range.end || Infinity) && range.start < 0
+      && previous.end < 0 && range.start >= previous.end;
+  });
+}
+
+function ownedChatRanges(items: readonly Record<string, unknown>[]): RisuChatRange[] {
+  return items.map(({ rangeStart = 0, rangeEnd = 'end', chatAsOriginalOnSystem }) => {
+    const keep = chatAsOriginalOnSystem === true ? { chatAsOriginalOnSystem: true } : {};
+    if (rangeStart === -1000) return { start: null, end: 0, ...keep };
+    if (!Number.isSafeInteger(rangeStart) || (rangeEnd !== 'end' && !Number.isSafeInteger(rangeEnd))) {
+      throw new TranslationError('risup/unsupported_chat_range',
+        `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}] is not a pair of whole numbers`);
+    }
+    if (rangeEnd === 0) return { ...EMPTY_RANGE, ...keep };
+    return { start: rangeStart === 0 ? null : rangeStart as number, end: rangeEnd === 'end' ? 0 : rangeEnd as number, ...keep };
+  });
+}
+
 // A single host history cannot repeat, reorder or anchor intervening blocks at a dynamic depth.
-function risuChatRanges(template: readonly Record<string, unknown>[], owned: boolean): RisuChatRange[] {
-  const single = owned && template.filter(item => item['type'] === 'chat').length === 1;
+function risuChatRanges(template: readonly Record<string, unknown>[]): RisuChatRange[] {
   const ranges: RisuChatRange[] = [];
   for (const item of template) {
     if (item['type'] !== 'chat') continue;
     const { rangeStart = 0, rangeEnd = 'end' } = item;
     const label = `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}]`;
-    const keep = owned && item['chatAsOriginalOnSystem'] === true ? { chatAsOriginalOnSystem: true } : {};
-    let range: RisuChatRange = { start: null, end: 0, ...keep };
+    let range: RisuChatRange = { start: null, end: 0 };
     if (rangeStart !== -1000) {
-      if (single && Number.isSafeInteger(rangeStart) && (rangeEnd === 'end' || Number.isSafeInteger(rangeEnd))) {
-        if (rangeEnd === 0) return [];
-        return [{ ...keep, start: rangeStart === 0 ? null : rangeStart as number, end: rangeEnd === 'end' ? 0 : rangeEnd as number }];
-      }
       if (!(rangeStart === 0 || isFromEnd(rangeStart)) || !(rangeEnd === 'end' || isFromEnd(rangeEnd))) {
         throw new TranslationError('risup/unsupported_chat_range', `${label} is not relative to the chat end`);
       }
-      range = { ...keep, start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === 'end' ? 0 : rangeEnd };
+      range = { start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === 'end' ? 0 : rangeEnd };
     }
     const previous = ranges.at(-1);
     if ((range.start !== null && range.start >= range.end) || (previous && (range.start === null || range.start < previous.end))) {
@@ -347,6 +372,8 @@ export interface TranslatePromptBlocksResult {
   readonly blocks: PromptBlockDTO[];
   readonly defaultsByBlockId: Record<string, Record<string, unknown>>;
   readonly chatRanges: RisuChatRange[];
+  /** False when later chat items are separate blocks that the request interceptor fills in. */
+  readonly anchored: boolean;
   readonly blockMeta: Record<string, OwnedPresetBlockMeta>;
 }
 
@@ -362,6 +389,11 @@ const DEFAULT_LEGACY_ORDER: readonly string[] = [
   'authorNote',
 ];
 
+const PREPROCESS_DEFAULTS = {
+  descriptionPrefix: 'description of {{char}}: ',
+  additionalPrompt: 'The assistant must act as {{char}}. user is {{user}}.',
+} as const;
+
 function extractPromptSettings(raw: RisuPresetRaw): {
   readonly postEndInnerFormat?: string;
   readonly promptSettings?: OwnedPresetSettingsMeta;
@@ -369,16 +401,17 @@ function extractPromptSettings(raw: RisuPresetRaw): {
   const ps = raw['promptSettings'] && typeof raw['promptSettings'] === 'object' && !Array.isArray(raw['promptSettings'])
     ? raw['promptSettings'] as Record<string, unknown>
     : null;
-  const postEndInnerFormat = typeof ps?.['postEndInnerFormat'] === 'string' && ps['postEndInnerFormat'].length > 0
+  const usesTemplate = Array.isArray(raw.promptTemplate);
+  const postEndInnerFormat = usesTemplate && typeof ps?.['postEndInnerFormat'] === 'string' && ps['postEndInnerFormat'].length > 0
     ? ps['postEndInnerFormat']
     : undefined;
   const out: Record<string, unknown> = {};
-  if (Array.isArray(raw.promptTemplate) && typeof ps?.['sendChatAsSystem'] === 'boolean') out['sendChatAsSystem'] = ps['sendChatAsSystem'];
-  if (Array.isArray(raw.promptTemplate) && typeof ps?.['sendName'] === 'boolean') out['sendName'] = ps['sendName'];
+  if (usesTemplate && typeof ps?.['sendChatAsSystem'] === 'boolean') out['sendChatAsSystem'] = ps['sendChatAsSystem'];
+  if (usesTemplate && typeof ps?.['sendName'] === 'boolean') out['sendName'] = ps['sendName'];
   const groupRole = raw['groupOtherBotRole'] ?? (out['sendName'] ? 'user' : undefined);
   if (groupRole === 'user' || groupRole === 'assistant' || groupRole === 'system') out['groupOtherBotRole'] = groupRole;
-  if (typeof ps?.['utilOverride'] === 'boolean') out['utilOverride'] = ps['utilOverride'];
-  if (typeof ps?.['customChainOfThought'] === 'boolean') out['customChainOfThought'] = ps['customChainOfThought'];
+  if (usesTemplate && typeof ps?.['utilOverride'] === 'boolean') out['utilOverride'] = ps['utilOverride'];
+  if (usesTemplate && typeof ps?.['customChainOfThought'] === 'boolean') out['customChainOfThought'] = ps['customChainOfThought'];
   if (typeof ps?.['maxThoughtTagDepth'] === 'number' && Number.isFinite(ps['maxThoughtTagDepth'])) {
     out['maxThoughtTagDepth'] = ps['maxThoughtTagDepth'];
   }
@@ -389,12 +422,13 @@ function extractPromptSettings(raw: RisuPresetRaw): {
   if (typeof raw['groupTemplate'] === 'string' && raw['groupTemplate'].length > 0) {
     out['groupTemplate'] = raw['groupTemplate'];
   }
-  if (typeof raw['descriptionPrefix'] === 'string' && raw['descriptionPrefix'].length > 0) {
-    out['descriptionPrefix'] = raw['descriptionPrefix'];
-  }
   if (typeof raw['promptPreprocess'] === 'boolean') out['promptPreprocess'] = raw['promptPreprocess'];
-  if (typeof raw['additionalPrompt'] === 'string' && raw['additionalPrompt'].length > 0) {
-    out['additionalPrompt'] = raw['additionalPrompt'];
+  // Presets carry only the switch. The texts are app settings, so Risu's defaults stand in when absent.
+  if (raw['promptPreprocess'] === true) {
+    for (const [key, fallback] of Object.entries(PREPROCESS_DEFAULTS)) {
+      const text = raw[key];
+      out[key] = typeof text === 'string' ? text : fallback;
+    }
   }
   if (typeof raw['jailbreakToggle'] === 'boolean') out['jailbreakToggle'] = raw['jailbreakToggle'];
   if (typeof raw['chainOfThought'] === 'boolean') out['chainOfThought'] = raw['chainOfThought'];
@@ -404,7 +438,27 @@ function extractPromptSettings(raw: RisuPresetRaw): {
   };
 }
 
-function extractLegacyPrompts(raw: RisuPresetRaw): OwnedLegacyPromptsMeta | undefined {
+// Risu shows its jailbreak switch only to presets that react to it.
+function addPromptSwitches(raw: RisuPresetRaw, groups: readonly ParsedToggleGroup[]): ParsedToggleGroup[] {
+  const items = raw.promptTemplate ?? [];
+  const reads = items.some(item => item['type'] === 'jailbreak'
+    || ['text', 'innerFormat', 'defaultText'].some(key => typeof item[key] === 'string' && (item[key] as string).includes('{{jbtoggled}}')));
+  const jailbreak = Array.isArray(raw.promptTemplate) ? reads : typeof raw['jailbreak'] === 'string' && raw['jailbreak'].trim() !== '';
+  const names = [
+    ...(jailbreak ? ['jailbreakToggle' as const] : []),
+    ...(items.some(item => item['type'] === 'cot') ? ['chainOfThought' as const] : []),
+  ];
+  if (names.length === 0) return [...groups];
+  const switches = names.map(name => ({
+    id: newUuid(), name, label: PROMPT_SWITCHES[name], type: 'switch' as const, defaultValue: raw[name] === true ? 1 as const : 0 as const,
+  }));
+  const [first, ...rest] = groups;
+  return first?.name === GENERAL_TOGGLES
+    ? [{ ...first, variables: [...switches, ...first.variables] }, ...rest]
+    : [{ name: GENERAL_TOGGLES, variables: switches }, ...groups];
+}
+
+function extractLegacyPrompts(raw: RisuPresetRaw): OwnedLegacyPromptsMeta {
   const out: Record<string, unknown> = {};
   if (typeof raw['mainPrompt'] === 'string' && raw['mainPrompt'].length > 0) out['mainPrompt'] = raw['mainPrompt'];
   if (typeof raw['jailbreak'] === 'string' && raw['jailbreak'].length > 0) out['jailbreak'] = raw['jailbreak'];
@@ -413,7 +467,7 @@ function extractLegacyPrompts(raw: RisuPresetRaw): OwnedLegacyPromptsMeta | unde
     const order = raw['formatingOrder'].filter((v): v is string => typeof v === 'string');
     if (order.length > 0) out['formatingOrder'] = order;
   }
-  return Object.keys(out).length > 0 ? (out as OwnedLegacyPromptsMeta) : undefined;
+  return out as OwnedLegacyPromptsMeta;
 }
 
 export function translateRisuPromptBlocks(
@@ -484,8 +538,22 @@ export function translateRisuPromptBlocks(
   let seenPostEverything = false;
   let chats = 0;
   let chatRanges: RisuChatRange[] = [{ start: null, end: 0 }];
+  let anchored = true;
+  const planChats = (items: readonly Record<string, unknown>[]): void => {
+    chatRanges = owned ? ownedChatRanges(items.filter(item => item['type'] === 'chat')) : risuChatRanges(items);
+    anchored = !owned || isAnchored(chatRanges);
+  };
+  const placement = (): Pick<PromptBlockDTO, 'position' | 'depth'> => {
+    if (!seenChat) return { position: 'pre_history', depth: 0 };
+    if (anchored && chats < chatRanges.length) return { position: 'in_history', depth: -chatRanges[chats - 1]!.end };
+    return { position: 'post_history', depth: 0 };
+  };
+  const ownedBlock = (name: string, content: string, marker: PromptBlockDTO['marker'] = null): PromptBlockDTO => ({
+    id: newUuid(), name, role: 'system', enabled: true, ...placement(), marker, content,
+    isLocked: false, color: null, injectionTrigger: [], group: null,
+  }) as PromptBlockDTO;
   if (Array.isArray(template)) {
-    chatRanges = risuChatRanges(template, owned);
+    planChats(template);
     for (let itemIndex = 0; itemIndex < template.length; itemIndex++) {
       const item = template[itemIndex]!;
       const type = typeof item['type'] === 'string' ? item['type'] : 'plain';
@@ -508,8 +576,7 @@ export function translateRisuPromptBlocks(
         : null;
       const type2 = typeof item['type2'] === 'string' ? item['type2'] : 'normal';
       const enabled = type2 !== 'disabled' && item['enabled'] !== false;
-      const position = !seenChat ? 'pre_history' : chats < chatRanges.length ? 'in_history' : 'post_history';
-      const depth = position === 'in_history' ? -chatRanges[chats - 1]!.end : 0;
+      const { position, depth } = placement();
 
       if (type === 'plain') {
         const block = {
@@ -548,6 +615,10 @@ export function translateRisuPromptBlocks(
           } as PromptBlockDTO;
           blocks.push(block);
           recordMeta(block, { itemIndex, type: 'chat' });
+        } else if (!anchored) {
+          const block = { ...ownedBlock(name || 'Chat History', ''), enabled };
+          blocks.push(block);
+          recordMeta(block, { itemIndex, type: 'chat', rangeIndex: chats - 1 });
         }
       } else if (type === 'persona') {
         const personaContent = owned
@@ -757,167 +828,49 @@ export function translateRisuPromptBlocks(
       recordMeta(block, { itemIndex: -1, type: 'postEverything' });
     }
   } else if (owned && opts?.legacyPrompts) {
-    const order = opts.legacyPrompts.formatingOrder ?? DEFAULT_LEGACY_ORDER;
-    let idx = 0;
-    for (const slot of order) {
-      const position = !seenChat ? 'pre_history' : 'post_history';
-      if (slot === 'main' && opts.legacyPrompts.mainPrompt) {
-        const block = {
-          id: newUuid(),
-          name: '# System Rule',
-          role: 'system',
-          enabled: true,
-          position,
-          depth: 0,
-          marker: null,
-          content: opts.legacyPrompts.mainPrompt,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'plain', type2: 'main' });
-      } else if (slot === 'description') {
-        const block = {
-          id: newUuid(),
-          name: 'Character Description',
-          role: 'system',
-          enabled: true,
-          position,
-          depth: 0,
-          marker: !seenDescription ? 'char_description' : null,
-          content: '',
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        seenDescription = true;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'description' });
-      } else if (slot === 'personaPrompt') {
-        const block = {
-          id: newUuid(),
-          name: 'User Persona',
-          role: 'system',
-          enabled: true,
-          position,
-          depth: 0,
-          marker: !seenPersona ? 'persona_description' : null,
-          content: '',
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        seenPersona = true;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'persona' });
-      } else if (slot === 'lorebook') {
-        const block = {
-          id: newUuid(),
-          name: 'World Info',
-          role: 'system',
-          enabled: true,
-          position,
-          depth: 0,
-          marker: 'world_info_before',
-          content: '',
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'lorebook' });
-      } else if (slot === 'chats' && !seenChat) {
-        seenChat = true;
-        const block = {
-          id: newUuid(),
-          name: 'Chat History',
-          role: 'system',
-          enabled: true,
-          position: 'in_history',
-          depth: 0,
-          marker: 'chat_history',
-          content: '',
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'chat' });
-      } else if (slot === 'jailbreak' && opts.legacyPrompts.jailbreak) {
-        const block = {
-          id: newUuid(),
-          name: 'Jailbreak',
-          role: 'system',
-          enabled: true,
-          position,
-          depth: 0,
-          marker: 'jailbreak',
-          content: opts.legacyPrompts.jailbreak,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'jailbreak' });
-      } else if (slot === 'globalNote' && opts.legacyPrompts.globalNote) {
-        const block = {
-          id: newUuid(),
-          name: 'Global Note',
-          role: 'system',
-          enabled: true,
-          position,
-          depth: 0,
-          marker: null,
-          content: opts.legacyPrompts.globalNote,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'plain', type2: 'globalNote' });
-      } else if (slot === 'authorNote') {
-        const block = {
-          id: newUuid(),
-          name: "Author's Note",
-          role: 'system',
-          enabled: true,
-          position,
-          depth: 0,
-          marker: null,
-          content: '',
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null,
-        } as PromptBlockDTO;
-        blocks.push(block);
-        recordMeta(block, { itemIndex: idx++, type: 'authornote' });
+    const { mainPrompt = '', jailbreak = '', globalNote = '', formatingOrder } = opts.legacyPrompts;
+    const order = formatingOrder ?? DEFAULT_LEGACY_ORDER;
+    const slots = order.filter((slot, i) => !(slot === 'lastChat' && order[i - 1] === 'chats'));
+    const item = (slot: string): Record<string, unknown> => slot === 'lastChat'
+      ? { type: 'chat', rangeStart: -1, rangeEnd: 'end' }
+      : { type: 'chat', rangeStart: 0, rangeEnd: slots.length < order.length ? 'end' : -1 };
+    planChats(slots.filter(slot => slot === 'chats' || slot === 'lastChat').map(item));
+    const push = (itemIndex: number, block: PromptBlockDTO, meta: Omit<OwnedPresetBlockMeta, 'itemIndex' | 'baselineSha256'>): void => {
+      blocks.push(block);
+      recordMeta(block, { itemIndex, ...meta });
+    };
+    for (const [i, slot] of slots.entries()) {
+      switch (slot) {
+        // A card can replace the main prompt and the global note, so both exist even when the preset leaves them empty.
+        case 'main': push(i, ownedBlock('# System Rule', mainPrompt), { type: 'plain', type2: 'main' }); break;
+        case 'globalNote': push(i, ownedBlock('Global Note', globalNote), { type: 'plain', type2: 'globalNote' }); break;
+        case 'jailbreak':
+          if (jailbreak) push(i, ownedBlock('Jailbreak', jailbreak, 'jailbreak'), { type: 'jailbreak' });
+          break;
+        case 'description':
+          push(i, ownedBlock('Character Description', '', seenDescription ? null : 'char_description'), { type: 'description' });
+          seenDescription = true;
+          break;
+        case 'personaPrompt':
+          push(i, ownedBlock('User Persona', '', seenPersona ? null : 'persona_description'), { type: 'persona' });
+          seenPersona = true;
+          break;
+        case 'lorebook': push(i, ownedBlock('World Info', '', 'world_info_before'), { type: 'lorebook' }); break;
+        case 'authorNote': push(i, ownedBlock("Author's Note", ''), { type: 'authornote' }); break;
+        case 'chats':
+        case 'lastChat': {
+          const first = !seenChat;
+          seenChat = true;
+          chats++;
+          if (first) push(i, { ...ownedBlock('Chat History', '', 'chat_history'), position: 'in_history', depth: 0 }, { type: 'chat' });
+          else if (!anchored) push(i, ownedBlock('Chat History', ''), { type: 'chat', rangeIndex: chats - 1 });
+        }
       }
     }
-    const postBlock = {
-      id: newUuid(),
-      name: 'Post Everything',
-      role: 'system',
-      enabled: true,
-      position: 'post_history',
-      depth: 0,
-      marker: null,
-      content: '',
-      isLocked: false,
-      color: null,
-      injectionTrigger: [],
-      group: null,
-    } as PromptBlockDTO;
-    blocks.push(postBlock);
-    recordMeta(postBlock, { itemIndex: -1, type: 'postEverything' });
+    seenChat = true;
+    chats = chatRanges.length;
+    push(-1, ownedBlock('Post Everything', ''), { type: 'postEverything' });
+    seenChat = chatRanges.length > 0;
   }
 
   if (!seenChat) {
@@ -940,7 +893,7 @@ export function translateRisuPromptBlocks(
   }
 
   if (owned && !opts?.deferChatML) expandChatML(blocks, blockMeta);
-  return { blocks, defaultsByBlockId, chatRanges, blockMeta };
+  return { blocks, defaultsByBlockId, chatRanges, anchored, blockMeta };
 }
 
 // A legacy editor changed one source block. Split only after merging its edits and restoring order.
@@ -1005,10 +958,11 @@ export function translateRisuPreset(
     streaming: true,
   };
 
-  const toggleGroups = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
+  const parsedToggles = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
+  const toggleGroups = owned ? addPromptSwitches(raw, parsedToggles) : parsedToggles;
   const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
   const legacyPrompts = Array.isArray(raw.promptTemplate) ? undefined : extractLegacyPrompts(raw);
-  const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(
+  const { blocks, defaultsByBlockId, chatRanges, anchored, blockMeta } = translateRisuPromptBlocks(
     raw.promptTemplate,
     toggleGroups,
     { owned, deferChatML: opts?.deferChatML === true, ...(legacyPrompts ? { legacyPrompts } : {}) },
@@ -1025,7 +979,7 @@ export function translateRisuPreset(
       blockMeta[post.id] = { ...meta, type2: 'separateInstruction' };
     }
   }
-  const wholeHistory = chatRanges.at(-1)?.end === 0
+  const wholeHistory = anchored && chatRanges.at(-1)?.end === 0
     && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));
   const sourceSha256 = hashRawPreset(raw);
 

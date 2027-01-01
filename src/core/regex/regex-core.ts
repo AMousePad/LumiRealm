@@ -29,6 +29,7 @@ export interface RegexCoreScript {
   )[];
   readonly repeatPosition?: string;
   readonly repeatRawMatch?: boolean;
+  readonly historyOnly?: boolean;
   readonly decorateReplacement?: (replacement: string, match: FeRegexMatch, input: string) => string;
 }
 

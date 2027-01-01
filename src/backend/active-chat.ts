@@ -11,6 +11,8 @@ export interface ActiveChatDeps {
 
 export function createActiveChat(deps: ActiveChatDeps) {
   const promptRegexOwnedByUser = new Map<string, string>();
+  const openChatByUser = new Map<string, { readonly chatId: string; readonly hasCard: boolean }>();
+  const risuPresetUsers = new Set<string>();
   let promptRegexOwnedSnapshot = '';
 
   function syncPromptRegexOwnedChats(): void {
@@ -28,14 +30,37 @@ export function createActiveChat(deps: ActiveChatDeps) {
   }
 
   function dropPromptRegexOwnershipForChat(chatId: string): void {
-    let dropped = false;
-    for (const [uid, owned] of promptRegexOwnedByUser) {
-      if (owned === chatId) {
-        promptRegexOwnedByUser.delete(uid);
-        dropped = true;
-      }
+    for (const [userId, open] of openChatByUser) {
+      if (open.chatId !== chatId) continue;
+      openChatByUser.set(userId, { chatId, hasCard: false });
+      updatePromptRegexOwnership(userId);
     }
-    if (dropped) syncPromptRegexOwnedChats();
+  }
+
+  // The host runs preset rules on prompt blocks too, so a Risu preset needs its own pass on any open chat.
+  function updatePromptRegexOwnership(userId: string): void {
+    const open = openChatByUser.get(userId);
+    const chatId = open && (open.hasCard || risuPresetUsers.has(userId)) ? open.chatId : undefined;
+    if (chatId === undefined) {
+      promptRegexOwnedByUser.delete(userId);
+    } else if (promptRegexOwnedByUser.get(userId) !== chatId) {
+      promptRegexOwnedByUser.set(userId, chatId);
+      void deps.warmUpPromptRegexRunner(userId).then((ok) => {
+        if (ok || promptRegexOwnedByUser.get(userId) !== chatId) return;
+        log.error(
+          `prompt-regex: runner warm-up failed for chat=${chatId}; dropping ownership so the host resumes its own prompt-regex pass.`,
+        );
+        promptRegexOwnedByUser.delete(userId);
+        syncPromptRegexOwnedChats();
+      });
+    }
+    syncPromptRegexOwnedChats();
+  }
+
+  function setRisuPresetActive(userId: string, active: boolean): void {
+    if (active) risuPresetUsers.add(userId);
+    else risuPresetUsers.delete(userId);
+    updatePromptRegexOwnership(userId);
   }
 
   function isPromptRegexOwnedChat(chatId: string): boolean {
@@ -49,6 +74,7 @@ export function createActiveChat(deps: ActiveChatDeps) {
     activeChatId: string | null,
     activeCharacterId: string | null,
     userId: string | undefined,
+    openChatId: string | null = activeChatId,
   ): void {
     try {
       send({ type: 'set_active_chat', chatId: activeChatId, characterId: activeCharacterId }, userId);
@@ -56,32 +82,13 @@ export function createActiveChat(deps: ActiveChatDeps) {
       log.warn(`sendSetActiveChat: ${(err as Error).message}`);
     }
     if (activeCharacterId !== null) void touchCharacterRecency(activeCharacterId, userId);
-    if (userId !== undefined) {
-      const nowOwned = activeChatId !== null;
-      const prevOwned = promptRegexOwnedByUser.get(userId);
-      if (nowOwned) {
-        if (prevOwned !== activeChatId) {
-          promptRegexOwnedByUser.set(userId, activeChatId!);
-          const claimedChat = activeChatId!;
-          const claimingUser = userId;
-          void deps.warmUpPromptRegexRunner(claimingUser).then((ok) => {
-            if (ok) return;
-            if (promptRegexOwnedByUser.get(claimingUser) !== claimedChat) return;
-            log.error(
-              `prompt-regex: runner warm-up failed for chat=${claimedChat}; dropping ownership so the host resumes its own prompt-regex pass.`,
-            );
-            promptRegexOwnedByUser.delete(claimingUser);
-            syncPromptRegexOwnedChats();
-          });
-        }
-      } else if (prevOwned !== undefined) {
-        promptRegexOwnedByUser.delete(userId);
-      }
-      syncPromptRegexOwnedChats();
-    }
+    if (userId === undefined) return;
+    if (openChatId === null) openChatByUser.delete(userId);
+    else openChatByUser.set(userId, { chatId: openChatId, hasCard: activeChatId !== null });
+    updatePromptRegexOwnership(userId);
   }
 
-  return { sendSetActiveChat, dropPromptRegexOwnershipForChat, isPromptRegexOwnedChat };
+  return { sendSetActiveChat, dropPromptRegexOwnershipForChat, isPromptRegexOwnedChat, setRisuPresetActive };
 }
 
 export function setChatStyleMode(chatId: string, mode: 'bounded' | 'extension-relaxed', userId: string | undefined): void {

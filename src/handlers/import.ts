@@ -31,6 +31,7 @@ export interface ImportHandlerDeps {
     activeChatId: string | null,
     activeCharacterId: string | null,
     userId: string,
+    openChatId?: string | null,
   ) => void;
   readonly setChatStyleMode: (chatId: string, mode: 'bounded' | 'extension-relaxed', userId: string | undefined) => void;
   readonly invalidateMacroInterceptorForChat: (chatId: string) => void;
@@ -121,6 +122,7 @@ export function createImportHandlers(deps: ImportHandlerDeps): {
               active ? lastChat : null,
               active ? active.card.character_id : null,
               ctx.userId,
+              lastChat,
             );
             if (active) {
               deps.setChatStyleMode(lastChat, 'extension-relaxed', ctx.userId);

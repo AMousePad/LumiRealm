@@ -1,3 +1,4 @@
+import type { Message } from '../core/cbs/index.js';
 import { runPipeline, type RunPipelineInput } from '../interpreter/evaluator/pipeline.js';
 import type { VarReadRecorder } from '../interpreter/evaluator/context.js';
 import { perfEnabled, perfRecord } from '../util/perf.js';
@@ -20,16 +21,18 @@ import { getDecoratorBuffers as readDecoratorBuffers } from '../interpreter/deco
 import { toRisuFirstMessageIndex } from '../interpreter/greeting-index.js';
 import { risuRuleFields } from '../core/regex/regex-apply.js';
 import { evaluateScriptText } from '../core/regex/regex-core.js';
-import { hasOwnedPresetCapability, isOwnedVerbatimPreset, parseRisuDefaultVariables, readLumirealmPresetMeta } from '../core/preset/owned-metadata.js';
+import { hasOwnedPresetCapability, isOwnedVerbatimPreset, parseRisuDefaultVariables, readLumirealmPresetMeta, withPromptSwitches } from '../core/preset/owned-metadata.js';
 import {
   evaluateOwnedPresetBlock,
   extractAuthorsNoteText,
   extractPositionPtFromActivatedEntries,
   extractRisuMessageFrame,
   mergeActivatedLore,
+  orderRisuLore,
   type ActivatedWorldInfoEntryView,
   type PromptBlockSnapshotView,
 } from '../interpreter/preset/runtime-evaluator.js';
+import { loreAt } from '../core/preset/request-markers.js';
 import { prepareRisuMessageFrame, renderRisuHistory } from '../interpreter/preset/risu-history.js';
 import { withMaybeUser, type CreateLumiInterceptorsDeps } from './deps.js';
 
@@ -44,6 +47,12 @@ declare const spindle: Omit<HostApi, 'registerMacroInterceptor'> & {
 };
 
 const PRESET_SOURCES = new Set(['prompt_source:preset_block', 'prompt_source:preset_setting', 'prompt_source:preset_history']);
+
+// The host sends the turns of a preset run without their times.
+function withMessageTimes(messages: readonly Message[], cached: readonly Message[] | null): readonly Message[] {
+  if (cached?.length !== messages.length || messages.some((message, i) => message.role !== cached[i]!.role)) return messages;
+  return messages.map((message, i) => message.createdAt ? message : { ...message, createdAt: cached[i]!.createdAt });
+}
 
 export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void {
   const { log, errMsg, activeCardByChat } = deps;
@@ -102,7 +111,7 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
     const ownedPresetSource = ownedSource && (promptBlock !== undefined || PRESET_SOURCES.has(sourceHint ?? ''));
     const ownedRegexRule = ownedSource && sourceHint === undefined && !ownedPresetSource;
     const envExtra = (ctx.env as { extra?: Record<string, unknown> }).extra;
-    const presetMeta = readLumirealmPresetMeta(envExtra?.['presetMetadata']);
+    const presetMeta = withPromptSwitches(readLumirealmPresetMeta(envExtra?.['presetMetadata']), envExtra?.['promptVariables']);
     if (ownedPresetSource && presetMeta?.mode === 'owned-verbatim' && !hasOwnedPresetCapability(spindle.host)) {
       throw new TypeError('Update Lumiverse to use this RisuAI preset.');
     }
@@ -178,7 +187,10 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
     const positionPt = ownedPresetSource || (selectedLore && isOwnedVerbatimPreset(envExtra?.['presetMetadata']))
       ? extractPositionPtFromActivatedEntries(activatedEntries ?? [])
       : readDecoratorBuffers(evalChatId)?.positionPt;
-    const authorsNote = extractAuthorsNoteText(envExtra?.['authorsNote']);
+    const cardFields = active?.card.prompt_fields;
+    const storedNote = extractAuthorsNoteText(envExtra?.['authorsNote']);
+    // An ordinary preset only sees the depth prompt of a card as this seeded note. Here it has its own place.
+    const authorsNote = ownedPresetSource && storedNote === cardFields?.depthPrompt?.prompt ? '' : storedNote;
     const presetDefaults = parseRisuDefaultVariables(presetMeta?.defaultVariables);
 
     const micDynForKey = (ctx.env as { dynamicMacros?: Record<string, string> }).dynamicMacros;
@@ -236,11 +248,12 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
     const dynRole = typeof dynamicMacros?.role === 'string' ? dynamicMacros.role : undefined;
     const frame = Array.isArray(envExtra?.['messages']) ? extractRisuMessageFrame(envExtra['messages']) : null;
     const messages = ownedPresetSource
-      ? frame?.messages ?? getCachedMessages(evalChatId)
+      ? frame ? withMessageTimes(frame.messages, getCachedMessages(evalChatId)) : getCachedMessages(evalChatId)
       : getCachedMessages(evalChatId) ?? frame?.messages;
     const activeLore = active && chatId
       ? getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore))
-      : [];
+      // A card that Risu never made has no stored Risu lore, so its active entries stand in.
+      : ownedPresetSource ? orderRisuLore(activatedEntries ?? [], 'source').map(lumiEntryToRisuLore) : [];
     if (ctx.template.includes('lorebook') || ctx.template.includes('{{#each')) {
       log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${chatId} (tmpl mentions lorebook/each)`);
     }
@@ -255,6 +268,7 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
       ...(characterId ? { characterId } : {}),
       userName: namesEnv.user ?? '',
       charName: namesEnv.char ?? charCard.name ?? '',
+      ...(cardFields?.nickname ? { nickname: cardFields.nickname } : {}),
       ...(personaImage ? { personaImage } : {}),
       character: {
         description: charCard.description ?? '',
@@ -312,6 +326,7 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
         ...(promptBlock ? { promptBlock } : {}),
         ...(blockMeta ? { blockMeta } : {}),
         presetMeta,
+        card: { ...cardFields, utilityBot: active?.card.risuPayload.utility_bot === true },
         personaText: charCard.persona ?? '',
         authorsNote,
         ...(memory?.enabled && typeof memory.formatted === 'string' ? { memoryContent: memory.formatted } : {}),
@@ -323,7 +338,10 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
         const history = (preparesFrame ? prepareRisuMessageFrame : renderRisuHistory)(input, envExtra?.['presetHistoryTurns']);
         return { text: '', history, volatile: true };
       }
-      const text = evaluateOwnedPresetBlock(input);
+      const [direction, depth] = lore?.ownerData?.['chatDepth']?.split(':') ?? [];
+      const place = lore && direction
+        ? loreAt({ order: orderRisuLore(activatedEntries!).reverse().indexOf(lore), fromEnd: direction === 'from_end', depth: Number(depth) }) : '';
+      const text = place + evaluateOwnedPresetBlock(input);
       log.trace(
         `macroInterceptor.exit #${callId} path=owned_preset elapsed=${Date.now() - t0}ms ` +
           `block=${promptBlock?.id ?? '<none>'} in_len=${ctx.template.length} out_len=${text.length}`,

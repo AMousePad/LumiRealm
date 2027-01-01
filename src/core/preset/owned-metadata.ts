@@ -12,6 +12,8 @@ export type PresetEvaluationMode = 'owned-verbatim' | 'legacy-translated';
 export interface OwnedPresetBlockMeta {
   readonly itemIndex: number;
   readonly partIndex?: number;
+  /** The chat range that a later chat item repeats or moves. */
+  readonly rangeIndex?: number;
   readonly type: string;
   readonly type2?: string;
   readonly role2?: string;
@@ -63,6 +65,17 @@ export interface LumirealmPresetMetadata {
   readonly postEndInnerFormat?: string;
   readonly promptSettings?: OwnedPresetSettingsMeta;
   readonly legacyPrompts?: OwnedLegacyPromptsMeta;
+}
+
+/** RisuAI keeps these two outside the preset, so here they are preset variables with the labels RisuAI uses. */
+export const PROMPT_SWITCHES = { jailbreakToggle: 'Toggle Jailbreak', chainOfThought: 'Chain of Thoughts' } as const;
+
+export function withPromptSwitches<T extends LumirealmPresetMetadata | null | undefined>(meta: T, variables: unknown): T {
+  if (!meta || !variables || typeof variables !== 'object') return meta;
+  const values = variables as Record<string, unknown>;
+  const set = Object.keys(PROMPT_SWITCHES).filter(name => values[name] !== undefined);
+  return set.length === 0 ? meta
+    : { ...meta, promptSettings: { ...meta.promptSettings, ...Object.fromEntries(set.map(name => [name, Number(values[name]) === 1])) } };
 }
 
 const textEncoder = new TextEncoder();

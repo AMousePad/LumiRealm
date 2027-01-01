@@ -20,7 +20,7 @@ async function run() {
   let reads = 0;
   const forbidden = async (): Promise<never> => { reads++; throw new Error('Unexpected backend state read'); };
   const api: HostApi = {
-    chat: { getMessages: forbidden, getMetadata: forbidden, setMetadata: forbidden, editMessage: forbidden,
+    chat: { getMessages: forbidden, getMetadata: async () => undefined, setMetadata: forbidden, editMessage: forbidden,
       deleteMessage: forbidden, sendMessage: forbidden, inject: forbidden },
     characters: { get: forbidden, update: forbidden },
     personas: { getActive: forbidden, update: forbidden },

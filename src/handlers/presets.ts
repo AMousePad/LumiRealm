@@ -1,5 +1,5 @@
 import type { RegexScriptCreateDTO, RegexScriptDTO, SpindleAPI, UserPresetDTO } from 'lumiverse-spindle-types';
-import { isLegacyRisuPreset } from '../core/preset/owned-metadata.js';
+import { isLegacyRisuPreset, isOwnedVerbatimPreset } from '../core/preset/owned-metadata.js';
 import { upgradePresetFromBytes, type PresetMigrationDeps } from '../migrations/preset.js';
 import { suspendedPresetRule } from '../state/regex/preset-regex-activation.js';
 import { markLegacyPresetWarned, type PresetWarningStorageLike } from '../state/presets/legacy-preset-warnings.js';
@@ -7,6 +7,7 @@ import type { Handler, HandlerCallCtx } from './types.js';
 
 export interface PresetsHandlerDeps {
   readonly applyActivePreset: (userId: string, presetId: string | null) => Promise<void>;
+  readonly setRisuPresetActive: (userId: string, active: boolean) => void;
   readonly presetMigration: PresetMigrationDeps;
   readonly presetWarningStorage: PresetWarningStorageLike;
   readonly presetRegexApi: Pick<SpindleAPI['regex_scripts'], 'list' | 'create'>;
@@ -33,6 +34,7 @@ export function createPresetsHandlers(deps: PresetsHandlerDeps): {
   readonly upgrade_preset_from_upload: Handler<'upgrade_preset_from_upload'>;
 } {
   const { presetsApi } = deps.presetMigration;
+  const activePresetByUser = new Map<string, string | null>();
 
   async function pushLegacyPresets(ctx: HandlerCallCtx): Promise<void> {
     const presets = await readAll((offset) => presetsApi.list({ limit: PAGE_SIZE, offset, userId: ctx.userId }));
@@ -56,8 +58,12 @@ export function createPresetsHandlers(deps: PresetsHandlerDeps): {
 
   return {
     active_preset: async (msg, ctx) => {
+      activePresetByUser.set(ctx.userId, msg.presetId);
       await deps.applyActivePreset(ctx.userId, msg.presetId);
       const preset = msg.presetId ? await presetsApi.get(msg.presetId, ctx.userId) : null;
+      if (activePresetByUser.get(ctx.userId) === msg.presetId) {
+        deps.setRisuPresetActive(ctx.userId, isOwnedVerbatimPreset(preset?.metadata));
+      }
       if (!preset || !isLegacyRisuPreset(preset.metadata)) return;
       if (await markLegacyPresetWarned(deps.presetWarningStorage, ctx.userId, preset.id)) {
         ctx.send({ type: 'notify_legacy_preset_needs_upgrade', presetId: preset.id, presetName: preset.name }, ctx.userId);
@@ -73,6 +79,7 @@ export function createPresetsHandlers(deps: PresetsHandlerDeps): {
         if (!upload) throw new Error('The uploaded preset file was not found.');
         report('saving_payload', `Upgrading with ${fileName}`, null);
         const result = await upgradePresetFromBytes(deps.presetMigration, ctx.userId, presetId, upload.data, fileName, copyRules);
+        if (activePresetByUser.get(ctx.userId) === presetId) deps.setRisuPresetActive(ctx.userId, true);
         ctx.log.info(
           `upgrade_preset_from_upload: preset=${presetId} blocks=${result.upgradedBlockCount} ` +
             `kept_edits=${result.preservedUserEdits.length} backup=${result.backupId}`,

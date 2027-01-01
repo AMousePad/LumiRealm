@@ -2,6 +2,9 @@ import type { LorebookEntry, Message } from '../../core/cbs/index.js';
 import { applyInjectMerge, readLoreDecorators } from '../../core/mappers/lorebook-decorators.js';
 import { runPipeline, type RunPipelineInput } from '../evaluator/pipeline.js';
 import type { VarReadRecorder } from '../evaluator/context.js';
+import { keepMediaMacros } from '../evaluator/asset-macros.js';
+import type { CardPromptFields } from '../../core/payload/types.js';
+import { WHOLE_HISTORY, chatSlice, depthPart, roleParts, type PromptRole } from '../../core/preset/request-markers.js';
 import {
   DEFAULT_COT_INSTRUCTION,
   parseRisuDefaultVariables,
@@ -203,6 +206,7 @@ export function toRisuPromptBlockRole(role: string | undefined): 'system' | 'use
 }
 
 export interface OwnedPresetBlockEvalInput {
+  readonly card?: CardPromptFields & { readonly utilityBot?: boolean };
   readonly worldInfoContent?: string;
   readonly activatedEntries?: readonly ActivatedWorldInfoEntryView[];
   readonly frameVarSink?: RunPipelineInput['localVarSink'];
@@ -253,6 +257,25 @@ function inferBlockType(
   }
 }
 
+// A prompt that starts without a role tag is a system prompt.
+function splitRolePrompt(text: string): string {
+  const parts = (text.startsWith('@@') ? text : '@@system\n' + text).split(/@@@?(user|assistant|system)\n/);
+  const out: { role: PromptRole; content: string }[] = [];
+  for (let i = 1; i < parts.length; i += 2) out.push({ role: parts[i] as PromptRole, content: parts[i + 1]!.trim() });
+  return out.length === 1 && out[0]!.role === 'system' ? out[0]!.content : out.length ? roleParts(out) : '';
+}
+
+const PREBUILT_ASSET_COMMAND = `
+<Image Tag Instruction>Insert HTML image tags between paragraphs based on context.
+Set src as keywords from the list below that matches current character, outfit, situation sentiment and etc.
+print as many different images as possible. Use only available keywords.
+if there are no matching keywords, try to put clostest matching image src.
+try to put at least 1 image per output.
+<keywords>{{join::{{chardisplayasset}}::,}}</keywords>
+Example: <img src="{{ele::{{chardisplayasset}}::0}}">
+<Image Tag Instruction>
+`;
+
 export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): string {
   const { template, promptBlock, blockMeta, presetMeta, positionPt } = input;
   const blockType = inferBlockType(blockMeta, promptBlock);
@@ -272,10 +295,12 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     ...(input.characterId !== undefined ? { characterId: input.characterId } : {}),
     userName: input.userName,
     charName: input.charName,
+    ...(input.card?.nickname ? { nickname: input.card.nickname } : {}),
     ...(input.personaText ? { personaText: input.personaText } : {}),
     ...(input.personaImage ? { personaImage: input.personaImage } : {}),
     character: {
       ...input.character,
+      prebuiltAssetCommand: input.card?.prebuiltAssetCommand === true,
       authorsNote: resolveAuthorNoteMacro(input.authorsNote || input.character.authorsNote || '', presetMeta),
     },
     chat: input.chat,
@@ -294,7 +319,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     jailbreakToggle: jailbreakEnabled,
   };
 
-  const pipelineOpts = input.recorder ? { recorder: input.recorder } : undefined;
+  const pipelineOpts = { resolveLeaf: keepMediaMacros, ...(input.recorder ? { recorder: input.recorder } : {}) };
 
   const evalCbs = (
     text: string,
@@ -326,12 +351,25 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     return resolvePositionSlots(text, positionPt, 5);
   };
 
+  const legacy = presetMeta?.legacyPrompts !== undefined;
+  // Risu gives a utility bot a fixed template without the prompts of the preset.
+  const utility = input.card?.utilityBot === true && !promptSettings?.utilOverride;
+
   if (input.worldInfoContent !== undefined) {
     const body = evalCbs(input.worldInfoContent, { withPos: true });
-    return blockType === 'description' && template
+    return blockType === 'description' && template && !utility
       ? replaceSlotOnce(evalCbs(positionParser(template)), body)
       : body;
   }
+
+  if (utility && ['persona', 'authornote', 'memory', 'jailbreak', 'cot', 'chatML', 'plain'].includes(blockType)) return '';
+
+  const globalNote = (note: string): string => {
+    const override = input.character.postHistoryInstructions;
+    const content = override ? positionParser(override).replaceAll('{{original}}', note) : note;
+    return input.card?.prebuiltAssetCommand && !template.includes('{{//@customimageinstruction}}')
+      ? content + PREBUILT_ASSET_COMMAND : content;
+  };
 
   switch (blockType) {
     case 'description': {
@@ -346,6 +384,7 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       if (rawScenario) {
         base += evalCbs('\n\nCircumstances and context of the dialogue: ' + rawScenario);
       }
+      if (utility) return promptBlock?.role && promptBlock.role !== 'system' ? roleParts([{ role: 'system', content: base }]) : base;
       if (template) {
         return replaceSlotOnce(evalCbs(positionParser(template)), base);
       }
@@ -385,9 +424,10 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     }
 
     case 'postEverything': {
-      const parts: string[] = [];
-      if (blockMeta?.type2 !== 'separateInstruction' && cotEnabled && !promptSettings?.customChainOfThought) {
-        parts.push(DEFAULT_COT_INSTRUCTION);
+      const parts: string[] = utility ? [evalCbs(globalNote(''))].filter(text => text.trim()) : [];
+      if (blockMeta?.type2 !== 'separateInstruction') {
+        if (cotEnabled && !promptSettings?.customChainOfThought) parts.push(DEFAULT_COT_INSTRUCTION);
+        if (input.card?.viewInstruction) parts.push(input.card.viewInstruction);
       }
       if (template.trim().length > 0) {
         parts.push(evalCbs(template, { withPos: true }));
@@ -395,11 +435,16 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
       if (presetMeta?.postEndInnerFormat) {
         parts.push(presetMeta.postEndInnerFormat);
       }
-      return parts.join('\n\n');
+      const depthPrompt = input.card?.depthPrompt;
+      return parts.join('\n\n') + (utility ? WHOLE_HISTORY : '')
+        + (depthPrompt ? depthPart(depthPrompt.depth, evalCbs(depthPrompt.prompt)) : '');
     }
 
     case 'defaultInstruction':
-      return cotEnabled ? evalCbs(template) : '';
+      return [cotEnabled ? evalCbs(template) : '', input.card?.viewInstruction ?? ''].filter(Boolean).join('\n\n');
+
+    case 'chat':
+      return blockMeta?.rangeIndex !== undefined && !utility ? chatSlice(blockMeta.rangeIndex) : '';
 
     case 'history':
     case 'chatML':
@@ -411,20 +456,22 @@ export function evaluateOwnedPresetBlock(input: OwnedPresetBlockEvalInput): stri
     default: {
       if (blockType === 'jailbreak' && !jailbreakEnabled) return '';
       if (blockType === 'cot' && !cotEnabled) return '';
+      const type2 = blockMeta?.type2 ?? 'normal';
+      if (legacy) {
+        // Without a prompt template Risu skips lore slots and splits these three prompts by role.
+        let content = template;
+        if (type2 === 'main') {
+          content = input.character.mainPrompt?.replaceAll('{{original}}', template) || template;
+          if (promptSettings?.promptPreprocess && promptSettings.additionalPrompt) content += '\n' + promptSettings.additionalPrompt;
+        } else if (type2 === 'globalNote') {
+          content = input.character.postHistoryInstructions?.replaceAll('{{original}}', template) || template;
+        }
+        return splitRolePrompt(evalCbs(content));
+      }
       const blockRole = promptBlock || blockType === 'jailbreak' || blockType === 'cot'
         ? toRisuPromptBlockRole(promptBlock?.role) : undefined;
       let content = positionParser(template);
-      const type2 = blockMeta?.type2 ?? 'normal';
-      if (type2 === 'globalNote' && input.character.postHistoryInstructions) {
-        const override = positionParser(input.character.postHistoryInstructions);
-        content = override.replaceAll('{{original}}', content);
-      } else if (
-        type2 === 'main' &&
-        input.character.mainPrompt &&
-        presetMeta?.legacyPrompts !== undefined
-      ) {
-        content = input.character.mainPrompt.replaceAll('{{original}}', content);
-      }
+      if (type2 === 'globalNote') content = globalNote(content);
       return evalCbs(content, { withPos: false, ...(blockRole !== undefined ? { blockRole } : {}) });
     }
   }
