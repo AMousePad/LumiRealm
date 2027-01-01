@@ -36565,7 +36565,7 @@ function mountDiagnostics({ store, sendToBackend, log }) {
     }
     change({ enabled: checked });
   });
-  const chatData = switchField("Include chat data", "Off: message content and page HTML are redacted. On: everything is captured as is.", false, (checked) => change({ includeChatData: checked }));
+  const chatData = switchField("Include chat data", "Off: message content and page HTML are redacted. The page address and its stylesheets are still included. On: everything is captured as is.", false, (checked) => change({ includeChatData: checked }));
   const level = createSearchableSelect({
     items: LEVELS,
     value: DEFAULT_LOG_LEVEL,
