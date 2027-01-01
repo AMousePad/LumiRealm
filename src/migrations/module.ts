@@ -16,7 +16,7 @@ import {
   computeEntrySourceHashWithFields,
 } from '../core/mappers/lorebook-hash.js';
 
-export interface LiveModuleWorldBookEntry {
+interface LiveModuleWorldBookEntry {
   readonly id: string;
   readonly priority?: number;
   readonly exclude_greeting: boolean;
@@ -63,7 +63,7 @@ export interface ModuleMigrationStepArgs {
   readonly env: ModuleEnvelope;
 }
 
-export interface ModuleMigrationStepResult {
+interface ModuleMigrationStepResult {
   readonly nextEnv: ModuleEnvelope;
   readonly notes: readonly string[];
 }

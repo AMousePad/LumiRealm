@@ -7,7 +7,7 @@ import { risuRoleToLumi } from '../../util/role-coerce.js';
 import { unsupported } from './unsupported.js';
 import type { HostApi, HostMessage } from '../host.js';
 
-export class ChatMutationError extends Error {
+class ChatMutationError extends Error {
   constructor(cause: unknown) {
     super(`Could not cut chat: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     this.name = 'ChatMutationError';

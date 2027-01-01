@@ -5,7 +5,7 @@ import type {
   RisuRuntimeContext,
 } from "../../core/cbs/index.js";
 
-export type { MacroHandler, RisuRuntimeContext };
+export type { MacroHandler };
 
 export interface EvaluatorCtx extends RisuRuntimeContext {
   readonly resolveLeaf?: (name: string, args: readonly string[], raw?: string) => { text: string; terminal: boolean } | undefined;
@@ -15,7 +15,6 @@ export interface EvaluatorCtx extends RisuRuntimeContext {
 }
 
 export interface EvaluatorOptions {
-  readonly displayMode?: boolean;
   // Starting callStack depth for recursive {{call::...}}. Default 0.
   readonly callStack?: number;
 }

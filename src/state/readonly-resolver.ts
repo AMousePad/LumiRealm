@@ -7,7 +7,7 @@ import { readLocalLore } from '../interpreter/runtime/local-lore.js';
 import { baseToggleValues } from './preset-toggle-values.js';
 import { pinnedToggleValues } from './local-toggles.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { StoredRisuCard } from '../payload/types.js';
+import type { StoredRisuCard } from '../core/payload/types.js';
 import { runPipeline } from '../interpreter/evaluator/pipeline.js';
 import { hasCbsSyntax } from '../display/regex-core.js';
 import { buildEvaluatorContext, type BuildEvaluatorCtxInput } from '../interpreter/evaluator/context.js';
@@ -23,7 +23,7 @@ import type { Message } from '../core/cbs/index.js';
 import type { RisuCompatSettings } from '../state/settings-store.js';
 import { hostMessageTime } from '../util/message-time.js';
 
-export interface ChatMessage {
+interface ChatMessage {
   readonly id: string;
   readonly role: 'system' | 'user' | 'assistant';
   readonly content: string;

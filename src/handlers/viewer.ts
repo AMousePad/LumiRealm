@@ -1,5 +1,5 @@
 import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js';
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { SpindleCharactersApi } from '../state/lumirealm-character.js';
 import type { ViewerPushDeps } from '../state/viewer-push.js';
 import type { ViewerAssembly } from '../state/viewer-assembly.js';

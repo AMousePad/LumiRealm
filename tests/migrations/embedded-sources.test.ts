@@ -3,7 +3,7 @@ import { mapRegex } from '../../src/core/mappers/regex.js';
 import { projectCharacterRegexScripts } from '../../src/payload/character-regex-projection.js';
 import { createEmbeddedSourceRetirementPatch } from '../../src/migrations/embedded-sources.js';
 import { CHARACTER_MIGRATIONS, migrateCharacterIfNeeded, type CharacterMigrationStepArgs, type MigrationDeps } from '../../src/migrations/character.js';
-import type { LumirealmCharacterData } from '../../src/payload/types.js';
+import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
 
 type Row = Record<string, unknown>;
 function fixture(): Row {

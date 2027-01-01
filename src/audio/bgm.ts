@@ -27,7 +27,6 @@ interface BgmLog {
 
 export function setupBgmPlayer(log: BgmLog): BgmHandle {
   let bgmElement: HTMLAudioElement | null = null;
-  let currentUrl: string | null = null;
   let pollHandle: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
 
@@ -47,25 +46,21 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
         try { audio.remove(); } catch { /* */ }
         if (bgmElement === audio) {
           bgmElement = null;
-          currentUrl = null;
         }
       });
       audio.addEventListener("error", (e) => {
         log.warn(`bgm: audio error url=${url.slice(0, 60)}... event=${String(e)}`);
         if (bgmElement === audio) {
           bgmElement = null;
-          currentUrl = null;
         }
       });
       bgmElement = audio;
-      currentUrl = url;
       // Capture autoplay-blocked rejection to avoid unhandled-rejection.
       audio.play().catch((err) => {
         log.warn(`bgm: play() rejected — ${(err as Error).message}. ` +
           `Browser autoplay policy may require user gesture.`);
         if (bgmElement === audio) {
           bgmElement = null;
-          currentUrl = null;
         }
       });
     } catch (err) {
@@ -152,8 +147,6 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
         try { bgmElement.pause(); bgmElement.remove(); } catch { /* */ }
         bgmElement = null;
       }
-      currentUrl = null;
-      void currentUrl; // suppress unused-var; useful debug hook
       log.info("bgm: destroyed");
     },
   };

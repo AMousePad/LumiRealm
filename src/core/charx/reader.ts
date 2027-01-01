@@ -61,24 +61,24 @@ export function isUnsafePath(path: string): boolean {
 }
 
 /** Is this an x_meta/*.json path (Risu per-asset PNG chunk metadata)? */
-export function isXMetaPath(path: string): boolean {
+function isXMetaPath(path: string): boolean {
   if (!path.startsWith("x_meta/")) return false;
   if (!path.endsWith(".json")) return false;
   return true;
 }
 
 /** Is this the top-level card.json entry? */
-export function isCardJsonPath(path: string): boolean {
+function isCardJsonPath(path: string): boolean {
   return path === "card.json";
 }
 
 /** Is this the module.risum entry? */
-export function isModuleRisumPath(path: string): boolean {
+function isModuleRisumPath(path: string): boolean {
   return path === "module.risum";
 }
 
 /** Is this our sidecar entry? Risu and pre-sidecar LumiRealm both skip it. */
-export function isLumirealmSidecarPath(path: string): boolean {
+function isLumirealmSidecarPath(path: string): boolean {
   return path === LUMIREALM_SIDECAR_ENTRY;
 }
 

@@ -1,4 +1,4 @@
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import { prepareBackgroundHtmlForRuntime } from '../core/mappers/background-html.js';
 import { extractLuaForTrigger } from './trigger-lua-mutate.js';
 

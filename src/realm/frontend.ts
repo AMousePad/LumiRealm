@@ -12,7 +12,7 @@ import { REALM_STYLES } from './styles.js';
 import { renderDescription } from './markdown.js';
 import { currentTask, subscribeTask } from '../ui/busy.js';
 
-export interface RealmFrontendLog {
+interface RealmFrontendLog {
   info(msg: string, ...rest: unknown[]): void;
   warn(msg: string, ...rest: unknown[]): void;
   error(msg: string, ...rest: unknown[]): void;

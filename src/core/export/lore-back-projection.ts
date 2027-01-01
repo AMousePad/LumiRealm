@@ -46,7 +46,7 @@ function strArray(v: unknown): string[] {
 
 /** Source array position stamped by the forward mapping. The join key between a
  *  stored source entry and its live row. */
-export function sourceIndexOf(entry: LiveLoreEntry): number | null {
+function sourceIndexOf(entry: LiveLoreEntry): number | null {
   const idx = ext(entry)["_risu_array_index"];
   return typeof idx === "number" ? idx : null;
 }
@@ -158,7 +158,7 @@ function tier1Decorators(entry: LiveLoreEntry, source: LoreBook | null, projecte
 
 /** Project a live Lumi row back to Risu's LoreBook shape. `source` supplies the
  *  fields Lumi has no column for (mode, folder, entry id, lore cache). */
-export function liveEntryToRisuLore(
+function liveEntryToRisuLore(
   entry: LiveLoreEntry,
   source: LoreBook | null,
   projected: Record<string, unknown> | null = null,

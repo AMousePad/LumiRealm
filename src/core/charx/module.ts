@@ -2,7 +2,7 @@ import { base64ToBytes } from "../../util/base64.js";
 import { TranslationError } from "../errors.js";
 import { readCharx, type CharxBundle } from "./reader.js";
 
-export interface ModuleCharxIcon {
+interface ModuleCharxIcon {
   readonly data: Uint8Array;
   readonly ext: string;
 }

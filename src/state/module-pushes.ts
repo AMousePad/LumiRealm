@@ -8,7 +8,7 @@ import type {
 import type {
   AssetIndexEntry,
   LumirealmCharacterData,
-} from '../payload/types.js';
+} from '../core/payload/types.js';
 import type { ModuleEnvelope, ModuleIndexEntry } from './modules-store.js';
 import type { AttachedModuleForRuntime } from './lumirealm-character.js';
 import { coerceAtActionsFromScripts } from '../interpreter/at-actions-runtime.js';

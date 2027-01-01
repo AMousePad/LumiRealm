@@ -1,5 +1,5 @@
 import type { LorebookEntry, Message } from '../core/cbs/index.js';
-import type { AssetIndexEntry } from '../payload/types.js';
+import type { AssetIndexEntry } from '../core/payload/types.js';
 import type { HostMessage, HostWorldInfoEntry } from '../interpreter/host.js';
 import type { RuntimeAtAtAction } from '../interpreter/at-actions-runtime.js';
 import type { CompiledTriggerEntry } from '../interpreter/dispatcher.js';
@@ -13,7 +13,7 @@ export interface DisplayLuaTrigger {
   readonly luaCode: string;
 }
 
-export interface DisplaySnapshotCharacter {
+interface DisplaySnapshotCharacter {
   readonly description: string;
   readonly personality: string;
   readonly scenario: string;
@@ -34,7 +34,7 @@ export interface DisplaySnapshotCharacter {
   readonly imageId: string | null;
 }
 
-export interface DisplayChatAuthorsNote {
+interface DisplayChatAuthorsNote {
   readonly content: string;
   readonly depth?: number;
   readonly role?: string;

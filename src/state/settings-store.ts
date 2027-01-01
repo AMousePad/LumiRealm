@@ -18,7 +18,7 @@ export const SAMPLER_KEYS: readonly (keyof AuxSamplerOverrides)[] = [
   'frequencyPenalty', 'presencePenalty', 'repetitionPenalty',
 ] as const;
 
-export const DEFAULT_SAMPLERS: AuxSamplerOverrides = {
+const DEFAULT_SAMPLERS: AuxSamplerOverrides = {
   temperature: null, maxTokens: null, contextSize: null,
   topP: null, minP: null, topK: null,
   frequencyPenalty: null, presencePenalty: null, repetitionPenalty: null,
@@ -164,7 +164,7 @@ export const DEFAULT_SETTINGS: RisuCompatSettings = {
   naiSettings: DEFAULT_NAI_SETTINGS,
 };
 
-export const SETTINGS_PATH = "lumirealm/settings.json";
+const SETTINGS_PATH = "lumirealm/settings.json";
 
 export function isStoredSettings(v: unknown): v is RisuCompatSettings {
   if (!v || typeof v !== "object") return false;

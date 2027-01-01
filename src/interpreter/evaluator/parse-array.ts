@@ -9,13 +9,3 @@ export function parseArray(p1: string): unknown[] {
     return p1.split("§");
   }
 }
-
-export function parseDict(p1: string): Record<string, unknown> {
-  try {
-    const v = JSON.parse(p1);
-    if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
-    return {};
-  } catch {
-    return {};
-  }
-}

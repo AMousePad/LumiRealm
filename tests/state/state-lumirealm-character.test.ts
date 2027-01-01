@@ -35,7 +35,7 @@ import {
   type LumirealmCharacterData,
   type LumirealmUserOverrides,
   type RisuPayload,
-} from '../../src/payload/types.js';
+} from '../../src/core/payload/types.js';
 
 // ─── Mock Spindle that mirrors worker-host.ts shallow-merge ─────────────
 

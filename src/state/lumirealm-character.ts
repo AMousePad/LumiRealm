@@ -12,7 +12,7 @@ import {
   type RisuPayload,
   type StoredRegexScript,
   type StoredRisuCard,
-} from '../payload/types.js';
+} from '../core/payload/types.js';
 import { parseScriptstateDefaults } from '../core/pipeline/risu-payload.js';
 import { readActiveOnboarding } from '../core/onboarding.js';
 import { toggleDefaults } from '../core/toggle-syntax.js';
@@ -48,7 +48,7 @@ export interface CharacterDTOLike {
   readonly updated_at?: number;
 }
 
-export interface CharacterUpdateInput {
+interface CharacterUpdateInput {
   readonly extensions?: Readonly<Record<string, unknown>>;
 
 }

@@ -1,4 +1,3 @@
-
 /** Lumiverse Character, from [Lumiverse src/types/character.ts]. */
 export interface LumiCharacter {
   id: string;
@@ -32,7 +31,7 @@ export interface LumiWorldBook {
   updated_at: number;
 }
 
-export type LumiVectorIndexStatus = "not_enabled" | "pending" | "indexed" | "error";
+type LumiVectorIndexStatus = "not_enabled" | "pending" | "indexed" | "error";
 
 export interface LumiWorldBookEntry {
   id: string;

@@ -12,7 +12,7 @@ interface Host {
   sendToBackend(message: unknown): void;
 }
 
-export function showUpdate(host: Host, branch?: unknown, desktop = false): () => void {
+function showUpdate(host: Host, branch?: unknown, desktop = false): () => void {
   // Attribute the dialog to the extension that opened it. Later requests share it.
   const name = host.manifest.name;
   const existing = document.querySelector<HTMLElement>("[data-lv-staging-guide]");
@@ -180,7 +180,7 @@ export async function hasDesktopServer(): Promise<boolean> {
   }
 }
 
-export function showFailure(host: Host, error?: string): () => void {
+function showFailure(host: Host, error?: string): () => void {
   const name = host.manifest.name;
   const modal = host.ui.showModal({ title: name + (error === undefined ? " · Not responding" : " · Failed to start"), width: 500, maxHeight: 640 });
   const pane = modal.root.attachShadow({mode:"open"});

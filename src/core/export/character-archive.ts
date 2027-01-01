@@ -41,12 +41,12 @@ export interface LiveCharacterFields {
   readonly extensions?: unknown;
 }
 
-export interface ResolvedAsset {
+interface ResolvedAsset {
   readonly imageId: string;
   readonly ext?: string;
 }
 
-export interface AssetIndexLike {
+interface AssetIndexLike {
   readonly imageIds: readonly string[];
   readonly ext?: string;
 }

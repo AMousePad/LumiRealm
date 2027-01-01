@@ -1,6 +1,6 @@
 import type { Handler } from './types.js';
 
-export interface PendingConsent {
+interface PendingConsent {
   readonly ownerUserId: string;
   readonly resolver: (confirmed: boolean) => void;
 }

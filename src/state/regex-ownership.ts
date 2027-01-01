@@ -7,7 +7,7 @@ type RegexApi = Pick<SpindleAPI['regex_scripts'], 'list' | 'create' | 'update'>;
 type MutableRegexInput = Parameters<RegexApi['create']>[0];
 type ListedRegex = Awaited<ReturnType<RegexApi['list']>>['data'][number];
 
-export type RegexOwnershipStage = 'duplicate_id' | 'list' | 'update' | 'create' | 'unowned';
+type RegexOwnershipStage = 'duplicate_id' | 'list' | 'update' | 'create' | 'unowned';
 
 export interface RegexOwnershipFailure {
   readonly scriptId: string;

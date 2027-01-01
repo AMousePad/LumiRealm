@@ -25,7 +25,7 @@ export class LuaCallbackError extends Error {
   }
 }
 
-export class LuaInitializationError extends Error {
+class LuaInitializationError extends Error {
   constructor(cause: unknown) {
     super(`Lua engine initialization failed: ${String(cause)}`, { cause });
     this.name = 'LuaInitializationError';

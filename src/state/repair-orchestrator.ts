@@ -3,21 +3,21 @@ import type {
   RepairApplyResult,
   BackendToFrontend,
 } from '../types/messages.js';
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { ModuleEnvelope } from './modules-store.js';
 import type { CharacterRetranslateResult } from './character-retranslate.js';
 import { RisuConsentRequiredError } from '../payload/codec.js';
 
 type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
-export interface ForceRetranslateResult {
+interface ForceRetranslateResult {
   readonly retranslated: number;
   readonly skippedLegacy: number;
   readonly modulesReattached: number;
   readonly modulesScrubbed: number;
 }
 
-export interface ForceRetranslateOpts {
+interface ForceRetranslateOpts {
   /** Omitted means every character, preserving the original repair behavior. */
   readonly characterIds?: readonly string[];
   /** Omitted means every attached module, preserving the original repair behavior. */
@@ -80,15 +80,6 @@ export interface RepairOrchestratorDeps {
 }
 
 export interface RepairOrchestrator {
-  readonly forceRetranslateAll: (
-    userId: string,
-    opts?: ForceRetranslateOpts,
-  ) => Promise<ForceRetranslateResult>;
-  readonly scrubDanglingModuleRefs: (
-    characterId: string,
-    danglingIds: readonly string[],
-    userId: string,
-  ) => Promise<void>;
   readonly applyRepair: (userId: string, options: RepairApplyOptions) => Promise<RepairApplyResult>;
 }
 
@@ -347,5 +338,5 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
     };
   }
 
-  return { forceRetranslateAll, scrubDanglingModuleRefs, applyRepair };
+  return { applyRepair };
 }

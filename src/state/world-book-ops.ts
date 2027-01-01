@@ -58,11 +58,6 @@ export interface WorldBookOps {
     env: ModuleEnvelope,
     userId: string,
   ) => Promise<string | null>;
-  readonly deleteModuleWorldBookEverywhere: (
-    moduleId: string,
-    worldBookId: string,
-    userId: string,
-  ) => Promise<void>;
   readonly addWorldBookToCharacter: (
     characterId: string,
     worldBookId: string,
@@ -330,7 +325,6 @@ export function createWorldBookOps(deps: WorldBookOpsDeps): WorldBookOps {
 
   return {
     syncModuleWorldBook,
-    deleteModuleWorldBookEverywhere,
     addWorldBookToCharacter,
     removeWorldBookFromCharacter,
     dispatchModuleArtifactInstall,

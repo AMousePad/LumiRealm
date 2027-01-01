@@ -10,7 +10,7 @@ declare const spindle: Omit<HostApi, 'registerInterceptor' | 'registerContextHan
 };
 
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { StoredRisuCard } from '../payload/types.js';
+import type { StoredRisuCard } from '../core/payload/types.js';
 import { runPipeline } from '../interpreter/evaluator/pipeline.js';
 import type { VarReadRecorder } from '../interpreter/evaluator/context.js';
 import { stripSetvarSpans, hasSetvarFamily } from '../interpreter/evaluator/strip-setvar.js';

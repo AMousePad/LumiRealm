@@ -52,7 +52,7 @@ function risuMeta(row: LiveRegexRow): RisuMeta | null {
   return r as RisuMeta;
 }
 
-export function regexSourceIndex(row: LiveRegexRow): number | null {
+function regexSourceIndex(row: LiveRegexRow): number | null {
   const idx = risuMeta(row)?.order_index;
   return typeof idx === "number" ? idx : null;
 }
@@ -67,7 +67,7 @@ function isSynthetic(row: LiveRegexRow): boolean {
     || name.endsWith("__move_bottom_apply");
 }
 
-export interface RegexDivergence {
+interface RegexDivergence {
   readonly sourceIndex: number;
   readonly comment: string;
   readonly reason: string;

@@ -75,16 +75,12 @@ import {
   getDispatchContext,
 } from './runtime/dispatch-context.js';
 export {
-  getDispatchContext,
   withDispatchContext,
 } from './runtime/dispatch-context.js';
 export type { AuxDebugCaptureEvent } from './runtime/dispatch-context.js';
 
 import { loadGlobalVars, loadVars, saveVars } from './runtime/chat-state.js';
 import { adoptInvocation, cloneInvocation, commitInvocation, initializeInvocation, invocationHostApi, type TriggerInvocationState } from './runtime/invocation.js';
-
-export { compareValues } from './runtime/compare.js';
-export { applyMatchTemplate } from './runtime/match-template.js';
 import { calculate } from './runtime/calc.js';
 import { compareValues, compareTriggerCondition } from './runtime/compare.js';
 import { unsupported } from './runtime/unsupported.js';

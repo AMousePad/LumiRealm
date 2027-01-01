@@ -1,6 +1,6 @@
 import type { Handler } from './types.js';
 
-export interface ConnectionDTO {
+interface ConnectionDTO {
   readonly id: string;
   readonly name: string;
   readonly provider: string;

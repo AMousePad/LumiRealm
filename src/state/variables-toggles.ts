@@ -2,7 +2,7 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { AttributionWire, BackendToFrontend, SidebarToggleWire } from '../types/messages.js';
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import { resolveEffectiveModuleIds, type ModuleEnvelope } from './modules-store.js';
 import { getGlobalModuleIds } from './global-modules-cache.js';
 import { readCharacterToggleDsl } from './lumirealm-character.js';

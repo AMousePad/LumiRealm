@@ -3,7 +3,7 @@ import { createVariablesTogglesService } from '../../src/state/variables-toggles
 import { readCharacterToggleDsl } from '../../src/state/lumirealm-character.js';
 import { VariableStateStore } from '../../src/state/variables-state.js';
 import { ToggleStateStore } from '../../src/state/toggle-state.js';
-import type { LumirealmCharacterData } from '../../src/payload/types.js';
+import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 
 function characterData(

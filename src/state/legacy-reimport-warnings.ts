@@ -4,7 +4,7 @@
 
 export const LEGACY_REIMPORT_WARNED_PATH = 'lumirealm/legacy-reimport-warned.json';
 
-export interface LegacyReimportWarnedFile {
+interface LegacyReimportWarnedFile {
   readonly schema_version: 1;
   readonly character_ids: readonly string[];
 }

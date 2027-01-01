@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { createRepairOrchestrator, type RepairOrchestratorDeps } from '../../src/state/repair-orchestrator.js';
-import type { LumirealmCharacterData } from '../../src/payload/types.js';
+import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
 import type { ModuleEnvelope } from '../../src/state/modules-store.js';
 
 function repairData(moduleIds: readonly string[]): LumirealmCharacterData {

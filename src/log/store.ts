@@ -2,7 +2,7 @@ export type LogLevel = 'error' | 'warn' | 'info' | 'debug' | 'trace';
 
 export type LogThreshold = 'silent' | LogLevel;
 
-export const LEVEL_RANK: Readonly<Record<LogThreshold, number>> = {
+const LEVEL_RANK: Readonly<Record<LogThreshold, number>> = {
   silent: 0,
   error: 1,
   warn: 2,
@@ -13,7 +13,7 @@ export const LEVEL_RANK: Readonly<Record<LogThreshold, number>> = {
 
 export const DEFAULT_LOG_LEVEL: LogThreshold = 'info';
 
-export const LOG_LEVEL_VALUES: readonly LogThreshold[] = [
+const LOG_LEVEL_VALUES: readonly LogThreshold[] = [
   'silent', 'error', 'warn', 'info', 'debug', 'trace',
 ];
 
@@ -21,7 +21,7 @@ export function isLogThreshold(v: unknown): v is LogThreshold {
   return typeof v === 'string' && (LOG_LEVEL_VALUES as readonly string[]).includes(v);
 }
 
-export function meetsThreshold(call: LogLevel, threshold: LogThreshold): boolean {
+function meetsThreshold(call: LogLevel, threshold: LogThreshold): boolean {
   return LEVEL_RANK[call] <= LEVEL_RANK[threshold];
 }
 

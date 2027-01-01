@@ -13,11 +13,6 @@ export interface RisumEnvelope {
   readonly payloadText: string;
 }
 
-export interface RisumPayloadWrapper {
-  readonly type: "risuModule";
-  readonly module: unknown;
-}
-
 export interface DecodeOptions {
   readonly maxPayloadBytes?: number;
   readonly maxAssetBytes?: number;

@@ -1,7 +1,6 @@
 // Handler dispatch table. Names normalised per Risu parser.svelte.ts.
 
-import "../../risu-compat/handlers/index.js";
-import { registry } from "../../risu-compat/registry.js";
+import { registry } from "../../risu-compat/index.js";
 import {
   normalizeMacroName,
   CatalogIndex,
@@ -72,13 +71,4 @@ function init(): void {
 export function lookup(name: string): DispatchEntry | null {
   if (!initialised) init();
   return table.get(strip(name)) ?? null;
-}
-
-export function ensureInitialised(): void {
-  if (!initialised) init();
-}
-
-export function registeredCount(): number {
-  if (!initialised) init();
-  return table.size;
 }

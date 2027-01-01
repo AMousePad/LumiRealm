@@ -289,10 +289,6 @@ export interface TriggerRuntimeOpts {
   readonly onMessageRead?: () => void;
 }
 
-export interface RegexRuntimeOpts {
-  readonly characterId?: string | null;
-}
-
 export interface DispatchData {
   content?: string;
   message?: string;

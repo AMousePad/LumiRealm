@@ -2,7 +2,7 @@ import type { SpindleFrontendContext } from "lumiverse-spindle-types";
 import { resetNativeControls } from "../display/risu-button-click.js";
 
 // Risu renders background html in the chat's document: cards pair labels and :has() rules in messages with inputs here, and neither crosses a shadow boundary.
-export const BG_HOST_SELECTOR = "[data-risu-bg-host]";
+const BG_HOST_SELECTOR = "[data-risu-bg-host]";
 
 export const BG_CSS_SCOPE = {
   scopePrefix: `${BG_HOST_SELECTOR} .chattext `,

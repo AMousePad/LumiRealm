@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { CURRENT_CHARACTER_SCHEMA_VERSION } from '../../src/migrations/character.js';
-import type { LumirealmCharacterData, StoredRegexScript } from '../../src/payload/types.js';
+import type { LumirealmCharacterData, StoredRegexScript } from '../../src/core/payload/types.js';
 import {
   retranslateCharacterFromCurrentSource,
   type CharacterRetranslateDeps,

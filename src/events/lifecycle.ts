@@ -8,7 +8,7 @@ import { backendLuaStateScope, observeLuaHostState } from '../interpreter/runtim
 
 type EventHandler = (raw: unknown, userId: string | undefined) => Promise<void>;
 
-export type OperationPhase = 'started' | 'progress' | 'done' | 'error';
+type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
 export interface LifecycleEventHandlerDeps {
   // Per-user attribution + bookkeeping

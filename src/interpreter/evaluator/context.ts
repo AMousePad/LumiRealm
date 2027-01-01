@@ -11,17 +11,17 @@ import type {
 } from "../../core/cbs/index.js";
 
 import type { EvaluatorCtx } from "./types.js";
-import type { AssetIndexEntry } from "../../payload/types.js";
+import type { AssetIndexEntry } from "../../core/payload/types.js";
 import { normalizeRoleToLumi } from "../../util/role-coerce.js";
 
 import manifest from "../../../spindle.json" with { type: "json" };
 
 // Impersonated, not detected. Cards version-gate on {{metadata::major}}. Inlined
 // at build time, so editing the manifest needs a rebuild to take effect.
-export const RISU_APP_VERSION = manifest.lumirealm.risu_app_version;
+const RISU_APP_VERSION = manifest.lumirealm.risu_app_version;
 // Lumi exposes no UI-locale setting. Constant rather than navigator.language so
 // the backend macro pass and the frontend display pass can't disagree.
-export const RISU_LANGUAGE = manifest.lumirealm.risu_language;
+const RISU_LANGUAGE = manifest.lumirealm.risu_language;
 
 declare const spindle: import("lumiverse-spindle-types").SpindleAPI | undefined;
 

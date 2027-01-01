@@ -1,21 +1,20 @@
 import { z } from "zod";
 
-export const loreBookModeSchema = z.enum([
+const loreBookModeSchema = z.enum([
   "multiple",
   "constant",
   "normal",
   "child",
   "folder",
 ]);
-export type LoreBookMode = z.infer<typeof loreBookModeSchema>;
 
-export const loreBookExtentionsSchema = z
+const loreBookExtentionsSchema = z
   .object({
     risu_case_sensitive: z.boolean().optional(),
   })
   .passthrough();
 
-export const loreCacheSchema = z
+const loreCacheSchema = z
   .object({
     key: z.string(),
     data: z.array(z.string()),

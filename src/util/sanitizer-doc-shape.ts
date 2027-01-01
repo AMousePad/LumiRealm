@@ -1,4 +1,3 @@
-
 const DOC_BOUNDARY_RE = /<!doctype|<\/?(?:html|head|body|meta|title|base|link)\b/i;
 const HAS_STYLE_RE = /<style[\s>]/i;
 
@@ -18,7 +17,7 @@ const LEADING_WS_RE = /^\s+/;
 const STRATEGY1_BLOCK_TAGS_RE = /^<(?:div|section|article|aside|nav|main|header|footer|form|fieldset|figure|details)\b/i;
 
 export const STYLE_WRAP_OPEN = '<div data-lr-style-wrap class="not-island-prose">';
-export const STYLE_WRAP_CLOSE = '</div>';
+const STYLE_WRAP_CLOSE = '</div>';
 
 function firstNonCommentElementIsBlockWrapper(html: string): boolean {
   let i = 0;

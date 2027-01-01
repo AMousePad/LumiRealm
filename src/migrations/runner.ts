@@ -1,7 +1,7 @@
 import { makeLowLevelAccessConsentMessage } from "../payload/codec.js";
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { ModuleEnvelope } from '../state/modules-store.js';
 import type { BackendToFrontend } from '../types/messages.js';
 import {

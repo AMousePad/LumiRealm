@@ -1,4 +1,4 @@
-export interface PngChunk {
+interface PngChunk {
   readonly type: string;
   readonly key?: string;
   readonly value?: Uint8Array;
@@ -31,7 +31,7 @@ function decodeText(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
-export function readPngChunks(bytes: Uint8Array): PngChunk[] {
+function readPngChunks(bytes: Uint8Array): PngChunk[] {
   if (!isPngBytes(bytes)) {
     throw new Error('not a PNG file');
   }

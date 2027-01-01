@@ -4,7 +4,7 @@ import type { mapRegex } from '../core/mappers/regex.js';
 import type { LumiRegexScript } from '../core/lumiverse/types.js';
 import { describeRegexOwnershipFailures, ensureRegexOwnership } from './regex-ownership.js';
 
-export type ImportRegexMsg = Extract<FrontendToBackend, { type: 'import_regex' }>;
+type ImportRegexMsg = Extract<FrontendToBackend, { type: 'import_regex' }>;
 
 export interface RegexImporterDeps {
   readonly send: (msg: BackendToFrontend, userId: string) => void;

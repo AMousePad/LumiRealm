@@ -11,7 +11,7 @@ export const LUMIREALM_SIDECAR_ENTRY = "lumirealm.json" as const;
 /** Bump on any breaking change to the sidecar payload shape. */
 export const LUMIREALM_ARCHIVE_SCHEMA_VERSION = 1 as const;
 
-export type ArchiveKind = "character" | "module";
+type ArchiveKind = "character" | "module";
 
 /** Positional with `module.assets`, whose uri field is blanked on export. */
 export interface ArchiveAssetRef {
@@ -21,7 +21,7 @@ export interface ArchiveAssetRef {
   readonly ext?: string;
 }
 
-export interface ModuleArchivePayload {
+interface ModuleArchivePayload {
   readonly id: string;
   readonly filename: string;
   /** Full RisuModule with asset uris blanked. Carries `cjs` / `namespace` /
@@ -33,7 +33,7 @@ export interface ModuleArchivePayload {
   readonly translations?: unknown;
 }
 
-export interface CharacterArchivePayload {
+interface CharacterArchivePayload {
   readonly character_id: string;
   /** The full LumirealmCharacterData. Keeps `source` so a reimported card can
    *  still lazily retranslate instead of landing as a legacy needs-reimport. */
@@ -68,10 +68,10 @@ export function isLumirealmSidecar(v: unknown): v is LumirealmArchiveSidecar {
 }
 
 /** Deflate level per entry, mirroring Risu's CharXWriter call sites. */
-export type ArchiveLevel = 0 | 6;
+type ArchiveLevel = 0 | 6;
 
 /** An entry the worker can materialize on its own. */
-export interface PlannedTextEntry {
+interface PlannedTextEntry {
   readonly kind: "text";
   readonly path: string;
   readonly text: string;
@@ -80,7 +80,7 @@ export interface PlannedTextEntry {
 
 /** Binary entry the worker produced. `latin1` is one char per byte so the
  *  bytes survive the JSON WS frame without a base64 size penalty. */
-export interface PlannedBinaryEntry {
+interface PlannedBinaryEntry {
   readonly kind: "binary";
   readonly path: string;
   readonly latin1: string;
@@ -89,7 +89,7 @@ export interface PlannedBinaryEntry {
 
 /** An entry whose bytes only the browser can fetch: `spindle.images.get`
  *  returns metadata and a URL, never the bytes. */
-export interface PlannedImageEntry {
+interface PlannedImageEntry {
   readonly kind: "image";
   readonly path: string;
   readonly imageId: string;

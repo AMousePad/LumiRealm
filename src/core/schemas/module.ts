@@ -4,11 +4,10 @@ import { loreBookSchema } from "./lorebook.js";
 import { triggerscriptSchema } from "./triggerscript.js";
 
 // MCP config is preserved but never executed, so unknown fields remain intact.
-export const mcpModuleSchema = z.object({}).passthrough();
-export type MCPModule = z.infer<typeof mcpModuleSchema>;
+const mcpModuleSchema = z.object({}).passthrough();
 
 // Asset tuples tolerate missing trailing values because imports read by index.
-export const moduleAssetSchema = z.preprocess(
+const moduleAssetSchema = z.preprocess(
   (v) => {
     if (!Array.isArray(v)) return v;
     const norm = (x: unknown) => x == null ? "" : String(x);
@@ -16,7 +15,6 @@ export const moduleAssetSchema = z.preprocess(
   },
   z.tuple([z.string(), z.string(), z.string()]),
 );
-export type ModuleAsset = z.infer<typeof moduleAssetSchema>;
 
 const nullish = <T>(s: z.ZodType<T>) => s.nullish().transform((v) => v ?? undefined);
 

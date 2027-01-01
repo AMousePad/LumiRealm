@@ -943,7 +943,7 @@ export type SidebarToggleWire =
       readonly moduleId?: string;
     };
 
-export interface NaiSettingsWire {
+interface NaiSettingsWire {
   readonly model: string | null;
   readonly resolution: string;
   readonly sampler: string;
@@ -957,7 +957,7 @@ export interface NaiSettingsWire {
   readonly ucPreset: number;
 }
 
-export interface AuxSamplersWire {
+interface AuxSamplersWire {
   readonly temperature: number | null;
   readonly maxTokens: number | null;
   readonly contextSize: number | null;

@@ -14,7 +14,7 @@ export interface DecodedRisum {
   };
 }
 
-export interface ModuleUploadSource {
+interface ModuleUploadSource {
   readonly module: unknown;
   readonly assetCount: number;
   readonly assets?: readonly Uint8Array[];
@@ -23,17 +23,17 @@ export interface ModuleUploadSource {
   finish?(): Promise<number>;
 }
 
-export interface SchemaParseSuccess {
+interface SchemaParseSuccess {
   readonly success: true;
   readonly data: RisuModule;
 }
-export interface SchemaParseFailure {
+interface SchemaParseFailure {
   readonly success: false;
   readonly error: { readonly issues: ReadonlyArray<{ readonly path: ReadonlyArray<string | number>; readonly message: string }> };
 }
 export type SchemaParseResult = SchemaParseSuccess | SchemaParseFailure;
 
-export interface ConsentRequest {
+interface ConsentRequest {
   readonly title: string;
   readonly message: string;
   readonly confirmLabel: string;

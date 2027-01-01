@@ -3,7 +3,7 @@ import { buildLiveImageIdSet } from '../state/orphan-detect.js';
 import type { OrphanScanReport } from '../state/orphan-orchestrator.js';
 import type { Handler } from './types.js';
 
-export type OperationPhase = 'started' | 'progress' | 'done' | 'error';
+type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
 export interface OrphanHandlerDeps {
   readonly assetUploadsInFlightRef: { readonly current: number };

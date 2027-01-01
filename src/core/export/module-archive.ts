@@ -22,7 +22,7 @@ const INDICATOR_FIRST_MESSAGE = "@@indicator character_first_message";
 // Risu also hoists phi, the marker older modules stored global notes under.
 const INDICATOR_GLOBAL_NOTE = /^@@indicator (?:replace_global_note|phi)/;
 
-export interface ResolvedModuleAsset {
+interface ResolvedModuleAsset {
   readonly imageId: string;
   readonly ext?: string;
 }
@@ -41,7 +41,7 @@ export interface BuildModuleArchiveInput {
   readonly now?: () => number;
 }
 
-export interface HoistedIndicatorFields {
+interface HoistedIndicatorFields {
   readonly lorebook: readonly LoreBook[];
   readonly description: string;
   readonly firstMessage: string;
@@ -52,7 +52,7 @@ export interface HoistedIndicatorFields {
 /** Reverse of the indicator entries our module reader appends. Risu hoists the
  *  same three markers back into character fields, so leaving them in the
  *  lorebook duplicates them on every export/import cycle. */
-export function hoistIndicatorEntries(
+function hoistIndicatorEntries(
   entries: readonly LoreBook[],
 ): HoistedIndicatorFields {
   const kept: LoreBook[] = [];

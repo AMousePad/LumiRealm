@@ -20,7 +20,3 @@ export function getScreenDims(userId: string | null | undefined): ScreenDims | n
   if (!userId) return null;
   return byUser.get(userId) ?? null;
 }
-
-export function resetAllScreenDims(): void {
-  byUser.clear();
-}

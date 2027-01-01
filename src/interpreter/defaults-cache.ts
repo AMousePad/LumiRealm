@@ -35,13 +35,6 @@ export function getScriptstateDefaultsByCharacter(
   return byCharacter.get(characterId) ?? null;
 }
 
-export function getCharacterIdForChat(
-  chatId: string | null | undefined,
-): string | null {
-  if (!chatId) return null;
-  return chatToCharacter.get(chatId) ?? null;
-}
-
 export function resetAllScriptstateDefaults(): void {
   byCharacter.clear();
   chatToCharacter.clear();

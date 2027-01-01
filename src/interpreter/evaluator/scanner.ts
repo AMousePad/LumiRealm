@@ -4,7 +4,7 @@
 // instead of returning {text, var}, and pureModeNest uses one Map.
 
 import type { EvaluatorCtx, EvaluatorOptions, BlockMatch } from "./types.js";
-import { blockStartMatcher, blockEndMatcher, risuEscape } from "./scoped.js";
+import { blockStartMatcher, blockEndMatcher } from "./scoped.js";
 import { legacyBlockMatcher } from "./legacy.js";
 import { parseArray } from "./parse-array.js";
 import { lookup } from "./dispatch.js";
@@ -324,6 +324,3 @@ export function evaluate(
   }
   return nested[0] + result;
 }
-
-// Re-exports for scanner consumers.
-export { risuEscape, normalizeMacroName };

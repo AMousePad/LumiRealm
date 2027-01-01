@@ -1,5 +1,5 @@
 import type { ViewerData } from '../types/messages.js';
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import {
   buildCharacterViewerData,
   buildModuleViewerData,

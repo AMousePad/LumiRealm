@@ -2,7 +2,7 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { WorldBookEntryDTO } from "lumiverse-spindle-types";
 import type { LorebookEntry } from "../core/cbs/runtime/context.js";
-import type { StoredRisuCard } from '../payload/types.js';
+import type { StoredRisuCard } from '../core/payload/types.js';
 import type { HostWorldInfoEntry } from '../interpreter/host.js';
 import { sortLorebookEntriesBySourceOrder, moduleLorebookSources } from '../interpreter/runtime/lorebook.js';
 import type { CachedLorebook } from './lorebook-cache.js';

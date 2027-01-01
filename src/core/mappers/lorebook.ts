@@ -7,10 +7,6 @@ import {
   serializeDecorator,
   type ParsedDecorator,
 } from "./lorebook-decorators.js";
-export {
-  ENTRY_HASH_FIELDS,
-  computeEntrySourceHash,
-} from "./lorebook-hash.js";
 import { computeEntrySourceHash } from "./lorebook-hash.js";
 
 
@@ -22,7 +18,7 @@ export interface MapLorebookOptions {
 
 /** Aggregate stats from one mapLoreBook call — surfaced by the importer for
  *  a single deliberate log line so we don't burn log lines per-entry. */
-export interface DecoratorStats {
+interface DecoratorStats {
   /** Entries whose content carried at least one `@@`-prefixed decorator. */
   readonly entries_with_decorators: number;
   /** Total decorators parsed across all entries. */

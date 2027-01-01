@@ -22,7 +22,7 @@ export interface WorldInfoEntryView {
   readonly extensions: Readonly<Record<string, unknown>>;
 }
 
-export interface WorldInfoMessageView {
+interface WorldInfoMessageView {
   readonly role: 'system' | 'user' | 'assistant';
   readonly content: string;
   readonly is_user?: boolean;
@@ -106,7 +106,7 @@ export interface InterceptorOutcome {
   readonly positionPt: readonly PositionPtEntry[];
 }
 
-export interface StickyWrite {
+interface StickyWrite {
   readonly entryId: string;
   readonly varName: string;
   readonly value: '1';

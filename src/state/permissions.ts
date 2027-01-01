@@ -94,10 +94,6 @@ export async function initPermissions(log: PermLog): Promise<void> {
   }
 }
 
-export function isPermissionsLoaded(): boolean {
-  return loaded;
-}
-
 export function getMissingPermissions(): readonly string[] {
   if (!loaded) return [];
   return computeMissing();

@@ -6,7 +6,7 @@ function isTruthy(s: string | undefined): boolean {
   return s === "true" || s === "1";
 }
 
-export function trimLines(p1: string): string {
+function trimLines(p1: string): string {
   return p1.split("\n").map((v) => v.trimStart()).join("\n").trim();
 }
 

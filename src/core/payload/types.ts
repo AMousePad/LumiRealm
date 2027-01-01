@@ -129,16 +129,16 @@ export interface LumirealmCharacterData {
 }
 
 // Outer key = target language code, display-only browser-translated cache.
-export interface CharacterTranslations {
+interface CharacterTranslations {
   readonly [lang: string]: CharacterLangTranslation | undefined;
 }
 
-export interface CharacterLangTranslation {
+interface CharacterLangTranslation {
   readonly name?: string;
   readonly lorebook?: Readonly<Record<string, CharacterEntryTranslation>>;
 }
 
-export interface CharacterEntryTranslation {
+interface CharacterEntryTranslation {
   readonly comment?: string;
 }
 
@@ -150,12 +150,7 @@ export interface LumirealmStoredSource {
   readonly path_to_image_id: Readonly<Record<string, string>>;
 }
 
-// Domain-specific versions live in `migrations/character.ts` and
-// `migrations/module.ts`. This shared constant is kept as the max of
-// both for any caller that genuinely doesn't care which domain.
-export const CURRENT_TRANSLATOR_SCHEMA_VERSION = 5;
-
-export interface PortalCandidate {
+interface PortalCandidate {
   readonly id: string;
   readonly source:
     | { readonly kind: "regex_rule"; readonly sort_order: number; readonly find_regex_preview: string }
@@ -167,7 +162,5 @@ export interface PortalCandidate {
   readonly heuristic_decision: "portal" | "inline";
   readonly analyzer_version: number;
 }
-
-export const PORTAL_ANALYZER_VERSION = 1 as const;
 
 export const LUMIREALM_EXT_KEY = 'lumirealm' as const;

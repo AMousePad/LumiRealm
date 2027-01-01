@@ -17,7 +17,7 @@ import { translateCharx } from '../../src/core/pipeline/translate.js';
 import { listLibraryCards } from '../helpers/local-library.js';
 import { importCard, type SpindleImportApi } from '../../src/payload/import.js';
 import type { UserStorageLike } from '../../src/payload/installer.js';
-import { LUMIREALM_EXT_KEY, type LumirealmCharacterData } from '../../src/payload/types.js';
+import { LUMIREALM_EXT_KEY, type LumirealmCharacterData } from '../../src/core/payload/types.js';
 import { isLumirealmData, RisuConsentDeclinedError } from '../../src/payload/codec.js';
 
 // ─── Mock userStorage (kept for legacy importer surface; lumirealm now

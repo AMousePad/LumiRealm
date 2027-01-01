@@ -1,38 +1,38 @@
 // Direct port of Risu parseToggleSyntax.
 
-export interface SidebarToggleGroup {
+interface SidebarToggleGroup {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'group';
   readonly children: SidebarToggle[];
 }
 
-export interface SidebarToggleGroupEnd {
+interface SidebarToggleGroupEnd {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'groupEnd';
 }
 
-export interface SidebarToggleCaption {
+interface SidebarToggleCaption {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'caption';
 }
 
-export interface SidebarToggleDivider {
+interface SidebarToggleDivider {
   readonly key?: string;
   readonly value?: string;
   readonly type: 'divider';
 }
 
-export interface SidebarToggleSelect {
+interface SidebarToggleSelect {
   readonly key: string;
   readonly value: string;
   readonly type: 'select';
   readonly options: readonly string[];
 }
 
-export interface SidebarToggleInput {
+interface SidebarToggleInput {
   readonly key: string;
   readonly value: string;
   readonly type: 'text' | 'textarea' | undefined;

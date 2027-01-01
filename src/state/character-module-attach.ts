@@ -1,6 +1,6 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { ModuleEnvelope } from './modules-store.js';
 import type { BackendToFrontend } from '../types/messages.js';

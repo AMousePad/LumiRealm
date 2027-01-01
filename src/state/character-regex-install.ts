@@ -1,6 +1,6 @@
 import type { SpindleAPI } from 'lumiverse-spindle-types';
 
-import type { StoredRegexScript } from '../payload/types.js';
+import type { StoredRegexScript } from '../core/payload/types.js';
 import type { BackendToFrontend } from '../types/messages.js';
 import { awaitRegexInstall } from '../migrations/install-coordinator.js';
 import { describeRegexOwnershipFailures, ensureRegexOwnership } from './regex-ownership.js';

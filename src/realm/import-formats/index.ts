@@ -2,7 +2,7 @@ import { isPngBytes } from './png-chunks.js';
 import { convertPngCardToCharx } from './png-card.js';
 import { convertJsonCardToCharx, isJsonCardBytes } from './json-card.js';
 
-export type ImportFormat =
+type ImportFormat =
   | 'charx'
   | 'jpeg-polyglot'
   | 'png-card'
@@ -46,7 +46,7 @@ function findJpegZipBoundary(data: Uint8Array): number {
   return -1;
 }
 
-export function detectImportFormat(bytes: Uint8Array): ImportFormat {
+function detectImportFormat(bytes: Uint8Array): ImportFormat {
   if (startsWith(bytes, ZIP_SIG)) return 'charx';
   if (isPngBytes(bytes)) return 'png-card';
   if (startsWith(bytes, JPEG_SIG) && findJpegZipBoundary(bytes) >= 0) return 'jpeg-polyglot';
@@ -119,6 +119,3 @@ export function convertToCharx(
     }
   }
 }
-
-export { isPngBytes } from './png-chunks.js';
-export { isJsonCardBytes } from './json-card.js';

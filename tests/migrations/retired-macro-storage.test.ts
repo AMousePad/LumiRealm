@@ -159,7 +159,6 @@ async function runnerFor(h: Harness) {
     currentModuleSchemaVersion: 1,
     translatorMigrationChecked: new Set(),
     getMissingPermissions: () => [],
-    moduleStorage: () => ({}) as never,
     listModules: async () => [],
     readModuleEnvelope: async () => null,
     listLumirealmCharacters: async () => [

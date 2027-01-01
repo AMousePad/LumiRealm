@@ -25,7 +25,7 @@ import type {
   AssetIndexEntry,
   LumirealmCharacterData,
   RisuPayload,
-} from '../../src/payload/types.js';
+} from '../../src/core/payload/types.js';
 
 // ─── Fixtures ──────────────────────────────────────────────────────────
 

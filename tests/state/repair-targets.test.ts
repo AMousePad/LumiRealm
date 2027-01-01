@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { LumirealmCharacterData } from '../../src/payload/types.js';
+import type { LumirealmCharacterData } from '../../src/core/payload/types.js';
 import { buildRepairTargetSummary } from '../../src/state/repair-targets.js';
 
 function data(source: boolean, moduleIds: readonly string[]): LumirealmCharacterData {

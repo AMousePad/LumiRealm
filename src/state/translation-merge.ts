@@ -1,9 +1,9 @@
-export interface LorebookTranslationItem {
+interface LorebookTranslationItem {
   readonly sourceHash?: string;
   readonly comment?: string;
 }
 
-export interface ToggleTranslationItem {
+interface ToggleTranslationItem {
   readonly original: string;
   readonly translated: string;
 }

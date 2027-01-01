@@ -4,7 +4,7 @@ import { readEffectiveGlobals } from '../state/toggle-preferences.js';
 import { baseToggleValues } from '../state/preset-toggle-values.js';
 import { pinnedToggleValues } from '../state/local-toggles.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { StoredRisuCard } from '../payload/types.js';
+import type { StoredRisuCard } from '../core/payload/types.js';
 import type { RunPipelineInput, PipelinePhase } from '../interpreter/evaluator/pipeline.js';
 import { runPipeline } from '../interpreter/evaluator/pipeline.js';
 import { applyRegexScriptsCore, type RegexCoreScript } from '../display/regex-core.js';
@@ -21,7 +21,7 @@ import type { LlmMessage } from '../adapters/spindle-extras.js';
 import type { RisuCompatSettings } from '../state/settings-store.js';
 import { toRisuFirstMessageIndex } from '../interpreter/greeting-index.js';
 
-export const PROMPT_REGEX_PHASE: PipelinePhase = 'commit';
+const PROMPT_REGEX_PHASE: PipelinePhase = 'commit';
 
 export interface PromptRegexApplyDeps {
   readonly activeCardByChat: Map<string, ActiveCard>;

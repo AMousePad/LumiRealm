@@ -13,7 +13,7 @@ export const LEGACY_ENTRY_HASH_FIELDS_V1: readonly string[] = [
   'selective_logic', 'use_probability',
 ];
 
-export const ENTRY_HASH_FIELDS: readonly string[] = [
+const ENTRY_HASH_FIELDS: readonly string[] = [
   ...LEGACY_ENTRY_HASH_FIELDS_V1,
   'exclude_greeting',
 ];

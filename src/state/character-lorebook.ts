@@ -1,5 +1,5 @@
 import type { SpindleAPI, WorldBookEntryCreateDTO, WorldBookEntryDTO } from 'lumiverse-spindle-types';
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import { RisuCompatUnsupportedError } from '../interpreter/host.js';
 
 const creating = new Map<string, Promise<unknown>>();

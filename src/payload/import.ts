@@ -5,7 +5,7 @@ import { pickPreferredAvatar } from '../core/pipeline/translate.js';
 import type { PreparedCard, DeferredAsset } from '../core/charx/staged-reader.js';
 import type { LumiBundle } from '../core/pipeline/index.js';
 import { CURRENT_CHARACTER_SCHEMA_VERSION } from '../migrations/character.js';
-import type { LumirealmStoredSource } from './types.js';
+import type { LumirealmStoredSource } from '../core/payload/types.js';
 import {
   buildLumirealmData,
   preValidateRequires,
@@ -18,8 +18,8 @@ import type {
   LumirealmCharacterData,
   LumirealmUserOverrides,
   RisuPayload,
-} from './types.js';
-import { LUMIREALM_EXT_KEY } from './types.js';
+} from '../core/payload/types.js';
+import { LUMIREALM_EXT_KEY } from '../core/payload/types.js';
 import { appendImageIdsToJournal } from '../state/image-journal.js';
 import { makeSafeLogger } from '../util/safe-log.js';
 import {
@@ -43,7 +43,7 @@ export interface ImportResult {
   readonly pendingSvgRasters: readonly import('../core/svg-rasterize.js').SvgRasterTask[];
 }
 
-export type PendingRegexScript = ProjectedCharacterRegexScript;
+type PendingRegexScript = ProjectedCharacterRegexScript;
 
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -800,7 +800,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   };
 }
 
-export const CCDEFAULT_PATH_MARKER = "ccdefault:" as const;
+const CCDEFAULT_PATH_MARKER = "ccdefault:" as const;
 
 export function buildAssetIndexes(
   payload: Pick<RisuPayload, "additional_assets" | "emotion_images">,

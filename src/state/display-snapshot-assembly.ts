@@ -1,5 +1,5 @@
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { StoredRisuCard } from '../payload/types.js';
+import type { StoredRisuCard } from '../core/payload/types.js';
 import type { CompiledTriggerEntry } from '../interpreter/dispatcher.js';
 import type { DisplaySnapshot, DisplayLuaTrigger } from '../display/snapshot.js';
 import type { RuntimeConfig } from '../frontend-lua/state-contract.js';

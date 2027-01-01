@@ -499,6 +499,5 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     };
   }
 
-  void characterId; // surfaced via ctx for future expansion
   return host;
 }

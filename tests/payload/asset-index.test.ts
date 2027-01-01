@@ -1,6 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import { buildAssetIndexes } from "../../src/payload/import.js";
-import type { RisuPayload } from "../../src/payload/types.js";
+import type { RisuPayload } from "../../src/core/payload/types.js";
 
 // Tests for the name-keyed asset index the backend assembles after the
 // frontend uploads the zip contents. Storage and `{{assetlist}}` are

@@ -23,11 +23,11 @@ export interface ModuleEnvelope {
 }
 
 // Outer key = target language code, display-only browser-translated cache.
-export interface ModuleTranslations {
+interface ModuleTranslations {
   readonly [lang: string]: ModuleLangTranslation | undefined;
 }
 
-export interface ModuleLangTranslation {
+interface ModuleLangTranslation {
   readonly name?: string;
   readonly description?: string;
   // Lorebook entry translations keyed by extensions._risu_source_hash.
@@ -37,11 +37,11 @@ export interface ModuleLangTranslation {
   readonly toggles?: Readonly<Record<string, string>>;
 }
 
-export interface EntryTranslation {
+interface EntryTranslation {
   readonly comment?: string;
 }
 
-export interface AssetRef {
+interface AssetRef {
   readonly imageId: string;
   readonly ext?: string;
   /** Original byte length — useful for the editor UI's display ("3.2 MB"). */

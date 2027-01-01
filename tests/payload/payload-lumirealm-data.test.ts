@@ -17,11 +17,11 @@ import {
   buildLumirealmData,
   isLumirealmData,
 } from '../../src/payload/codec.js';
-import { LUMIREALM_EXT_KEY } from '../../src/payload/types.js';
+import { LUMIREALM_EXT_KEY } from '../../src/core/payload/types.js';
 import type {
   RisuPayload,
   StoredRegexScript,
-} from '../../src/payload/types.js';
+} from '../../src/core/payload/types.js';
 
 function makePayload(overrides: Partial<RisuPayload> = {}): RisuPayload {
   return {

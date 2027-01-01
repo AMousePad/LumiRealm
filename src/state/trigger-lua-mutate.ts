@@ -1,13 +1,13 @@
 // Collapses multiple `triggerlua` entries in `effect[]` into one at the first position.
 // Appends if no `triggerlua` existed. Preserves ordering of other effect types.
 
-export interface TriggerEffect {
+interface TriggerEffect {
   readonly type?: string;
   readonly code?: string;
   readonly [k: string]: unknown;
 }
 
-export interface TriggerWithEffects {
+interface TriggerWithEffects {
   readonly type?: unknown;
   readonly comment?: unknown;
   readonly effect?: readonly TriggerEffect[];

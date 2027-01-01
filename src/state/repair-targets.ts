@@ -2,7 +2,7 @@ import type {
   RepairCardTarget,
   RepairModuleTarget,
 } from '../types/messages.js';
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 
 export interface RepairTargetCharacterEntry {
   readonly character: { readonly id: string; readonly name?: string | null };

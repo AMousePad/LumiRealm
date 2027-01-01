@@ -1,5 +1,5 @@
 import type { LumiRegexScript } from '../core/lumiverse/types.js';
-import type { StoredRegexScript } from './types.js';
+import type { StoredRegexScript } from '../core/payload/types.js';
 
 export type ProjectedCharacterRegexScript = StoredRegexScript & {
   readonly metadata: Readonly<Record<string, unknown>>;

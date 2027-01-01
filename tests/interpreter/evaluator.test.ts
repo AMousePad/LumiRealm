@@ -1,9 +1,7 @@
 import { describe, test, expect } from "bun:test";
-import {
-  evaluate,
-  buildEvaluatorContext,
-  type EvaluatorCtx,
-} from "../../src/interpreter/evaluator/index.js";
+import { evaluate } from "../../src/interpreter/evaluator/scanner.js";
+import { buildEvaluatorContext } from "../../src/interpreter/evaluator/context.js";
+import { type EvaluatorCtx } from "../../src/interpreter/evaluator/types.js";
 
 // Minimal helper — build a ctx for a solo invocation with supplied
 // identity/variables. `chatId` empty string disables the Spindle

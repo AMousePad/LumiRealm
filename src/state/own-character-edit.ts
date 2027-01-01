@@ -19,13 +19,3 @@ export function consumeOwnCharacterEdit(characterId: string): boolean {
   else expecting.set(characterId, n - 1);
   return true;
 }
-
-/** Test hook - wipe all counters. */
-export function resetOwnCharacterEditTracking(): void {
-  expecting.clear();
-}
-
-/** Diagnostic only — current pending count for a character. */
-export function pendingOwnCharacterEdits(characterId: string): number {
-  return expecting.get(characterId) ?? 0;
-}

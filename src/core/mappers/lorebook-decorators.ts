@@ -94,7 +94,7 @@ const TIER1_DECORATOR_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** Tier 1 decorators recognised but not applied (bad arg shape, etc.). */
-export interface DroppedDecorator {
+interface DroppedDecorator {
   readonly decorator: ParsedDecorator;
   readonly reason: string;
 }

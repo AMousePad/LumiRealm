@@ -8,7 +8,7 @@
 // at all.
 
 import type { LumirealmArchiveSidecar } from '../core/export/archive-types.js';
-import type { LumirealmUserOverrides } from './types.js';
+import type { LumirealmUserOverrides } from '../core/payload/types.js';
 
 /** Attachment handles point at module ids in the exporting library and mean
  *  nothing here. Risu drops module wiring on export too, so a reimport starts

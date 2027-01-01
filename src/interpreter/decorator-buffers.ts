@@ -41,8 +41,3 @@ export function getDecoratorBuffers(chatId: string): DecoratorBuffers | null {
 export function clearDecoratorBuffers(chatId: string): void {
   buffersByChat.delete(chatId);
 }
-
-/** Test/diagnostic only. */
-export function decoratorBuffersSize(): number {
-  return buffersByChat.size;
-}

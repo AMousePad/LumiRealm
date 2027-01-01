@@ -1,5 +1,5 @@
 import { createImageJournal, type ImageJournal } from './image-journal-store.js';
-export type { JournalStorageBasic, JournalStorage, ImageJournalStatus } from './image-journal-store.js';
+export type { JournalStorage } from './image-journal-store.js';
 
 export type ImageJournalFile = ImageJournal<'characterId'>;
 const journal = createImageJournal('lumirealm/image_journal', 'characterId');

@@ -15,7 +15,7 @@ export interface JournalStorage extends JournalStorageBasic {
   list(prefix: string, userId?: string): Promise<readonly string[]>;
 }
 
-export type ImageJournalStatus = 'active' | 'pending_delete';
+type ImageJournalStatus = 'active' | 'pending_delete';
 export type ImageJournal<K extends string> = {
   schema_version: 1;
   imageIds: readonly string[];

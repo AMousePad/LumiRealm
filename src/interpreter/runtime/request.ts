@@ -12,12 +12,12 @@ import type { HostCorsFetch, HostCorsResponse } from '../host.js';
 const _logRequest = makeSafeLogger('runtime.lua.request');
 
 /** Upstream: "only get request in 120 char is allowed". */
-export const REQUEST_URL_MAX_LENGTH = 120;
+const REQUEST_URL_MAX_LENGTH = 120;
 /** Upstream message: "you can request 5 times per minute". */
-export const REQUEST_RATE_LIMIT = 5;
-export const REQUEST_RATE_WINDOW_MS = 60_000;
+const REQUEST_RATE_LIMIT = 5;
+const REQUEST_RATE_WINDOW_MS = 60_000;
 /** Upstream `bannedURL` — Risu's own infrastructure hosts. */
-export const REQUEST_BANNED_PREFIXES: readonly string[] = [
+const REQUEST_BANNED_PREFIXES: readonly string[] = [
   'https://realm.risuai.net',
   'https://risuai.net',
   'https://risuai.xyz',

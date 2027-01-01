@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { prepareTriggers } from '../../src/interpreter/dispatcher.js';
 import { createTriggerDispatcher } from '../../src/state/trigger-dispatch.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
-import type { RisuPayload } from '../../src/core/payload/index.js';
+import type { RisuPayload } from '../../src/core/payload/types.js';
 
 describe('output lifecycle order', () => {
   test('stores editOutput result before structured output trigger reads chat', async () => {

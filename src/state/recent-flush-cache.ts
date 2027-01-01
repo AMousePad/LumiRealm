@@ -23,11 +23,3 @@ export function getRecentFlush(chatId: string): Record<string, string | null> | 
 export function invalidateRecentFlush(chatId: string): void {
   cache.delete(chatId);
 }
-
-export function resetRecentFlushCache(): void {
-  cache.clear();
-}
-
-export function recentFlushCacheStats(): { size: number } {
-  return { size: cache.size };
-}

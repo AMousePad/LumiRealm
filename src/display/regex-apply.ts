@@ -1,6 +1,6 @@
 import type { NativeRegexAction } from './regex-actions.js';
 
-export type FeRegexMode = 'none' | 'find' | 'raw' | 'after' | 'escaped';
+type FeRegexMode = 'none' | 'find' | 'raw' | 'after' | 'escaped';
 
 export interface FeRegexScript {
   readonly id: string;

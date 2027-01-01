@@ -8,7 +8,7 @@ import {
   mergeSettings,
   type RisuCompatSettings,
 } from './settings-store.js';
-export interface SafeConnectionDTO {
+interface SafeConnectionDTO {
   readonly id: string;
   readonly name: string;
   readonly provider: string;

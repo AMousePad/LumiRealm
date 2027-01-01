@@ -1323,8 +1323,6 @@ var init_import_formats = __esm(() => {
   init_png_chunks();
   init_png_card();
   init_json_card();
-  init_png_chunks();
-  init_json_card();
   ZIP_SIG = [80, 75, 3, 4];
   JPEG_SIG = [255, 216, 255];
 });
@@ -10205,7 +10203,6 @@ function mapLoreBookWithStats(entries, opts) {
 var init_lorebook2 = __esm(() => {
   init_lorebook_decorators();
   init_lorebook_hash();
-  init_lorebook_hash();
 });
 // src/interpreter/trigger-interpreter.ts
 function isImplementedTriggerEffect(type) {
@@ -12041,14 +12038,6 @@ var init_sidecar_restore = __esm(() => {
 // src/core/payload/types.ts
 var LUMIREALM_EXT_KEY = "lumirealm";
 
-// src/core/payload/index.ts
-var init_payload = () => {};
-
-// src/payload/types.ts
-var init_types2 = __esm(() => {
-  init_payload();
-});
-
 // src/state/image-journal-store.ts
 function createImageJournal(directory, idKey) {
   const path = (id) => `${directory}/${id}.json`;
@@ -12728,7 +12717,6 @@ var init_import = __esm(() => {
   init_character2();
   init_codec();
   init_sidecar_restore();
-  init_types2();
   init_image_journal();
   init_safe_log();
   logger = makeSafeLogger("import");
@@ -14123,7 +14111,6 @@ function createWorldBookOps(deps) {
   }
   return {
     syncModuleWorldBook,
-    deleteModuleWorldBookEverywhere,
     addWorldBookToCharacter,
     removeWorldBookFromCharacter,
     dispatchModuleArtifactInstall,
@@ -15006,7 +14993,6 @@ function buildDetachModulesPatch(current, moduleIds) {
 var logger2, logInfo2 = (msg) => logger2.info(msg), logDebug = (msg) => logger2.debug(msg), logWarn2 = (msg) => logger2.warn(msg), logError2 = (msg) => logger2.error(msg), SYNTHETIC_RISU_SPEC_VERSION = "";
 var init_lumirealm_character = __esm(() => {
   init_codec();
-  init_types2();
   init_risu_payload();
   init_own_character_edit();
   init_safe_log();
@@ -16929,6 +16915,12 @@ var init_handlers = __esm(() => {
   init_display();
   init_metadata();
   init_assets();
+});
+
+// src/risu-compat/index.ts
+var init_risu_compat = __esm(() => {
+  init_handlers();
+  init_registry();
 });
 
 // src/core/cbs/normalize.ts
@@ -20634,8 +20626,7 @@ function lookup(name) {
 }
 var table, initialised = false;
 var init_dispatch2 = __esm(() => {
-  init_handlers();
-  init_registry();
+  init_risu_compat();
   init_cbs();
   init_risu_macros();
   table = new Map;
@@ -21968,12 +21959,13 @@ var init_invocation = __esm(() => {
   init_local_lore();
 });
 
-// src/interpreter/runtime/compare.ts
-var init_compare = () => {};
 // src/interpreter/runtime/calc.ts
 var init_calc = __esm(() => {
   init_risu_helpers();
 });
+
+// src/interpreter/runtime/compare.ts
+var init_compare = () => {};
 
 // src/interpreter/runtime.ts
 var _logStateChanged, _logMake, _logTriggercode, _logRunLua, _logAlert, _logSetChat, _logSetFullChat, _logAddChat, _logLLMMain, _logAxLLMMain, _logFlush, _logLuaPrint, _logImageGen;
@@ -22000,7 +21992,6 @@ var init_runtime2 = __esm(() => {
   init_dispatch_context();
   init_chat_state();
   init_invocation();
-  init_compare();
   init_calc();
   init_compare();
   init_unsupported();
@@ -27803,7 +27794,7 @@ function flushNow() {
 ${lines.join(`
 `)}`);
 }
-var ENABLED, buckets, startedAt = 0, dirty = false, flushTimer = null, FLUSH_INTERVAL_MS = 5000, PANEL_TRACE;
+var ENABLED, buckets, startedAt = 0, dirty = false, flushTimer = null, FLUSH_INTERVAL_MS = 5000;
 var init_perf = __esm(() => {
   ENABLED = (() => {
     try {
@@ -27816,13 +27807,6 @@ var init_perf = __esm(() => {
     emitLine("[lumirealm perf] instrumentation ENABLED (RISU_COMPAT_PERF=1)");
   }
   buckets = new Map;
-  PANEL_TRACE = (() => {
-    try {
-      return globalThis.process?.env?.LUMIVERSE_PANEL_TRACE === "1";
-    } catch {
-      return false;
-    }
-  })();
 });
 
 // src/state/toggle-preferences.ts
@@ -32145,7 +32129,7 @@ function createRepairOrchestrator(deps) {
       elapsedMs: Date.now() - t0
     };
   }
-  return { forceRetranslateAll, scrubDanglingModuleRefs, applyRepair };
+  return { applyRepair };
 }
 var init_repair_orchestrator = __esm(() => {
   init_codec();
@@ -33089,7 +33073,6 @@ function createMassMigrationsRunner(deps) {
     currentModuleSchemaVersion,
     translatorMigrationChecked,
     getMissingPermissions,
-    moduleStorage,
     listModules,
     readModuleEnvelope,
     listLumirealmCharacters,
@@ -37856,7 +37839,6 @@ var init_backend4 = __esm(() => {
     log: log7,
     errMsg
   });
-  worldBookOps.deleteModuleWorldBookEverywhere;
   assetTriggerMutate = createAssetTriggerMutate({
     readLumirealm: (charId, userId) => readLumirealm(charactersApi(), charId, userId),
     updateLumirealm: (charId, userId, fn) => updateLumirealm(charactersApi(), charId, userId, fn),
@@ -37915,8 +37897,6 @@ var init_backend4 = __esm(() => {
   invalidateActiveForCharacter = characterModuleAttach.invalidateActiveForCharacter;
   charactersAttachedTo = characterModuleAttach.charactersAttachedTo;
   syncModuleWorldBook = worldBookOps.syncModuleWorldBook;
-  worldBookOps.addWorldBookToCharacter;
-  worldBookOps.removeWorldBookFromCharacter;
   lorebookImporter = createLorebookImporter({
     readLumirealm: (characterId, userId) => readLumirealm(charactersApi(), characterId, userId),
     createWorldBook: (input, userId) => spindle.world_books.create(input, userId),
@@ -37976,7 +37956,6 @@ var init_backend4 = __esm(() => {
     currentModuleSchemaVersion: CURRENT_MODULE_SCHEMA_VERSION,
     translatorMigrationChecked,
     getMissingPermissions,
-    moduleStorage,
     listModules: (userId) => listModules(moduleStorage(), userId),
     readModuleEnvelope: (userId, moduleId) => readEnvelope(moduleStorage(), userId, moduleId),
     listLumirealmCharacters: async (userId) => {
@@ -38075,8 +38054,6 @@ var init_backend4 = __esm(() => {
     log: log7,
     errMsg
   });
-  repairOrchestrator.forceRetranslateAll;
-  repairOrchestrator.scrubDanglingModuleRefs;
   applyRepair = repairOrchestrator.applyRepair;
   viewerPushDeps = {
     assembleCharacter: (characterId, userId) => viewerAssembly.assembleCharacter(characterId, userId),

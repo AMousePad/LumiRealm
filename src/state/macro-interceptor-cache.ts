@@ -106,6 +106,3 @@ export function resetMacroInterceptorCache(): void {
 export function macroInterceptorCacheStats(): { size: number; hits: number; misses: number } {
   return { size: cache.size, hits: hitCount, misses: missCount };
 }
-
-export const MACRO_INTERCEPTOR_CACHE_TTL_MS = TTL_MS;
-export const MACRO_INTERCEPTOR_CACHE_MAX = MAX_ENTRIES;

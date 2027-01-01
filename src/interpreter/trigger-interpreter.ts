@@ -15,7 +15,7 @@ export interface InterpretOpts {
   readonly stepBudget?: number;
 }
 
-export class TriggerBudgetExceededError extends Error {
+class TriggerBudgetExceededError extends Error {
   constructor(budget: number) {
     super(`trigger interpreter exceeded step budget (${budget})`);
     this.name = 'TriggerBudgetExceededError';

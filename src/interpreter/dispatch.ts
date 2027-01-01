@@ -1,12 +1,5 @@
-import type { LumirealmCharacterData, StoredRisuCard } from '../payload/types.js';
+import type { LumirealmCharacterData, StoredRisuCard } from '../core/payload/types.js';
 import type { RisuBinding } from './runtime.js';
-
-
-export interface SpindleEventShape {
-  readonly chatId?: string;
-  readonly characterId?: string;
-  readonly [k: string]: unknown;
-}
 
 export const GENERATION_ENDED_BINDINGS: readonly RisuBinding[] = [
   'output',

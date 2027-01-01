@@ -28,13 +28,13 @@ function removeChatScopeStyle(): void {
 
 // Frontend bg-HTML orchestrator. One mount per chat.
 
-export interface BgHtmlMessage {
+interface BgHtmlMessage {
   readonly type: "render_bg_html";
   readonly chatId: string;
   readonly bgHtml: string;
 }
 
-export interface BgHtmlClearMessage {
+interface BgHtmlClearMessage {
   readonly type: "clear_bg_html";
   readonly chatId: string;
 }

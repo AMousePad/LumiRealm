@@ -1,7 +1,6 @@
-
 import type { TriggerScript } from '../core/schemas/index.js';
 import { prepareTriggerEntries } from '../core/mappers/triggers.js';
-import type { RisuPayload } from '../core/payload/index.js';
+import type { RisuPayload } from '../core/payload/types.js';
 import {
   makeRisuTriggerRuntime,
 } from './runtime.js';
@@ -43,7 +42,7 @@ export function makeDispatcherScriptNS(execute: LuaExecutor = async () => { thro
   };
 }
 
-export interface TriggerRtOpts {
+interface TriggerRtOpts {
   readonly displayMode: boolean;
   readonly lowLevelAccess: boolean;
   readonly binding: RisuBinding;

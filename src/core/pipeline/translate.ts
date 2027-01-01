@@ -2,7 +2,7 @@ import { readCharx } from "../charx/reader.js";
 import { base64ToBytes } from "../../util/base64.js";
 import { parseRisuModule } from "../schemas/parse.js";
 import { mapCharacter } from "../mappers/character.js";
-import { mapLoreBook, mapLoreBookWithStats } from "../mappers/lorebook.js";
+import { mapLoreBookWithStats } from "../mappers/lorebook.js";
 import { mapRegex, type AtAtAction } from "../mappers/regex.js";
 import { analyzeTriggers } from "../mappers/triggers.js";
 import { newUuid, nowMs } from "../mappers/util.js";
@@ -29,7 +29,7 @@ function regexFolder(label: string, name: string): string {
   return `${label} — ${name}`.slice(0, 80);
 }
 
-export type TranslateMode = "full" | "walking-skeleton" | "diagnostic";
+type TranslateMode = "full" | "walking-skeleton" | "diagnostic";
 
 export interface TranslateCharxOptions {
   readonly sourceId?: string;
@@ -251,7 +251,6 @@ export function translateFromCharxBundle(
     const lbResult = mapLoreBookWithStats(allLoreEntries, { worldBookId: wbId, now, uuid });
     worldBookEntries = lbResult.entries;
     decoratorStats = lbResult.decoratorStats;
-    void mapLoreBook; // re-export referenced from elsewhere; keep import live
   }
 
   const finalCharacter = charMap.character;
@@ -573,7 +572,7 @@ function inferMimeFromExt(ext: string, uri: string): string {
   }
 }
 
-export function extractCharacterBookEntries(
+function extractCharacterBookEntries(
   raw: unknown,
   issues: { path: string; message: string }[],
 ): LoreBook[] {

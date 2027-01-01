@@ -14,7 +14,7 @@ import {
   type FetchedWorldBook,
   type LumiSideRegex,
 } from '../../src/state/viewer-data.js';
-import type { LumirealmCharacterData, StoredRegexScript } from '../../src/payload/types.js';
+import type { LumirealmCharacterData, StoredRegexScript } from '../../src/core/payload/types.js';
 import type { ModuleEnvelope } from '../../src/state/modules-store.js';
 import { MODULE_SCHEMA_VERSION } from '../../src/state/modules-store.js';
 

@@ -1,6 +1,6 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { LumirealmCharacterData, AssetIndexEntry, StoredRisuCard } from '../payload/types.js';
+import type { LumirealmCharacterData, AssetIndexEntry, StoredRisuCard } from '../core/payload/types.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { AttachedModuleForRuntime } from './lumirealm-character.js';
 import { resolveEffectiveModuleIds } from './modules-store.js';
@@ -9,7 +9,7 @@ import { moduleLorebooksForCard } from './lorebook-fetch.js';
 import { recordToggleDefaults } from './preset-toggle-values.js';
 import { loadLocalToggles } from './local-toggles.js';
 
-export interface ReadLumirealmResult {
+interface ReadLumirealmResult {
   readonly character: { readonly id: string; readonly name?: string; readonly image_id?: string | null; readonly world_book_ids?: readonly string[]; readonly extensions?: Readonly<Record<string, unknown>> };
   readonly data: LumirealmCharacterData | null;
   readonly risuai: Readonly<Record<string, unknown>>;

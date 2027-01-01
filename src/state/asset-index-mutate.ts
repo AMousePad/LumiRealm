@@ -2,10 +2,10 @@
 // Characters use multi-source entries (imageIds[]); modules use single-source (imageId).
 // Character add appends to imageIds; module add replaces. Rename and delete are idempotent.
 
-import type { AssetIndexEntry } from '../payload/types.js';
+import type { AssetIndexEntry } from '../core/payload/types.js';
 
 /** Module-side asset entry shape (single-source per Risu module). */
-export interface ModuleAssetRef {
+interface ModuleAssetRef {
   readonly imageId: string;
   readonly ext?: string;
   readonly bytes?: number;

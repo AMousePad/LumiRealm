@@ -6,7 +6,7 @@ import {
   type CreateLumiInterceptorsDeps,
 } from '../../src/interceptors/lumi-hooks.js';
 import type { ActiveCard } from '../../src/interpreter/dispatch.js';
-import type { StoredRisuCard } from '../../src/payload/types.js';
+import type { StoredRisuCard } from '../../src/core/payload/types.js';
 import { DEFAULT_SETTINGS } from '../../src/state/settings-store.js';
 import { resetMacroInterceptorCache } from '../../src/state/macro-interceptor-cache.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';

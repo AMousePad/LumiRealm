@@ -10,7 +10,7 @@ import { isRisuPresetBytes, decodeRisuPreset } from '../core/preset/risup-decode
 import { translateRisuPreset } from '../core/preset/risup-translator.js';
 import { runPresetRegexExclusive, suspendedPresetRule } from '../state/preset-regex-activation.js';
 
-export interface RealmBackendLog {
+interface RealmBackendLog {
   info(msg: string): void;
   warn(msg: string): void;
   error(msg: string): void;

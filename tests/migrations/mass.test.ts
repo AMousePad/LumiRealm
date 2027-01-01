@@ -29,7 +29,6 @@ function makeRunner(
     currentModuleSchemaVersion: 16,
     translatorMigrationChecked: checked,
     getMissingPermissions: () => [],
-    moduleStorage: () => ({}) as never,
     listModules: async () => [],
     readModuleEnvelope: async () => null,
     listLumirealmCharacters: async () => [{

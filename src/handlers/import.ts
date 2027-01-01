@@ -10,7 +10,7 @@ export interface PendingImportCompletion {
   ownerUserId: string;
 }
 
-export type OperationPhase = 'started' | 'progress' | 'done' | 'error';
+type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
 export interface ImportHandlerDeps {
   readonly pendingImportCompletions: Map<string, PendingImportCompletion>;

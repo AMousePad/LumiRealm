@@ -3,7 +3,7 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 import type {
   AssetIndexEntry,
   LumirealmCharacterData,
-} from '../payload/types.js';
+} from '../core/payload/types.js';
 import type { ModuleEnvelope } from './modules-store.js';
 import type { FrontendToBackend } from '../types/messages.js';
 import {
@@ -35,12 +35,12 @@ function setMapKey(map: Record<string, string>, name: string, id: string): void 
   if (stem !== name && !(stem in map)) map[stem] = id;
 }
 
-export type AssetMutationMessage =
+type AssetMutationMessage =
   | Extract<FrontendToBackend, { type: 'add_assets' }>
   | Extract<FrontendToBackend, { type: 'rename_asset' }>
   | Extract<FrontendToBackend, { type: 'delete_assets' }>;
 
-export interface AssetMutationResultStats {
+interface AssetMutationResultStats {
   readonly ok: boolean;
   readonly reason?: string;
   /** delete_assets only. Entries actually present and removed. */

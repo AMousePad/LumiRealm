@@ -96,7 +96,7 @@ function sanitizeNode(node: Node): void {
   for (const child of Array.from(node.childNodes)) sanitizeNode(child);
 }
 
-export function captureDomSnapshot(includeChatData: boolean): string | null {
+function captureDomSnapshot(includeChatData: boolean): string | null {
   if (!includeChatData) return null;
   const fragments: string[] = [];
   const seen = new WeakSet<Element>();
@@ -115,12 +115,12 @@ export function captureDomSnapshot(includeChatData: boolean): string | null {
   return fragments.length > 0 ? fragments.join('\n\n') : null;
 }
 
-export interface StylesheetCapture {
+interface StylesheetCapture {
   readonly source: string;
   readonly css: string;
 }
 
-export function captureStylesheets(): readonly StylesheetCapture[] {
+function captureStylesheets(): readonly StylesheetCapture[] {
   const out: StylesheetCapture[] = [];
   for (let i = 0; i < document.styleSheets.length; i++) {
     const sheet = document.styleSheets[i];

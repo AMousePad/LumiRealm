@@ -11,7 +11,7 @@ import {
   type RealmBackendHandle,
 } from './realm/backend.js';
 import type { RealmBackendToFrontend } from './realm/messages.js';
-import type { StoredRisuCard } from './payload/types.js';
+import type { StoredRisuCard } from './core/payload/types.js';
 import { CURRENT_CHARACTER_SCHEMA_VERSION } from './migrations/character.js';
 import { CURRENT_MODULE_SCHEMA_VERSION } from './migrations/module.js';
 import { type UserStorageLike } from './payload/installer.js';
@@ -1268,7 +1268,6 @@ const worldBookOps = createWorldBookOps({
   log,
   errMsg,
 });
-void worldBookOps.deleteModuleWorldBookEverywhere;
 
 const assetTriggerMutate = createAssetTriggerMutate({
   readLumirealm: (charId, userId) => readLumirealm(charactersApi(), charId, userId),
@@ -1326,8 +1325,6 @@ const detachModuleFromAllCharacters = characterModuleAttach.detachModuleFromAllC
 const invalidateActiveForCharacter = characterModuleAttach.invalidateActiveForCharacter;
 const charactersAttachedTo = characterModuleAttach.charactersAttachedTo;
 const syncModuleWorldBook = worldBookOps.syncModuleWorldBook;
-void worldBookOps.addWorldBookToCharacter;
-void worldBookOps.removeWorldBookFromCharacter;
 
 const lorebookImporter = createLorebookImporter({
   readLumirealm: (characterId, userId) => readLumirealm(charactersApi(), characterId, userId),
@@ -1397,7 +1394,6 @@ const massMigrations = createMassMigrationsRunner({
   currentModuleSchemaVersion: CURRENT_MODULE_SCHEMA_VERSION,
   translatorMigrationChecked,
   getMissingPermissions,
-  moduleStorage,
   listModules: (userId) => listModuleStore(moduleStorage(), userId),
   readModuleEnvelope: (userId, moduleId) => readModuleEnvelope(moduleStorage(), userId, moduleId),
   listLumirealmCharacters: async (userId) => {
@@ -1509,8 +1505,6 @@ const repairOrchestrator = createRepairOrchestrator({
   log,
   errMsg,
 });
-void repairOrchestrator.forceRetranslateAll;
-void repairOrchestrator.scrubDanglingModuleRefs;
 const applyRepair = repairOrchestrator.applyRepair;
 
 

@@ -5,7 +5,7 @@ import {
   type OrphanDetectDeps,
 } from './orphan-detect.js';
 
-export interface DeletedWhileOffReport {
+interface DeletedWhileOffReport {
   readonly characterIds: readonly string[];
   readonly moduleIds: readonly string[];
 }

@@ -1,10 +1,10 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { AssetIndexEntry } from '../payload/types.js';
+import type { AssetIndexEntry } from '../core/payload/types.js';
 import type { OrphanDetectDeps } from './orphan-detect.js';
 import type { JournalStorage, ImageJournalFile } from './image-journal.js';
 import type { ModuleEnvelope, ModuleIndexEntry } from './modules-store.js';
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import {
   appendImageIdsToJournal,
   listImageJournalCharacterIds,
@@ -15,7 +15,7 @@ import {
   readModuleImageJournalFile,
 } from './module-image-journal.js';
 
-export function collectStoredCardImageIds(
+function collectStoredCardImageIds(
   avatarId: string | null,
   card: { asset_index: Readonly<Record<string, AssetIndexEntry>>; emotion_index: Readonly<Record<string, AssetIndexEntry>> },
 ): readonly string[] {

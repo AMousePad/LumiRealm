@@ -1,13 +1,13 @@
 import type { ModuleUploadControl } from '../state/module-upload.js';
 import type { ModuleEnvelope } from '../state/modules-store.js';
-import type { LumirealmCharacterData, LumirealmUserOverrides } from '../payload/types.js';
+import type { LumirealmCharacterData, LumirealmUserOverrides } from '../core/payload/types.js';
 import type { SpindleCharactersApi } from '../state/lumirealm-character.js';
 import type { OrphanDetectDeps } from '../state/orphan-detect.js';
 import { buildLiveImageIdSet } from '../state/orphan-detect.js';
 import type { Handler } from './types.js';
 import { completeRegexInstall } from '../migrations/install-coordinator.js';
 
-export type OperationPhase = 'started' | 'progress' | 'done' | 'error';
+type OperationPhase = 'started' | 'progress' | 'done' | 'error';
 
 export interface ModuleHandlerDeps {
   readonly worldBookIdsByCharacter: Map<string, readonly string[]>;

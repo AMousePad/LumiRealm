@@ -10,7 +10,7 @@ import { makeSafeLogger } from '../util/safe-log.js';
 
 const log = makeSafeLogger('atActions.runForPhase');
 
-export type AtAtActionKind =
+type AtAtActionKind =
   | 'replace'
   | 'emo'
   | 'inject'

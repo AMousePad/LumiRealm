@@ -24,7 +24,7 @@ export function makeArray(arr: readonly unknown[]): string {
 
 // Risu source: util.ts (sfc32) and 1101-1115 (pickHashRand).
 
-export function sfc32(a: number, b: number, c: number, d: number): () => number {
+function sfc32(a: number, b: number, c: number, d: number): () => number {
   return function () {
     a |= 0; b |= 0; c |= 0; d |= 0;
     const t = ((a + b) | 0) + d | 0;

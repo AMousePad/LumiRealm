@@ -1,4 +1,3 @@
-
 const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04] as const; // PK\x03\x04
 const JPEG_SOI = [0xff, 0xd8, 0xff] as const;
 const JPEG_EOI = [0xff, 0xd9] as const;
@@ -30,25 +29,4 @@ export function findJpegZipBoundary(data: Uint8Array): number {
 
 export function isZipArchive(data: Uint8Array): boolean {
   return startsWith(data, ZIP_LOCAL_HEADER);
-}
-
-export function stripPolyglot(data: Uint8Array): Uint8Array {
-  if (isZipArchive(data)) return data;
-  const off = findJpegZipBoundary(data);
-  if (off < 0) {
-    throw new PolyglotNotFoundError(data);
-  }
-  return data.subarray(off);
-}
-
-export class PolyglotNotFoundError extends Error {
-  readonly firstBytes: string;
-  constructor(data: Uint8Array) {
-    const hex = Array.from(data.subarray(0, 8))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join(" ");
-    super(`not a ZIP or JPEG+ZIP polyglot (first bytes: ${hex})`);
-    this.name = "PolyglotNotFoundError";
-    this.firstBytes = hex;
-  }
 }

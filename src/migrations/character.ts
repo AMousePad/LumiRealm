@@ -17,7 +17,7 @@ import {
   type AssetIndexEntry,
   type LumirealmCharacterData,
   type StoredRegexScript,
-} from '../payload/types.js';
+} from '../core/payload/types.js';
 import { buildAssetIndexes } from '../payload/import.js';
 import {
   neutralizeUncompilableRegex,

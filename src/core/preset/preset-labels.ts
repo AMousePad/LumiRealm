@@ -22,7 +22,7 @@ export interface PresetLabelPrompt {
   readonly user: string;
 }
 
-export interface PresetLabelGenerateRequest {
+interface PresetLabelGenerateRequest {
   readonly system: string;
   readonly user: string;
   readonly connectionId: string;

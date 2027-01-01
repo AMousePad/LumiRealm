@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { buildEvaluatorContext, evaluate } from '../../src/interpreter/evaluator/index.js';
+import { buildEvaluatorContext } from '../../src/interpreter/evaluator/context.js';
+import { evaluate } from '../../src/interpreter/evaluator/scanner.js';
 
 function context(description = '') {
   return buildEvaluatorContext({

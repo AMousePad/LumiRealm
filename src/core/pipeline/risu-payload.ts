@@ -69,7 +69,7 @@ export function extractAdditionalAssets(
 
 // CCSv3 cards put emotion images inline in `data.assets[]` with `type:emotion`.
 // Risu's reader emits these into the same emotion store as v2's risuai.emotions.
-export function extractV3EmotionAssets(
+function extractV3EmotionAssets(
   assets: readonly unknown[],
 ): RisuAsset[] {
   const out: RisuAsset[] = [];

@@ -1,6 +1,6 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { LumirealmCharacterData } from '../payload/types.js';
+import type { LumirealmCharacterData } from '../core/payload/types.js';
 import type { ModuleEnvelope, ModuleIndexEntry, UserStorageLike as ModuleStorageLike } from '../state/modules-store.js';
 import {
   readMigrationState,
@@ -17,7 +17,6 @@ export interface MassMigrationsDeps {
   // Snapshot of unfulfilled REQUIRED_PERMISSIONS. Mass migration is skipped
   // entirely when non-empty so partial-permission states never mass-fail rows.
   readonly getMissingPermissions: () => readonly string[];
-  readonly moduleStorage: () => ModuleStorageLike;
   readonly listModules: (userId: string) => Promise<readonly ModuleIndexEntry[]>;
   readonly readModuleEnvelope: (userId: string, moduleId: string) => Promise<ModuleEnvelope | null>;
   readonly listLumirealmCharacters: (userId: string) => Promise<readonly {
@@ -72,7 +71,6 @@ export function createMassMigrationsRunner(deps: MassMigrationsDeps): MassMigrat
     currentModuleSchemaVersion,
     translatorMigrationChecked,
     getMissingPermissions,
-    moduleStorage,
     listModules,
     readModuleEnvelope,
     listLumirealmCharacters,
@@ -178,7 +176,6 @@ export function createMassMigrationsRunner(deps: MassMigrationsDeps): MassMigrat
         : `Updated ${processed - failed}/${processed} (${failed} failed, will retry next start)`,
       1,
     );
-    void moduleStorage;
   }
 
   async function runMassCharacterMigrationIfNeeded(userId: string): Promise<void> {

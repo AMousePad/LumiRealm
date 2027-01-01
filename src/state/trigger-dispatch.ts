@@ -28,5 +28,3 @@ export function createTriggerDispatcher(deps: TriggerDispatcherDeps) {
     dispatchButtonClick: (chatId: string, value: string, _buttonId: string | undefined, userId: string | undefined, sessionId?: string) => manual(chatId, { kind: 'button', value }, userId, sessionId),
   };
 }
-
-export type TriggerDispatcher = ReturnType<typeof createTriggerDispatcher>;

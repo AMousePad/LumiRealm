@@ -3,7 +3,7 @@ import { TranslationError } from "../errors.js";
 import { findJpegZipBoundary } from './polyglot.js';
 
 
-export interface ZipEntry {
+interface ZipEntry {
   readonly name: string;
   readonly data: Uint8Array;
 }

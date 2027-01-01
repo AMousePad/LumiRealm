@@ -1754,6 +1754,12 @@ var init_handlers = __esm(() => {
   init_assets();
 });
 
+// src/risu-compat/index.ts
+var init_risu_compat = __esm(() => {
+  init_handlers();
+  init_registry();
+});
+
 // src/core/cbs/normalize.ts
 function normalizeMacroName(raw) {
   let out = "";
@@ -9266,8 +9272,7 @@ function lookup(name) {
 }
 var table, initialised = false;
 var init_dispatch = __esm(() => {
-  init_handlers();
-  init_registry();
+  init_risu_compat();
   init_cbs();
   init_risu_macros();
   table = new Map;

@@ -50,7 +50,7 @@ import {
   LUMIREALM_EXT_KEY,
   type LumirealmCharacterData,
   type RisuPayload,
-} from '../../src/payload/types.js';
+} from '../../src/core/payload/types.js';
 
 // ─── Mocks ──────────────────────────────────────────────────────────────
 

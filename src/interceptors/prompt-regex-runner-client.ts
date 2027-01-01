@@ -193,5 +193,3 @@ export function createPromptRegexRunnerClient(deps: RunnerClientDeps) {
 
   return { dispatch, warmUp };
 }
-
-export type PromptRegexRunnerClient = ReturnType<typeof createPromptRegexRunnerClient>;

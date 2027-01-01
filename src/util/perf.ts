@@ -86,44 +86,7 @@ export function perfRecord(name: string, ms: number, subs?: Record<string, numbe
   dirty = true;
 }
 
-export function perfBump(name: string, subs?: Record<string, number>): void {
-  if (!ENABLED) return;
-  ensureTimer();
-  const b = getBucket(name);
-  b.count += 1;
-  if (subs) for (const k in subs) b.subs[k] = (b.subs[k] ?? 0) + subs[k]!;
-  dirty = true;
-}
-
-const PANEL_TRACE: boolean = (() => {
-  try {
-    return (globalThis as { process?: { env?: Record<string, string | undefined> } })
-      .process?.env?.LUMIVERSE_PANEL_TRACE === "1";
-  } catch {
-    return false;
-  }
-})();
-
-const PANEL_MARKERS = ["★■", "🦶", "★OMEGA★", "data-lr-style-wrap", "data-risu-island", "sys-panel", "status-panel"];
-
-export function panelTrace(stage: string, content: string): void {
-  if (!PANEL_TRACE) return;
-  const found: string[] = [];
-  let firstIdx = -1;
-  for (const m of PANEL_MARKERS) {
-    const i = content.indexOf(m);
-    if (i >= 0) {
-      found.push(m);
-      if (firstIdx < 0 || i < firstIdx) firstIdx = i;
-    }
-  }
-  const slice = firstIdx >= 0
-    ? content.slice(Math.max(0, firstIdx - 50), firstIdx + 140)
-    : content.slice(0, 140);
-  emitLine(`[panel-trace] ${stage} len=${content.length} markers=[${found.join(",")}] slice=${JSON.stringify(slice)}`);
-}
-
-export function flushNow(): void {
+function flushNow(): void {
   if (!ENABLED || buckets.size === 0) return;
   dirty = false;
   const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);

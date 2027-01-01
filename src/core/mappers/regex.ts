@@ -85,7 +85,7 @@ export function getRegexMatchActions(
   return actions;
 }
 
-export function needsAtActionRuntime(
+function needsAtActionRuntime(
   directAction: AtAtAction["action"] | null,
   flagActions: readonly string[],
 ): boolean {

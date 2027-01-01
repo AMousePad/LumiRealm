@@ -3,7 +3,7 @@ import type { LumirealmFetchResult } from './lumirealm-character.js';
 import type { parseDirectLorebook } from '../payload/lorebook-direct-import.js';
 import type { mapLoreBook } from '../core/mappers/lorebook.js';
 
-export type ImportLorebookMsg = Extract<FrontendToBackend, { type: 'import_lorebook' }>;
+type ImportLorebookMsg = Extract<FrontendToBackend, { type: 'import_lorebook' }>;
 
 export interface LorebookImporterDeps {
   readonly readLumirealm: (

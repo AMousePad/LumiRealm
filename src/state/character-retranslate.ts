@@ -9,7 +9,7 @@ import {
 } from '../payload/codec.js';
 import { buildAssetIndexes } from '../payload/import.js';
 import { projectCharacterRegexScripts } from '../payload/character-regex-projection.js';
-import type { LumirealmCharacterData, StoredRegexScript } from '../payload/types.js';
+import type { LumirealmCharacterData, StoredRegexScript } from '../core/payload/types.js';
 
 export type CharacterRetranslateResult =
   | { readonly kind: 'retranslated'; readonly data: LumirealmCharacterData }

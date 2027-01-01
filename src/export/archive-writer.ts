@@ -3,7 +3,7 @@ import { extractPngTextChunks } from '../realm/import-formats/png-chunks.js';
 type ImageType = 'JPEG' | 'PNG' | 'GIF' | 'BMP' | 'AVIF' | 'WEBP' | 'Unknown';
 
 /** Port of Risu's getImageType. Drives the x_meta `type` field. */
-export function getImageType(a: Uint8Array): ImageType {
+function getImageType(a: Uint8Array): ImageType {
   if (a.length < 12) return 'Unknown';
   if (a[0] === 0xff && a[1] === 0xd8 && a[a.length - 2] === 0xff && a[a.length - 1] === 0xd9) return 'JPEG';
   if (a[0] === 0x89 && a[1] === 0x50 && a[2] === 0x4e && a[3] === 0x47 &&
