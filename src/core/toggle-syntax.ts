@@ -1,6 +1,3 @@
-// Direct port of Risu parseToggleSyntax.
-
-/** Owner id of the toggles a character brings itself: this prefix and the character id. Any other owner is a module. */
 export const CHARACTER_TOGGLE_OWNER = 'character:';
 
 interface SidebarToggleGroup {
@@ -118,7 +115,6 @@ export function parseToggleSyntax(template: string | null | undefined): SidebarT
   }
 }
 
-/** Values Risu reads for toggles the user never touched, keyed by variable name. */
 export function toggleDefaults(template: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const toggle of parseToggleSyntax(template)) {

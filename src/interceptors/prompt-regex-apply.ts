@@ -188,7 +188,6 @@ export async function applyPromptRegexToArray(
   if (scripts.length === 0) return { changed: false };
   const timing = onRuleTiming ? { onRuleTiming } : {};
 
-  // Build the depth frame from genuine chat-history turns only
   const hasHistoryFlag = messages.some(
     (m) => (m as { __isChatHistory?: boolean }).__isChatHistory === true,
   );
@@ -213,16 +212,8 @@ export async function applyPromptRegexToArray(
   const historyPositionByIndex = hasRepeatBack
     ? new Map<number, number>()
     : null;
-  // Per-message Risu chat index: history turns are 0-based in chat-history order
-  // (Risu's editprocess loop `index`). Non-history blocks
-  // (system / WI / preset depth injections) have no message context → -1.
-  //
-  // GREETING FRAME-SHIFT: the host tags the greeting as
-  // chat-history (it's message[0], __isChatHistory), so it's historyIndices[0]. Risu
-  // EXCLUDES the greeting from chat.message[] and processes it at chatID=-1,
-  // with the first REAL turn at index 0. So the
-  // Risu index is the history position MINUS 1 (greeting pos 0 → -1, first real → 0),
-  // matching the editInput path's `userIdx - 1`. The evaluator clamps at -1.
+  // The host tags the greeting as chat history, but Risu counts from the first message after it. Blocks
+  // outside the history get -1.
   const risuIndexByArrayIndex = new Map<number, number>();
   for (let pos = 0; pos < historyIndices.length; pos++) {
     depthByIndex.set(historyIndices[pos]!, historyIndices.length - 1 - pos);
@@ -230,13 +221,6 @@ export async function applyPromptRegexToArray(
     risuIndexByArrayIndex.set(historyIndices[pos]!, pos - 1);
   }
 
-  // Per-message macro frame: Risu resolves {{chatindex}}/{{role}} per message
-  // (matcherArg.chatID, cbsConditions.chatRole). A single
-  // fixed evalTemplate would stamp the last message's index/role on every message.
-  // Only genuine chat-history messages get a role override (Risu's editprocess sees
-  // only 'user'/'char'); non-history blocks (system/WI/preset depth) carry no message
-  // context → index -1, role unset → {{role}} resolves "null" (Risu chatID=-1 path),
-  // not a blanket "char".
   const evalTemplateFor =
     (msgIndex: number, role: 'user' | 'assistant' | undefined) =>
     (text: string): string =>
@@ -253,9 +237,8 @@ export async function applyPromptRegexToArray(
     const placement = placementForRole(msg.role);
     const depth = depthByIndex.get(i);
     const risuIdx = risuIndexByArrayIndex.has(i) ? risuIndexByArrayIndex.get(i)! : -1;
-    // Role override only for REAL history turns (risuIdx >= 0), where Risu threads
-    // cbsConditions.chatRole = msg.role. The greeting (risuIdx -1, Risu chatID=-1, no
-    // chatRole) and non-history blocks carry no role → {{role}} resolves "null".
+    // Risu sets chatRole only for real history turns. The greeting and other blocks resolve {{role}} to
+    // "null".
     const evalTemplate = evalTemplateFor(
       risuIdx,
       risuIdx >= 0 && msg.role !== 'system' ? msg.role : undefined,

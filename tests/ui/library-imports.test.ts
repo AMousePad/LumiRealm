@@ -77,7 +77,6 @@ afterEach(() => { restoreTimeouts(); overlay.destroy(); lib.panel.destroy(); clo
 const realTimers = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
 const restoreTimeouts = (): void => { globalThis.setTimeout = realTimers.set; globalThis.clearTimeout = realTimers.clear; };
 
-/** Holds back long timers so a test can run the pending ones of a given delay. */
 function fakeTimeouts(): { fire(ms: number): void; count(ms: number): number } {
   const held = new Map<unknown, { ms: number; run: () => void }>();
   const pending = (ms: number) => [...held].filter(([, timer]) => timer.ms === ms);
@@ -98,7 +97,6 @@ function fakeTimeouts(): { fire(ms: number): void; count(ms: number): number } {
   };
 }
 
-/** Same order as the extension: the progress window first, then the library. */
 function push(msg: BackendToFrontend): void {
   overlay.handleBackendMessage(msg);
   lib.push(msg);
@@ -259,7 +257,6 @@ describe.each([...KINDS])('$kind upload', ({ kind, label, busy, file, request })
   test('a finished upload no longer offers the local cancel', async () => {
     const current = await upload(label, fileOf(file));
     expect(button('Cancel', dialog()).hidden).toBe(false);
-    // Every byte can be on the wire before the host confirms it.
     current.options.onProgress(4, 4);
     expect(button('Cancel', dialog()).hidden).toBe(false);
     finishUpload(current);

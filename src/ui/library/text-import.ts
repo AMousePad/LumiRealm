@@ -15,7 +15,6 @@ const SILENCE_MS = 120_000;
 export interface TextImport {
   isRunning(): boolean;
   pick(): Promise<void>;
-  /** Shows the backend's answer and frees the lock. */
   finish(text: string, ok: boolean): void;
   destroy(): void;
 }

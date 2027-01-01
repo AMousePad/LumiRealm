@@ -1,5 +1,3 @@
-// Pure projections from lumirealm character data or module envelope to ViewerData wire shape.
-
 import type {
   ViewerAssetEntry,
   ViewerData,
@@ -70,7 +68,6 @@ export interface FetchedWorldBookEntry {
   readonly extensions?: Readonly<Record<string, unknown>> | null;
 }
 
-/** Reads a world book entry from the host's field names. Null without an id. */
 export function readWorldBookEntry(raw: Readonly<Record<string, unknown>>): FetchedWorldBookEntry | null {
   const { id, key, content, comment, disabled, constant, order_value: orderValue, priority, position, depth, extensions } = raw;
   if (typeof id !== 'string') return null;
@@ -122,14 +119,8 @@ export function buildCharacterViewerData(input: {
   extraCharacterRegex?: readonly LumiSideRegex[];
   fetchWarnings?: readonly string[];
   ts?: number;
-  /** Per-source-hash translation map from envelope.translations[lang].lorebook
-   *  AND any module-attached envelopes' translations[lang].lorebook merged. */
   translatedCommentBySourceHash?: ReadonlyMap<string, string>;
-  /** Pre-composed translated divider per world_book id. Empty/missing entries
-   *  leave the original groupName visible. */
   translatedGroupNameByWbId?: ReadonlyMap<string, string>;
-  /** wb-id -> attached module envelope id. Populated for groups whose lore
-   *  comes from an attached module (vs the character's own world_book). */
   moduleIdByWbId?: ReadonlyMap<string, string>;
 }): ViewerData {
   const triggers: ViewerTriggerEntry[] = [];
@@ -150,7 +141,7 @@ export function buildCharacterViewerData(input: {
       ...(entry.ext !== undefined ? { ext: entry.ext } : {}),
     });
   }
-  assets.sort((a, b) => a.name.localeCompare(b.name)); // stable order for the UI
+  assets.sort((a, b) => a.name.localeCompare(b.name));
 
   const backgroundHtml = pickBackgroundHtmlForViewer(input.data);
 
@@ -198,7 +189,6 @@ export function buildCharacterViewerData(input: {
   };
 }
 
-// Risu-faithful order. User-added entries (no arrayIndex) sort last by orderValue.
 function sortLorebookEntries(entries: ViewerLorebookEntry[]): void {
   entries.sort((a, b) => {
     const ai = a.arrayIndex;
@@ -284,15 +274,9 @@ export function buildModuleViewerData(input: {
   const lorebookEntries: ViewerLorebookEntry[] = [];
 
   if (input.worldBook && input.worldBook.entries.length > 0) {
-    // Primary path: read live entries from the installed wb. User and agent
-    // edits show up here. Translation cache still keys on _risu_source_hash
-    // which install + sync stamp onto entry.extensions.
     lorebookEntries.push(...input.worldBook.entries.map((e) => toViewerLoreEntry(e, translatedComment)));
     sortLorebookEntries(lorebookEntries);
   } else if (Array.isArray(m.lorebook)) {
-    // Fallback: wb is missing (legacy module with no installed_world_book_id,
-    // or the wb was deleted out from under us). Project from the envelope
-    // through the same mapper install uses so source-hashes still match.
     const projectedByIndex = new Map<number, ViewerLorebookEntry>();
     const valid: import('../../core/schemas/lorebook.js').LoreBook[] = [];
     const validIndexes: number[] = [];
@@ -334,7 +318,6 @@ export function buildModuleViewerData(input: {
       }]
     : [];
 
-  // Modules have no stable Lumi-side ids until attach; synthesize per-index ids.
   const regex: ViewerRegexEntry[] = [];
   if (Array.isArray(m.regex)) {
     for (let i = 0; i < m.regex.length; i++) {
@@ -410,7 +393,7 @@ export function buildModuleViewerData(input: {
     backgroundHtml: typeof m.backgroundEmbedding === 'string' && m.backgroundEmbedding.length > 0
       ? m.backgroundEmbedding
       : null,
-    defaultVariablesText: '', // modules don't carry scriptstate defaults
+    defaultVariablesText: '',
     defaultVariablesUserEdited: false,
     ts: input.ts ?? Date.now(),
     fetchWarnings: [],

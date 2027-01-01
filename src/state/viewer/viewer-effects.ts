@@ -1,7 +1,3 @@
-// Human-readable one-line summaries for V2 trigger effects, for the Viewer panel.
-// Per-opcode formatters mirror what the v2 emitter generates; the goal here is
-// "readable pseudocode for the user", not parser fidelity.
-
 export interface EffectSummary {
   readonly type: string;
   readonly indent: number;

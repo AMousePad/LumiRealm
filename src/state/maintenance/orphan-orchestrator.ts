@@ -65,9 +65,6 @@ export interface OrphanOrchestratorDeps {
   readonly clearImageJournal: (userId: string, characterId: string) => Promise<void>;
   readonly clearModuleImageJournal: (userId: string, moduleId: string) => Promise<void>;
   readonly buildOrphanDetectDeps: (userId: string) => OrphanDetectDeps;
-  /** Backend-owned: counts derived from full lumirealm character + module
-   *  envelope state (translator version, attached_module_ids vs live modules).
-   *  Threaded as a callback so the orchestrator stays free of envelope semantics. */
   readonly countCharacterRepair: (userId: string) => Promise<{
     readonly charactersToRetranslate: number;
     readonly modulesToReattach: number;
@@ -121,7 +118,6 @@ export function createOrphanOrchestrator(
       for (const moduleId of moduleJournalIds) {
         const file = await deps.readModuleImageJournalFile(userId, moduleId);
         if (!file) continue;
-        // Inner try/catch mirrors the character side: a transient throw skips this entry instead of marking it deleted.
         let exists = false;
         try {
           exists = await deps.moduleExists(userId, moduleId);

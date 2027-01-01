@@ -24,14 +24,11 @@ export interface RegexOwnershipResult {
   readonly unowned: number;
   readonly failed: number;
   readonly failures: readonly RegexOwnershipFailure[];
-  /** Row ids blocked by host ownership. Each one shadows a desired script_id,
-   *  so deleting them is recoverable: a re-run recreates them as owned rows. */
   readonly unownedRowIds: readonly string[];
 }
 
 const MAX_DESCRIBED_FAILURES = 5;
 
-/** Compact, host-error-preserving summary for throw sites and logs. */
 export function describeRegexOwnershipFailures(
   failures: readonly RegexOwnershipFailure[],
 ): string {
@@ -94,11 +91,7 @@ function createInput(script: PendingRegexScriptMsg): MutableRegexInput {
   } as MutableRegexInput;
 }
 
-/**
- * Creates missing owned rows and refreshes rows already owned by this
- * extension. Existing unowned rows are never modified or deleted; callers
- * must keep cleanup disabled.
- */
+// Existing unowned rows are left alone, so callers must not clean up while any remain.
 export async function ensureRegexOwnership(
   api: RegexApi,
   scripts: readonly PendingRegexScriptMsg[],

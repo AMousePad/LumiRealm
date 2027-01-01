@@ -29,11 +29,9 @@ class HandlerRegistry {
     return Array.from(this.byName.values());
   }
 
-  /** Count of registered handlers. */
   size(): number {
     return this.byName.size;
   }
 }
 
-/** Singleton registry. Construct a fresh instance in tests to avoid cross-test contamination. */
 export const registry = new HandlerRegistry();

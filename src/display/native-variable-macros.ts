@@ -24,7 +24,6 @@ function variableScope(initial: Readonly<Record<string, string | null>> | undefi
       ? changes.get(key) !== undefined
       : initial !== undefined && Object.hasOwn(initial, key),
     set(key: string, value: string) { (changes ??= new Map()).set(key, value); },
-    // A deletion must hide the captured value without changing the snapshot.
     delete(key: string) { (changes ??= new Map()).set(key, undefined); },
   };
 }
@@ -68,7 +67,6 @@ export function createNativeVariableMacros(
     if (operation !== 'set' && operation !== 'delete' && operation !== 'flush') {
       if (scope === 'global') touched.add(`global:${key}`);
       if (scope === 'chat') {
-        // The extension snapshot exposes persisted chat variables as local.
         touched.add(`local:${key}`);
         touched.add(`chat:${key}`);
       }

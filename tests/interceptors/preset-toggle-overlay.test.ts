@@ -78,7 +78,6 @@ test('prompt variables resolved by the host for the chat preset reach later read
     promptVariables: { [TOGGLE]: 1, words: 500 },
   }, 'user', 'prompt_source:character.description');
   expect(prompt.text).toBe('1');
-  // A display-phase env carries no preset snapshot and must not clear the record.
   const display = await resolve(`{{? {{getglobalvar::${TOGGLE}}}=0}}`, {});
   expect(display.text).toBe('0');
 });

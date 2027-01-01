@@ -11,11 +11,8 @@ function leadingGreetingOffset(snap: DisplaySnapshot): 0 | 1 {
     : 0;
 }
 
-/**
- * Risu indexes the full chat history without the greeting. Lumiverse's
- * messageIndex is relative to the currently loaded page, so display code must
- * resolve against the full snapshot and the message's depth instead.
- */
+// Lumiverse's messageIndex is relative to the loaded page and Risu's is not, so resolve through the full
+// snapshot and the message's depth.
 export function resolveRisuDisplayMessageIndex(
   snap: DisplaySnapshot,
   context: SpindleDisplayContext,
@@ -55,11 +52,8 @@ export function resolveHostDisplayMessageIndex(
   return index >= 0 && index < snap.messagesHost.length ? index : -1;
 }
 
-/**
- * Risu renders against its live in-memory chat object. The host can render an
- * edited or streaming message before the next backend snapshot arrives, so
- * make the current bubble authoritative for its exact getFullChat() row.
- */
+// The host can render an edited or streaming message before the next snapshot arrives, so the current bubble
+// overrides its own row.
 export function withCurrentDisplayMessage(
   snap: DisplaySnapshot,
   context: SpindleDisplayContext,

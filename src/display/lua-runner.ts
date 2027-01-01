@@ -91,8 +91,8 @@ export async function runEditDisplayChain(
           return true;
         },
         flush() {
-          // A later queued hook can already have written; persist its current value.
-          // Only authored keys belong in the delta, never the preloaded variable bag.
+          // A later hook may already have written, so persist the current value. Only authored keys belong in
+          // the delta.
           const current = currentVars().local;
           const delta: Record<string, string | null> = {};
           for (const key of written) { const value = current[key]; if (value !== undefined) delta[key] = value; }
@@ -100,7 +100,6 @@ export async function runEditDisplayChain(
           if (Object.keys(delta).length) onVarWrite(delta);
         },
       },
-      // Risu owns one engine per hook mode and recreates it when source changes.
       wasmoonKey: 'editDisplay',
       ...(onVarRead ? { onVarRead } : {}),
       ...(onMessageRead ? { onMessageRead } : {}),

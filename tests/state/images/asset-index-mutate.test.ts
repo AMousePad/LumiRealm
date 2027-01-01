@@ -1,13 +1,3 @@
-/**
- * Pin pure asset_index mutation helpers. Both source kinds — character
- * (multi-source AssetIndexEntry) and module (single-source ModuleAssetRef)
- * — share an add/rename/delete shape with subtle semantic divergence:
- *   - Character add: APPENDS to existing imageIds[] (multi-source).
- *   - Module add: REPLACES existing imageId (single-source per spec).
- *   - Both rename: pure key rename, refuses on collision/missing/empty.
- *   - Both delete: idempotent.
- */
-
 import { describe, test, expect } from 'bun:test';
 import {
   type CharacterAssetIndex,
@@ -19,8 +9,6 @@ import {
   renameCharacterAsset,
   renameModuleAsset,
 } from '../../../src/state/images/asset-index-mutate.js';
-
-// ─── Character path ─────────────────────────────────────────────────────
 
 describe('addAssetToCharacterIndex', () => {
   test('adds new entry on fresh name', () => {
@@ -175,8 +163,6 @@ describe('deleteCharacterAsset', () => {
     expect(JSON.stringify(before)).toBe(snap);
   });
 });
-
-// ─── Module path ────────────────────────────────────────────────────────
 
 describe('addAssetToModuleIndex', () => {
   test('adds new entry on fresh name', () => {

@@ -1,21 +1,5 @@
-// Risu parity for iframe embeds. Risu allows YouTube embeds, removes others.
-// Lumi's TrustedYouTubeEmbed accepts youtube-nocookie.com/embed/<id> via CSP
-// allowlist. Translate-time policy rewrites Risu YouTube iframes to that form
-// so Lumi's component picks them up; other iframes are stripped.
-//
-// Lumi's validator requires: origin youtube-nocookie.com, /embed/<id> path,
-// no hash, allowlisted query params (booleans 0|1, numerics 1-6 digits, token
-// [A-Za-z0-9_-]{1,128}), body parses to exactly one iframe.
-
-// Single-pass regex matching both paired and self-closing iframe forms:
-//   - `<iframe ...>...</iframe>` (alternation branch 1, captures attrs in
-//     group 1)
-//   - `<iframe .../>` (alternation branch 2, captures attrs in group 2)
-// Single regex avoids the two-pass pitfall where the second pass would
-// re-match the iframe we just emitted (doubling the output).
 const IFRAME_RE = /<iframe\b([^>]*)>[\s\S]*?<\/iframe\s*>|<iframe\b([^>]*?)\/?\s*>/gi;
 const SRC_ATTR_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
-// Accepts both youtube.com (Risu's authored form) and youtube-nocookie.com.
 const YOUTUBE_EMBED_RE =
   /^https?:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/([A-Za-z0-9_-]{6,})(?:[/?#]|$)/i;
 
@@ -29,24 +13,18 @@ interface ParsedYoutube {
   readonly query: string;
 }
 
-/** Parse a Risu-authored YouTube iframe src. Returns the canonical
- *  `youtube-nocookie.com`-form `videoId` + filtered query string when the
- *  URL passes Lumi's validator; null otherwise. */
 function parseYoutubeSrc(rawSrc: string | null | undefined): ParsedYoutube | null {
   if (!rawSrc) return null;
   const trimmed = rawSrc.trim();
   const m = YOUTUBE_EMBED_RE.exec(trimmed);
   if (!m || !m[1]) return null;
   const videoId = m[1];
-  // Reject hashes (Lumi's validator does too).
   const hashIdx = trimmed.indexOf('#');
   if (hashIdx !== -1) return null;
-  // Pull query params, filter, and re-validate per Lumi's rules.
   const qIdx = trimmed.indexOf('?');
   const params = new URLSearchParams();
   if (qIdx !== -1) {
     let raw = trimmed.slice(qIdx + 1);
-    // Strip any path-like trailing junk after a slash that shouldn't be there.
     if (raw.includes('/')) raw = raw.slice(0, raw.indexOf('/'));
     let source: URLSearchParams;
     try {
@@ -95,21 +73,6 @@ export interface IframePolicyResult {
   readonly stripped: number;
 }
 
-/**
- * Apply Risu-parity iframe policy to HTML at translate time.
- *
- * - `youtube.com/embed/<id>` and `youtube-nocookie.com/embed/<id>` iframes →
- *   rewritten to the canonical `youtube-nocookie.com` form Lumi's
- *   `TrustedYouTubeEmbed` component recognizes. Allowed query params
- *   (`autoplay`, `start`, etc.) are filtered through Lumi's validator
- *   rules; disallowed params are silently dropped to keep the embed
- *   alive (vs. Lumi's "reject whole iframe" behavior).
- * - Any other iframe → stripped entirely (matches Risu's removeChild
- *   behavior).
- *
- * Idempotent: rewriting an already-canonical youtube-nocookie.com iframe
- * produces the same output.
- */
 export function applyIframePolicy(html: string): IframePolicyResult {
   if (!html || html.indexOf('<iframe') < 0) {
     return { html, youtubeReplaced: 0, stripped: 0 };

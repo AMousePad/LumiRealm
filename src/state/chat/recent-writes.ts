@@ -1,7 +1,5 @@
-// Content-hash cache to discriminate our own `updateMessage` writes from user edits.
-// Metadata-marker approach rejected: Lumi preserves
-// `extra.spindle_metadata` across later updateMessage calls, making it row-scoped
-// instead of event-scoped. Content-hash is one-shot.
+// A content hash, because the host keeps spindle_metadata on the row and a marker would also match later user
+// edits.
 
 import { makeSafeLogger } from '../../log/safe-log.js';
 
@@ -28,7 +26,6 @@ export function rememberOurWrite(chatId: string, msgId: string, content: string)
     for (const [k, v] of cache) {
       if (now - v.ts > TTL_MS) cache.delete(k);
     }
-    // Still over cap? Drop the oldest by ts.
     if (cache.size >= MAX_ENTRIES) {
       let oldestKey: string | null = null;
       let oldestTs = Infinity;
@@ -51,8 +48,7 @@ export function consumeIfOurWrite(chatId: string, msgId: string, content: string
     return false;
   }
   if (entry.content !== content) return false;
-  cache.delete(k); // one-shot
-  // Late match may be a false positive (user retyped identical content within TTL).
+  cache.delete(k);
   if (elapsed >= RAPID_CONSUME_MS) {
     log.info(
       `consumeIfOurWrite: late match chat=${chatId} msg=${msgId} elapsed=${elapsed}ms content_len=${content.length} ` +
@@ -62,16 +58,13 @@ export function consumeIfOurWrite(chatId: string, msgId: string, content: string
   return true;
 }
 
-/** Test hook — wipe everything between unit tests. */
 export function resetRecentWrites(): void {
   cache.clear();
 }
 
-/** Diagnostic — current entry count. */
 export function recentWritesSize(): number {
   return cache.size;
 }
 
-// Test-only knobs exported for LRU+TTL spec verification.
 export const RECENT_WRITES_TTL_MS = TTL_MS;
 export const RECENT_WRITES_MAX = MAX_ENTRIES;

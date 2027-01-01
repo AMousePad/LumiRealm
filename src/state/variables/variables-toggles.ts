@@ -189,7 +189,6 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     active: ActiveCard,
     chatId: string,
     userId: string | undefined,
-    /** `required` rejects instead of only logging when the chat cannot be read. */
     opts?: { force?: boolean; guiReload?: boolean; required?: boolean },
   ): Promise<void> {
     if (userId === undefined) {
@@ -217,7 +216,6 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
       global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
       chat: sanitizeVarMap(undefined),
     };
-    // FE Default subtab needs both effective and card-side defaults to flag overridden entries and offer "Reset to card default".
     const cardSide = active.card.risuPayload.scriptstate_defaults ?? {};
     const overrides = active.lumirealm.user_overrides.default_variables_overrides ?? {};
     const defaults: Record<string, string> = { ...cardSide, ...overrides };
@@ -284,7 +282,6 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
         }
         delete cv[trimmedKey];
       } else {
-        // Coerce to string. Empty string is allowed (matches `setvar X ""`).
         cv[trimmedKey] = String(value);
       }
 

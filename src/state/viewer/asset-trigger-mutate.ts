@@ -43,10 +43,8 @@ type AssetMutationMessage =
 interface AssetMutationResultStats {
   readonly ok: boolean;
   readonly reason?: string;
-  /** delete_assets only. Entries actually present and removed. */
   readonly removed?: number;
   readonly imagesDeleted?: number;
-  /** Image ids kept because something else still references them. */
   readonly imagesShielded?: number;
 }
 
@@ -63,9 +61,7 @@ export interface AssetTriggerMutateDeps {
   readonly readModuleEnvelope: (userId: string, moduleId: string) => Promise<ModuleEnvelope | null>;
   readonly writeModuleEnvelope: (userId: string, env: ModuleEnvelope) => Promise<void>;
   readonly pushModules: (userId: string) => Promise<void>;
-  // Reclaim pass for delete_assets. Must run after the envelope write: the live
-  // sweep reads the card's own index, so a pre-write call shields every id and
-  // silently deletes nothing.
+  // Must run after the envelope write. Before it, the card's own index still protects every id.
   readonly reclaimImageIds: (
     imageIds: readonly string[],
     userId: string,
@@ -190,8 +186,6 @@ export function createAssetTriggerMutate(deps: AssetTriggerMutateDeps): AssetTri
           const ids: string[] = [];
           let removed = 0;
           for (const name of msg.assetNames) {
-            // deleteCharacterAsset is idempotent, so absence can't be read off
-            // its result. Look first to collect ids and count real removals.
             const entry = Object.prototype.hasOwnProperty.call(working, name)
               ? working[name]
               : undefined;
@@ -274,7 +268,6 @@ export function createAssetTriggerMutate(deps: AssetTriggerMutateDeps): AssetTri
     }
     const nextEnv = { ...env, asset_index: result.index };
     await writeModuleEnvelope(userId, nextEnv);
-    // asset_count summary changes, push fresh modules list.
     await pushModules(userId);
     return { ok: true };
   }
@@ -292,12 +285,10 @@ export function createAssetTriggerMutate(deps: AssetTriggerMutateDeps): AssetTri
           outcome = { ok: false, ...(r.reason ? { reason: r.reason } : {}) };
           return cur;
         }
-        // Runtime reads lua_scripts by trigger index, re-derive only the affected entry and leave others verbatim.
         const newLua = extractLuaForTrigger(r.triggers[msg.triggerIndex]);
         const nextLuaScripts = [...cur.payload.lua_scripts];
         while (nextLuaScripts.length <= msg.triggerIndex) nextLuaScripts.push('');
         nextLuaScripts[msg.triggerIndex] = newLua;
-        // requires.lua becomes the OR of any non-empty lua_script, recomputed defensively after mutation.
         const requiresLua = nextLuaScripts.some((s) => s.length > 0);
         return {
           ...cur,

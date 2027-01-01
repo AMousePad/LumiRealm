@@ -39,7 +39,6 @@ function row(overrides: Partial<LumiRegexScript>): LumiRegexScript {
 
 describe('hostRegexCompileError', () => {
   test('accepts a macro pattern that only compiles after substitution', () => {
-    // Raw `(` from the macro would fail; the host substitutes before compiling.
     expect(hostRegexCompileError('{{char(}}x', 'g', 'find')).toBeNull();
     expect(hostRegexCompileError('{{char(}}x', 'g', 'none')).not.toBeNull();
   });

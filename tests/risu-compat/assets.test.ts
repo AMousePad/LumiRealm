@@ -4,9 +4,6 @@ import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 import type { CharacterAsset } from "../helpers/cbs/index.js";
 
-// Asset-macro handler diff tests. Risu's imageCBS dispatch
-// gives the expected return shape.
-
 function get(name: string) {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -22,7 +19,7 @@ function ctxWithAssets(
       additionalAssets,
       emotionImages: opts.emotionImages ?? [],
     },
-    commit: opts.commit ?? false, // default to display phase for asset-emit tests
+    commit: opts.commit ?? false,
   });
 }
 
@@ -38,16 +35,6 @@ const ASAHI: CharacterAsset = {
 };
 
 describe("phase independence (ctx.commit does NOT gate)", () => {
-  // Lumi's display-regex `resolveMacrosBatch` path passes `commit: true`
-  // by default. An earlier
-  // version of this handler family gated HTML emission on commit=true→''
-  // to mirror Risu's "strip at prompt stage" behavior; that broke display
-  // rendering because `commit` isn't a phase signal in Lumi — it's the
-  // side-effect gate. Handlers now return HTML whenever the asset
-  // resolves, at both commit=true and commit=false. Leakage of `<img>`
-  // into the LLM prompt is acceptable because display-target regex
-  // rules (the canonical Risu asset injection pattern) already isolate
-  // these macros to the display pipeline.
   test("{{img::known}} returns HTML at commit=true (prompt phase)", () => {
     const ctx = ctxWithAssets([CAFETERIA], { commit: true });
     const out = get("img")(ctx, ["BG_Cafeteria"], "");
@@ -87,9 +74,6 @@ describe("{{path::name}} / raw alias — bare URL", () => {
 describe("{{img::name}} — <img> tag", () => {
   test("wraps matched asset in Risu-shaped <img>", () => {
     const out = get("img")(ctxWithAssets([CAFETERIA]), ["BG_Cafeteria"], "");
-    // `<img src="..." alt="..." style="... "/>`.
-    // Our assetWidthString is empty since we don't expose Risu's
-    // DBState.db.assetWidth; matches the "no setting" branch.
     expect(out).toBe('<img src="/api/v1/images/img-001" alt="/api/v1/images/img-001" style=" "/>');
   });
   test("missing → ''", () => {
@@ -100,11 +84,6 @@ describe("{{img::name}} — <img> tag", () => {
 describe("{{image::name}} — inlay wrapper", () => {
   test("wraps in <div class=x-risu-risu-inlay-image><img></div>", () => {
     const out = get("image")(ctxWithAssets([CAFETERIA]), ["BG_Cafeteria"], "");
-    // Risu's parser emits `<div class="risu-inlay-image">`,
-    // then the parser's class-rewrite pass prefixes every class with
-    // `x-risu-`, so the post-rewrite class is `x-risu-risu-inlay-image`.
-    // We emit the post-rewrite form directly since we don't go through
-    // Risu's parser. No space before `/>`.
     expect(out).toBe(
       '<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/img-001" alt="/api/v1/images/img-001" style=""/></div>\n',
     );
@@ -119,7 +98,6 @@ describe("{{emotion::name}} — from emotionImages pool", () => {
       .toBe('<img src="/api/v1/images/e1" alt="/api/v1/images/e1" style=" "/>');
   });
   test("emotion lookup is isolated from additionalAssets namespace", () => {
-    // Same name in additionalAssets shouldn't satisfy emotion.
     const ctx = ctxWithAssets(
       [{ name: "happy", src: "/api/v1/images/wrong" }],
       { emotionImages: [] },
@@ -136,7 +114,6 @@ describe("{{asset::name}} — image-or-video branching", () => {
   test("video extension → <video autoplay muted loop>", () => {
     const clip: CharacterAsset = { name: "clip", src: "/api/v1/images/v1", ext: "mp4" };
     const out = get("asset")(ctxWithAssets([clip]), ["clip"], "");
-    // autoplay+muted+loop (no controls).
     expect(out).toBe('<video muted autoplay loop><source src="/api/v1/images/v1" type="video/mp4"></video>\n');
   });
   test("webm treated as video", () => {
@@ -154,7 +131,6 @@ describe("{{asset::name}} — image-or-video branching", () => {
 describe("{{bg::name}} — background panel div", () => {
   test("returns linear-gradient-darken bg wrapper", () => {
     const out = get("bg")(ctxWithAssets([CAFETERIA]), ["BG_Cafeteria"], "");
-    // Literal match against Risu's output.
     expect(out).toBe(
       '<div style="width:100%;height:100%;background: linear-gradient(rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.8)),url(/api/v1/images/img-001); background-size: cover;"></div>',
     );
@@ -236,7 +212,6 @@ describe("{{source::char | user}} — avatar URLs", () => {
 describe("missing-asset paths return '' (parser.svelte.ts:537)", () => {
   test("every handler with a missing name → ''", () => {
     const ctx = ctxWithAssets([]);
-    // `raw` is a catalog alias of `path`; tested indirectly via `path`.
     for (const name of ["path", "img", "image", "asset", "bg", "emotion", "video", "video-img", "audio", "bgm"]) {
       const h = registry.get(name);
       if (!h) throw new Error(`no handler for ${name}`);
@@ -246,13 +221,6 @@ describe("missing-asset paths return '' (parser.svelte.ts:537)", () => {
 });
 
 describe("multi-source-per-name pick (Phase 3 — Risu parser.svelte.ts:543-549)", () => {
-  // Risu allows multiple `additionalAssets[]` entries to share a logical
-  // name. Same lowercased name + same ext → accumulate to `srcPaths[]`.
-  // At render time, `pickHashRand(chatID, (chaId||'global')+chatID)`
-  // produces a `cx ∈ [0,1)` and `selIndex = floor(cx * srcPaths.length)`.
-  //
-  // Adapter shape: emit one CharacterAsset per imageId, all sharing the
-  // same `name` and `ext`. findAsset collects matches and picks one.
   function makeMulti(name: string): CharacterAsset[] {
     return [
       { name, src: "/api/v1/images/v1", ext: "png" },
@@ -288,9 +256,6 @@ describe("multi-source-per-name pick (Phase 3 — Risu parser.svelte.ts:543-549)
   });
 
   test("multi-source: pick varies across message indices for same character", () => {
-    // Across N=12 message indices we expect to hit at least 2 distinct
-    // sources (3 sources, ~uniform pick — collision probability over
-    // 12 indices is ~3 * (1/3)^12 ≈ 6e-6, statistically safe).
     const seen = new Set<string>();
     for (let i = -1; i < 11; i++) {
       const ctx = makeMockContext({
@@ -303,9 +268,6 @@ describe("multi-source-per-name pick (Phase 3 — Risu parser.svelte.ts:543-549)
   });
 
   test("multi-source: chaId='' falls back to 'global' seed-word (Risu parity)", () => {
-    // `cx = pickHashRand(chatID, (char.chaId || 'global') + chatID)`
-    // Empty chaId still produces a stable pick — just uses the literal
-    // string 'global' as the seed prefix.
     const ctx = makeMockContext({
       character: { additionalAssets: makeMulti("rina"), chaId: "" },
       currentMessageIndex: 3,
@@ -315,9 +277,6 @@ describe("multi-source-per-name pick (Phase 3 — Risu parser.svelte.ts:543-549)
   });
 
   test("multi-source: img/image/asset all see the same pick at a given index", () => {
-    // The pick is per-call, but the seed is deterministic in
-    // (chaId, currentMessageIndex) — so img/image/asset for the SAME
-    // name at the SAME chat index resolve to the same source.
     const ctx = makeMockContext({
       character: { additionalAssets: makeMulti("rina"), chaId: "char-K" },
       currentMessageIndex: 7,

@@ -3,14 +3,12 @@ import { normalizeMacroName } from "../normalize.js";
 
 export class CatalogIndex {
   private readonly entriesByCanonical = new Map<string, MacroCatalogEntry>();
-  /** All names that map to each entry — canonical plus normalized aliases. */
   private readonly entriesByLookup = new Map<string, MacroCatalogEntry>();
   readonly entries: readonly MacroCatalogEntry[];
 
   constructor(entries: readonly MacroCatalogEntry[]) {
     this.entries = entries;
     for (const e of entries) {
-      // Strip "#"/":" block markers so a MacroNode with name === "if" still finds the entry.
       const canonical = stripBlockMarker(e.name);
       if (this.entriesByCanonical.has(canonical)) {
         throw new Error(`catalog: duplicate canonical name "${canonical}"`);
@@ -20,7 +18,6 @@ export class CatalogIndex {
       this.entriesByLookup.set(canonicalNorm, e);
       for (const alias of e.aliases) {
         const norm = normalizeMacroName(stripBlockMarker(alias));
-        // alias collisions: first-wins (matches Risu registration-order behavior)
         if (!this.entriesByLookup.has(norm)) this.entriesByLookup.set(norm, e);
       }
     }
@@ -36,7 +33,6 @@ export class CatalogIndex {
     return !!e && !!e.lumiverseCollision && e.lumiverseCollision.compatible;
   }
 
-  /** True if the macro collides with a Lumiverse built-in with incompatible semantics. */
   needsRename(name: string): boolean {
     const e = this.find(name);
     return !!e && !!e.lumiverseCollision && !e.lumiverseCollision.compatible;
@@ -67,7 +63,6 @@ export class CatalogIndex {
   }
 }
 
-/** Strip leading `#` or `:` block markers from catalog entry names. */
 function stripBlockMarker(name: string): string {
   if (name.startsWith("#") || name.startsWith(":")) return name.slice(1);
   return name;

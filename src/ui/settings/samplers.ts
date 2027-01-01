@@ -9,7 +9,6 @@ interface SamplerSpec {
   readonly int: boolean;
   readonly min: number;
   readonly max: number;
-  /** Shown while unset. Never sent. */
   readonly hint: number;
 }
 

@@ -36,25 +36,20 @@ export interface ApplyRegexCoreOptions {
   readonly placement: string;
   readonly depth: number | undefined;
   readonly evalTemplate: (text: string) => string;
-  // Reparse changed output for callers using the host substitution modes.
   readonly reResolveAfterRule?: boolean;
-  /** Evaluate the text before the first Risu rule, for callers whose text has not been evaluated yet. */
   readonly evaluateFirst?: boolean;
-  /** Nearest earlier same-role message, or the greeting when none exists. */
   readonly previousContent?: string;
   readonly onRuleTiming?: (script: RegexCoreScript, ms: number) => void;
 }
 
 const LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
 
-// Mirrors the evaluator's trigger set, including tags it normalizes at entry.
 export function hasCbsSyntax(s: string): boolean {
   return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
 }
 
 const MAX_SCRIPT_CBS_PASSES = 5;
 
-/** Risu's parseScriptCBS: macros that produce more macros resolve too, within a fixed number of passes. */
 export function evaluateScriptText(text: string, evalTemplate: (text: string) => string): string {
   let current = text;
   for (let pass = 0; pass < MAX_SCRIPT_CBS_PASSES && hasCbsSyntax(current); pass++) {
@@ -363,6 +358,5 @@ function applyMatchActions(
     };
   }
 
-  // Repeat-back is an ordinary replacement when the current text matches.
   return { handled: false, content };
 }

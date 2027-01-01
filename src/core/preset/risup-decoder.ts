@@ -37,7 +37,7 @@ export function isRisuPresetBytes(bytes: Uint8Array, fileName = ''): boolean {
   if (fileName.endsWith('.risup') || fileName.endsWith('.risupreset')) {
     return true;
   }
-  if (bytes.length > 0 && bytes[0] === 0x7b /* '{' */) {
+  if (bytes.length > 0 && bytes[0] === 0x7b ) {
     try {
       const text = new TextDecoder().decode(bytes.subarray(0, 1024));
       return text.includes('"promptTemplate"') || text.includes('"customPromptTemplateToggle"');
@@ -49,8 +49,7 @@ export function isRisuPresetBytes(bytes: Uint8Array, fileName = ''): boolean {
 }
 
 export async function decodeRisuPreset(bytes: Uint8Array, _fileName = ''): Promise<RisuPresetRaw> {
-  // 1. Plain JSON
-  if (bytes.length > 0 && bytes[0] === 0x7b /* '{' */) {
+  if (bytes.length > 0 && bytes[0] === 0x7b ) {
     try {
       const text = new TextDecoder().decode(bytes);
       const parsed = JSON.parse(text);
@@ -58,11 +57,9 @@ export async function decodeRisuPreset(bytes: Uint8Array, _fileName = ''): Promi
         return parsed as RisuPresetRaw;
       }
     } catch {
-      // Fall through to binary decode
     }
   }
 
-  // 2. Binary .risup (RPack-encoded + compressed) or .risupreset (compressed)
   let decompressed: Uint8Array;
   try {
     const rpacked = decodeRPack(bytes);
@@ -94,7 +91,6 @@ export async function decodeRisuPreset(bytes: Uint8Array, _fileName = ''): Promi
 
   const rec = container as Record<string, unknown>;
 
-  // Risu encrypted preset container: { presetVersion: 2, type: 'preset', preset: <bytes> }
   if (rec.type === 'preset' && (rec.preset || rec.pres)) {
     const encBytes = (rec.preset ?? rec.pres) as Uint8Array;
     let decrypted: ArrayBuffer;
@@ -116,7 +112,6 @@ export async function decodeRisuPreset(bytes: Uint8Array, _fileName = ''): Promi
     }
   }
 
-  // Unencrypted preset object inside container
   if (rec.promptTemplate || rec.name) {
     return rec as RisuPresetRaw;
   }

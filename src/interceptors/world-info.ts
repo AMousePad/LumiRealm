@@ -78,7 +78,6 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
     })();
     const { runWorldInfoInterceptor } = await import('../payload/lorebook-decorator-runtime.js');
     const verboseFn = verbose ? (m: string) => log.info(`[decorators] ${m}`) : undefined;
-    // Pre-pass diagnostics: count entries that look like decorator carriers so we always emit a single line when any are present.
     let stashedDecCount = 0;
     let inlineDecCount = 0;
     for (const e of ctx.entries) {
@@ -154,7 +153,6 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
     if (stashedDecCount + inlineDecCount > 0 || outcome.positionPt.length > 0 || outcome.injectAt.length > 0) {
       const ptNames = outcome.positionPt.map((p) => `${p.name}(${p.content.length})`).join(',');
       const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(',');
-      // Load-bearing pipeline-state line for triaging "decorator silently not firing" without forcing the user to flip their toggle.
       log.info(
         `[decorators] worldInfoInterceptor chat=${ctx.chatId} ` +
           `entries_in=${ctx.entries.length} ` +
@@ -165,7 +163,6 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
       );
     }
 
-    // Persist sticky var writes via a single chats.update RMW. expectChatChange suppresses the resulting CHAT_CHANGED echo.
     const stickyUserId = ctx.userId;
     if (outcome.stickyWrites.length > 0 && stickyUserId) {
       try {
@@ -200,7 +197,6 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
       }
     }
 
-    // Stash Tier 3 cross-hook data for registerInterceptor (injectAt) and the position macro (positionPt). Each generation overwrites with a 60s TTL safety net.
     if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
       const positionPt: Record<string, string> = {};
       for (const p of outcome.positionPt) positionPt[p.name] = p.content;

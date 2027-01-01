@@ -18,11 +18,8 @@ interface ForceRetranslateResult {
 }
 
 interface ForceRetranslateOpts {
-  /** Receives what failed, and why. */
   readonly fail: (what: string, err: unknown) => void;
-  /** Omitted means every character, preserving the original repair behavior. */
   readonly characterIds?: readonly string[];
-  /** Omitted means every attached module, preserving the original repair behavior. */
   readonly moduleIds?: readonly string[];
   readonly onProgress?: (processed: number, total: number, currentName: string) => void;
 }
@@ -191,8 +188,6 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
 
       if (characterFilter === null || characterFilter.has(charId)) {
         opts.onProgress?.(processed, total, charName);
-        // Pre-0.3 cards lack envelope.source, so current-pipeline
-        // re-translation is impossible without a re-import.
         if (currentData.source === undefined) {
           skippedLegacy++;
         } else {
@@ -304,7 +299,6 @@ export function createRepairOrchestrator(deps: RepairOrchestratorDeps): RepairOr
           ...(options.moduleIds !== undefined ? { moduleIds: options.moduleIds } : {}),
           onProgress: (processed, total, name) => {
             if (total <= 0) return;
-            // Reserve 0.3 to 0.95 for retranslate progress, leaving room above and below.
             const frac = 0.3 + (processed / total) * 0.65;
             emitOperationProgress(
               userId,

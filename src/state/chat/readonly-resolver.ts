@@ -74,8 +74,6 @@ export interface ReadonlyResolver {
     rmVar?: boolean,
   ) => Promise<string>;
   readonly fetchMessages: (chatId: string) => Promise<readonly ChatMessage[]>;
-  // Risu runCurrentChatFunction parity: execute + strip the setvar family from
-  // stored message text, returning the stripped rows + accumulated var writes.
   readonly stripMessageSetvars: (
     chatId: string,
     characterId: string,
@@ -108,7 +106,6 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
     }
   }
 
-  // Shared context input for both resolveInWorker and the runVar strip pass.
   async function buildCtxInput(
     chatId: string,
     characterId: string,
@@ -191,8 +188,8 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
         ...(charImageUrl ? { image: charImageUrl } : {}),
       },
       chat: {
-        // The evaluator accepts Lumi's greeting-included count and shifts it
-        // once; the full array itself is already in Risu's greeting-free frame.
+        // The evaluator takes Lumi's count with the greeting and shifts it once. The array is already without
+        // it.
         messageCount: risuMessages.length + 1,
         lastMessageId,
         lastMessage: risuMessages[risuMessages.length - 1]?.content ?? '',
@@ -329,9 +326,8 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       `resolveReadonly: START chat=${chatId} char=${characterId} userId=${userId ?? '<none>'} cbs=${cbsContext} template_len=${template.length} ` +
         `template[0..200]=${JSON.stringify(template.slice(0, 200))}`,
     );
-    // Our in-worker evaluator is the only resolver: Lumi's native engine cannot
-    // parse raw Risu CBS. Operator-scoped Spindle calls reject without a userId,
-    // so pre-capture we return the template verbatim rather than mis-resolve.
+    // The host engine cannot parse raw Risu CBS, and its calls fail without a user id. Until one is known the
+    // template is returned as is.
     if (userId === undefined) {
       log.warn(`resolveReadonly: userId not captured chat=${chatId}, returning template verbatim`);
       return template;

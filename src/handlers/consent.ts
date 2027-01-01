@@ -37,7 +37,6 @@ export function createConsentHandlers(deps: ConsentHandlerDeps): {
     alert_dismissed: async (msg, ctx) => {
       const r = deps.resolveAlertDismissal(msg.requestId, ctx.userId);
       if (!r.ok) {
-        // Scripts stop waiting after a while, so a late answer is not an error.
         deps.log.warn(`alert_dismissed: ${r.reason} requestId=${msg.requestId} responder=${ctx.userId ?? '<none>'}`);
       }
     },

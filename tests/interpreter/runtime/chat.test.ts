@@ -60,9 +60,6 @@ function newChat(initial: HostMessage[] = SAMPLE): {
   notified: string[];
 } {
   const fake = makeFakeApi(initial);
-  // The chat closure mutates messagesCache directly — give it a copy so we
-  // can still inspect the original. Tests against state.messagesCache observe
-  // post-mutation; tests against fake.messages observe what api was given.
   const messagesCache = [...initial];
   const state = {
     messagesCache,
@@ -183,8 +180,6 @@ describe('chat.impersonate', () => {
     expect(h.state.messagesCache[0]?.role).toBe('assistant');
   });
 
-  // Mirrors Risu's setChatRole: `value === 'user' ? 'user' : 'char'` —
-  // anything not 'user' becomes char (assistant in Lumi shape).
   test('non-user role coerces to assistant (Risu setChatRole parity)', async () => {
     const h = newChat([]);
     await h.chat.impersonate('something-weird', 'x');
@@ -199,7 +194,6 @@ describe('chat.systemPrompt', () => {
     await h.chat.systemPrompt('start', 'second');
     expect(h.state.additionalSysPrompt.start).toBe('first\n\nsecond\n\n');
     expect(h.fake.injects.length).toBe(2);
-    // Different inject IDs (loopCounter increments)
     expect(h.fake.injects[0]?.id).not.toBe(h.fake.injects[1]?.id);
   });
 

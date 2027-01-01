@@ -107,9 +107,6 @@ function moduleOwnershipPrefix(moduleId: string, scopeId: string): string {
   return `lr_module_${stableIdToken(moduleId)}_${stableIdToken(scopeId)}`;
 }
 
-// Walk Lumi's regex_scripts pages, run transform on each row's replace_string,
-// patch via regex_scripts.update only when the result differs. predicate filters
-// which rows the walk acts on.
 async function applyRegexReplaceStringTransform(
   predicate: (row: Record<string, unknown>) => boolean,
   userId: string,
@@ -151,7 +148,6 @@ async function applyRegexReplaceStringTransform(
   return { scanned, updated, failed };
 }
 
-// Generic multi-field row patch.
 async function applyRegexRowPatch(
   predicate: (row: Record<string, unknown>) => boolean,
   userId: string,

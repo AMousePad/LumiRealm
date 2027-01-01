@@ -1,9 +1,6 @@
 import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 
-// Display / markup macros. Risu registers these as `callback: 'doc_only'`.
-// At prompt time they return ''. A future renderer extension handles display-time output.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Display", scoped: false });
 }
@@ -30,18 +27,12 @@ register("displayescapedcolon", () => "\uE9BE",
 register("displayescapedsemicolon", () => "\uE9BF",
   "Displays as ;.");
 
-// Risu repeats the raw payload, including alias spelling, when a count is supplied.
 register("cbr", (_c, a, raw) => {
   if (a.length === 0) return "\\n";
   const n = Math.max(1, Number(a[0] ?? "1"));
   return raw.repeat(n);
 }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
 
-// `position` is the {{position::NAME}} macro substituted by Risu's positionParser.
-// It joins content from active lorebook entries
-// decorated with `@@position pt_<NAME>`. Backend populates `ctx.positionPt`
-// from the worldInfoInterceptor pass; we look up by NAME (the part after pt_)
-// and return the joined content. Empty string when no entries declare pt_<NAME>.
 register("position", (ctx, args, raw) => {
   // `position` is not a Risu CBS function. Risu substitutes it later in
   // positionParser, so a standalone cbs() parse must leave it untouched.
@@ -56,8 +47,6 @@ register("position", (ctx, args, raw) => {
   return map[name] ?? "";
 }, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
 
-// The scanner owns the output-buffer rewind; these leaf handlers are the
-// registry fallback for direct handler calls.
 register("bkspc", () => "",
   "Removes the last word from the parser output buffer.");
 register("erase", () => "",

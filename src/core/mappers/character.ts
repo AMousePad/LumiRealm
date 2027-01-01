@@ -54,7 +54,6 @@ function unknownArray(v: unknown): readonly unknown[] {
   return v;
 }
 
-// Normalize CCSv2 `[name, src, ext or fileName?]` tuples to v3 `{type, name, uri, ext?}` shape.
 function risuV2AdditionalAssetsAsV3(risuai: Record<string, unknown>): readonly unknown[] {
   const raw = risuai["additionalAssets"];
   if (!Array.isArray(raw)) return [];
@@ -92,7 +91,6 @@ function buildExtensions(
   if (data["creation_date"] !== undefined) out["ccv3_creation_date"] = data["creation_date"];
   if (data["modification_date"] !== undefined) out["ccv3_modification_date"] = data["modification_date"];
   if (data["source"] !== undefined) out["ccv3_source"] = data["source"];
-  // Translation provenance.
   out["_lumirealm"] = {
     source: sourceId ?? null,
     spec,

@@ -9,7 +9,6 @@ import {
   type UserStorageLike,
 } from "../../src/migrations/state.js";
 
-// In-memory fake of the userStorage surface.
 function makeFakeStorage(initial: Record<string, unknown> = {}): UserStorageLike & {
   data: Record<string, unknown>;
 } {
@@ -25,7 +24,6 @@ function makeFakeStorage(initial: Record<string, unknown> = {}): UserStorageLike
   };
 }
 
-// Boolean one-shot markers, all default false.
 const FLAGS = {
   display_owner_backfilled: false,
   retired_macro_projection_migrated_v2: false,

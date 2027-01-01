@@ -251,7 +251,6 @@ describe('modules', () => {
     expect(button('Deleting…', open).disabled).toBe(true);
     expect(button('Deleting…', open).getAttribute('aria-busy')).toBe('true');
     expect(tab('Characters', lib.root).disabled).toBe(false);
-    // The progress window may release the lock first.
     finishTask(requestId!);
     lib.push({ type: 'operation_progress', operationId: requestId!, title: '', phase, message: 'Result', fraction: 1 });
     expect(currentTask()).toBeNull();

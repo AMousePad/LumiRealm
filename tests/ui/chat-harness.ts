@@ -8,7 +8,6 @@ const GLOBALS = ['document', 'window', 'HTMLTextAreaElement', 'requestAnimationF
 
 const mounted: Panel[] = [];
 
-/** Installs a fresh page and returns the function that destroys its panels and restores the previous globals. */
 export function installDom(): () => void {
   const page = new Window();
   const scope = globalThis as unknown as Record<string, unknown>;
@@ -35,7 +34,6 @@ export interface ChatHarness {
   definitions(toggles: readonly SidebarToggleWire[], more?: { chatId?: string; seq?: number; ts?: number; attribution?: Record<string, { name: string; moduleId: string; translatedName?: string }> }): void;
   tab(name: string): HTMLButtonElement;
   button(name: string): HTMLButtonElement;
-  /** The control that a visible label names. */
   control<T extends HTMLElement = HTMLInputElement>(label: string): T;
 }
 
@@ -89,13 +87,11 @@ export function press(control: HTMLElement, key: string, more: Record<string, un
   control.dispatchEvent(new (window as unknown as Window).KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }) as unknown as Event);
 }
 
-/** What a browser does when Enter or Tab leaves an edited field. */
 export function leave(control: HTMLElement): void {
   control.dispatchEvent(new (window as unknown as Window).Event('change', { bubbles: true }) as unknown as Event);
   control.blur();
 }
 
-/** Runs every timer of at least `ms`, as if that much time had passed. */
 export function holdTimers(ms: number): { elapse(): void; restore(): void } {
   const original = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
   const held = new Map<number, () => void>();

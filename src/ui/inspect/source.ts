@@ -2,17 +2,14 @@ import type { CardSummary, ModuleSummary, ViewerData, ViewerSourceRef } from '..
 
 export type SectionId = 'notes' | 'assets' | 'lore' | 'regex' | 'triggers' | 'defaults' | 'html';
 
-/** One page of the inspector. Roots stay mounted, and `update` changes them in place. */
 export interface Section {
   readonly root: HTMLElement;
   update(data: ViewerData): void;
-  /** A fresh load of a source starts every section from its default state. */
   reset(): void;
   leave?(): void;
   destroy(): void;
 }
 
-/** What the backend last said exists. A list is null until its first message. */
 export interface Library {
   cards: readonly CardSummary[] | null;
   modules: readonly ModuleSummary[] | null;
@@ -33,7 +30,6 @@ export function parseSourceKey(key: string): ViewerSourceRef | null {
   return null;
 }
 
-/** Strips the display name, which edit messages must not carry. */
 export function sourceRef(source: ViewerSourceRef): ViewerSourceRef {
   return source.kind === 'character'
     ? { kind: 'character', characterId: source.characterId }

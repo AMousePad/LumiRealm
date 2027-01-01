@@ -86,13 +86,13 @@ function hydrateLogStateFromLocalStorage(): void {
         level: isLogThreshold(parsed.level) ? parsed.level : DEFAULT_LOG_LEVEL,
       });
     }
-  } catch { /* */ }
+  } catch { }
 }
 
 function persistLogStateToLocalStorage(state: { enabled: boolean; includeChatData: boolean; level: LogThreshold }): void {
   try {
     localStorage.setItem(LOG_STATE_LS_KEY, JSON.stringify(state));
-  } catch { /* */ }
+  } catch { }
 }
 
 export function setup(ctx: SpindleFrontendContext): () => void {
@@ -137,9 +137,8 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   }));
   const displayResolver = createDisplayResolver(
     (chatId, vars) => {
-      // Mirror editDisplay writes into the local snapshot so init-once guards
-      // see their guard var set next render. Without it the guard never engages,
-      // init re-runs every render, and writeback clobbers committed progress.
+      // Init-once guards must see their variable on the next render. Otherwise init runs every time and
+      // overwrites saved progress.
       frontendLua.writeback(chatId, vars);
     },
     activationPatterns,
@@ -187,7 +186,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
         const adopted = sr.adoptedStyleSheets ?? [];
         let totalRules = 0;
         for (const sh of adopted) {
-          try { totalRules += sh.cssRules.length; } catch { /* */ }
+          try { totalRules += sh.cssRules.length; } catch { }
         }
         out.push({ adoptedSheetCount: adopted.length, cssRulesCount: totalRules });
       }
@@ -210,7 +209,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     styleScope: dumpStyleScope,
   };
   cleanups.push(() => {
-    try { delete (window as unknown as Record<string, unknown>).__riCompatDump; } catch { /* */ }
+    try { delete (window as unknown as Record<string, unknown>).__riCompatDump; } catch { }
   });
 
 
@@ -249,7 +248,6 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     if (presetTracking && settings.core.isReady()) reportActivePreset(state.get<string | null>('loom.activePresetId'));
   };
 
-  // Progress stays mounted when the user navigates away from the import panel.
   const importOverlay = setupImportOverlay(flog, sendToBackend);
   cleanups.push(() => importOverlay.destroy());
 
@@ -278,7 +276,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   } catch (err) {
     flog.error('createSidebar failed:', err);
     return () => {
-      for (const fn of cleanups) { try { fn(); } catch { /* ignore */ } }
+      for (const fn of cleanups) { try { fn(); } catch { } }
     };
   }
 
@@ -290,7 +288,6 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   });
   cleanups.push(() => onboarding.destroy());
 
-  // BGM player: singleton <audio> driven by `risu-ctrl="bgm___volume___url"` markers.
   const bgmPlayer = setupBgmPlayer(flog);
   cleanups.push(() => bgmPlayer.destroy());
 
@@ -346,9 +343,8 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   const svgRasterizer = setupSvgRasterizer({ log: flog, sendToBackend });
 
   let activeRisuChatId: string | null = null;
-  // The backend caches every chat it has touched and pushes for all of them,
-  // while the DOM only ever shows one. Unknown-yet counts as visible so the
-  // first push after load is not dropped.
+  // The backend pushes for every chat it has touched, but only one is mounted. Unknown counts as visible so
+  // the first push after load is not dropped.
   const isVisibleChat = (chatId: string): boolean =>
     ctx.getActiveChat().chatId === chatId;
   const onClickCapture = createRisuButtonClickHandler({
@@ -363,8 +359,6 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     cleanups.push(() => document.removeEventListener(event, onClickCapture, true));
   }
 
-  // window.__riCompat.fire(triggerName, triggerId?): console entry point for manual triggers.
-  // Non-enumerable so it stays out of auto-complete on unrelated objects.
   const debugHook = {
     get activeChatId(): string | null { return activeRisuChatId; },
     fire(triggerName: string, triggerId?: string): boolean {
@@ -403,15 +397,12 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       enumerable: false,
     });
     cleanups.push(() => {
-      try { delete (window as unknown as Record<string, unknown>).__riCompat; } catch { /* */ }
+      try { delete (window as unknown as Record<string, unknown>).__riCompat; } catch { }
     });
   } catch (err) {
     flog.warn(`__riCompat install failed: ${(err as Error).message}`);
   }
 
-  // Risu {{screen_width}}/{{screen_height}} macros need real viewport dims; the backend has none.
-  // Sent on: every handshake retry (backend may not be up yet), resize (250ms debounce),
-  // and first cards_updated (re-seed after backend restart).
   let lastSentW = -1;
   let lastSentH = -1;
   const reportDims = (reason: string, force = false): void => {
@@ -434,7 +425,6 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
   });
 
-  // Retry handshake until backend responds; cold worker or WS hiccup can delay first reply.
   let ready = false;
 
   const unsub = ctx.onBackendMessage((raw) => {
@@ -449,7 +439,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       persistLogStateToLocalStorage({ enabled: msg.enabled, includeChatData: msg.includeChatData, level });
       if (msg.enabled) installConsoleCapture();
       else removeConsoleCapture();
-      // Fall through to sidebar broadcast; the Logs panel needs it.
+      // Falls through: the sidebar needs it too.
     }
     if (msg.type === 'log_export_pushed') {
       try {
@@ -471,9 +461,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
         window.alert(`Log export failed: ${err instanceof Error ? err.message : String(err)}. The captured logs have been kept.`);
         return;
       }
-      // Auto-disable per spec.
       sendToBackend({ type: 'log_set_state', enabled: false, includeChatData: false });
-      // Fall through so the Logs panel can show "Downloaded".
     }
     if (msg.type === 'export_ready') {
       void (async () => {
@@ -516,7 +504,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       if (!ready) {
         flog.info('handshake complete on first cards_updated');
         // Force resend: screen_dims sent before backend was ready may have been dropped.
-        reportDims('cards_updated', /* force */ true);
+        reportDims('cards_updated', true);
       }
       ready = true;
     }
@@ -534,15 +522,10 @@ export function mount(ctx: SpindleFrontendContext): () => void {
           display.invalidate(['*']);
         }
       }
-      // Fall through to sidebar broadcast so the viewer panel can read
-      // msg.characterId for its auto-follow + Current button.
       sidebar?.handleBackendMessage(msg);
       return;
     }
     if (msg.type === 'render_bg_html' || msg.type === 'clear_bg_html') {
-      // The renderer holds one mount, so any push for a background chat would
-      // dismount the visible chat's overlay and its cross-rule sheets, leaving
-      // regex-injected panels unstyled until reload.
       if (!isVisibleChat(msg.chatId)) {
         flog.info(`bg-html dispatch: ignoring ${msg.type} for background chat=${msg.chatId} (visible=${activeRisuChatId})`);
         return;
@@ -587,16 +570,12 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     if (handleArtifactMessage(msg)) return;
     if (isRealmBackendMessage(msg)) {
       realm?.handleBackendMessage(msg);
-      // Realm replies feed the overlay too (download-started ack, etc.)
       try { importOverlay.handleBackendMessage(msg as unknown as BackendToFrontend); } catch (err) { flog.warn('importOverlay realm dispatch threw:', err); }
       return;
     }
-    // Import-related backend messages drive the progress panel (start /
-    // phase / asset upload / done / error). Fire BEFORE the sidebar fan-out
-    // so the overlay state stays consistent with the cards-panel status UI.
+    // Before the sidebar fan-out, so the overlay and the library agree.
     try { importOverlay.handleBackendMessage(msg); } catch (err) { flog.warn('importOverlay dispatch threw:', err); }
     try { translateToggle.handleBackendMessage(msg); } catch (err) { flog.warn('translateToggle dispatch threw:', err); }
-    // All other messages fan out to sidebar panels; each panel filters by msg.type.
     sidebar?.handleBackendMessage(msg);
   });
   cleanups.push(unsub);
@@ -605,7 +584,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     flog.info('handshake: sending get_cards + screen_dims + log_request_state');
     sendToBackend({ type: 'get_cards' });
     sendToBackend({ type: 'log_request_state' });
-    reportDims('handshake', /* force */ true);
+    reportDims('handshake', true);
     reportHydratedActivePreset();
   }
 
@@ -623,6 +602,6 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   flog.info('frontend setup: done');
   return () => {
     flog.info('frontend teardown');
-    for (const fn of cleanups) { try { fn(); } catch { /* ignore */ } }
+    for (const fn of cleanups) { try { fn(); } catch { } }
   };
 }

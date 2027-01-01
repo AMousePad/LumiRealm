@@ -1,8 +1,4 @@
 import { uploadImageFile } from '../host-services/client.js';
-// SVG rasterizer: Lumi's richHtmlSanitizer (dbda8a7) blocks inline SVG, so card SVGs are
-// rasterized to PNG at import time and uploaded through Spindle.
-// Theme vars are snapshotted once per batch; colors are frozen to import-time theme.
-// Animated SVGs render first-frame only. Templated SVGs are excluded by the backend.
 
 import type {
   BackendToFrontend,
@@ -15,7 +11,6 @@ interface RasterLog {
   error(msg: string, ...rest: unknown[]): void;
 }
 
-// Clamp raster size; guards against pathological cards and keeps PNGs small.
 const MAX_RASTER_DIMENSION = 512;
 
 interface ThemeContext {
@@ -72,7 +67,6 @@ async function rasterizeOne(
       img.onerror = () => reject(new Error("image load failed"));
     });
 
-    // Prefer naturalWidth/Height; fall back to declared dims for SVGs with no viewBox.
     const w = Math.min(
       MAX_RASTER_DIMENSION,
       Math.max(1, Math.round(img.naturalWidth || width || 32)),
@@ -97,7 +91,6 @@ async function rasterizeOne(
       const buf = await blobOut.arrayBuffer();
       return new Uint8Array(buf);
     } finally {
-      // Zeroing releases the backing store now instead of at GC time.
       canvas.width = 0;
       canvas.height = 0;
     }
@@ -141,7 +134,6 @@ export function setupSvgRasterizer(
     const tStart = performance.now();
     const total = msg.svgs.length;
     if (total === 0) {
-      // Backend should filter empty batches, but send ack defensively.
       sendToBackend({
         type: "register_svg_raster_index",
         characterId: msg.characterId,
@@ -160,7 +152,6 @@ export function setupSvgRasterizer(
         `accent=${theme.accent || "<unset>"} text=${theme.text || "<unset>"}`,
     );
 
-    // Bounded concurrency = 6 (matches asset-upload pool).
     const CONCURRENCY = 6;
     const queue = [...msg.svgs];
     const imageIdByMarker: Record<string, string | null> = {};

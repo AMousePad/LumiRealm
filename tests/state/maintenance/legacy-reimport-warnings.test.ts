@@ -107,7 +107,6 @@ describe("markLegacyReimportWarned", () => {
   test("survives a 'reboot' (storage object reused) — set is read from disk", async () => {
     const storage = makeFakeStorage();
     await markLegacyReimportWarned(storage, "user-1", "char-a");
-    // Simulate reboot: re-read from the same backing store.
     const set = await readLegacyReimportWarned(storage, "user-1");
     expect(set.has("char-a")).toBe(true);
     const result = await markLegacyReimportWarned(storage, "user-1", "char-a");

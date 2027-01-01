@@ -9,7 +9,6 @@ import { getTranslateEnabled } from '../translate-toggle.js';
 
 export interface RowContext {
   readonly edits: Edits;
-  /** Two rows can share a key, so an edit in one shows in the other. */
   readonly syncKey: (key: string) => void;
   readonly isPinned: (key: string) => boolean;
   readonly unpin: (key: string) => void;
@@ -17,7 +16,6 @@ export interface RowContext {
 
 export interface RowView {
   readonly node: HTMLElement;
-  /** Where the rows of a group go. */
   readonly body?: HTMLElement;
   update(plan: RowPlan): void;
   sync(): void;
@@ -31,7 +29,6 @@ function source(text: string, cached: string | undefined, moduleId: string | nul
   return { original: text, cached, request: moduleId ? () => translateToggleText(moduleId, text) : null };
 }
 
-/** A row whose only dynamic part is its label. */
 function labelled(node: HTMLElement, apply: (text: string) => void, fallback = '', rest: Partial<RowView> = {}): RowView {
   const label = new TranslatedText(apply);
   return {

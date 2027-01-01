@@ -1,5 +1,3 @@
-// V2 runLLM opcode + Lua prompt-arg parser.
-
 import { toStr } from '../../util/coerce.js';
 import { makeSafeLogger } from '../../log/safe-log.js';
 import type { HostApi } from '../host.js';
@@ -12,10 +10,6 @@ export interface SubmodelRouting {
   readonly submodelConnectionId: string | null;
   readonly submodelModelOverride: string | null;
   readonly submodelParamsWire: Record<string, number> | null;
-  /** Optional debug-capture sink. When set + Settings → Debug → Capture
-   *  toggles enabled, the V2 submodel path emits request/response/error
-   *  events tagged `channel: 'submodel'`. (Aux channel is wired separately
-   *  in axLLMMain.) */
   readonly auxDebugCapture?: ((event: AuxDebugCaptureEvent) => void) | undefined;
   readonly submodelPrefillCompat?: boolean;
   readonly auxPrefillCompat?: boolean;
@@ -71,9 +65,6 @@ export async function runLLM(
       `submodelConn=${routing.submodelConnectionId ?? '<inherit-aux>'} ` +
       `submodelModel=${routing.submodelModelOverride ?? '<connection>'}`,
   );
-  // Only the submodel path participates in `channel: 'submodel'` capture; the
-  // 'model' / default branch routes through aux config and is captured by
-  // the axLLMMain wiring instead.
   const captureChannel: 'submodel' | null = useSubmodel ? 'submodel' : null;
   const tStart = Date.now();
   if (captureChannel && routing.auxDebugCapture) {
@@ -86,7 +77,7 @@ export async function runLLM(
         elapsedMs: null,
         payload: req,
       });
-    } catch { /* never crash trigger work for diagnostic plumbing */ }
+    } catch { }
   }
   try {
     const result = await api.llm.generate(req);
@@ -101,7 +92,7 @@ export async function runLLM(
           elapsedMs: Date.now() - tStart,
           payload: { content },
         });
-      } catch { /* */ }
+      } catch { }
     }
     return content;
   } catch (e) {
@@ -116,7 +107,7 @@ export async function runLLM(
           elapsedMs: Date.now() - tStart,
           payload: { message },
         });
-      } catch { /* */ }
+      } catch { }
     }
     _log.warn(`channel=${model} failed: ${message}`);
     return failureText ?? 'Error: ' + message;
@@ -127,7 +118,7 @@ export const AX_LLM_MODES: ReadonlySet<unknown> = new Set(['emotion', 'memory', 
 
 export function axLLMMode(optionsStr: unknown): unknown {
   let options: unknown;
-  try { options = JSON.parse(toStr(optionsStr)); } catch { /* Risu treats unreadable options as empty. */ }
+  try { options = JSON.parse(toStr(optionsStr)); } catch { }
   return (options as { mode?: unknown } | null | undefined)?.mode ?? 'otherAx';
 }
 

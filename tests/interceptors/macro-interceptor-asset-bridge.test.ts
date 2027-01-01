@@ -87,8 +87,6 @@ describe("MacroInterceptor asset resolution without MacroRegistry registration",
       registerInterceptor() {},
       registerWorldInfoInterceptor() {},
       registerContextHandler() {},
-      // Deliberately no registerMacro API: this test exercises only the current
-      // whole-template MacroInterceptor path.
     };
 
     setActiveAssetIndexes(CHAT_ID, {

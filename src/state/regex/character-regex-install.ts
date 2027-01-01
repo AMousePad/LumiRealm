@@ -10,15 +10,10 @@ type RegexApi = Pick<SpindleAPI['regex_scripts'], 'list' | 'create' | 'update'>;
 export interface CharacterRegexInstallDeps {
   readonly regexApi: RegexApi;
   readonly send: (msg: BackendToFrontend, userId: string | undefined) => void;
-  /** Frontend cookie-auth REST delete. Reaches rows the Spindle API refuses. */
   readonly deleteRegexRows?: (userId: string, ids: readonly string[]) => Promise<number>;
   readonly log?: { readonly info: (m: string) => void; readonly warn: (m: string) => void };
 }
 
-/**
- * Installs the complete current character projection and only cleans stale
- * generated rows after ownership and frontend verification both succeed.
- */
 export async function installCurrentCharacterRegexScripts(
   args: {
     readonly characterId: string;
@@ -34,9 +29,8 @@ export async function installCurrentCharacterRegexScripts(
   }));
   let ownership = await ensureRegexOwnership(deps.regexApi, pending, args.userId);
   if (ownership.unowned > 0 && deps.deleteRegexRows) {
-    // Rows predating host regex ownership can be neither updated nor deleted
-    // through Spindle, which pins the card below every later migration. Drop
-    // them over REST, then recreate them from the same projection as owned rows.
+    // The extension API can neither update nor delete rows from before regex ownership, which would block
+    // every later migration. They are deleted over REST and recreated as owned.
     const ids = ownership.unownedRowIds;
     deps.log?.info(
       `regex takeover: char=${args.characterId} deleting ${ids.length} unowned row(s) [${ids.join(',')}]`,

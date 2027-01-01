@@ -1,5 +1,3 @@
-// Per-chat toggle-definition snapshot store. Dedups pushes via signature.
-
 import type { AttributionWire, SidebarToggleWire } from '../../types/messages.js';
 
 export interface ToggleSnapshotEntry {

@@ -6,10 +6,6 @@ import { clearVarOverlay } from '../../../src/interpreter/evaluator/context.js';
 import { setDecoratorBuffers, clearDecoratorBuffers } from '../../../src/interpreter/decorator-buffers.js';
 import '../../../src/risu-compat/handlers/index.js';
 
-// End-to-end parity harness for message-text setvar against Risu's
-// runCurrentChatFunction: strip-once, persist to chat_variables, greeting
-// excluded, cross-turn accumulation, restart survival, trigger-write merge.
-
 interface MockMsg {
   id: string;
   role: 'system' | 'user' | 'assistant';
@@ -50,7 +46,6 @@ function installMockSpindle(db: MockDb): void {
       },
     },
     connections: { list: async () => [] },
-    // makeSpindleHost dereferences generate.raw eagerly (newest-host-only contract).
     generate: { raw: async () => ({ content: '' }) },
     log: { info: () => {}, warn: () => {}, error: () => {} },
   };
@@ -139,7 +134,6 @@ describe('readonly world-info CBS resolve', () => {
       time: number;
       speaker?: string;
     }>;
-    // Index 0 is the greeting row Risu prepends to {{history}}.
     expect(history.slice(1)).toEqual([
       { role: 'user', data: 'question', time: 123000, speaker: 'Bob' },
       { role: 'char', data: 'answer', time: 456000, speaker: 'Alice' },
@@ -151,7 +145,6 @@ describe('readonly world-info CBS resolve', () => {
     const { resolver } = makeHarness(db);
     setDecoratorBuffers(CHAT, { injectAt: [], positionPt: { VISIBLE: 'shown' } });
 
-    // Risu's cbs() has no position function, only positionParser substitutes it.
     expect(
       await resolver.resolveMany(
         ['{{position::A}}|{{position::VISIBLE}}'],
@@ -187,10 +180,8 @@ describe('runVar strip pass — Risu runCurrentChatFunction parity', () => {
     const { pass } = makeHarness(db);
     await pass.run(CHAT, CHAR, USER);
 
-    // Greeting is not part of Risu chat.message[], its setvar never runs.
     expect(db.messages[0]!.content).toBe('Greeting {{setvar::never::1}}');
     expect(db.messages[1]!.content).toBe('Hello');
-    // getvar stays raw in storage so display resolves it live per render.
     expect(db.messages[2]!.content).toBe('Ouch {{getvar::hp}}');
     expect(chatVars(db)['hp']).toBe('90');
     expect(chatVars(db)['never']).toBeUndefined();
@@ -205,11 +196,10 @@ describe('runVar strip pass — Risu runCurrentChatFunction parity', () => {
     };
     const { pass } = makeHarness(db);
     await pass.run(CHAT, CHAR, USER);
-    expect(chatVars(db)['n']).toBe('NaN'); // Risu: Number("null") + 1
+    expect(chatVars(db)['n']).toBe('NaN');
     db.metadata = { ...db.metadata, chat_variables: { n: '5' } };
     invalidateRecentFlush(CHAT);
     await pass.run(CHAT, CHAR, USER);
-    // Macro is gone, second pass must not re-add.
     expect(chatVars(db)['n']).toBe('5');
     expect(db.messages[0]!.content).toBe('go');
   });
@@ -225,7 +215,6 @@ describe('runVar strip pass — Risu runCurrentChatFunction parity', () => {
     await pass.run(CHAT, CHAR, USER);
     expect(chatVars(db)['hp']).toBe('50');
 
-    // Next turn arrives, restart-equivalent state (caches dropped).
     db.messages.push({ id: 'm2', role: 'assistant', content: '{{addvar::hp::25}}b' });
     invalidateRecentFlush(CHAT);
     clearVarOverlay(CHAT);
@@ -283,13 +272,11 @@ describe('runVar strip pass — Risu runCurrentChatFunction parity', () => {
     const { pass } = makeHarness(db);
     await pass.run(CHAT, CHAR, USER);
 
-    // Restart: fresh harness, caches dropped, only the mock DB persists.
     invalidateRecentFlush(CHAT);
     clearVarOverlay(CHAT);
     const { resolver } = makeHarness(db);
     const shown = await resolver.resolveInWorker('HP: {{getvar::hp}}', CHAT, CHAR, USER, false, true);
     expect(shown).toBe('HP: 42');
-    // A not-yet-stripped setvar (e.g. mid-turn render) hides on display (rmVar).
     const midTurn = await resolver.resolveInWorker('{{setvar::hp::0}}HP: {{getvar::hp}}', CHAT, CHAR, USER, false, true);
     expect(midTurn).toBe('HP: 42');
   });

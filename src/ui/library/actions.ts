@@ -6,7 +6,6 @@ import { errMsg } from './upload.js';
 
 const SILENCE_MS = 60_000;
 
-/** Why a control is disabled while another task holds the lock, or null when it is free. */
 export function lockReason(): string | null {
   const task = currentTask();
   if (!task) return null;
@@ -17,7 +16,6 @@ export interface ActionRequest {
   readonly key: string;
   readonly label: string;
   message(requestId: string): FrontendToBackend;
-  /** Where keyboard focus goes when the control that started the action is gone. */
   focusAfter(): HTMLElement | null;
 }
 

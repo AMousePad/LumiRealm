@@ -1,7 +1,4 @@
-// Risu runCurrentChatFunction parity: at generation start + end, execute + strip
-// the setvar family from stored message text, persisting each var to
-// chat_variables. The strip is the run-once guard (the macro is gone next pass),
-// and other macros stay raw so per-render display keeps resolving them.
+// Risu's runCurrentChatFunction. Stripping the executed macros is what keeps them from running again.
 
 import { makeSpindleHost } from '../../interpreter/spindle-host.js';
 import { loadVars, saveVars } from '../../interpreter/runtime/chat-state.js';

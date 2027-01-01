@@ -1,6 +1,3 @@
-// Optional card library for data-driven tests. Empty by default: populate
-// tests/local_library/ with .charx cards (nested folders allowed) to enable
-// corpus sweeps. Tests must no-op when the library is empty.
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 

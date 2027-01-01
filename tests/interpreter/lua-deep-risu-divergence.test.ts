@@ -4,7 +4,6 @@ import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { makeLuaDivergenceHost, divergenceLuaScriptNS } from '../helpers/lua-risu-divergence.js';
 import { basicTriggerContext } from '../helpers/trigger-runtime.js';
 
-// Expectations verified against complete Risu e565563a runScripted and risuChatParser bodies.
 afterEach(() => clearLuaEngines());
 
 async function runtime(host = makeLuaDivergenceHost(), script = divergenceLuaScriptNS) {

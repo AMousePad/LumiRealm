@@ -1,7 +1,3 @@
-// Frontend BGM player (Risu parity). Singleton audio element: new markers
-// ignored while one plays, slot frees on ended. Recurses into open shadow
-// roots since Lumi shadow-wraps styled HTML blocks.
-
 const BGM_POLL_MS = 100;
 
 export function parseBgmCtrl(ctrl: string): { volume: number; url: string } | null {
@@ -31,19 +27,18 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
   let stopped = false;
 
   function tryPlayMarker(node: HTMLElement): void {
-    // Lumi's sanitizer allows hyphenated custom attributes, so risu-ctrl survives.
     const ctrl = node.getAttribute("risu-ctrl");
     if (!ctrl) return;
     const parsed = parseBgmCtrl(ctrl);
     if (!parsed) return;
-    if (bgmElement) return; // singleton: ignore while one is playing
+    if (bgmElement) return;
     const { volume: safeVolume, url } = parsed;
     log.info(`bgm: starting url=${url.slice(0, 60)}... volume=${safeVolume}`);
     try {
       const audio = new Audio(url);
       audio.volume = safeVolume;
       audio.addEventListener("ended", () => {
-        try { audio.remove(); } catch { /* */ }
+        try { audio.remove(); } catch { }
         if (bgmElement === audio) {
           bgmElement = null;
         }
@@ -55,7 +50,6 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
         }
       });
       bgmElement = audio;
-      // Capture autoplay-blocked rejection to avoid unhandled-rejection.
       audio.play().catch((err) => {
         log.warn(`bgm: play() rejected — ${(err as Error).message}. ` +
           `Browser autoplay policy may require user gesture.`);
@@ -87,7 +81,7 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
           tryPlayMarker(cur);
           if (bgmElement) return;
         }
-        if (cur.shadowRoot && cur.shadowRoot.mode === 'open') { // TreeWalker only walks light DOM
+        if (cur.shadowRoot && cur.shadowRoot.mode === 'open') {
           walkSubtree(cur.shadowRoot);
           if (bgmElement) return;
         }
@@ -105,9 +99,6 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
     }
   }
 
-  // MutationObserver for dynamically-added nodes.
-  // Declarative shadow roots are parsed with the host, so we catch the host
-  // insertion and walk inside. Mutations inside existing shadows hit the poll.
   let observer: MutationObserver | null = null;
   try {
     observer = new MutationObserver((mutations) => {
@@ -126,7 +117,6 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
     log.warn(`bgm: MutationObserver setup failed — ${(err as Error).message}`);
   }
 
-  // 100ms poll: catches markers that predate the observer or missed mutations.
   function poll(): void {
     if (stopped) return;
     scanRoot();
@@ -142,9 +132,9 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
         clearTimeout(pollHandle);
         pollHandle = null;
       }
-      try { observer?.disconnect(); } catch { /* */ }
+      try { observer?.disconnect(); } catch { }
       if (bgmElement) {
-        try { bgmElement.pause(); bgmElement.remove(); } catch { /* */ }
+        try { bgmElement.pause(); bgmElement.remove(); } catch { }
         bgmElement = null;
       }
       log.info("bgm: destroyed");

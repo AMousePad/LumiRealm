@@ -2,7 +2,6 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { UploadChunk } from '../core/risum/upload-reader.js';
 
-// tus-uploaded bytes are redeemed by id (spindle.uploads, Lumi 1.1+).
 export const getUpload = (uploadId: string, uid: string): Promise<{ fileName: string; size: number; data: Uint8Array } | null> => {
   return spindle.uploads.get(uploadId, uid);
 };

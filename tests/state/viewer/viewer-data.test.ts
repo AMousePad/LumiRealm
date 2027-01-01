@@ -1,12 +1,3 @@
-/**
- * Pin behaviour of the read-only viewer-data assemblers
- * (`buildCharacterViewerData`, `buildModuleViewerData`).
- *
- * Both produce the same wire shape (`ViewerData`) — UI is
- * source-agnostic. Asset URLs always point at `/api/v1/images/<id>`.
- * Multi-source assets pick the FIRST id and flag `multi: true`.
- */
-
 import { describe, test, expect } from 'bun:test';
 import {
   buildCharacterViewerData,
@@ -17,8 +8,6 @@ import {
 import type { LumirealmCharacterData, StoredRegexScript } from '../../../src/core/payload/types.js';
 import type { ModuleEnvelope } from '../../../src/state/modules/modules-store.js';
 import { MODULE_SCHEMA_VERSION } from '../../../src/state/modules/modules-store.js';
-
-// ─── Fixtures ──────────────────────────────────────────────────────────
 
 function lumirealmFixture(over: Partial<LumirealmCharacterData> = {}): LumirealmCharacterData {
   return {
@@ -85,8 +74,6 @@ function moduleEnvelope(over: Partial<ModuleEnvelope> = {}): ModuleEnvelope {
   };
 }
 
-// ─── Character path ─────────────────────────────────────────────────────
-
 describe('buildCharacterViewerData — basic shape', () => {
   test('source carries kind=character + id + name', () => {
     const data = lumirealmFixture();
@@ -145,7 +132,6 @@ describe('buildCharacterViewerData — assets', () => {
       data, worldBooks: [], extraCharacterRegex: [],
     });
     expect(out.assets.length).toBe(2);
-    // Alphabetical sort: marisa < reimu.
     expect(out.assets[0]!.name).toBe('marisa');
     expect(out.assets[0]!.url).toBe('/api/v1/images/img-m');
     expect(out.assets[0]!.ext).toBe('png');
@@ -398,8 +384,6 @@ describe('buildCharacterViewerData — backgroundHtml', () => {
   });
 });
 
-// ─── Module path ────────────────────────────────────────────────────────
-
 describe('buildModuleViewerData — basic shape', () => {
   test('source carries kind=module + envelope id + module name', () => {
     const env = moduleEnvelope({
@@ -640,9 +624,6 @@ describe('buildModuleViewerData — backgroundHtml is always null (modules don\'
   });
 
   test('module with phantom bg-html field still has backgroundHtml=null (ignored)', () => {
-    // Risu modules don't ship bg-html — even if a misshapen module
-    // body had a `backgroundHTML` key, the module assembler ignores
-    // it (character-only field).
     const env = moduleEnvelope({
       module: { id: 'mod-A', name: 'M', description: '', backgroundHTML: '<style>x</style>' } as never,
     });
@@ -795,7 +776,6 @@ describe('buildCharacterViewerData — lorebook projection + sort', () => {
   });
 
   test('sorts by _risu_array_index ASC (Risu authoring order)', () => {
-    // Insertion order is intentionally scrambled so we know the sort fired.
     const wbs: FetchedWorldBook[] = [{
       id: 'wb',
       name: 'B',

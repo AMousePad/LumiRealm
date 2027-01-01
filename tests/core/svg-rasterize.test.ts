@@ -8,8 +8,6 @@ import {
   SVG_PENDING_ATTR,
 } from "../../src/core/svg-rasterize.js";
 
-// ─── Classifier ─────────────────────────────────────────────────────
-
 describe("classifySvg", () => {
   test("simple — pure shapes", () => {
     expect(
@@ -66,42 +64,32 @@ describe("classifySvg", () => {
   });
 
   test("dangerous patterns classified as templated (skip)", () => {
-    // <use href> — could be CORS pivot. Skip.
     expect(
       classifySvg('<svg><use href="https://evil.example/icon.svg"/></svg>'),
     ).toBe("templated");
-    // <image href> — same.
     expect(
       classifySvg('<svg><image href="https://evil.example/img.png"/></svg>'),
     ).toBe("templated");
-    // foreignObject — parser-reentry pivot.
     expect(
       classifySvg('<svg><foreignObject><div>x</div></foreignObject></svg>'),
     ).toBe("templated");
-    // <script>.
     expect(
       classifySvg('<svg><script>alert(1)</script></svg>'),
     ).toBe("templated");
-    // event handler attr.
     expect(
       classifySvg('<svg><circle onclick="x"/></svg>'),
     ).toBe("templated");
-    // @import url in <style>.
     expect(
       classifySvg('<svg><style>@import url(http://x)</style></svg>'),
     ).toBe("templated");
   });
 
   test("templated wins over animated/theme/etc", () => {
-    // Rule: if a card has both capture refs AND theme-reactive,
-    // templated wins because we can't pre-rasterize either way.
     expect(
       classifySvg('<svg fill="currentColor"><image href="$1"/></svg>'),
     ).toBe("templated");
   });
 });
-
-// ─── Dimension inference ─────────────────────────────────────────────
 
 describe("inferDimensions", () => {
   test("explicit width + height attrs", () => {
@@ -139,7 +127,6 @@ describe("inferDimensions", () => {
   });
 
   test("only inspects opening <svg> tag (descendants don't influence)", () => {
-    // Inner element has width/height — should be ignored.
     expect(
       inferDimensions(
         '<svg viewBox="0 0 24 24"><rect width="999" height="999"/></svg>',
@@ -147,8 +134,6 @@ describe("inferDimensions", () => {
     ).toEqual({ width: 24, height: 24 });
   });
 });
-
-// ─── Indexer + dedup ─────────────────────────────────────────────────
 
 describe("SvgIndexer", () => {
   test("assigns sequential markers", () => {
@@ -163,7 +148,7 @@ describe("SvgIndexer", () => {
     const idx = new SvgIndexer();
     const svgA = '<svg viewBox="0 0 24 24"><circle r="10"/></svg>';
     expect(idx.add(svgA, "simple")).toBe(0);
-    expect(idx.add(svgA, "simple")).toBe(0); // same content → same marker
+    expect(idx.add(svgA, "simple")).toBe(0);
     expect(idx.add('<svg viewBox="0 0 24 24"><circle r="11"/></svg>', "simple")).toBe(1);
     expect(idx.size()).toBe(2);
   });
@@ -172,7 +157,7 @@ describe("SvgIndexer", () => {
     const idx = new SvgIndexer();
     const svg = '<svg fill="currentColor"><a/></svg>';
     idx.add(svg, "theme-reactive");
-    idx.add(svg, "theme-reactive"); // dedup
+    idx.add(svg, "theme-reactive");
     expect(idx.getCounts()).toEqual({
       simple: 0,
       "theme-reactive": 1,
@@ -200,7 +185,7 @@ describe("SvgIndexer", () => {
     const svgs = [
       "<svg viewBox='0 0 24 24'><a/></svg>",
       "<svg viewBox='0 0 32 32'><b/></svg>",
-      "<svg viewBox='0 0 24 24'><a/></svg>", // dup
+      "<svg viewBox='0 0 24 24'><a/></svg>",
     ];
     for (const s of svgs) idx.add(s, "simple");
     const tasks = idx.getTasks();
@@ -211,8 +196,6 @@ describe("SvgIndexer", () => {
     expect(tasks[1]!.svg).toBe(svgs[1]!);
   });
 });
-
-// ─── Extractor ───────────────────────────────────────────────────────
 
 describe("extractAndReplaceSvgs", () => {
   test("identity on input with no <svg>", () => {
@@ -251,7 +234,6 @@ describe("extractAndReplaceSvgs", () => {
     const svg = '<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>';
     const r1 = extractAndReplaceSvgs(`A${svg}B`, idx);
     const r2 = extractAndReplaceSvgs(`C${svg}D`, idx);
-    // Both reference markerN=0.
     expect(r1.rewritten).toContain('data-lumirealm-svg-pending="0"');
     expect(r2.rewritten).toContain('data-lumirealm-svg-pending="0"');
     expect(idx.size()).toBe(1);
@@ -261,7 +243,6 @@ describe("extractAndReplaceSvgs", () => {
     const idx = new SvgIndexer();
     const input = '<div><svg><text>{{getvar::name}}</text></svg></div>';
     const result = extractAndReplaceSvgs(input, idx);
-    // Inline preserved.
     expect(result.rewritten).toBe(input);
     expect(result.templatedSkipped).toBe(1);
     expect(idx.size()).toBe(0);
@@ -285,7 +266,6 @@ describe("extractAndReplaceSvgs", () => {
       '<svg><text>{{var}}</text></svg>',
     ].join(" ");
     const result = extractAndReplaceSvgs(input, idx);
-    // First two replaced, third left inline.
     expect(result.rewritten).toContain('data-lumirealm-svg-pending="0"');
     expect(result.rewritten).toContain('data-lumirealm-svg-pending="1"');
     expect(result.rewritten).toContain('<svg><text>{{var}}</text></svg>');
@@ -295,7 +275,7 @@ describe("extractAndReplaceSvgs", () => {
       simple: 1,
       "theme-reactive": 1,
       animated: 0,
-      templated: 0, // templated count comes from extractAndReplaceSvgs return, not indexer
+      templated: 0,
     });
   });
 
@@ -304,8 +284,6 @@ describe("extractAndReplaceSvgs", () => {
     expect(extractAndReplaceSvgs("", idx).rewritten).toBe("");
   });
 });
-
-// ─── Marker substitution (backend post-rasterization) ───────────────
 
 describe("substituteSvgMarkers", () => {
   test("substitutes single marker with image url", () => {
@@ -327,9 +305,7 @@ describe("substituteSvgMarkers", () => {
 
   test("preserves placeholder when imageId is null/missing (raster failed)", () => {
     const input = '<img data-lumirealm-svg-pending="5" alt="" width="24" height="24">';
-    // null mapping
     expect(substituteSvgMarkers(input, { 5: null })).toBe(input);
-    // missing mapping
     expect(substituteSvgMarkers(input, {})).toBe(input);
   });
 

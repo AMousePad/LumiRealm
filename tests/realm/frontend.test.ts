@@ -186,7 +186,6 @@ test('destroy closes the browser and ignores later replies', () => {
 });
 
 test('focus returns to the card after a download and to Import after a failure', () => {
-  // Browsers move focus to the body when the focused button is disabled, which happy-dom does not.
   const drop = () => (document.activeElement as HTMLElement).blur();
   h.cards()[0]!.click();
   const importButton = h.control('Import to Lumiverse');

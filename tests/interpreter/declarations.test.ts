@@ -10,7 +10,6 @@ const input: RunPipelineInput = {
   character: {}, chat: {}, variables: {}, reparseMacroResults: false,
 };
 
-// Risu declare writes matcherArg.var; ordinary callers leave it null, so matcher retains the macro.
 export const declarationCases: readonly (readonly [string, string])[] = [
   ['{{declare::x}}', '{{declare::x}}'],
   ['{{declare}}', '{{declare}}'],

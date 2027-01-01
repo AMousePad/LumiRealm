@@ -6,8 +6,6 @@ const isChatRange = (range: unknown): range is RisuChatRange => {
   return (start === null || isFromEnd(start)) && (end === 0 || isFromEnd(end));
 };
 
-// Keeps the chat-history turns inside any chat slice of the imported Risu preset, indexing the history
-// the way Risu's sendChat 'chat' case indexes its chat list. Hosts without preset metadata send undefined.
 export function applyRisuChatRanges(messages: LlmMessageDTO[], presetMetadata: unknown): LlmMessageDTO[] {
   const ranges = (presetMetadata as { chatRanges?: unknown } | null | undefined)?.chatRanges;
   if (ranges === undefined) return messages;

@@ -26,13 +26,11 @@ export interface LoreDeps {
   readonly send: (msg: FrontendToBackend) => void;
   readonly log: FrontendLogger;
   readonly openWorldBookEditor: (worldBookId: string, entryId?: string) => Promise<void>;
-  /** Called after something changed without new data. */
   readonly changed: () => void;
 }
 
 export interface LoreSection extends Section {
   toggleResult(msg: ToggleResult): void;
-  /** Results of toggles sent before this are lost. */
   reconnected(): void;
 }
 
@@ -45,7 +43,6 @@ export function createLoreSection(deps: LoreDeps): LoreSection {
   const opening = new Set<string>();
   let books = new Map<string, Book>();
   let rows = new Map<string, { shape: string; row: LoreRow }>();
-  // Translations that arrived before the backend cached them.
   const titles = new Map<string, string>();
 
   const openBook = button('Open book', () => {

@@ -46,7 +46,6 @@ class Cursor {
     const b2 = this.buf[this.offset + 2]!;
     const b3 = this.buf[this.offset + 3]!;
     this.offset += 4;
-    // Unsigned, little-endian; >>> 0 forces unsigned 32-bit interpretation.
     return ((b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0);
   }
 
@@ -71,7 +70,6 @@ class Cursor {
 }
 
 function assertUtf8(bytes: Uint8Array): string {
-  // Bun/Node both throw on invalid UTF-8 with fatal:true.
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
   try {
     return decoder.decode(bytes);
@@ -141,7 +139,6 @@ export function decodeRisum(buf: Uint8Array, opts: DecodeOptions = {}): RisumEnv
   while (!cur.atEnd) {
     const mark = cur.readU8(`asset[${assets.length}].mark`);
     if (mark === RISUM_MARK_END) {
-      // Trailing bytes after end-mark are invalid.
       if (!cur.atEnd) {
         throw new TranslationError(
           "risum/trailing_bytes",

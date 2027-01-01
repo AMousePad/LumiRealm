@@ -122,7 +122,8 @@ export function createOrphanDetectBuilders(deps: OrphanDetectBuildersDeps): Orph
         }
         return out;
       },
-      // Throws propagate. Callers decide what a transient error means: buildLiveImageIdSet treats throw as absent (matches pre-refactor scan semantic), detectDeletedWhileOff treats throw as skip-entry so a network blip doesn't prompt cleanup of live data.
+      // Errors propagate because callers differ: cleanup treats one as absent, and the deleted-owner check
+      // skips the entry.
       characterExists: async (id) => {
         const c = await spindle.characters.get(id, userId);
         return c !== null;
@@ -134,7 +135,6 @@ export function createOrphanDetectBuilders(deps: OrphanDetectBuildersDeps): Orph
     };
   }
 
-  // Wraps buildOrphanDetectDeps to treat one character as already-removed. Used by CHARACTER_DELETED, where Lumi fires the event before the row is removed.
   function buildOrphanDetectDepsExcluding(
     userId: string,
     excludeCharacterId: string,
@@ -206,7 +206,6 @@ export function createOrphanDetectBuilders(deps: OrphanDetectBuildersDeps): Orph
     let processed = 0;
     const total = imageIds.length;
     const concurrency = Math.min(6, total);
-    // Throttle progress emission so 10k-image deletes don't spam WS at 6Hz.
     const progressEvery = Math.max(10, Math.floor(total / 100));
     const worker = async (): Promise<void> => {
       while (true) {

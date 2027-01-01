@@ -20,8 +20,6 @@ export function guessMimeType(path: string): string {
   return MIME_BY_EXT[path.slice(dot + 1).toLowerCase()] ?? 'application/octet-stream';
 }
 
-// Risu module asset names lack extensions, so Lumi stores files as `<uuid>.bin`
-// and serves Content-Type: octet-stream + nosniff, blocking <img> render.
 export function sniffImageMime(bytes: Uint8Array): { ext: string; mime: string } | null {
   if (bytes.byteLength < 12) return null;
   const b = bytes;
@@ -84,7 +82,6 @@ export function sniffImageMime(bytes: Uint8Array): { ext: string; mime: string }
   if (b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x01 && b[3] === 0x00) {
     return { ext: 'ico', mime: 'image/x-icon' };
   }
-  // MPEG program stream pack header.
   if (b[0] === 0x00 && b[1] === 0x00 && b[2] === 0x01 && b[3] === 0xba) {
     return { ext: 'mpeg', mime: 'video/mpeg' };
   }
@@ -102,10 +99,7 @@ export function sniffImageMime(bytes: Uint8Array): { ext: string; mime: string }
     if (head.includes('OpusHead')) return { ext: 'opus', mime: 'audio/opus' };
     return { ext: 'ogg', mime: 'audio/ogg' };
   }
-  // `ftyp` marks every ISOBMFF file, not just mp4: AVIF, HEIC, MOV and M4A all
-  // match here. The major brand at bytes 8..11 is what actually distinguishes
-  // them, and without it AVIF gets served as video/mp4 and renders as a broken
-  // <video> instead of an image.
+  // `ftyp` marks AVIF, HEIC, MOV and M4A as well as mp4. Only the major brand tells them apart.
   if (b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) {
     const brand = String.fromCharCode(b[8]!, b[9]!, b[10]!, b[11]!);
     switch (brand) {
@@ -125,13 +119,9 @@ export function sniffImageMime(bytes: Uint8Array): { ext: string; mime: string }
         return { ext: 'mp4', mime: 'video/mp4' };
     }
   }
-  // EBML covers both WebM and Matroska. The DocType string in the header is the
-  // only cheap discriminator, and mislabelling .mkv as webm makes it unplayable.
   if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) {
     const head = latin1(b, 4, Math.min(b.byteLength, 4096));
     if (head.includes('matroska')) return { ext: 'mkv', mime: 'video/x-matroska' };
-    // Codec ids live in the Tracks element. Audio-only WebM served as video/webm
-    // still plays, but the type is wrong and downstream size/preview logic reads it.
     const hasVideo = head.includes('V_');
     if (!hasVideo && /A_(OPUS|VORBIS)/.test(head)) {
       return { ext: 'weba', mime: 'audio/webm' };

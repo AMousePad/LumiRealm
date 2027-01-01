@@ -1,15 +1,3 @@
-// Inverse of `mapRegex`, used only by the exporter.
-//
-// The forward mapping is not invertible: one Risu script can expand to three
-// Lumi rows (the `@@inject` sentinel triple), `@@emo` / `@@repeat_back` emit no
-// rows at all, and display-target replacements pass through island-merge,
-// iframe policy, sanitizer normalisation and SVG placeholder substitution.
-//
-// So the source script stays authoritative and only edits that survive the
-// round trip are overlaid. Anything else is reported, never silently dropped:
-// `lumirealm.json` carries the live rows verbatim, so our own reimport is
-// lossless regardless of what card.json can express.
-
 import { mapRegex, TRANSFORMED_FLAG } from "../mappers/regex.js";
 import { SvgIndexer, extractAndReplaceSvgs } from "../svg-rasterize.js";
 import type { CustomScript } from "../schemas/customscript.js";
@@ -59,8 +47,6 @@ function regexSourceIndex(row: LiveRegexRow): number | null {
   return typeof idx === "number" ? idx : null;
 }
 
-/** Rows the forward mapping synthesized alongside a primary row. They carry the
- *  same order_index but must never be projected back as their own script. */
 function isSynthetic(row: LiveRegexRow): boolean {
   const name = typeof row.name === "string" ? row.name : "";
   return name.endsWith("__display_strip")
@@ -79,9 +65,7 @@ export interface RegexReconcileResult {
   readonly scripts: readonly CustomScript[];
   readonly removed: number;
   readonly edited: number;
-  /** Standalone-imported rows appended after the card's own scripts. */
   readonly imported: number;
-  /** Edits that card.json / module.risum cannot represent. Sidecar-only. */
   readonly divergences: readonly RegexDivergence[];
 }
 
@@ -155,8 +139,6 @@ export function reconcileRegexScripts(
     liveByIndex.set(idx, list);
   }
 
-  // @@emo / @@repeat_back run from payload.at_actions and never produce a Lumi
-  // row, so absence is expected rather than a user deletion.
   const runtimeOnly = new Set<number>();
   for (const skipped of projected.skipped) runtimeOnly.add(skipped.index);
 
@@ -203,14 +185,11 @@ export function reconcileRegexScripts(
 
     const next: Record<string, unknown> = { ...source };
     if (findChanged) next["in"] = liveFind;
-    // Live wins unconditionally. The import transform is not reversible for
-    // display targets, so the exported `out` can carry island wrappers and
-    // resolved asset URLs, but keeping the stale source would silently discard
-    // the user's edit, which is the whole point of exporting.
+    // The stored text can carry import rewrites that cannot be undone, but falling back to the source would
+    // silently discard the user's edit.
     if (replaceChanged) {
       const prefix = /^@@move_(?:top|bottom) /.exec(String(source.out ?? ""))?.[0];
       next["out"] = prefix ? `${prefix}${liveRepl}` : liveRepl;
-      // Marks the value as post-transform so reimport does not rewrite it again.
       next[TRANSFORMED_FLAG] = true;
     }
     if (flagsChanged) {
@@ -241,7 +220,6 @@ export function reconcileRegexScripts(
     out.push(next as unknown as CustomScript);
   }
 
-  // Appended, never interleaved: they have no source position to sort against.
   for (const row of standalone) {
     if (isSynthetic(row)) continue;
     out.push(toCustomScript(row));

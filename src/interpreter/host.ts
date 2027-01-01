@@ -1,16 +1,10 @@
-// HostApi - surface the interpreter needs from its host.
-// Tests inject MockHostApi, production uses the Spindle host.
-// Throws RisuCompatUnsupportedError when a needed surface is absent.
-
 import type { LoreBook } from '../core/schemas/lorebook.js';
 
 export interface HostMessage {
   readonly id: string;
   readonly content: string;
-  /** Native text stays a string; Lua can retain a different data type. */
   readonly luaData?: { readonly value?: unknown; readonly text?: string } | null | undefined;
   readonly role: 'user' | 'assistant' | 'system' | string;
-  /** Milliseconds since the Unix epoch, matching Risu chat.message.time. */
   readonly createdAt?: number;
   readonly speaker?: string;
   readonly greetingIndex?: number;
@@ -23,7 +17,6 @@ export interface HostCharacter {
   readonly firstMessage?: string;
   readonly alternateGreetings?: readonly string[];
   readonly worldBookIds?: readonly string[];
-  // Lumi image_id column; null when no avatar uploaded.
   readonly imageId?: string | null;
   readonly [k: string]: unknown;
 }
@@ -60,20 +53,13 @@ export interface HostDomHandle {
   remove(): void;
 }
 
-/** Raw result of the host's permission-gated CORS proxy (`spindle.cors`).
- *  The host returns the plain `{status, statusText, headers, body}` shape with
- *  the response text in `body` (text is the default `responseType`). */
 export interface HostCorsResponse {
   readonly status?: number;
   readonly statusText?: string;
-  /** Response body as text. */
   readonly body?: string;
-  /** Present only if a host returns a Response-like object instead of the
-   *  plain shape; `body` is preferred when both exist. */
   readonly text?: () => Promise<string>;
 }
 
-/** Permission-gated host CORS proxy (`spindle.cors`). Backs Lua `request`. */
 export type HostCorsFetch = (
   url: string,
   init?: { readonly method?: string },
@@ -117,11 +103,9 @@ export interface HostApi {
   };
   readonly ui?: {
     toast?: (msg: string, kind?: 'info' | 'error' | 'warning' | 'success') => void;
-    // Risu alertNormal/alertError; awaits acknowledgement.
     alert?: (msg: string, kind?: 'info' | 'error' | 'warning' | 'success') => Promise<void>;
     prompt?: (message: string, defaultValue?: string) => Promise<string | null>;
     confirm?: (message: string, defaultValue?: string) => Promise<boolean>;
-    // Returns the zero-based index as a string, or null on dismissal.
     pick?: (title: string, options: readonly string[]) => Promise<string | null>;
     dom?: {
       inject: (selector: string, html: string, opts?: { id?: string }) => HostDomHandle;
@@ -154,7 +138,6 @@ export interface HostApi {
       connectionId?: string;
       model?: string;
       parameters?: Record<string, unknown>;
-      /** Raw request fields that only a NovelAI connection understands. */
       novelAiRequest?: Record<string, unknown>;
       includeDataUrl?: boolean;
     }): Promise<{ imageId?: string; imageUrl?: string; imageDataUrl?: string } | string>;
@@ -163,8 +146,6 @@ export interface HostApi {
     uploadFromDataUrl(dataUrl: string, name?: string): Promise<string | { id: string }>;
     getUrl?(id: string): string;
   };
-  /** Host CORS proxy (`spindle.cors`). Absent on hosts without the API; Lua
-   *  `request` then resolves its "internal error" payload instead of rejecting. */
   readonly corsFetch?: HostCorsFetch;
   readonly tokens?: {
     count(text: string): Promise<number>;

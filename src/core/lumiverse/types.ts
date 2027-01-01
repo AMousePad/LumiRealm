@@ -1,4 +1,3 @@
-/** Lumiverse Character. */
 export interface LumiCharacter {
   id: string;
   name: string;
@@ -21,7 +20,6 @@ export interface LumiCharacter {
 }
 
 
-/** Lumiverse WorldBook header. */
 export interface LumiWorldBook {
   id: string;
   name: string;
@@ -79,13 +77,10 @@ export interface LumiWorldBookEntry {
 
 export type LumiRegexTarget = "display" | "prompt" | "response";
 
-/** Lumiverse placement axis. */
 export type LumiRegexPlacement = "user_input" | "ai_output" | "world_info" | "reasoning";
 
-/** Lumiverse regex script scope. */
 export type LumiRegexScope = "global" | "character" | "chat";
 
-/** Lumiverse macro-substitution mode. */
 export type LumiRegexMacroMode = "none" | "find" | "raw" | "escaped" | "after";
 
 export interface LumiRegexScript {

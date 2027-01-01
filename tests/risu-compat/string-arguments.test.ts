@@ -8,7 +8,6 @@ const parse = (template: string) => runPipeline({
   chatId: '', userName: 'User', charName: 'Character', character: {}, chat: {}, variables: {},
 });
 
-// Risu's registerCBS string callbacks throw on missing receivers; matcher preserves the macro.
 test.each([
   'replace', 'split', 'join', 'spread', 'trim', 'length', 'lower', 'upper', 'capitalize',
   'startswith', 'endswith', 'contains', 'iserror',

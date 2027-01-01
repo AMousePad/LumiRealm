@@ -1,7 +1,4 @@
-// Wraps `spindle.characters.{get,update,list}` for the `lumirealm` extension key.
-// userId is required positionally on get/update/delete; options-bag on list.
-// `extensions: { lumirealm: null }` writes a null sentinel, not a deletion.
-// `isLumirealmData(null) === false` so consumers treat null as absent.
+// Writing null for the extension key stores a null and does not delete it, so readers treat null as absent.
 
 import { isLumirealmData } from '../../payload/codec.js';
 import {
@@ -25,8 +22,6 @@ const logInfo = (msg: string): void => logger.info(msg);
 const logDebug = (msg: string): void => logger.debug(msg);
 const logWarn = (msg: string): void => logger.warn(msg);
 const logError = (msg: string): void => logger.error(msg);
-
-// Structural subset so unit tests can inject a mock without the full SpindleAPI.
 
 export interface CharacterDTOLike {
   readonly id: string;
@@ -104,8 +99,6 @@ export async function readLumirealm(
     );
     return { character, data: null, risuai };
   }
-  // `isLumirealmData` is shallow (schema_version only). Log enough to diagnose
-  // corruption before downstream consumers surface a toast.
   const tv = (data as { translator_version?: unknown }).translator_version;
   const triggerCount = (data.payload as { triggers?: { length?: unknown } } | undefined)
     ?.triggers?.length;
@@ -130,8 +123,6 @@ export async function writeLumirealm(
   userId: string | undefined,
 ): Promise<void> {
   const t0 = Date.now();
-  // Mark the upcoming CHARACTER_EDITED echo as our own so the handler skips
-  // a redundant invalidate.
   expectCharacterEdit(characterId);
   try {
     await api.update(
@@ -214,7 +205,6 @@ export async function listLumirealmCharacters(
     pages += 1;
     let page: { data: readonly CharacterDTOLike[]; total: number };
     try {
-      // userId is options-bag on list, positional on get/update/delete.
       page = await api.list({ limit, offset, ...(userId === undefined ? {} : { userId }) });
     } catch (err) {
       logError(`listLumirealmCharacters: list({ limit:${limit}, offset:${offset} }) threw — ${err instanceof Error ? err.message : String(err)}`);
@@ -230,7 +220,7 @@ export async function listLumirealmCharacters(
     if (!paginate) break;
     if (page.data.length < limit) break;
     offset += limit;
-    if (pages >= 50) { // 50 × 200 = 10000 — defensive cap
+    if (pages >= 50) {
       logWarn(`listLumirealmCharacters: paginate cap hit at offset=${offset} — bailing`);
       break;
     }
@@ -242,8 +232,6 @@ export async function listLumirealmCharacters(
   return out;
 }
 
-// `risu_spec_version` is empty string. The extension never reads it at
-// runtime, only at load-time validation which has already passed.
 const SYNTHETIC_RISU_SPEC_VERSION = '' as const;
 
 interface RisuaiBlob {
@@ -267,20 +255,12 @@ export function readCharacterToggleDsl(
 
 export interface AttachedModuleForRuntime {
   readonly id: string;
-  /**
-   * Persisted character handles that resolved to this module. A replacement
-   * module can be selected through its namespace instead of its current ID.
-   */
   readonly attachment_handles?: readonly string[] | undefined;
   readonly triggers: readonly unknown[];
-  /** Parallel to `triggers`. Empty string when no `triggerlua` effect. */
   readonly lua_scripts: readonly string[];
-  /** Runtime descriptors. Installed host rows remain authoritative. */
   readonly at_actions?: readonly unknown[];
-  /** Raw source retained only on the in-memory runtime card. */
   readonly lorebook: readonly unknown[];
   readonly asset_index: Readonly<Record<string, AssetIndexEntry>>;
-  /** Folds into `requires.lowLevelAccess` so module-supplied LLM/network calls trigger consent. */
   readonly low_level_access: boolean;
   readonly custom_module_toggle?: string | undefined;
   readonly display_name?: string | undefined;
@@ -413,8 +393,6 @@ export function buildSyntheticStoredCard(
   risuai: RisuaiBlob,
   attachedModules: readonly AttachedModuleForRuntime[] = [],
 ): StoredRisuCard {
-  // Risu-parity master string wins outright when present.
-  // Otherwise prefer lumirealm.payload baseline + legacy per-key overrides.
   const lumiDefaults = data.payload.scriptstate_defaults;
   const cardDefaults = lumiDefaults && Object.keys(lumiDefaults).length > 0
     ? lumiDefaults
@@ -440,7 +418,6 @@ export function buildSyntheticStoredCard(
         ? risuai.backgroundHTML
         : null;
 
-  // Pre-merge: fold attached-module triggers/lua/assets/requires into
   const baseRequires = data.payload.requires;
   const baseTrigCount = data.payload.triggers.length;
   const baseLuaCount = data.payload.lua_scripts.length;
@@ -571,9 +548,7 @@ export type ModuleTrackingPatch = {
   attached_module_regex_script_ids?: Readonly<Record<string, readonly string[]>> | null;
 };
 
-// Empty maps collapse to null so mergeUserOverrides drops the key entirely.
-// Without this, detaching the last module leaves orphaned `attached_module_world_books: {}`
-// in the envelope.
+// The override merge drops null keys, so an empty map must become null or it stays in the envelope.
 export function buildAttachModulePatch(
   current: LumirealmUserOverrides,
   moduleId: string,

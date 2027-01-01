@@ -48,7 +48,6 @@ async function run(mode: ListenEditMode, body: string) {
   return { output, calls, saved };
 }
 
-// Risu runScripted grants editDisplay variable writes without a ScriptingSafeIds entry.
 describe('Lua editDisplay permissions', () => {
   for (const [name, expression] of mutations) {
     test(`${name} cannot change cached or persisted display history`, async () => {

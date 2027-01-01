@@ -61,7 +61,6 @@ export function mountRepair({ activity, sendToBackend, log }: RepairDeps): Repai
   const cardIds = (): readonly string[] => cards?.getSelectedValues() ?? [];
   const moduleIds = (): readonly string[] => modules?.getSelectedValues() ?? [];
 
-  /** What applying would do, one line per step. */
   function plan(): { lines: string[]; deletesRows: boolean; retranslates: boolean } {
     const lines: string[] = [];
     if (!summary) return { lines, deletesRows: false, retranslates: false };

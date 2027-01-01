@@ -3,10 +3,8 @@ import { customscriptSchema } from "./customscript.js";
 import { loreBookSchema } from "./lorebook.js";
 import { triggerscriptSchema } from "./triggerscript.js";
 
-// MCP config is preserved but never executed, so unknown fields remain intact.
 const mcpModuleSchema = z.object({}).passthrough();
 
-// Asset tuples tolerate missing trailing values because imports read by index.
 const moduleAssetSchema = z.preprocess(
   (v) => {
     if (!Array.isArray(v)) return v;

@@ -23,7 +23,6 @@ export interface RisuPayload {
   readonly lua_scripts: readonly string[];
   readonly at_actions: readonly unknown[];
   readonly background_html: string | null;
-  // Seeded from background_html at import; user/agent authoring surface.
   readonly background_html_source?: string;
   readonly module_background_embedding?: string;
   readonly virtualscript: string | null;
@@ -83,8 +82,6 @@ export interface LumirealmUserOverrides {
   readonly low_level_access_granted?: boolean;
   readonly consent_acknowledged_at?: number;
   readonly default_variables_overrides?: Readonly<Record<string, string>>;
-  /** Risu-parity master string for defaults, parsed via `parseKeyValue` at runtime.
-   *  Takes precedence over the card-side baseline when set. */
   readonly default_variables_text?: string;
   readonly attached_module_ids?: readonly string[];
   readonly attached_module_world_books?: Readonly<Record<string, string>>;
@@ -97,10 +94,8 @@ export interface LumirealmCharacterData {
   readonly imported_at: number;
   readonly extension_version: string;
   readonly translator_version: string;
-  // Lazy retranslation on chat-open fires when stored < current.
   readonly translator_schema_version?: number;
   readonly display_owner?: boolean;
-  // Pre-translation Risu source, lets us re-translate without the .charx.
   readonly source?: LumirealmStoredSource;
   readonly payload: {
     readonly triggers: readonly unknown[];
@@ -109,7 +104,6 @@ export interface LumirealmCharacterData {
     readonly additional_assets: readonly RisuAsset[];
     readonly emotion_images: readonly RisuAsset[];
     readonly background_html: string | null;
-    /** Pre-translate raw, viewer textarea seeds from this when set. */
     readonly background_html_source?: string | null;
     readonly utility_bot: boolean;
     readonly scriptstate_defaults: Readonly<Record<string, string>>;
@@ -124,7 +118,6 @@ export interface LumirealmCharacterData {
   readonly translations?: CharacterTranslations;
 }
 
-// Outer key = target language code, display-only browser-translated cache.
 interface CharacterTranslations {
   readonly [lang: string]: CharacterLangTranslation | undefined;
 }
@@ -132,7 +125,6 @@ interface CharacterTranslations {
 interface CharacterLangTranslation {
   readonly name?: string;
   readonly lorebook?: Readonly<Record<string, CharacterEntryTranslation>>;
-  /** Keyed by the original text. */
   readonly toggles?: Readonly<Record<string, string>>;
 }
 

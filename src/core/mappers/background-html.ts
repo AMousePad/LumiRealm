@@ -7,22 +7,17 @@ import {
 
 
 export interface PrepareBgHtmlOpts {
-  /** `replace_string`s from the character's regex scripts, used to harvest `@font-face` declarations. */
   readonly regexReplaceStrings: readonly string[];
-  /** Optional shared SvgIndexer. Import passes one to accumulate across surfaces, save omits for a fresh indexer. */
   readonly svgIndexer?: SvgIndexer;
 }
 
 export interface PreparedBgHtml {
-  /** Post-translate runtime-ready HTML (fonts hoisted, SVGs marker-substituted). */
   readonly translated: string | null;
-  /** All raster tasks on the indexer (caller's prior tasks + this call's). */
   readonly pendingSvgs: readonly SvgRasterTask[];
   readonly svgTemplatedSkipped: number;
   readonly svgDangerousSkipped: number;
 }
 
-/** Pre-translate card-side bg-html preserved on the envelope. */
 export function extractCardSideBackgroundHtml(
   data: { readonly source?: { readonly card: unknown } },
 ): string | null {
@@ -33,7 +28,6 @@ export function extractCardSideBackgroundHtml(
   return typeof raw === 'string' && raw.length > 0 ? raw : null;
 }
 
-/** Single-source-of-truth bg-html translate pipeline shared by import + user-save. */
 export function prepareBackgroundHtmlForRuntime(
   raw: string | null,
   opts: PrepareBgHtmlOpts,
@@ -75,7 +69,7 @@ export function expandShorthand(src: string): string {
   let runStart = 0;
   while (i < n) {
     const c = src.charCodeAt(i);
-    if (c === 0x7b /* { */) {
+    if (c === 0x7b ) {
       if (i + 1 < n && src.charCodeAt(i + 1) === 0x7b) {
         i += 2;
         continue;

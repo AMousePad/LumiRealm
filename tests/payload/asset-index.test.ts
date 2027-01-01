@@ -2,13 +2,6 @@ import { describe, test, expect } from "bun:test";
 import { buildAssetIndexes } from "../../src/payload/asset-index.js";
 import type { RisuPayload } from "../../src/core/payload/types.js";
 
-// Tests for the name-keyed asset index the backend assembles after the
-// frontend uploads the zip contents. Storage and `{{assetlist}}` are
-// case-preserving, but Risu's in-memory AssetPaths lookup-cache lowercases
-// paths, so card authors' `equal`-checks against `{{assetlist}}` entries
-// depend on the index preserving author-case (e.g. `<img src=AssetName>`
-// expecting `"AssetName.png"` literal in the list).
-
 function payload(
   additional: RisuPayload["additional_assets"],
   emotions: RisuPayload["emotion_images"] = [],
@@ -47,7 +40,7 @@ describe("buildAssetIndexes", () => {
     expect(result.assetIndex).toEqual({
       known: { imageIds: ["img-known"], ext: "png" },
     });
-    expect(result.mappedCount).toBe(1); // extra is not mapped
+    expect(result.mappedCount).toBe(1);
   });
 
   test("drops metadata entries whose path wasn't uploaded (upload failure)", () => {
@@ -64,8 +57,6 @@ describe("buildAssetIndexes", () => {
   });
 
   test("multi-source-per-name accumulates imageIds (Risu parity, Phase 3)", () => {
-    // Risu's `getAssetSrc` accumulates
-    // matching-ext entries into `srcPaths[]`. Mirror with imageIds[].
     const result = buildAssetIndexes(
       payload([
         { name: "rina", path: "a.png", ext: "png" },
@@ -82,15 +73,10 @@ describe("buildAssetIndexes", () => {
   });
 
   test("multi-source: ext-mismatch entries are silently dropped (Risu ext-binding)", () => {
-    // Risu only accumulates if `assetPaths[key].ext === asset[2]`.
-    // First-seen ext binds the bucket; later
-    // mismatches are dropped — preserving this quirk so video/image
-    // branching in `{{asset::name}}` matches Risu when authors ship
-    // mixed extensions under one logical name.
     const result = buildAssetIndexes(
       payload([
         { name: "mixed", path: "a.png", ext: "png" },
-        { name: "mixed", path: "b.mp4", ext: "mp4" }, // dropped — ext mismatch
+        { name: "mixed", path: "b.mp4", ext: "mp4" },
         { name: "mixed", path: "c.png", ext: "png" },
       ]),
       { "a.png": "img-a", "b.mp4": "img-b", "c.png": "img-c" },
@@ -107,9 +93,6 @@ describe("buildAssetIndexes", () => {
       payload([{ name: "Char_Asahi-Smile", path: "p", ext: "png" }]),
       { p: "img" },
     );
-    // Author case preserved; lookup-side handlers (findAsset) do
-    // case-insensitive iteration. `{{assetlist}}` returns this verbatim
-    // so card-author `equal`-checks against the literal name succeed.
     expect(result.assetIndex["Char_Asahi-Smile"]).toBeDefined();
     expect(result.assetIndex["char_asahi-smile"]).toBeUndefined();
   });
@@ -132,9 +115,6 @@ describe("buildAssetIndexes", () => {
   });
 
   test("emotions are last-wins on duplicate names (Risu getEmoSrc parity)", () => {
-    // Risu's `getEmoSrc` always overwrites
-    // with `srcPaths:[one]` — emotions don't accumulate. Mirror with
-    // last-wins.
     const result = buildAssetIndexes(
       payload(
         [],

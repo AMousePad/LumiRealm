@@ -38,7 +38,6 @@ describe('output lifecycle order', () => {
         get: async () => ({ id: 'character', world_book_ids: [] }),
         update: async () => {},
       },
-      // makeSpindleHost dereferences generate.raw eagerly (newest-host-only contract).
       generate: { raw: async () => ({ content: '' }) },
       personas: { getActive: async () => null },
     };

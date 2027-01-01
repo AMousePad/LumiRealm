@@ -107,7 +107,6 @@ export function createModulePushes(deps: ModulePushesDeps): ModulePushes {
             ...(sum.translatedName !== undefined ? { translatedName: sum.translatedName } : {}),
           });
         } else {
-          // Surface modules deleted from the library while still referenced so the user can clean up.
           list.push({ id, name: '(missing, module deleted from library)' });
         }
       }
@@ -140,8 +139,6 @@ export function createModulePushes(deps: ModulePushesDeps): ModulePushes {
     const byId = new Map(wire.map((w) => [w.id, w]));
     const attached = await buildAttachedByCharacter(userId, byId);
     const globalIds = await readGlobals(userId);
-    // Cache stays in step with every push, so the runtime resolution paths never
-    // read a stale global list after an upload / delete / chip edit.
     setGlobalModuleIdsCache(userId, globalIds);
     send({
       type: 'modules_pushed',
@@ -256,7 +253,6 @@ export function createModulePushes(deps: ModulePushesDeps): ModulePushes {
 
     if (missingHandles.length === 0) return directHits;
 
-    // Risu namespace fallback. A re-uploaded module with namespace="<old-id>" resolves transparently without re-attach.
     let library: readonly ModuleIndexEntry[] = [];
     if (librarySnapshot !== undefined) {
       library = await librarySnapshot;
@@ -359,7 +355,6 @@ export function createModulePushes(deps: ModulePushesDeps): ModulePushes {
           live.push(...page.data);
           if (page.data.length < 200) break;
         }
-        // Installed rows are editable; the import envelope is only the source for back-projection.
         lorebook = reconcileLoreEntries(lorebook as readonly LoreBook[], live, () => '').entries
           .map(entry => ({ ...entry, worldBookId: env.installed_world_book_id }));
       }

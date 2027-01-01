@@ -13,7 +13,6 @@ export interface CharxBundle {
   readonly cardJsonText: string | null;
   readonly moduleBytes: Uint8Array | null;
   readonly moduleEnvelope: RisumEnvelope | null;
-  /** Present only for archives we wrote. Authoritative over card.json when set. */
   readonly sidecar: LumirealmArchiveSidecar | null;
   readonly assets: ReadonlyMap<string, Uint8Array>;
   readonly xMeta: ReadonlyMap<string, unknown>;
@@ -37,15 +36,12 @@ const DEFAULT_MAX_ENTRY_COUNT = 100_000;
 
 export function isUnsafePath(path: string): boolean {
   if (path.length === 0) return true;
-  // Absolute paths (Unix / or Windows C:).
   if (path[0] === "/" || path[0] === "\\") return true;
   if (path.length >= 2 && path[1] === ":") return true;
   for (let i = 0; i < path.length; i++) {
     const c = path.charCodeAt(i);
-    // NUL byte, never valid in a zip path.
     if (c === 0) return true;
   }
-  // Split on both / and \ in case a tool packed Windows-style paths.
   const segments: string[] = [];
   let start = 0;
   for (let i = 0; i <= path.length; i++) {
@@ -60,31 +56,24 @@ export function isUnsafePath(path: string): boolean {
   return false;
 }
 
-/** Is this an x_meta/*.json path (Risu per-asset PNG chunk metadata)? */
 function isXMetaPath(path: string): boolean {
   if (!path.startsWith("x_meta/")) return false;
   if (!path.endsWith(".json")) return false;
   return true;
 }
 
-/** Is this the top-level card.json entry? */
 function isCardJsonPath(path: string): boolean {
   return path === "card.json";
 }
 
-/** Is this the module.risum entry? */
 function isModuleRisumPath(path: string): boolean {
   return path === "module.risum";
 }
 
-/** Is this our sidecar entry? Risu and pre-sidecar LumiRealm both skip it. */
 function isLumirealmSidecarPath(path: string): boolean {
   return path === LUMIREALM_SIDECAR_ENTRY;
 }
 
-/**
- * Parse a `.charx` bundle. Handles both pure-ZIP and JPEG+ZIP polyglot forms.
- */
 export function readCharx(bytes: Uint8Array, opts: ReadCharxOptions = {}): CharxBundle {
   const maxAssetBytes = opts.maxAssetBytes ?? DEFAULT_MAX_ASSET_BYTES;
   const maxTotalBytes = opts.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
@@ -215,7 +204,6 @@ export function readCharxEntries(
       continue;
     }
 
-    // Risu ignores other .json files.
     if (path.endsWith(".json")) {
       issues.push({ path, message: "unrecognized .json file (Risu also ignores)" });
       continue;

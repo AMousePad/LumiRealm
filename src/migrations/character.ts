@@ -1,6 +1,3 @@
-// Per-version migration registry. Steps are walked sequentially, persisting
-// after each apply for resumability across worker restarts.
-
 import { translateFromStoredSource } from '../core/pipeline/translate.js';
 import { RisuConsentRequiredError } from '../payload/codec.js';
 import { prepareBackgroundHtmlForRuntime } from '../core/mappers/background-html.js';
@@ -55,9 +52,7 @@ export interface MigrationDeps {
     data: LumirealmCharacterData,
     userId: string,
   ) => Promise<void>;
-  // For `ccdefault:` URI resolution during asset_index rebuild.
   getAvatarImageId: (characterId: string, userId: string) => Promise<string | null>;
-  // v6: in-place backfill of extensions._risu_array_index on existing WB entries.
   getCharacterWorldBookIds: (characterId: string, userId: string) => Promise<readonly string[]>;
   listWorldBookEntries: (worldBookId: string, userId: string) => Promise<readonly LiveWorldBookEntry[]>;
   updateWorldBookEntryExtensions: (
@@ -75,15 +70,11 @@ export interface MigrationDeps {
     },
     userId: string,
   ) => Promise<void>;
-  // Walks Lumi's regex_scripts for character scope, applies transform per row's
-  // replace_string, updates only rows where the result differs.
   applyCharacterRegexReplaceStringTransform: (
     characterId: string,
     userId: string,
     transform: (replaceString: string) => string,
   ) => Promise<{ scanned: number; updated: number; failed: number }>;
-  // Multi-field patch over character-scoped Risu rows. `patch` returns the
-  // partial fields to update, or null to skip the row.
   applyCharacterRegexRowPatch: (
     characterId: string,
     userId: string,
@@ -120,7 +111,6 @@ export interface CharacterMigrationStepResult {
 export interface CharacterMigrationStep {
   readonly version: number;
   readonly description: string;
-  // Surfaces this step touches. Documentation only, not enforced.
   readonly touches: readonly (
     | 'asset_index'
     | 'emotion_index'
@@ -555,8 +545,6 @@ async function applyV9StripStylePrefixInPlace(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // Preserves user disable + edits by patching only replace_string on rules
-  // where the transform actually changes the content.
   const result = await deps.applyCharacterRegexReplaceStringTransform(
     args.characterId,
     args.userId,
@@ -576,8 +564,6 @@ async function applyV11FixPhaseMapPlacement(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // editprocess: drop world_info (Risu chat-history-only scope). edittrans:
-  // disable (no Lumi translation pipeline).
   const result = await deps.applyCharacterRegexRowPatch(
     args.characterId,
     args.userId,
@@ -671,10 +657,8 @@ async function applyV12RecoverMissingRegex(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // Earlier migration installs were fire-and-forget. When one never landed,
-  // the version was still stamped and the card could remain without live rows.
-  // This historical recovery step is idempotent and reinstalls only an empty
-  // rowset; current installs use an acknowledged, verified handoff.
+  // Earlier installs were not verified, so a stamped card can have no rows. Only an empty rowset is
+  // reinstalled.
   const probe = await deps.applyCharacterRegexReplaceStringTransform(
     args.characterId,
     args.userId,
@@ -697,10 +681,7 @@ async function applyV13FixEscapedPerMessageGate(
   args: CharacterMigrationStepArgs,
   deps: MigrationDeps,
 ): Promise<CharacterMigrationStepResult> {
-  // Rows the picker previously set to 'escaped' but whose replace_string
-  // carries a per-message {{chat_index}} gate render flakily ('escaped'
-  // pre-resolves chat-wide). Re-route only those to 'after', in place, so
-  // user disable + edits survive.
+  // Patched in place, so rows the user disabled or edited stay that way.
   const result = await deps.applyCharacterRegexRowPatch(
     args.characterId,
     args.userId,
@@ -940,9 +921,7 @@ export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
     touches: ['regex_scripts'],
     apply: applyV13FixEscapedPerMessageGate,
   },
-  // v14 was persisted by the rolled-back prompt-wide greeting migration.
-  // Keep it burned so installations that ran that build execute this corrected
-  // per-entry migration instead of treating it as already complete.
+  // A rolled-back build already persisted v14, so it stays burned and its fix runs under a new number.
   {
     version: 15,
     description:
@@ -1010,8 +989,8 @@ export const CHARACTER_MIGRATIONS: readonly CharacterMigrationStep[] = [
     touches: ['regex_scripts'],
     apply: applyV24StripLegacyIslandWrappers,
   },
-  // v24 shipped with a scalar target gate; live rows carry target as an
-  // array, so the step stamped without patching. Corrected re-run.
+  // v24 compared target as a scalar while live rows hold an array, so it was stamped without patching
+  // anything.
   {
     version: 25,
     description:
@@ -1187,7 +1166,6 @@ export async function migrateCharacterIfNeeded(
   }
 
   if (stepsApplied.length === 0 && stored < target) {
-    // CURRENT bumped without writing a step. Just stamp version forward.
     const stamped = stampEnvelope(current, deps.extensionVersion, target);
     await deps.writeEnvelope(args.characterId, stamped, args.userId);
   }

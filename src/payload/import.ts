@@ -51,22 +51,18 @@ function pickAvatar<T>(
   assets: ReadonlyMap<string, T>,
 ): { path: string; data: T } | null {
   const isImage = (p: string) => /\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(p);
-  // Canonical first.
   for (const [path, data] of assets) {
     if (/^assets\/icon\/main\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(path)) return { path, data };
   }
-  // Any file inside an icon/ dir.
   for (const [path, data] of assets) {
     if (/\/icon\//i.test(path) && isImage(path)) return { path, data };
   }
-  // First image asset.
   for (const [path, data] of assets) {
     if (isImage(path)) return { path, data };
   }
   return null;
 }
 
-// Declared here so tests can inject a mock without importing the full SpindleAPI type.
 export interface SpindleImportApi {
   characters: {
     create(input: Record<string, unknown>, userId?: string): Promise<{ id: string }>;
@@ -140,10 +136,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
       `assets=${assets.size} payload.triggers=${bundle.risuPayload?.triggers.length ?? 0} ` +
       `payload.lua=${bundle.risuPayload?.lua_scripts.length ?? 0}`,
   );
-  // Deliberate diagnostic: emitted only when at least one lorebook entry
-  // carried a `@@`-decorator block. Tells us at a glance whether decorator
-  // mapping fired + how many were Tier 1 (mapped) vs Tier 2/3 (stashed for
-  // a future runtime intercept) vs dropped (Risu would have suspended).
   if (bundle.decoratorStats.decorators_seen > 0) {
     logInfo(
       `(2.1) lorebook decorators: ` +
@@ -154,7 +146,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
         `dropped=${bundle.decoratorStats.dropped}`,
     );
   }
-  // Log translator issues loudly; silent degradation (e.g. dropped rpack modules) is hard to trace otherwise.
   const issues = bundle.manifest.issues;
   if (issues.length > 0) {
     logWarn(`(2) translate produced ${issues.length} issue(s):`);
@@ -198,8 +189,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     );
   }
 
-  // Risu parity: alertConfirm gate for lowLevelAccess.
-  // Grant recorded on user_overrides.low_level_access_granted.
   const userOverrides: {
     -readonly [K in keyof LumirealmUserOverrides]: LumirealmUserOverrides[K];
   } = {};
@@ -235,12 +224,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     logInfo(`(3.5) consent granted; flag set on user_overrides`);
   }
 
-  // Create world book before character so CHARACTER_CREATED already carries the lore attachment.
-  // metadata.source='character' + source_character_id matches Lumi's native
-  // CharX importer so the
-  // "From character" badge shows up in Lumi's world book panel.
-  // source_character_id is patched in post-character-create (we don't have
-  // the id yet at this point).
+  // The world book comes first, so CHARACTER_CREATED already carries it.
   let worldBookId: string | null = null;
   if (bundle.worldBookEntries.length > 0) {
     progress('creating_character', `Creating world book with ${bundle.worldBookEntries.length} entries…`, 0.3);
@@ -253,7 +237,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
           name: wbName,
           metadata: {
             source: 'character',
-            // source_character_id is set in (4c) once the character row exists.
             auto_managed_by_character: true,
           },
         },
@@ -292,8 +275,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   const characterId = created.id;
   logInfo(`(4b) spindle.characters.create -> id=${characterId} in ${Date.now() - tChar}ms`);
 
-  // Patch world_book metadata with source_character_id now that the character
-  // row exists. Required for the "From character" badge to render.
   if (worldBookId) {
     try {
       await args.spindle.world_books.update(
@@ -314,9 +295,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   }
 
   let avatarImageId: string | null = null;
-  // Prefer the format-canonical avatar (JPEG preview from .charx polyglot;
-  // PNG card body) over scanning the asset map. Fall back to the asset scan
-  // for pure-ZIP charx without a preferred avatar.
   const preferred = pickPreferredAvatar(charxBundle.card, assets);
   const avatar = preferred
     ? { path: preferred.filename, data: preferred.data, filename: preferred.filename, mime: preferred.mime }
@@ -485,8 +463,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]!;
       try {
-        // Forward the full shape; omitting fields like constant/disabled caused silent
-        // prompt-assembly failures (alwaysActive entries never injected).
+        // Forward every field: without constant and disabled, always-active entries are never injected.
         const entryInput: Record<string, unknown> = {
           key: entry.key,
           keysecondary: entry.keysecondary,
@@ -539,15 +516,12 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     logInfo(`(6) entries done ok=${entries.length - failed} failed=${failed} elapsed=${Date.now() - tEntries}ms`);
   }
 
-  // Rewrite scope_id from translator's internal id to the real Lumiverse character id.
   const allRows = projectCharacterRegexScripts(
     bundle.regexScripts,
     characterId,
     bundle.character.name,
   );
 
-  // Runtime DOM lifter handles fixed-position content post-render. No
-  // translate-time portal partition, all rules go to Lumi's regex_scripts.
   const pendingRegexScripts: PendingRegexScript[] = allRows.map((row) => ({
     ...row,
     metadata: { ...row.metadata },
@@ -558,11 +532,9 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
       `extensionManaged=${partitionedOut}`,
   );
 
-  // Lumi shallow-merges extensions; only the lumirealm key is overwritten.
+  // Lumi merges extensions shallowly, so only the lumirealm key is overwritten.
   progress('saving_payload', 'Saving lumirealm payload…', 0.92);
   const tSave = Date.now();
-  // Store ALL rules (managed + plain + stubs) so the backend portal resolver
-  // has full context. Partition governs who executes each rule, not what is stored.
   const storedRegexScripts = allRows.map((r) => ({
     name: r.name,
     script_id: r.script_id,
@@ -591,9 +563,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     module: charxBundle.moduleEnvelope?.module ?? null,
     path_to_image_id: { ...pathToImageId },
   };
-  // Our own archive: overlay the fields Risu's shapes cannot carry. Everything
-  // else already arrived through the normal translate path above, so storage
-  // stays identical to a plain .charx import.
   const sidecarOverlay = readCharacterSidecar(charxBundle.sidecar);
   if (sidecarOverlay) {
     mergeSidecarOverrides(userOverrides, sidecarOverlay);
@@ -610,7 +579,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     args.extensionVersion,
     storedRegexScripts,
     assetIndex,
-    emotionIndex,  // populated alongside (last-wins per emotion name)
+    emotionIndex,
     Date.now(),
     userOverrides,
     storedSource,
@@ -620,9 +589,7 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
     ? { ...lumirealmData, translations: sidecarOverlay.translations as never }
     : lumirealmData;
   try {
-    // display_owner: true MUST match writeLumirealm. The host gates FE-owned display on
-    // character.extensions.lumirealm.display_owner, so omitting it imports an unowned
-    // character that silently dead-zones.
+    // Must match writeLumirealm. The host never displays a character without display_owner.
     await args.spindle.characters.update(
       characterId,
       { extensions: { [LUMIREALM_EXT_KEY]: { ...withTranslations, display_owner: true } } },
@@ -635,7 +602,6 @@ export async function importCard(args: ImportCardArgs): Promise<ImportResult> {
   }
   logInfo(`(9) writeLumirealm done in ${Date.now() - tSave}ms regex_scripts=${storedRegexScripts.length}`);
 
-  // importCardFromBytes emits phase=done after asset upload completes.
   progress('saving_payload', `Saved ${bundle.character.name}`, 1);
   logInfo(`done file=${args.fileName} characterId=${characterId} total=${Date.now() - tImport}ms warnings=${warnings.length}`);
 

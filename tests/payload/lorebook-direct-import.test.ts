@@ -77,7 +77,6 @@ describe('parseDirectLorebook', () => {
     expect(r.entries[0]?.insertorder).toBe(100);
     expect(r.entries[0]?.alwaysActive).toBe(false);
 
-    // Fallback fields: name → comment, entry → content, priority → insertorder, forceActivation → alwaysActive
     expect(r.entries[1]?.comment).toBe('fallback name field');
     expect(r.entries[1]?.content).toBe('fallback content field');
     expect(r.entries[1]?.insertorder).toBe(50);

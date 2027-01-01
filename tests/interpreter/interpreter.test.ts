@@ -1,16 +1,3 @@
-/**
- * Step 4 evidence — interpreter dispatcher end-to-end.
- *
- * The core runtime integration suite stays
- * the authoritative proof of Risu-semantic parity for emitted trigger code.
- * This file duplicates the critical subset through the extension's dispatcher
- * path — compileTriggers → AsyncFunction → TS runtime — so a regression in the
- * interpreter pipeline fails here even if the core harness is untouched.
- *
- * If you add a new opcode in core, also add it to the core integration
- * test (authoritative) and optionally mirror here. The shape is stable.
- */
-
 import { describe, test, expect } from 'bun:test';
 import type { TriggerScript } from '../../src/core/schemas/index.js';
 import {
@@ -25,8 +12,6 @@ import type { DispatchData } from '../../src/interpreter/runtime/types.js';
 import type { RisuPayload } from '../../src/core/payload/types.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { interpretTrigger } from '../../src/interpreter/trigger-interpreter.js';
-
-// ─── Mock HostApi ────────────────────────────────────────────────────────────
 
 interface MockState {
   chatId: string;
@@ -81,7 +66,7 @@ function makeMockApi(state: MockState): HostApi {
       async setExpression(name: string) { state.emotions.push(name); },
     },
     broadcast: {
-      emit() { /* noop */ },
+      emit() { },
       on() { return () => {}; },
     },
     llm: { async generate() { return { content: '' }; } },
@@ -132,8 +117,6 @@ async function dispatch(
   }, binding);
 }
 
-// ─── V1 setvar parity ────────────────────────────────────────────────────────
-
 describe('interpreter — V1 setvar', () => {
   test("'=' writes to chat.metadata.chat_variables (Lumi-native rehydrated scope)", async () => {
     const t = mkTrigger({
@@ -169,8 +152,6 @@ describe('interpreter — V1 setvar', () => {
   });
 });
 
-// ─── V2 control flow ────────────────────────────────────────────────────────
-
 describe('interpreter — V2 control flow', () => {
   test('v2If taken branch runs; untaken does not', async () => {
     const state = makeMockState({ chatMetadata: { chat_variables: { 'mood': 'happy' } } });
@@ -201,8 +182,6 @@ describe('interpreter — V2 control flow', () => {
   });
 });
 
-// ─── Regression: multiple triggers + flush ───────────────────────────────────
-
 describe('interpreter — multi-trigger flush', () => {
   test('two triggers on the same binding both fire + state aggregates', async () => {
     const state = makeMockState();
@@ -216,8 +195,6 @@ describe('interpreter — multi-trigger flush', () => {
     expect(vars['b']).toBe('2');
   });
 });
-
-// ─── Payload binding-to-dispatch consistency ────────────────────────────────
 
 describe('interpreter — dispatchBinding filters by binding', () => {
   test('MESSAGE_SENT dispatch only fires input triggers, not output', async () => {

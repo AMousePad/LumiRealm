@@ -32,11 +32,9 @@ export function createGlobalModules({ worldBookOps, invalidateActiveForCharacter
         continue;
       }
       const { worldBookId } = await worldBookOps.dispatchGlobalModuleArtifactInstall(env, userId);
-      // Regex ids arrive later on module_artifacts_installed, which never fires for a module without regex.
       await moduleStore.writeGlobalArtifacts(userId, moduleId, { worldBookId });
     }
 
-    // Runtime cards were built with the old list, so every one is stale.
     const chars = await characterStore.list(userId);
     for (const c of chars) invalidateActiveForCharacter(c.character.id, userId);
     log.info(
@@ -45,8 +43,6 @@ export function createGlobalModules({ worldBookOps, invalidateActiveForCharacter
     );
   }
 
-  // Global artifacts are keyed off the module, so the per-character detach
-  // sweep never sees them and they would outlive the module.
   async function deleteModuleFromStore(userId: string, moduleId: string): Promise<void> {
     const artifacts = await moduleStore.readGlobalArtifacts(userId, moduleId);
     if (artifacts.regexScriptIds.length > 0 || artifacts.worldBookId) {

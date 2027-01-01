@@ -2,7 +2,6 @@ import { currentTask, subscribeTask } from '../busy.js';
 
 export type Job = 'orphan-scan' | 'orphan-delete' | 'repair-scan' | 'repair-apply';
 
-/** Maintenance jobs exclude each other and wait for imports, module actions and repairs. */
 export interface Activity {
   set(job: Job, running: boolean): void;
   running(job: Job): boolean;

@@ -1,8 +1,3 @@
-// Per-character counter for own `spindle.characters.update` writes.
-// CHARACTER_EDITED handler decrements and skips invalidate when > 0;
-// refreshes on 0 (external write). Same pattern as the own-CHAT_CHANGED counter.
-// Imprecise on interleaved writes; both over/under-count recover on the next tick.
-
 const expecting = new Map<string, number>();
 
 export function expectCharacterEdit(characterId: string): void {

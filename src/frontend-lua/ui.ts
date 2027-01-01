@@ -26,7 +26,6 @@ export function createFrontendLuaUi(ctx: SpindleFrontendContext) {
       signal?.addEventListener('abort', abort, { once: true });
       try {
         if (!modal) {
-          // Risu's alerts ignore outside clicks.
           modal = ctx.ui.showModal({ title, width: 420, persistent: true });
           const stopEscape = dismissOnEscape(() => modal?.dismiss());
           modal.onDismiss(() => {
@@ -42,7 +41,6 @@ export function createFrontendLuaUi(ctx: SpindleFrontendContext) {
         waiter.reject(error);
         return;
       }
-      // Risu's alert store replaces the dialog; all waitAlert callers read its final result.
       if (current?.mode === 'alert') current.resolve('');
       current = waiter;
       value = null;
@@ -66,7 +64,6 @@ export function createFrontendLuaUi(ctx: SpindleFrontendContext) {
       modal.root.replaceChildren(content);
       field?.focus();
       if (mode !== 'alert') void (async () => {
-        // Match waitAlert polling so a synchronous replacement after dismissal remains pending.
         while (modal && pending.has(waiter)) await new Promise(resolve => setTimeout(resolve, 10));
         if (pending.has(waiter)) waiter.resolve(value);
       })();

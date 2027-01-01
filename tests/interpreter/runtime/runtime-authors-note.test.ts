@@ -4,12 +4,6 @@ import { execute as luaExecute } from '../../helpers/lua-bridge.js';
 import type { HostApi } from '../../../src/interpreter/host.js';
 import type { ScriptNS, DispatchData } from '../../../src/interpreter/runtime/types.js';
 
-// Risu's `setAuthorNote(value)` / `getAuthorNote()` Lua API maps to Lumi's
-// `chat.metadata.authors_note: {content, depth, role, position}` slot
-// consumed by Lumi's prompt assembly. Without this sync, Lua
-// changes to author's-note land only in the legacy `__risu_author_note__`
-// chat var and never reach the prompt.
-
 interface MockState {
   metadata: Record<string, unknown>;
   characterName?: string;
@@ -150,14 +144,12 @@ describe('runtime.setAuthorNote — Lumi authors_note sync', () => {
         getMetadata: async () => null,
         setMetadata: async (key: string) => {
           if (key === 'authors_note') throw new Error('lumi rejected');
-          // Other keys (the chat-var flush) should continue to succeed.
         },
         inject: async () => {},
       },
       characters: { get: async (id: string) => ({ id }), update: async () => {} },
     };
     const rt = await makeRisuTriggerRuntime(api, dispatchData, makeMockScriptNS());
-    // Should not throw — the chat-var write still succeeds.
     await rt.setAuthorNote('value');
   });
 });
@@ -178,9 +170,6 @@ describe('runtime.getAuthorNote — Lumi authors_note read', () => {
   });
 
   test('falls back to legacy chat var when authors_note missing', async () => {
-    // Legacy var lives under META_ROOT.local.__risu_author_note__.
-    // Set it via setAuthorNote first (which writes both surfaces), then
-    // delete authors_note to simulate stale state.
     const state: MockState = { metadata: {} };
     const rt = await makeRisuTriggerRuntime(
       makeMockHostApi(state),
@@ -213,8 +202,7 @@ describe('runtime.getAuthorNote — Lumi authors_note read', () => {
       dispatchData,
       makeMockScriptNS(),
     );
-    await rt.setAuthorNote('legacy fallback'); // sets both, but…
-    // Restore the empty authors_note to test fallback path on subsequent read.
+    await rt.setAuthorNote('legacy fallback');
     state.metadata['authors_note'] = { content: '', depth: 4, role: 'system', position: 0 };
     expect(await rt.getAuthorNote()).toBe('legacy fallback');
   });

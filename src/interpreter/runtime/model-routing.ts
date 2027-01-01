@@ -18,7 +18,6 @@ export interface ModelRouting {
   readonly auxDebugCapture: ((event: AuxDebugCaptureEvent) => void) | undefined;
 }
 
-// The submodel falls back to the aux settings when unset.
 export function resolveModelRouting(opts: TriggerRuntimeOpts, context: DispatchContext): ModelRouting {
   const auxConnectionId = opts.auxConnectionId ?? context.auxConnectionId ?? null;
   const auxModelOverride = opts.auxModelOverride ?? context.auxModelOverride ?? null;

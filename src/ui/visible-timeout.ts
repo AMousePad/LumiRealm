@@ -1,4 +1,4 @@
-/** Counts only while the page is visible, because background tabs throttle timers. Returns the cancel function. */
+// Counts only while the page is visible, because background tabs throttle timers.
 export function visibleTimeout(callback: () => void, ms: number): () => void {
   let remaining = ms;
   let startedAt = 0;

@@ -1,11 +1,6 @@
-// Pure decision helper: seeds Lumi `authors_note` from CCSv3 `depth_prompt` on first chat-open.
-// Seeds once via a metadata flag; user owns the slot afterwards.
-
 export interface DepthPromptSeedDecision {
-  /** False = caller skips the metadata IPC write. */
   readonly shouldWrite: boolean;
   readonly nextMetadata: Readonly<Record<string, unknown>>;
-  /** True when a pre-existing `authors_note.content` was preserved. */
   readonly preservedExisting: boolean;
   readonly outcome: 'already_seeded' | 'no_depth_prompt' | 'seeded';
 }

@@ -25,16 +25,8 @@ type LoreEntryFields = Partial<Pick<WorldBookEntryDTO, 'content' | 'comment' | '
 
 const joinKeys = (value: string | readonly string[] | undefined): string => typeof value === 'string' ? value : (value ?? []).join(',');
 
-// Risu's loreBook shape: key/secondkey are single
-// comma-joined strings, not arrays. {{lorebook}} JSON.stringifies each entry and
-// cards read lore.key as a string, so join here at the boundary.
-//
-// Flat shape only (no nested objects). {{lorebook}} entries get injected into
-// other macros' args via {{element::{{slot::lore}}::key}}; the CBS scanner
-// detects macro close on any `}}`, so a nested object whose JSON ends in `}}`
-// (e.g. Lumi's extensions blob) truncates the {{element::...}} macro and the
-// whole {{#each}} collapses. Risu's loreBook serialization for these entries is
-// flat too; the Lumi extensions blob is internal and not part of {{lorebook}}.
+// Cards read lore.key as a string. The entries must stay flat, since they are injected into other macros'
+// arguments.
 export function lumiEntryToRisuLore(e: LoreEntryFields): LorebookEntry {
   const keyStr = joinKeys(e.key);
   const secondStr = joinKeys(e.keysecondary ?? e.secondkey ?? e.secondKey);
@@ -52,8 +44,6 @@ export function lumiEntryToRisuLore(e: LoreEntryFields): LorebookEntry {
   };
 }
 
-// Mirrors {{lorebook}} = characterLore.concat(chatLore, moduleLore): the raw
-// entry list with no disabled/activation filtering.
 export async function fetchLorebookForCharacter(
   worldBookIds: readonly string[],
   userId: string,

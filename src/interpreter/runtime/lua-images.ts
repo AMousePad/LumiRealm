@@ -36,7 +36,6 @@ export function createLuaImages({ api, lowLevelAccess, characterId, routing }: L
           try {
             callerParameters = JSON.parse(optionsVal);
           } catch {
-            // ignore json parse error
           }
         } else if (typeof optionsVal === 'object' && optionsVal !== null) {
           callerParameters = optionsVal as Record<string, unknown>;
@@ -125,7 +124,6 @@ export function createLuaImages({ api, lowLevelAccess, characterId, routing }: L
         return `<div class="risu-inlay-image"><img src="/api/v1/images/${imgId}" /></div>\n\n`;
       } catch { return ''; }
     },
-    // Same shape. Reads active persona avatar.
     getPersonaImageMain: async (_id: unknown) => {
       try {
         if (!api.personas?.getActive) return '';

@@ -1,7 +1,3 @@
-// Persistent per-user record of legacy-source-less characters we've already
-// shown the re-import notice for. Survives worker reboots so the modal fires
-// exactly once per character lifetime.
-
 export const LEGACY_REIMPORT_WARNED_PATH = 'lumirealm/legacy-reimport-warned.json';
 
 interface LegacyReimportWarnedFile {
@@ -41,7 +37,6 @@ export async function readLegacyReimportWarned(
   }
 }
 
-// Idempotent: if `characterId` is already in the set, the file is not rewritten.
 export async function markLegacyReimportWarned(
   storage: UserStorageLike,
   userId: string,

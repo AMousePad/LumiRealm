@@ -4,10 +4,6 @@ import { BG_CSS_SCOPE, mountBgHost, type BgMountHandle } from "./mount.js";
 import { stripCssImports, splitCssImports } from "./strip-imports.js";
 import { setupIslandStyles } from "./island-styles.js";
 
-// Lumi renders message-embedded HTML with no .chattext ancestor. Inject a
-// chat-scope stylesheet into document.head scoped to [data-message-id]. One
-// style element per chat, replaced on chat-switch, removed on dismount.
-
 const CHAT_SCOPE_STYLE_ID = "risu-compat-chat-scope-css";
 
 function upsertChatScopeStyle(css: string): void {
@@ -25,8 +21,6 @@ function removeChatScopeStyle(): void {
   const el = document.getElementById(CHAT_SCOPE_STYLE_ID);
   if (el && el.parentNode) el.parentNode.removeChild(el);
 }
-
-// Frontend bg-HTML orchestrator. One mount per chat.
 
 interface BgHtmlMessage {
   readonly type: "render_bg_html";
@@ -85,10 +79,8 @@ export function setupBgHtmlRenderer(
     },
     handleMessage(msg: BgHtmlMessage | BgHtmlClearMessage): void {
       if (msg.type === "clear_bg_html") {
-        // Chat-switch to a card with empty bg-html sends clear for the new
-        // chatId. activeChatId still points at the old chat, so the old guard
-        // `activeChatId === msg.chatId` skipped dismount and the old chat's
-        // chat-scope style leaked onto the new chat's content.
+        // A card with an empty background clears under the new chat id, so comparing against the old id would
+        // leak the old chat's styles.
         if (activeChatId !== null && activeChatId !== msg.chatId) {
           flog.info(
             `bg-html renderer: chat-switch to empty bg, dismounting prior chat=${activeChatId}`,
@@ -97,7 +89,6 @@ export function setupBgHtmlRenderer(
         dismount();
         return;
       }
-      // render_bg_html
       if (msg.chatId !== activeChatId) {
         dismount();
         activeChatId = msg.chatId;
@@ -119,12 +110,10 @@ export function setupBgHtmlRenderer(
         lastCss = bundle.css;
       }
       handle.updateHtml(bundle.html);
-      // Chat-scope injection for display-regex-embedded HTML.
       let chatBundle;
       try {
         chatBundle = splitAndRewriteBgBundle(msg.bgHtml, {
           scopePrefix: "[data-message-id] ",
-          // Universal selectors become :host-scoped, inert at document level.
           rewriteUniversalToHost: true,
           rewriteClassNames: false,
         });
@@ -141,11 +130,10 @@ export function setupBgHtmlRenderer(
         });
         const cleanCss = (css: string) => unprefixCssClassSelectors(stripCssImports(css));
         islandStyles.setStylesheets([cleanCss(islandBundle.css)]);
-        // [data-message-id] img specificity (0,1,1) beats Lumi's .proseImage (0,1,0).
-        // Risu leaves image height to the author; a viewport cap shrinks layered backdrops.
+        // More specific than Lumi's .proseImage. A viewport height cap would shrink a card's layered
+        // backdrops.
         const imgReset =
           "[data-message-id] img { max-width: 100%; max-height: none; }\n"
-          // Risu's prose image margins also apply outside native shadow islands.
           + '[data-message-id] :where([data-component="MessageContent"] img)'
           + ':not(:where(.not-prose,.not-prose *)){margin-top:2em;margin-bottom:2em}\n';
         // Lumi sets overflow:hidden + contain:layout, which clips absolute

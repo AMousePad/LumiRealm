@@ -1,26 +1,19 @@
-// Windowed-virtualization for grid + list views. Mounts only the visible
-// row range plus an overscan band, repositions on resize.
-
 export interface VirtualGridMountOpts<T> {
   readonly hostClassName?: string;
   readonly innerClassName?: string;
   readonly rowHeight: number;
-  /** Min tile width for auto-column layout. Omit (or Infinity) for single column. */
   readonly minTileWidth?: number;
   readonly overscanRows?: number;
   getItems(): readonly T[];
   renderItem(item: T, index: number): HTMLElement;
   pinnedIndices?(): readonly number[];
-  /** Unique identity per item. With it, mounted nodes follow their item through data and size changes instead of being rebuilt. */
   itemKey?(item: T): string;
 }
 
 export interface VirtualGridHandle {
   readonly host: HTMLElement;
   readonly inner: HTMLElement;
-  /** Re-derive item count + recompute layout + render window. */
   invalidate(): void;
-  /** Force re-mount of every visible node, used when item data changed in place. */
   refresh(): void;
   destroy(): void;
 }

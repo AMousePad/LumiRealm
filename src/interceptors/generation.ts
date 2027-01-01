@@ -141,7 +141,6 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
       // Risu slices its chat list after prompt regex and before editRequest triggers see the request.
       out = applyRisuChatRanges(out, ctx.presetMetadata);
 
-      // Tier 3 inject_at: apply staged plans to system messages by content match. Mirrors Risu's positionParser append/prepend/replace operations on the slot's text.
       const buffers = readDecoratorBuffers(chatId);
       if (buffers && buffers.injectAt.length > 0) {
         const character = await spindle.characters
@@ -155,7 +154,6 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
           const c = meta?.authors_note?.content;
           return typeof c === 'string' ? c : '';
         })();
-        // Slot to identifier-text map for system messages. Anchors are imperfect since Lumi merges multiple sources into one block.
         const slotText: Record<string, string> = {};
         const charDesc = (character as { description?: unknown } | null)?.description;
         if (typeof charDesc === 'string' && charDesc.length > 0) slotText['description'] = charDesc;
@@ -168,7 +166,6 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
         const charPostHist = (character as { post_history_instructions?: unknown } | null)?.post_history_instructions;
         if (typeof charPostHist === 'string' && charPostHist.length > 0) {
           slotText['globalNote'] = charPostHist;
-          // Risu's jailbreak and cot cards both consume globalNote-like content.
           slotText['jailbreak'] = charPostHist;
           slotText['cot'] = charPostHist;
         }

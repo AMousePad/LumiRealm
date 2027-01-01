@@ -77,7 +77,6 @@ export function mountLibrary(opts: LibraryOptions): Panel {
     if (id === 'import') imports.opened();
   }
 
-  /** The newest error replaces the one before it and stays until it is dismissed. */
   function showError(text: string): void {
     errors.replaceChildren(notice(text, { tone: 'bad', onDismiss: clearError }));
   }

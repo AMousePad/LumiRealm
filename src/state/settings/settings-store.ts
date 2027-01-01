@@ -1,6 +1,3 @@
-// Per-user settings persisted at `lumirealm/settings.json`.
-// All fields default to null (use connection defaults). Schema version 1.
-
 export interface AuxSamplerOverrides {
   readonly temperature: number | null;
   readonly maxTokens: number | null;
@@ -119,28 +116,20 @@ export function normalizeNaiSettings(raw: unknown): NaiSettings {
 export interface RisuCompatSettings {
   readonly schema_version: 1;
   readonly auxConnectionId: string | null;
-  /** `null` = use the connection's own model. Passed verbatim to `spindle.generate.raw`. */
   readonly auxModelOverride: string | null;
   readonly auxSamplers: AuxSamplerOverrides;
   readonly submodelConnectionId: string | null;
-  /** `null` = use submodel connection's own model. */
   readonly submodelModelOverride: string | null;
   readonly submodelSamplers: AuxSamplerOverrides;
-  /** Fold an assistant-message prefill into a user instruction for models that reject prefill. */
   readonly auxPrefillCompat: boolean;
   readonly submodelPrefillCompat: boolean;
   readonly auxDebugCaptureRequest: boolean;
   readonly auxDebugCaptureResponse: boolean;
   readonly legacyMediaFindings: boolean;
-  /** Browser-translated module/lorebook display, ON by default. Display-only. */
   readonly translateEnabled: boolean;
-  /** Upload card/module assets with skip_thumbnail_processing. ON by default, applies at import time only. */
   readonly skipAssetThumbnails: boolean;
-  /** Image generation profile connection ID. `null` = use host default image gen connection. */
   readonly imageConnectionId: string | null;
-  /** Optional model override for image generation. */
   readonly imageModelOverride: string | null;
-  /** NovelAI generation parameters passed when using a NovelAI image connection. */
   readonly naiSettings: NaiSettings;
 }
 
@@ -172,7 +161,6 @@ export function isStoredSettings(v: unknown): v is RisuCompatSettings {
   if (o.schema_version !== 1) return false;
   if (o.auxConnectionId !== null && typeof o.auxConnectionId !== "string") return false;
   if (o.auxModelOverride !== null && typeof o.auxModelOverride !== "string") return false;
-  // submodel* fields are additive; pre-existing files won't have them.
   if (o.submodelConnectionId !== undefined && o.submodelConnectionId !== null && typeof o.submodelConnectionId !== "string") return false;
   if (o.submodelModelOverride !== undefined && o.submodelModelOverride !== null && typeof o.submodelModelOverride !== "string") return false;
   if (o.imageConnectionId !== undefined && o.imageConnectionId !== null && typeof o.imageConnectionId !== "string") return false;
@@ -180,7 +168,6 @@ export function isStoredSettings(v: unknown): v is RisuCompatSettings {
   return true;
 }
 
-/** Coerce a sampler bag to canonical shape. Wrong-type values become null. */
 export function normalizeSamplers(raw: unknown): AuxSamplerOverrides {
   const r = (raw && typeof raw === "object") ? (raw as Record<string, unknown>) : {};
   const out: { -readonly [K in keyof AuxSamplerOverrides]: number | null } = {
@@ -192,12 +179,10 @@ export function normalizeSamplers(raw: unknown): AuxSamplerOverrides {
     const v = r[k];
     if (v === null || v === undefined) continue;
     if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
-    // Strings silently drop to null (corrupted edit).
   }
   return out;
 }
 
-/** Sanitize an incoming patch. Trims strings; empty strings become null. Unknown fields dropped. */
 export function normalizeSettingsPatch(patch: unknown): Partial<RisuCompatSettings> {
   if (!patch || typeof patch !== "object") return {};
   const p = patch as Record<string, unknown>;
@@ -298,7 +283,6 @@ export async function loadSettings(
       ...(userId === undefined ? {} : { userId }),
     });
     if (!isStoredSettings(raw)) return DEFAULT_SETTINGS;
-    // Fill in optional fields that may be absent from older files.
     const stored = raw as RisuCompatSettings & {
       auxSamplers?: unknown;
       submodelConnectionId?: unknown;
@@ -353,7 +337,6 @@ export async function loadSettings(
   }
 }
 
-/** Persist settings. Caller is responsible for merging with prior values. */
 export async function saveSettings(
   storage: UserStorageLike,
   settings: RisuCompatSettings,
@@ -365,7 +348,6 @@ export async function saveSettings(
   });
 }
 
-/** Apply a sanitized patch. Pure; does not persist. */
 export function mergeSettings(
   base: RisuCompatSettings,
   patch: Partial<RisuCompatSettings>,

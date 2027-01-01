@@ -47,12 +47,12 @@ export async function loadRuntimeLorebook(api: HostApi, input: LoadLorebookInput
                   res.data.map((e) => ({ ...e, worldBookId: e.worldBookId || bid })),
                 ));
               }
-            } catch { /* skip */ }
+            } catch { }
           }
           timing.loreMs = Date.now() - loreStart;
         }
       }
-    } catch { /* world_books permission not granted */ }
+    } catch { }
   }
   const modules: unknown = input.moduleLorebooks ?? [];
   const extra = Array.isArray(modules)

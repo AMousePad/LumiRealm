@@ -2,7 +2,6 @@ import { el } from '../ui/kit/elements.js';
 import { icon } from '../ui/kit/icons.js';
 import { realmResourceUrl, type RealmCard } from './messages.js';
 
-/** Descriptions are either plain text or a JSON object keyed by language. */
 export function descriptionText(raw: string | undefined): string {
   const text = (raw ?? '').trim();
   if (!text.startsWith('{') || !text.endsWith('}')) return text;

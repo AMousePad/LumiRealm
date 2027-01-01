@@ -30,7 +30,6 @@ export interface LogEvent {
   level: LogLevel;
   category: string;
   message: string;
-  // `null` for system/boot events with no user attribution.
   userId?: string | null;
 }
 
@@ -54,8 +53,6 @@ const SYSTEM_KEY: string = '__SYSTEM__';
 class LogStore {
   private events: LogEvent[] = [];
   private bytes = 0;
-  // SYSTEM_KEY entry is the single-user fallback for the frontend bundle and
-  // for backend boot before any user has connected.
   private statesByUser = new Map<string, LogState>();
 
   private keyOf(userId: string | null | undefined): string {
@@ -76,8 +73,7 @@ class LogStore {
     return this.stateFor(userId).level;
   }
 
-  // `null` userId is system-tagged (boot, sweep timers), visible to every
-  // user via snapshot, so emit if ANY user is enabled. `undefined` falls back the same way.
+  // Entries without a user are visible to everyone, so they are written when any user has logging on.
   shouldEmit(level: LogLevel, userId?: string | null): boolean {
     if (userId !== undefined && userId !== null) {
       const s = this.stateFor(userId);
@@ -234,7 +230,7 @@ export async function loadPersistedLogState(storage: StorageGetJson, userId: str
       includeChatData: got.includeChatData === true,
       level: isLogThreshold(got.level) ? got.level : DEFAULT_LOG_LEVEL,
     }, userId);
-  } catch { /* keep defaults */ }
+  } catch { }
 }
 
 export async function persistLogState(storage: StorageSetJson, userId: string): Promise<void> {
@@ -242,5 +238,5 @@ export async function persistLogState(storage: StorageSetJson, userId: string): 
     const s = logStore.getState(userId);
     const payload: PersistedShape = { enabled: s.enabled, includeChatData: s.includeChatData, level: s.level };
     await storage.setJson(STATE_STORAGE_KEY, payload, { userId });
-  } catch { /* swallow */ }
+  } catch { }
 }

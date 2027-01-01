@@ -2,8 +2,6 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { parseArray, calcString } from "../risu-helpers.js";
 
-// Math macros.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Math", scoped: false });
 }
@@ -21,7 +19,6 @@ register("remaind", (_c, a) => (Number(a[0]) % Number(a[1])).toString(),
 register("pow", (_c, a) => Math.pow(Number(a[0]), Number(a[1])).toString(),
   "Returns a^b.");
 
-// Accepts multiple args or a single JSON/§ array.
 const aggSource = (args: readonly string[]): readonly unknown[] =>
   args.length > 1 ? args : parseArray(args[0]!);
 const toNum = (s: unknown): number => {

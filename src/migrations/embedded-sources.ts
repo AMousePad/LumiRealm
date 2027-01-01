@@ -41,7 +41,6 @@ export function createEmbeddedSourceRetirementPatch(sources: readonly Row[]) {
     if (!sameArray(target, sourceTarget)
       || !sameArray(row['placement'], source['placement'])
       || !sameArray(row['trim_strings'], source['trim_strings'])) return null;
-    // Only the small projection metadata is serialized; large regex text is compared directly.
     if (JSON.stringify(row['metadata']) !== JSON.stringify(source['metadata'])) return null;
     return { disabled: true };
   };

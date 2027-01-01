@@ -1,7 +1,3 @@
-// Character desc, persona desc, author note, global note.
-// setAuthorNote writes both Lumi's authors_note metadata and the legacy __risu_author_note__ var.
-// getAuthorNote prefers the Lumi surface; falls back to the legacy var.
-
 import { invalidateAuthorsNoteCache } from '../../state/chat/authors-note-cache.js';
 import { runChatMetadataExclusive } from '../../state/chat/chat-metadata-queue.js';
 import { toStr } from '../../util/coerce.js';
@@ -52,7 +48,7 @@ export function makeCharacterNoteApi(
           const p = await api.personas.getActive();
           return toStr(p?.description);
         }
-      } catch { /* */ }
+      } catch { }
       return '';
     },
     async setPersonaDesc(value: unknown): Promise<void> {
@@ -61,7 +57,7 @@ export function makeCharacterNoteApi(
           const p = await api.personas.getActive();
           if (p?.id) await api.personas.update(p.id, { description: toStr(value) });
         }
-      } catch { /* */ }
+      } catch { }
     },
     async getReplaceGlobalNote(): Promise<string> {
       const written = vars.getVar('__risu_global_note__');
@@ -79,17 +75,15 @@ export function makeCharacterNoteApi(
         if (an && typeof an === 'object' && typeof an.content === 'string' && an.content.length > 0) {
           return an.content;
         }
-      } catch { /* */ }
+      } catch { }
       const legacy = vars.getVar('__risu_author_note__');
       return legacy === 'null' ? '' : legacy;
     },
     async setAuthorNote(value: unknown): Promise<void> {
       const v = toStr(value);
-      // The prompt engine memoizes the note per chat; this write must not be
-      // served from that memo.
+      // The prompt engine memoizes the note per chat, so this write must drop that memo.
       invalidateAuthorsNoteCache();
       vars.setVar('__risu_author_note__', v);
-      // Lumi reads from authors_note; preserve existing depth/role/position.
       try {
         const write = async (): Promise<void> => {
           const prev = (await api.chat.getMetadata('authors_note')) as
@@ -108,7 +102,7 @@ export function makeCharacterNoteApi(
           await api.chat.setMetadata('authors_note', { content: v, depth, role, position });
         };
         await (state.chatId ? runChatMetadataExclusive(state.chatId, write) : write());
-      } catch { /* chat-var fallback still has the value */ }
+      } catch { }
     },
   };
 }

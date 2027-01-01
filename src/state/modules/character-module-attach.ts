@@ -74,7 +74,6 @@ export interface CharacterModuleAttachDeps {
     userId: string | undefined,
   ) => Promise<void>;
   readonly send: (msg: BackendToFrontend, userId: string | undefined) => void;
-  /** The chat the user is actually looking at, if any. */
   readonly visibleChatForUser: (userId: string) => string | undefined;
   readonly onActiveChatEvicted?: (chatId: string) => void;
   readonly log: { readonly info: (m: string) => void; readonly warn: (m: string) => void };
@@ -117,7 +116,7 @@ export function createCharacterModuleAttach(deps: CharacterModuleAttachDeps): Ch
   } = deps;
 
   function invalidateActiveForCharacter(characterId: string, userId: string | undefined): void {
-    // Evict only entries owned by the same user so user B can't wipe user A's cache. Without a userId we can't attribute, so skip.
+    // Evicts only this user's entries.
     if (userId === undefined) {
       log.warn(`invalidateActiveForCharacter: skipped char=${characterId} (no userId)`);
       return;
@@ -141,12 +140,7 @@ export function createCharacterModuleAttach(deps: CharacterModuleAttachDeps): Ch
     compiledByCharacter.delete(characterId);
     clearActiveLorebookForCharacter(characterId);
     log.info(`invalidateActiveForCharacter: char=${characterId} evictedChats=${evicted}`);
-    // The frontend bg-html renderer holds one mount at a time, so a push for a
-    // background chat dismounts the visible chat's overlay and its cross-rule
-    // sheets, and nothing restores them until a chat switch or reload. Evicting
-    // is enough for the others: CHAT_SWITCHED re-resolves on the way in.
-    // Unknown visible chat (no CHAT_SWITCHED seen yet) refreshes everything,
-    // as before: skipping every chat would leave the one the user is on stale.
+    // A push for a background chat would dismount the visible one, and eviction is enough for those.
     const visibleChat = visibleChatForUser(userId);
     for (const chatId of evictedChats) {
       if (visibleChat !== undefined && chatId !== visibleChat) {

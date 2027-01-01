@@ -29,7 +29,6 @@ export interface DiagnosticsHandle {
   readonly root: HTMLElement;
   sync(): void;
   handleBackendMessage(msg: BackendToFrontend): void;
-  /** Sends a lost change again and asks for the current state. */
   onReconnect(): void;
   destroy(): void;
 }
@@ -77,7 +76,6 @@ export function mountDiagnostics({ store, sendToBackend, log }: DiagnosticsDeps)
 
   const root = el('div', 'lr-stack lr-columns', logging, captures);
 
-  // The worker and the page keep separate buffers that only meet in the download.
   function totals(): { events: number; bytes: number } {
     const local = logStore.getState();
     return { events: backend.events + local.eventCount, bytes: backend.bytes + local.bufferBytes };

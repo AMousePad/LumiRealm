@@ -87,7 +87,6 @@ export function createViewerAssembly(deps: ViewerAssemblyDeps): ViewerAssembly {
     return out;
   }
 
-  // Merge character + attached-module translation maps for the active language.
   async function collectTranslationsForCharacter(
     data: LumirealmCharacterData,
     userId: string,

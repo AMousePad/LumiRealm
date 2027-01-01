@@ -8,12 +8,6 @@ import type { ScriptNS, DispatchData } from '../../src/interpreter/runtime/types
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
 
-// listenEdit chains run against the preloaded snapshot, which only carries the
-// character's own world books. Module lorebooks (a module's own lore rows, such
-// as a shared Lua library the module loads by comment) must reach the hook too,
-// or a module that resolves its library through getLoreBooks throws inside
-// callListenMain. Risu's getLoreBooksMain searches module lore for every hook.
-
 function makeMockHostApi(messages: HostMessage[] = []): HostApi {
   return {
     chat: {
@@ -44,7 +38,6 @@ function makeMockScriptNS(): ScriptNS {
 
 const dispatchData: DispatchData = { characterId: 'c-test' };
 
-// Neutral stand-in for a module library loaded out of module lore by comment.
 const PRELUDE_LIBRARY = [
   {
     id: 'module-lore-1',

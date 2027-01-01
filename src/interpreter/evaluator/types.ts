@@ -1,5 +1,3 @@
-// Types for the in-worker CBS evaluator.
-
 import type {
   MacroHandler,
   RisuRuntimeContext,
@@ -10,17 +8,14 @@ export type { MacroHandler };
 export interface EvaluatorCtx extends RisuRuntimeContext {
   readonly resolveLeaf?: (name: string, args: readonly string[], raw?: string) => { text: string; terminal: boolean } | undefined;
   readonly reparseMacroResults?: boolean;
-  // For {{call::name::...}} recursive re-entry; cap matches Risu's 20.
   readonly callStack?: number;
 }
 
 export interface EvaluatorOptions {
-  // Starting callStack depth for recursive {{call::...}}. Default 0.
   readonly callStack?: number;
   readonly calls?: { count: number };
 }
 
-// Risu's blockStartMatcher return kinds.
 export type BlockKind =
   | "ignore"
   | "parse"

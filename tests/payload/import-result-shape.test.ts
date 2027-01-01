@@ -1,24 +1,8 @@
-/**
- * Regression pin: ImportResult.createdWorldBookIds must be populated
- * whenever the import created a world_book. Backend's
- * `importCardFromBytes` reads this to pre-seed the
- * `worldBookIdsByCharacter` cache so a CHARACTER_DELETED that fires
- * BEFORE any chat is opened still surfaces the world_book id to the
- * cleanup cascade. Without this, an import-then-delete (no chat
- * opened) orphans the world_book in Lumi.
- *
- * Tests the contract at the type / return-shape level rather than
- * full live-fire because the latter requires a real Lumi instance.
- */
-
 import { describe, test, expect } from 'bun:test';
 import type { ImportResult } from '../../src/payload/import.js';
 
 describe('ImportResult type contract', () => {
   test('createdWorldBookIds is a required readonly string array on the type', () => {
-    // This compiles only if the type guarantees the field exists. The
-    // test itself is a tautology at runtime; the value is the
-    // tsc-time pin.
     const fixture: ImportResult = {
       characterId: 'c1',
       characterName: 'Reimu',
@@ -50,7 +34,6 @@ describe('ImportResult type contract', () => {
       pendingSvgRasters: [],
     };
     expect(fixture.createdWorldBookIds).toEqual(['wb-A']);
-    // Empty array is also valid (card had no lorebook entries).
     const empty: ImportResult = { ...fixture, createdWorldBookIds: [] };
     expect(empty.createdWorldBookIds).toEqual([]);
   });

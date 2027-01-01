@@ -3,8 +3,6 @@ import { registry } from "../registry.js";
 import { lumiRoleToRisu } from "../../util/role-coerce.js";
 import { formatDateTimeArgs } from "../risu-helpers.js";
 
-// Context-read macros use RisuAI's runtime names verbatim.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({
     name,
@@ -16,7 +14,6 @@ function register(name: string, handler: MacroHandler, description: string): voi
 }
 
 
-// Risu's character-field handlers recursively parse with the same flags.
 function recurse(ctx: import("../../core/cbs/index.js").RisuRuntimeContext, field: string): string {
   return ctx.evaluate ? ctx.evaluate(field) : field;
 }
@@ -55,27 +52,18 @@ register("model", (ctx) => ctx.aiModel,
 register("axmodel", (ctx) => ctx.axModel,
   "Returns the id of the auxiliary/secondary model.");
 
-// Risu cbs() default (no cbsConditions, chatID=-1) returns 'null'.
-// Outside cbs: chatRole > firstmsg-then-'char' > chatID-then-msg.role > role > 'null'.
 register("role", (ctx) => {
   if (ctx.role !== null) return lumiRoleToRisu(ctx.role);
   if (ctx.cbsContext) return "null";
-  // Prompt-regex (editprocess) pass mirrors Risu: chatID=-1 / no chatRole → matcherArg.role
-  // ?? 'null'. Risu's editprocess never sets the firstmsg condition, so the
-  // greeting and any role-less block resolve 'null', NOT the display-path 'char' fallback.
+  // Risu's editprocess never sets the first-message condition, so the greeting resolves "null" here and not
+  // "char".
   if (ctx.promptRegexLiteralVars) return "null";
   if (ctx.isFirstMessage) return "char";
   return "null";
 }, "Returns the role of the current message ('user', 'char'/'assistant', 'system').");
 
-// Greeting is Risu chatID === -1. ctx.isFirstMessage is the chat-wide fallback
-// for prompt-assembly / lorebook contexts that have no per-message index.
 register("isfirstmsg", (ctx) => {
   if (ctx.cbsContext) return "0";
-  // Prompt-regex (editprocess) pass: Risu's editprocess never threads cbsConditions.firstmsg
-  // (it's a display-only condition), so {{isfirstmsg}} is always
-  // '0' there, including the greeting. The display path keeps its per-index
-  // greeting semantics below.
   if (ctx.promptRegexLiteralVars) return "0";
   if (ctx.currentMessageIndex !== null && ctx.currentMessageIndex !== undefined) {
     return ctx.currentMessageIndex === -1 ? "1" : "0";
@@ -87,7 +75,6 @@ register("isfirstmsg", (ctx) => {
 register("unixtime", (ctx) => (ctx.clock.now() / 1000).toFixed(0),
   "Returns the current unix timestamp in seconds.");
 
-// Local time, unpadded.
 register("time", (ctx, args) => {
   if (args.length > 0) return formatDateTimeArgs(args, () => ctx.clock.now());
   const d = new Date(ctx.clock.now());

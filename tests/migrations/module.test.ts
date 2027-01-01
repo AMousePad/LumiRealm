@@ -138,8 +138,6 @@ describe('module migrations: v5 refresh attached regex', () => {
       + '</div>';
     const result = await migrateModuleIfNeeded(env, makeDeps({
       applyModuleRegexRowPatch: async (_mid, patch) => {
-        // Live rows carry target as an array; the scalar shape masked the
-        // burned v18 no-op.
         patched.push(patch({ target: ['display'], replace_string: legacy }));
         patched.push(patch({ target: ['response'], replace_string: legacy }));
         return { scanned: 2, updated: 1, failed: 0 };
@@ -183,7 +181,6 @@ describe('module migrations: v5 refresh attached regex', () => {
     const patches: Array<Record<string, unknown> | null> = [];
     const result = await migrateModuleIfNeeded(env, makeDeps({
       applyModuleRegexRowPatch: async (_moduleId, patch) => {
-        // Live rows carry array target/placement, no display target here.
         patches.push(patch({ folder: '', target: ['response'], placement: ['ai_output'], metadata: {} }));
         patches.push(patch({ folder: 'My Folder', target: ['response'], placement: ['ai_output'], metadata: {} }));
         return { scanned: 2, updated: 1, failed: 0 };
@@ -191,7 +188,6 @@ describe('module migrations: v5 refresh attached regex', () => {
     }));
 
     expect(result.kind).toBe('migrated');
-    // Later display migrations leave these non-display rows alone.
     expect(patches).toEqual([{ folder: 'Module: TestModule' }, null, null, null, null, null, null, null]);
   });
 });

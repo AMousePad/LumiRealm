@@ -19,12 +19,10 @@ export function luaMessageFields(value: unknown): Pick<HostMessage, 'content' | 
 
 export interface LuaMessageRow { readonly role: string; readonly data: unknown; readonly time: number; readonly chatId?: string }
 
-// A row a script added has no id until the host stores it, like Risu's.
 export function luaMessageRow(message: HostMessage): LuaMessageRow {
   return { role: lumiRoleToRisu(message.role), data: luaMessageData(message), time: message.createdAt ?? 0, ...(message.id ? { chatId: message.id } : {}) };
 }
 
-/** Positions of the longest strictly increasing run of values, skipping undefined ones. */
 export function longestIncreasingPositions(values: readonly (number | undefined)[]): number[] {
   const tails: number[] = [];
   const before = new Array<number | undefined>(values.length);

@@ -82,7 +82,6 @@ assert.equal(await page.getAttribute('#open-more', 'open'), '', 'closed default-
 assert.equal(await checked('#host-owned'), true, 'controls outside the message are untouched');
 assert.equal(await checked('#host-row'), true, 'host controls in the message row are untouched');
 
-// A host patch adding `checked` must apply, which a touched control would ignore.
 await page.click('#open');
 await page.click('#plain-close');
 await settle();

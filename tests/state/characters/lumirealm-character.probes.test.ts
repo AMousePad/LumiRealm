@@ -1,36 +1,3 @@
-/**
- * Probe tests for the lumirealm-character helpers — covers behaviors I
- * COULDN'T predict from the spec.
- *
- * The behavior-I-knew tests live in the unit test file:
- * happy-path round-trip, soft-remove sentinel, list pagination, etc.
- * These are different — they're DELIBERATELY HOSTILE. The hypothesis
- * for each test is "if X happened, what would the helpers do?" with X
- * being a thing the spec never promised either way:
- *
- *   - Lumi shape drift (extension key collision with reserved names,
- *     extensions field returned as null instead of empty object,
- *     CharacterDTO missing extensions entirely)
- *   - Mid-flight character mutation (character row deleted between
- *     read and write of an updateLumirealm RMW; another extension's
- *     update interleaves)
- *   - Adversarial inputs (NaN ids, extremely long names, prototype-
- *     polluted extensions blob, deeply nested user_overrides patches)
- *   - Concurrent reads + ordering assumptions
- *   - The CHARACTER_DELETED FK-cascade interaction surfaced by Lumi
- *     bug 2026-04-27: chats.character_id ON DELETE CASCADE means a
- *     hard character delete drops chats too. The lumirealm soft-remove
- *     path keeps the character row + sets lumirealm:null, which leaves
- *     chats intact pointing at the (now non-lumirealm) character. Verify
- *     soft-remove doesn't break sibling-key reads either.
- *
- * The expectations here are PROVISIONAL. Some pin behaviors that may
- * be wrong (or right but need a docs note). Failing tests in this file
- * should trigger investigation, not silent fix.
- *
- * No live Lumi dependency. Run with `bun test`.
- */
-
 import { describe, test, expect, beforeEach } from 'bun:test';
 import {
   readLumirealm,
@@ -51,8 +18,6 @@ import {
   type LumirealmCharacterData,
   type RisuPayload,
 } from '../../../src/core/payload/types.js';
-
-// ─── Mocks ──────────────────────────────────────────────────────────────
 
 interface MockChar {
   id: string;
@@ -142,13 +107,8 @@ function makePayload(overrides: Partial<RisuPayload> = {}): RisuPayload {
 const baseData = (): LumirealmCharacterData =>
   buildLumirealmData(makePayload(), '0.1.0');
 
-// ─── Lumi shape drift probes ─────────────────────────────────────────────
-
 describe('PROBE: Lumi DTO shape drift', () => {
   test('character DTO with extensions === null (not an object) does not crash readLumirealm', async () => {
-    // Nothing in the docs guarantees `extensions` is always an object;
-    // a future Lumi build could short-circuit empty maps to null. Our
-    // narrowing must tolerate that.
     const api: SpindleCharactersApi = {
       async get() {
         return { id: 'c-1', name: 'X', extensions: null as unknown as Record<string, unknown> };
@@ -177,29 +137,14 @@ describe('PROBE: Lumi DTO shape drift', () => {
   });
 
   test('extensions.lumirealm with valid schema_version but corrupted payload subtree does NOT throw at narrowing — caller should defensively read', async () => {
-    // isLumirealmData is intentionally shallow (schema_version === 1
-    // only; deep validation would be expensive on every chat-open).
-    // A corrupt blob (e.g. payload === null) passes the narrowing
-    // gate but would throw on first access. Document the behavior.
     const fixture = {
       schema_version: 1,
-      // payload missing entirely
     } as unknown as LumirealmCharacterData;
     expect(isLumirealmData(fixture)).toBe(true);
-    // Caller-side: accessing fixture.payload.triggers would throw at runtime.
-    // This is acceptable because: (a) we own all writes, so corrupt blobs
-    // come from manual DB edits or other extensions colliding on our key,
-    // (b) the next ensureActiveCardForChat would surface the throw via
-    // toast.error, and (c) `extensions: { lumirealm: null }` (the
-    // soft-remove sentinel) returns false from isLumirealmData and is
-    // handled cleanly.
     expect(() => (fixture.payload!).triggers).toThrow();
   });
 
   test('extensions array (illegal — Lumi requires object) is rejected', async () => {
-    // Lumi's worker host throws on `Array.isArray(input.extensions)`,
-    // so this state can't arrive via Spindle. But REST PUT could
-    // theoretically (Lumi DOES validate? let's not assume). Probe:
     const api: SpindleCharactersApi = {
       async get() {
         return {
@@ -217,8 +162,6 @@ describe('PROBE: Lumi DTO shape drift', () => {
   });
 });
 
-// ─── Mid-flight mutation probes ─────────────────────────────────────────
-
 describe('PROBE: mid-flight mutation', () => {
   test('updateLumirealm RMW: character deleted between read and write surfaces the underlying error', async () => {
     const m = makeMockSpindle();
@@ -227,7 +170,6 @@ describe('PROBE: mid-flight mutation', () => {
     await expect(
       updateLumirealm(m.api, 'c-1', 'user-1', (cur) => {
         mutatorRan = true;
-        // Simulate concurrent delete between the read and the write.
         m.deleteMidFlight('c-1');
         return cur;
       }),
@@ -245,7 +187,6 @@ describe('PROBE: mid-flight mutation', () => {
     });
     expect(result).toBeNull();
     expect(mutatorRan).toBe(false);
-    // Soft-remove sentinel still in place after the no-op.
     expect(m.chars.get('c-1')!.extensions[LUMIREALM_EXT_KEY]).toBeNull();
   });
 
@@ -257,23 +198,18 @@ describe('PROBE: mid-flight mutation', () => {
   });
 });
 
-// ─── Adversarial input probes ───────────────────────────────────────────
-
 describe('PROBE: adversarial inputs', () => {
   test('characterId with newline / null byte / unicode bidi marker does not crash', async () => {
     const m = makeMockSpindle();
     const adversarialIds = [
-      'c\nid',                         // newline
-      'c\x00id',                       // null byte (mongoDB-style smuggle)
-      'c‮id',                     // RTL override (bidi)
-      'c'.repeat(10_000),              // very long
-      '../../etc/passwd',              // path-traversal flavor
+      'c\nid',
+      'c\x00id',
+      'c‮id',
+      'c'.repeat(10_000),
+      '../../etc/passwd',
     ];
     for (const id of adversarialIds) {
       const r = await readLumirealm(m.api, id, 'user-1');
-      // We don't sanitize; we just pass through. Spindle's get returns
-      // null for unknown ids, so result should be null. The harness
-      // mock matches that.
       expect(r).toBeNull();
     }
   });
@@ -287,8 +223,6 @@ describe('PROBE: adversarial inputs', () => {
     m.seed({ id: 'c-1', name: 'X', extensions: { [LUMIREALM_EXT_KEY]: polluted } });
     const r = await readLumirealm(m.api, 'c-1', 'user-1');
     expect(r!.data).not.toBeNull();
-    // Walk the prototype chain — we should NOT see "polluted" on
-    // Object.prototype as a side effect.
     expect((Object.prototype as unknown as { polluted?: boolean }).polluted).toBeUndefined();
     const literal: Record<string, unknown> = {};
     expect((literal as unknown as { polluted?: boolean }).polluted).toBeUndefined();
@@ -296,21 +230,13 @@ describe('PROBE: adversarial inputs', () => {
 
   test('mergeUserOverrides with __proto__ key in patch does NOT walk into the prototype', () => {
     const base = { utility_bot_override: true } as const;
-    // Patch object includes __proto__ as a regular key — JSON.parse would
-    // produce this if input came over the wire.
     const polluted = JSON.parse('{"__proto__": {"polluted": true}}');
-    // mergeUserOverrides iterates Object.keys, which doesn't include
-    // __proto__ on a literal — so this is a no-op merge by design.
     const next = mergeUserOverrides(base, polluted);
-    // utility_bot_override preserved (the patch had no real keys).
     expect(next).toEqual({ utility_bot_override: true });
     expect((Object.prototype as unknown as { polluted?: boolean }).polluted).toBeUndefined();
   });
 
   test('lumirealm blob with extremely deep user_overrides does not OOM at JSON.stringify', async () => {
-    // Synthesize a 4-deep override that's wider than typical to make
-    // sure stringify cost is bounded. Lumi will JSON.stringify the
-    // extensions field for SQLite TEXT storage.
     const m = makeMockSpindle();
     m.seed({ id: 'c-1', name: 'X', extensions: {} });
     const wideOverrides: Record<string, string> = {};
@@ -330,8 +256,6 @@ describe('PROBE: adversarial inputs', () => {
   });
 });
 
-// ─── Concurrent / ordering probes ───────────────────────────────────────
-
 describe('PROBE: concurrent + ordering', () => {
   test('readLumirealm called in parallel against same id makes N independent get calls (no de-dup at our layer)', async () => {
     const m = makeMockSpindle();
@@ -343,14 +267,9 @@ describe('PROBE: concurrent + ordering', () => {
     const after = m.callCounts().get;
     expect(results.every((r) => r?.data?.schema_version === 1)).toBe(true);
     expect(after - before).toBe(5);
-    // If we ever add de-dup caching, this expectation flips → revisit.
   });
 
   test('listLumirealmCharacters returns characters in Spindle-list order, NOT imported_at order', async () => {
-    // List ordering is the caller's concern (listCards
-    // sorts by imported_at desc). The helper preserves Spindle's
-    // ordering — usually created_at desc. Pin so a future "reverse
-    // for ergonomics" change doesn't silently break listCards.
     const m = makeMockSpindle();
     for (const [i, name] of ['Alpha', 'Bravo', 'Charlie'].entries()) {
       const data = buildLumirealmData(makePayload(), '0.1.0', [], {}, {}, 100 + i);
@@ -363,25 +282,16 @@ describe('PROBE: concurrent + ordering', () => {
   test('clearLumirealm + readLumirealm same character — no race, null sentinel observable on next read', async () => {
     const m = makeMockSpindle();
     m.seed({ id: 'c-1', name: 'X', extensions: { [LUMIREALM_EXT_KEY]: baseData() } });
-    // Sanity: present.
     expect((await readLumirealm(m.api, 'c-1', 'user-1'))!.data).not.toBeNull();
     await clearLumirealm(m.api, 'c-1', 'user-1');
-    // After: sentinel observable.
     const after = await readLumirealm(m.api, 'c-1', 'user-1');
     expect(after!.data).toBeNull();
     expect(m.chars.get('c-1')!.extensions[LUMIREALM_EXT_KEY]).toBeNull();
   });
 });
 
-// ─── FK cascade interaction probes (Lumi DB-shape coupling) ─────────────
-
 describe('PROBE: Lumi DB FK cascade interactions', () => {
   test('soft-remove preserves the character row — sibling extensions survive (risuai readable)', async () => {
-    // This is the contract that distinguishes soft-remove (clearLumirealm
-    // sets lumirealm:null) from hard-delete (Lumi cascades the row
-    // including chats.character_id FK → chats are gone). Soft-remove
-    // MUST leave the character row intact so any non-lumirealm extensions
-    // that wrote namespaced data to extensions.foo keep their state.
     const m = makeMockSpindle();
     m.seed({
       id: 'c-1',
@@ -410,8 +320,6 @@ describe('PROBE: Lumi DB FK cascade interactions', () => {
     });
     await writeLumirealm(m.api, 'c-1', baseData(), 'user-1');
     const stored = m.chars.get('c-1')!;
-    // risuai still there + structure preserved (NOT shallow-merged into
-    // by our write — we only touched lumirealm key)
     expect(stored.extensions['risuai']).toEqual({
       utilityBot: true,
       customField: { nested: 'value' },
@@ -428,15 +336,11 @@ describe('PROBE: Lumi DB FK cascade interactions', () => {
     const v2 = buildLumirealmData(makePayload(), '0.1.0', [], { bar: { imageIds: ['img-2'] } });
     await writeLumirealm(m.api, 'c-1', v2, 'user-1');
     const r = await readLumirealm(m.api, 'c-1', 'user-1');
-    // After re-write, blob is exactly v2 — no v1 leakage from before-soft-remove.
     expect(r!.data!.asset_index).toEqual({ bar: { imageIds: ['img-2'] } });
   });
 });
 
-// ─── Inputs that should NOT be valid lumirealm blobs ────────────────────
-
 describe('PROBE: isLumirealmData rejects non-blob shapes', () => {
-  // Reinforce isLumirealmData edge cases not covered in the happy-path tests.
   const NOT_VALID = [
     null,
     undefined,
@@ -454,13 +358,13 @@ describe('PROBE: isLumirealmData rejects non-blob shapes', () => {
     new Map(),
     new Set([{ schema_version: 1 }]),
     Promise.resolve({ schema_version: 1 }),
-    { schema_version: '1' },         // string, not number
-    { schema_version: true },        // boolean
+    { schema_version: '1' },
+    { schema_version: true },
     { schema_version: null },
     { schema_version: undefined },
     { schema_version: 0 },
     { schema_version: 2 },
-    { /* empty */ },
+    { },
   ];
 
   for (const fixture of NOT_VALID) {

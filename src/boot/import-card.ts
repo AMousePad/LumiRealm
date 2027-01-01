@@ -140,7 +140,6 @@ export function createImportCardOrchestrator(deps: ImportCardOrchestratorDeps): 
       );
       nudgeGc('card-import');
 
-      // Pre-seed worldBookIdsByCharacter so CHARACTER_DELETED before any chat-open still has the world_book id for cleanup.
       if (result.createdWorldBookIds.length > 0) {
         const existing = worldBookIdsByCharacter.get(result.characterId) ?? [];
         const merged = [...existing];

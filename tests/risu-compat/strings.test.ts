@@ -3,8 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// String manipulation.
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -17,9 +15,6 @@ describe("replace (cbs.ts:1010)", () => {
     expect(call("replace", ["aaa", "a", "b"])).toBe("bbb");
   });
   test("empty needle — JS replaceAll throws, we match Risu by using replaceAll", () => {
-    // Empty-string needle is a special case in JS: replaceAll throws in some
-    // engines. Risu uses String.prototype.replaceAll(args[1], args[2]).
-    // Bun's engine: replaceAll('','x') inserts 'x' between every char.
     expect(call("replace", ["ab", "", "-"])).toBe("-a-b-");
   });
   test("case-sensitive", () => {
@@ -56,8 +51,6 @@ describe("trim / length (cbs.ts:1046, 1055)", () => {
   test("length counts UTF-16 code units", () => {
     expect(call("length", ["hello"])).toBe("5");
     expect(call("length", [""])).toBe("0");
-    // Note: Risu uses .length, which is UTF-16 code units not code points.
-    // A surrogate pair (😀) = 2 in Risu too.
     expect(call("length", ["😀"])).toBe("2");
   });
 });
@@ -70,9 +63,7 @@ describe("lower / upper / capitalize (cbs.ts:1074-1098)", () => {
     expect(call("capitalize", [""])).toBe("");
   });
   test("locale-aware", () => {
-    // Turkish lowercase İ → i with dot — locale-dependent; we just assert
-    // the transform happens (not necessarily locale Turkish).
-    expect(call("upper", ["ß"])).toMatch(/^S{1,2}$/); // "ß"→"SS" in JS via toLocaleUpperCase
+    expect(call("upper", ["ß"])).toMatch(/^S{1,2}$/);
   });
 });
 
@@ -82,7 +73,6 @@ describe("reverse (cbs.ts:2120)", () => {
     expect(call("reverse", [""])).toBe("");
   });
   test("code-point safe (surrogate pairs)", () => {
-    // 😀 is a single code point but 2 UTF-16 units; spread reverse keeps it.
     expect(call("reverse", ["a😀b"])).toBe("b😀a");
   });
 });

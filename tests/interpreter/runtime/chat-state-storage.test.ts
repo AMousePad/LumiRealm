@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { loadVars, saveVars, VAR_STORE_KEY } from '../../../src/interpreter/runtime/chat-state.js';
 import type { HostApi } from '../../../src/interpreter/host.js';
 
-// Lightweight mock: only `chat.getMetadata` / `chat.setMetadata` are touched
-// by loadVars/saveVars, everything else throws to surface accidental calls.
 function makeMockApi(initial: Record<string, unknown> = {}): {
   api: HostApi;
   metadata: Record<string, unknown>;
@@ -58,8 +56,6 @@ describe('loadVars', () => {
   });
 
   test('Lua state-helper __-prefixed keys round-trip with $ prefix', async () => {
-    // Lua's setState(id, "phase", "A") writes chat_variables["__phase"]
-    // (JSON-encoded string). Internal cache key is "$__phase".
     const { api } = makeMockApi({
       chat_variables: { __phase: '"A"', user_set: 'value' },
     });
@@ -107,7 +103,6 @@ describe('saveVars', () => {
   });
 
   test('replaces existing chat_variables wholesale (not merge)', async () => {
-    // Risu's clone-and-write in runTrigger: the runtime owns the snapshot.
     const mock = makeMockApi({
       chat_variables: { stale: 'oldval', also_stale: 'gone' },
     });

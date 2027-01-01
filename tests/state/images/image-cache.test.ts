@@ -32,7 +32,6 @@ describe("imageUrlFromId", () => {
 });
 
 describe("character image cache", () => {
-  // Module state — clear between tests so cross-test isolation holds.
   beforeEach(() => {
     clearActiveCharacterImage("chat-A");
     clearActiveCharacterImage("chat-B");

@@ -22,7 +22,6 @@ interface Painted {
 }
 const painted = new WeakMap<Node, Painted>();
 
-/** Shows the cached translation or the original, then swaps in a fresh translation if `node` still shows this text. */
 export function paintTranslated(
   node: Node, original: string, cached: string | undefined,
   translate: (text: string) => Promise<string>, show: (text: string) => void,
@@ -69,7 +68,6 @@ function pickerItem(value: string, name: string, translated: string | undefined,
   };
 }
 
-/** Newest first, so a module that was just imported is at the top. */
 export function moduleItems(modules: readonly ModuleSummary[]): SearchableSelectItem[] {
   return [...modules].sort((a, b) => b.uploaded_at - a.uploaded_at)
     .map(mod => pickerItem(mod.id, mod.name, mod.translatedName, mod.id));

@@ -1,25 +1,9 @@
-// Test runner that splits the suite into fast vs slow.
-//
-// Slow tests are the ones whose filename ends in `.slow.test.ts`, typically
-// full-corpus walks (translate every card in the optional library at
-// `tests/local_library/`, validate every emitted SVG, parse every emitted
-// script, etc). They take ~10-20 minutes wall-clock, so running them
-// iteratively wastes session time.
-//
-// Usage:
-//   bun scripts/run-tests.ts --fast       # all *.test.ts EXCLUDING *.slow.test.ts
-//   bun scripts/run-tests.ts --slow       # all *.slow.test.ts
-//   bun scripts/run-tests.ts --all        # everything
-//
-// Wired into package.json scripts (`test`, `test:fast`, `test:slow`).
-
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { spawn } from "node:child_process";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const TESTS_ROOT = join(REPO_ROOT, "tests");
-// Optional private overlay: machine-specific card regressions, absent on clones.
 const LOCAL_TESTS_ROOT = join(REPO_ROOT, "local", "tests");
 
 function walk(dir: string, out: string[] = []): string[] {

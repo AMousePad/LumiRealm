@@ -1,13 +1,3 @@
-// LumiAgent phone-line provider.
-//
-// One rpcPool handler at `lumirealm.phoneline` answers six ops on a
-// discriminated union: describe (manifest), system_prompt (per-character
-// agent guidance), check_write (path-rule guard for `character.extensions.
-// lumirealm.*`), list_items / read_item / write_field (module-envelope
-// surface). Caller publishes the request envelope at
-// `<callerExtId>.phoneline_request` before reading our endpoint; rpcPool
-// is pull-only so this stays serial within a turn.
-
 import { userIdAls } from '../interpreter/runtime/als.js';
 import type { SpindleAPI, CharacterDTO } from 'lumiverse-spindle-types';
 import { parseBridgePermissionError } from './bridge-permissions.js';
@@ -22,20 +12,12 @@ interface SurfaceDescriptor {
 }
 
 interface SurfaceManifest {
-  // `id` is overridden by the caller using the host-attested channel
-  // namespace; `name` and `version` are self-declared and the caller treats
-  // them as untrusted.
+  // The name and version are self-declared. Only the host-attested id can be trusted.
   extension: { id: string; name: string; version: string };
   surfaces: SurfaceDescriptor[];
-  // Path prefixes under character.extensions.* that the caller's find tools
-  // should skip (derived projections, frozen snapshots). Same coverage as
-  // checkLumirealmWritePath's refusal set, just declared statically so the
-  // caller doesn't have to dial check_write per leaf during a search walk.
   excludeFromSearch: string[];
 }
 
-// Discipline: every path NOT listed here is part of the agent's default
-// view and is treated as an editable, user-visible authoring surface.
 const EXCLUDE_FROM_SEARCH: readonly string[] = [
   'lumirealm.source',
   'lumirealm.regex_scripts',
@@ -52,9 +34,6 @@ const EXCLUDE_FROM_SEARCH: readonly string[] = [
   'lumirealm.payload.emotion_images',
   'lumirealm.payload.portal_candidates',
   'lumirealm.payload.asset_refs',
-  // asset_index / emotion_index store {name -> {imageIds[], ext?}}. Names live
-  // in the object keys (not leaves), and the imageIds are UUIDs. Walking emits
-  // noise without surfacing the user-visible names.
   'lumirealm.payload.asset_index',
   'lumirealm.payload.emotion_index',
   'lumirealm.user_overrides',
@@ -150,14 +129,6 @@ async function getAttachedModuleIdsForCharacter(spindle: SpindleAPI, userId: str
     return [];
   }
 }
-
-// ─── op: check_write ────────────────────────────────────────────────────
-//
-// Refuses writes to layers LumiRealm regenerates (source, translator
-// projections, payload mirrors of canonical character fields, user-UI
-// configuration). Each refusal redirects to the right authoring surface.
-// Migrated verbatim from LumiAgent's former in-tree copy,
-// so future authoring-rule changes happen here, not there.
 
 const CANONICAL_MIRROR_FIELDS: readonly string[] = [
   'first_mes',
@@ -285,16 +256,6 @@ function checkWritePath(extPath: string): { ok: boolean; message?: string } {
   return { ok: true };
 }
 
-// ─── op: check_read ─────────────────────────────────────────────────────
-//
-// Refuses reads to layers that are stale-by-definition mirrors or pure
-// projections of a live surface elsewhere. The principle: if you wouldn't let
-// the agent write here (because it's a cache / projection / mirror), don't
-// let them read here either, because the bytes they'd see are stale relative
-// to the live data. Exceptions are paths whose READ has different semantics
-// than write (asset_index/emotion_index where names live in KEYS, user_overrides
-// for UI-state diagnostics) -- those stay readable.
-
 function checkReadPath(extPath: string): { ok: boolean; message?: string } {
   if (extPath !== 'lumirealm' && !extPath.startsWith('lumirealm.') && !extPath.startsWith('lumirealm[')) {
     return { ok: true };
@@ -353,8 +314,6 @@ function checkReadPath(extPath: string): { ok: boolean; message?: string } {
   return { ok: true };
 }
 
-// ─── op: system_prompt ──────────────────────────────────────────────────
-//
 const AUTHORING_HINT = 'Edit canonical char/rx/wb fields, payload.background_html_source, triggers and scriptstate_defaults; never frozen source, derived mirrors or user_overrides. Use dedicated asset/module/state tools for mutations. Check coupled names/keys/buttons before renaming; translations change visible literals, not code or IDs.';
 
 async function buildSystemPromptFragment(spindle: SpindleAPI, userId: string, characterId: string): Promise<string | null> {
@@ -368,8 +327,6 @@ async function buildSystemPromptFragment(spindle: SpindleAPI, userId: string, ch
   if (!realm || typeof realm !== 'object') return null;
   return `${DOCS_HINT}\n${AUTHORING_HINT}`;
 }
-
-// ─── ops: list_items / read_item / write_field (module_envelope) ────────
 
 interface PhoneLineRequestBase {
   callId?: string;
@@ -393,8 +350,6 @@ interface GrepItemsRequest extends PhoneLineRequestBase {
   head?: number;
 }
 
-// Source discriminator shared by mutation ops that can target either a
-// character or a module envelope.
 type AssetSource =
   | { kind: 'character'; characterId: string }
   | { kind: 'module'; moduleId: string };
@@ -462,9 +417,6 @@ type AssetMutationLikeMessage =
   | { type: 'delete_assets'; source: AssetSource; assetNames: readonly string[] };
 
 export interface MutationDeps {
-  // Each is wired to the same internal function the WS handler calls, so the
-  // refresh and invalidation side effects happen identically to a UI-driven
-  // edit.
   readonly mutateAssetIndex?: (
     msg: AssetMutationLikeMessage,
     userId: string,
@@ -622,8 +574,6 @@ async function dispatchModuleSurface(
       throw new Error(`[REFUSED_BY_EXTENSION] ${MODULE_LOREBOOK_REDIRECT}`);
     }
     if (!req.field) {
-      // Whole-envelope read: strip module.lorebook so it stays opaque whether
-      // the agent reads the whole envelope or a specific field.
       const m = env.module as Record<string, unknown> & { lorebook?: unknown };
       if (m && typeof m === 'object' && 'lorebook' in m) {
         const { lorebook: _omit, ...restModule } = m;
@@ -662,9 +612,7 @@ async function dispatchModuleSurface(
   return { ok: true };
 }
 
-// Whitelist of extension IDs allowed to dial our phone line. Spindle's
-// `rpcPool` has no host-side permission gate, this is the extension's own
-// authority check on who can ask. New well-known callers get appended.
+// rpcPool has no permission gate on the host side, so this list is the only check on who may call.
 const ALLOWED_CALLERS: ReadonlySet<string> = new Set(['lumiagent']);
 
 function notWired(op: string): { ok: false; error: string } {
@@ -730,9 +678,6 @@ function buildBridgeBroadcast(lastDialFailure: ReadonlyMap<string, readonly stri
   if (lastDialFailure.size === 0) {
     return { offline: false, missingPermissions: [] };
   }
-  // Aggregate across callers. If multiple bridges are failing, surface the
-  // union of missing perms and tag whichever caller failed most recently
-  // (the Map preserves insertion order, last set() wins).
   const perms = new Set<string>();
   let forCaller: string | undefined;
   for (const [caller, missing] of lastDialFailure) {
@@ -772,21 +717,18 @@ export function registerLumiagentPhoneline(
       if (missing) {
         lastDialFailure.set(requesterId, missing);
         log(`lumiagent-phoneline: bridge offline, LumiRealm missing permissions: [${missing.join(',')}]`);
-        try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { /* */ }
+        try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { }
       } else if (lastDialFailure.delete(requesterId)) {
-        try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { /* */ }
+        try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { }
       }
       throw new Error(`could not read pending request from ${requesterId}: ${message}`);
     }
     if (!req || typeof req !== 'object') throw new Error('malformed request');
     if (req.op !== 'describe' && !req.userId) throw new Error('request missing userId');
     if (req.op !== 'describe' && req.userId !== account) throw new Error('Request belongs to another account');
-    // Envelope read succeeded. Only push when this caller's prior dial had
-    // failed, so successful calls on a healthy bridge don't fan out a no-op
-    // notification per call.
     if (lastDialFailure.delete(requesterId)) {
       log(`lumiagent-phoneline: bridge restored for "${requesterId}"`);
-      try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { /* */ }
+      try { notifyBridgeStatus(buildBridgeBroadcast(lastDialFailure)); } catch { }
     }
     if (req.op === 'describe') return MANIFEST;
 

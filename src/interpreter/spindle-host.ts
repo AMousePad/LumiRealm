@@ -1,5 +1,3 @@
-// Spindle -> HostApi adapter. Thin remapping; no interpreter logic.
-
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type {
@@ -66,8 +64,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     return runtime.write(chatId, command, uid);
   }
   async function sendMessage(content: string, opts?: Parameters<HostApi['chat']['sendMessage']>[1]): Promise<{ id: string }> {
-    // Defensive: accept Risu aliases ('char'/'bot' → assistant, 'sys' → system)
-    // alongside Lumi shape so internal callers can't silently land on the wrong role.
     const roleRaw = opts?.role ?? 'user';
     const role: 'system' | 'user' | 'assistant' =
       roleRaw === 'system' || roleRaw === 'sys' ? 'system'
@@ -139,7 +135,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     if (typeof patch.name === 'string') p['name'] = patch.name;
     if (typeof patch.description === 'string') p['description'] = patch.description;
     if (typeof patch.firstMessage === 'string') p['first_mes'] = patch.firstMessage;
-    // Suppress CHARACTER_EDITED echo; dispatch does its own fan-out at end.
     expectCharacterEdit(id);
     await spindle.characters.update(id, p, uid);
   }
@@ -275,8 +270,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
           return !!res?.confirmed;
         } catch { return false; }
       },
-      // Risu alertNormal/alertError port: FE owns the modal, BE awaits
-      // `alert_dismissed`.
       alert: async (message: string, kind?: 'info' | 'error' | 'warning' | 'success'): Promise<void> => {
         if (userId === undefined) {
           log.warn(`alert: no userId in dispatch ctx, skipping (would broadcast)`);
@@ -287,7 +280,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
         try {
           spindle.sendToFrontend({ type: 'request_alert', requestId, message, kind: wireKind }, userId);
           await awaitAlertDismissal(requestId, userId);
-        } catch { /* swallow */ }
+        } catch { }
       },
       pick: async (title: string, options: readonly string[]): Promise<string | null> => {
         if (options.length === 0 || userId === undefined) {
@@ -318,7 +311,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
     userId?: string;
   };
   const rawGenerate = spindle.generate.raw as unknown as (input: RawGenerationInput) => Promise<unknown>;
-  // spindle.generate.raw requires connection_id and model at top level; resolve before dispatch.
+  // spindle.generate.raw needs connection_id and model at the top level, so resolve them before dispatch.
   type Resolution =
     | { ok: true; value: { id: string; model: string | undefined; provider: string } }
     | { ok: false; error: string };
@@ -384,7 +377,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
         { ...(req.parameters ?? {}), ...(effectiveModel ? { model: effectiveModel } : {}) },
         provider,
       );
-      // Coerce Risu role aliases ('sys' / 'bot' / 'char') to OpenAI shape.
       const messages = req.messages.map((m) => ({
         role:
           m.role === 'sys' ? 'system'
@@ -393,10 +385,6 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
           : 'user',
         content: m.content,
       }));
-      // Prefill-compatibility (opt-in per channel via Settings → Aux/Sub):
-      // models that reject an assistant-ending conversation get the trailing
-      // assistant prefill folded into a user instruction that preserves the
-      // steer ("Begin your response with: …").
       const toUserInstruction = (
         msgs: readonly { role: string; content: string }[],
       ): { role: string; content: string }[] => {

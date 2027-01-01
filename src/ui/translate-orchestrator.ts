@@ -22,12 +22,9 @@ const FLUSH_INTERVAL_MS = 250;
 export type TranslateKind = 'name' | 'description' | 'comment' | 'toggle';
 
 export interface TranslateOrchestrator {
-  // Returns `original` if browser translator is unavailable or text is empty.
   request(scope: Scope, key: string, original: string, kind: TranslateKind): Promise<string>;
-  // Pin a source language for a scope. Skips per-string detection inside the scope.
   setScopeLang(scope: Scope, lang: string | null): void;
   flush(): void;
-  /** Lets strings that came back untranslated be asked for again. */
   retryFailed(): void;
   destroy(): void;
 }
@@ -57,7 +54,6 @@ export function getTranslateOrchestrator(): TranslateOrchestrator | null {
   return singleton;
 }
 
-// Convenience helpers used by render paths. No-op when orchestrator absent.
 export async function translateModuleName(moduleId: string, name: string): Promise<string> {
   return singleton?.request({ kind: 'module', moduleId }, 'name', name, 'name') ?? name;
 }
@@ -85,7 +81,6 @@ function toggleScope(ownerId: string): Scope {
 }
 
 export async function translateToggleText(ownerId: string, original: string): Promise<string> {
-  // Toggle row identity IS the text itself, so key === original.
   return singleton?.request(toggleScope(ownerId), original, original, 'toggle') ?? original;
 }
 
@@ -97,8 +92,6 @@ export function setToggleOwnerLang(ownerId: string, lang: string | null): void {
   singleton?.setScopeLang(toggleScope(ownerId), lang);
 }
 
-// `lang === null` means the scope is already in the target language, skip translation.
-// `lang === undefined` resets the scope so the next request falls back to per-string detection.
 export function setModuleScopeLang(moduleId: string, lang: string | null): void {
   singleton?.setScopeLang({ kind: 'module', moduleId }, lang);
 }
@@ -140,7 +133,6 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
     scopeLangs.set(key, lang);
   }
 
-  /** Null means the text is already in the target language. */
   function sourceLang(scope: Scope, text: string): string | null | undefined {
     const scopeLang = scopeLangs.get(scopeBatchKey(scope));
     const own = scriptLangFromText(text);

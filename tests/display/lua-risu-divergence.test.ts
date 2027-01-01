@@ -6,8 +6,6 @@ import { withCurrentDisplayMessage } from '../../src/display/host-shim.js';
 import { type DisplayRuntimeEffect } from '../helpers/snapshot-host.js';
 import { setWasmoonEnabled } from '../helpers/wasmoon-mode.js';
 
-// RisuAI e565563a: runScripted and runLuaEditTrigger.
-// Strict mode makes these executable known failures red until their fixes land.
 const divergence = test;
 import { chatId, context, snapshot } from '../helpers/display-lua-fixture.js';
 
@@ -36,7 +34,6 @@ describe('Risu Lua frontend boundaries', () => {
     expect(result?.content).toBe('0|null');
   });
 
-  // Risu's getName and getCharacterFirstMessage read the current character without a safe-ID guard.
   divergence('identity getters retain the character name and greeting available in the snapshot', async () => {
     const result = await render(`listenEdit('editDisplay', function(id, text)
       return getName(id) .. '|' .. getCharacterFirstMessage(id)
@@ -44,7 +41,6 @@ describe('Risu Lua frontend boundaries', () => {
     expect(result?.content).toBe('Character|Greeting');
   });
 
-  // Risu grants editDisplay IDs variable writes, but setChat requires ScriptingSafeIds.
   divergence('display listeners cannot emit persisted message edits', async () => {
     const effects: DisplayRuntimeEffect[] = [];
     const snap = snapshot(`listenEdit('editDisplay', function(id, text)
@@ -56,7 +52,6 @@ describe('Risu Lua frontend boundaries', () => {
     expect({ result, effects }).toEqual({ result: 'Hello', effects: [] });
   });
 
-  // Risu's cbs API invokes risuChatParser with only chara, leaving chatID at -1.
   divergence('Lua cbs keeps its default chat index separate from listener metadata', async () => {
     const result = await render(`listenEdit('editDisplay', function(id, text, meta)
       return tostring(meta.index) .. '|' .. cbs('{{chatindex}}')
@@ -64,7 +59,6 @@ describe('Risu Lua frontend boundaries', () => {
     expect(result?.content).toBe('0|-1');
   });
 
-  // Risu appends getvar output once; the Lua comparison observes it before the outer display parser runs.
   divergence('Lua cbs preserves macro text returned by a variable for that parser pass', async () => {
     const result = await render(`listenEdit('editDisplay', function(id, text)
       return tostring(cbs('{{getvar::nested}}') == '{{char}}')

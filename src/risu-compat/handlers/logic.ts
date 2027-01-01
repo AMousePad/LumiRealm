@@ -2,8 +2,6 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { parseArray } from "../risu-helpers.js";
 
-// Logic / comparison macros.  Output: '1' or '0'.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Logic", scoped: false });
 }

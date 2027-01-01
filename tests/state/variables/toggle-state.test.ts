@@ -57,8 +57,8 @@ describe('ToggleStateStore', () => {
   test('separate chats → independent seqs', () => {
     const store = new ToggleStateStore();
     store.applySnapshot('chat-1', [A], {});
-    store.applySnapshot('chat-1', [B], {}); // seq=2
-    const r = store.applySnapshot('chat-2', [A], {}); // first for chat-2
+    store.applySnapshot('chat-1', [B], {});
+    const r = store.applySnapshot('chat-2', [A], {});
     expect(r.entry.seq).toBe(1);
   });
 
@@ -83,7 +83,6 @@ describe('ToggleStateStore', () => {
       { type: 'select', key: 'b', value: 'B', options: ['x', 'y'] },
     ];
     store.applySnapshot('chat-1', callerInput, {});
-    // Mutate caller's array — should not affect what's stored.
     (callerInput[0] as unknown as { options: string[] }).options.push('zzz');
     callerInput.push(A);
     const cur = store.current('chat-1');

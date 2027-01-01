@@ -1,7 +1,5 @@
-// Port of Risu's risuChatParser. Direct character-scanner. The #each loop
-// splices expanded body back into source so the main scan continues over it.
-// Do not replace with recursion. Deviations: handlers write ctx.vars.set
-// instead of returning {text, var}, and pureModeNest uses one Map.
+// Port of Risu's risuChatParser. #each splices its expanded body back into the source for the main scan to
+// continue over, so do not replace it with recursion.
 
 import type { EvaluatorCtx, EvaluatorOptions, BlockMatch } from "./types.js";
 import { blockStartMatcher, blockEndMatcher } from "./scoped.js";
@@ -13,7 +11,6 @@ import { normalizeMacroName } from "../../core/cbs/index.js";
 const CALL_STACK_LIMIT = 20;
 
 
-// `::` wins over `:` when present (Risu parity).
 function splitMacroArgs(payload: string): { name: string; args: string[] } {
   const colon = payload.indexOf(":");
   let parts: string[];
@@ -25,7 +22,6 @@ function splitMacroArgs(payload: string): { name: string; args: string[] } {
   return { name: parts[0] ?? "", args: parts.slice(1) };
 }
 
-// Handles `{{? expr}}` calc shortcut. Risu matcher() tries calcString for this prefix.
 function tryCalcShortcut(payload: string, ctx: EvaluatorCtx): string | null {
   if (!payload.startsWith("? ")) return null;
   const expr = payload.substring(2);
@@ -38,7 +34,6 @@ function tryCalcShortcut(payload: string, ctx: EvaluatorCtx): string | null {
   }
 }
 
-// Returns null for unhandled payloads (scanner emits {{payload}} verbatim, Risu parity).
 function dispatchLeaf(
   payload: string,
   ctx: EvaluatorCtx,
@@ -107,7 +102,6 @@ export function evaluate(
   if (callStack > CALL_STACK_LIMIT) {
     return "ERROR: Call stack limit reached";
   }
-  // Risu creates an ordinary object per parser call, including recursive calls.
   const tempVars: EvaluatorCtx['tempVars'] = {};
   const innerCtx: EvaluatorCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx) ?? null), ctx, {
     callStack, tempVars,
@@ -117,7 +111,6 @@ export function evaluate(
 
   let pointer = 0;
   const nested: string[] = [""];
-  // stackType: 1=brace, 5=block body, 6=pure-mode nested block.
 
   const stackType: number[] = new Array(512).fill(0);
   const pureModeNest = new Map<number, boolean>();
@@ -139,7 +132,6 @@ export function evaluate(
         break;
       }
       case "#": {
-        // Legacy {#if cond\nbody#} form.
         if (
           da[pointer + 1] !== "}"
           || nested.length === 1
@@ -166,7 +158,6 @@ export function evaluate(
         pointer++;
         const dat = nested.shift()!;
 
-        // Block opener: {{#foo ...}} / {{:else}}.
         if (dat.startsWith("#") || dat.startsWith(":")) {
           if (isPureMode()) {
             nested[0] += `{{${dat}}}`;
@@ -197,7 +188,6 @@ export function evaluate(
           break;
         }
 
-        // Block closer: {{/foo}}.
         if (dat.startsWith("/") && !dat.startsWith("//")) {
           if (stackType[nested.length] === 5) {
             const blockType = blockNestType.get(nested.length)!;
@@ -270,7 +260,6 @@ export function evaluate(
           }
         }
 
-        // {{call::name::arg0::arg1}}
         if (dat.startsWith("call::")) {
           if (calls.count > CALL_STACK_LIMIT) {
             nested[0] += "ERROR: Call stack limit reached";
@@ -314,7 +303,6 @@ export function evaluate(
     pointer++;
   }
 
-  // Unterminated braces: rebuild preserving opener sentinels.
   if (nested.length === 1) {
     return nested[0]!;
   }

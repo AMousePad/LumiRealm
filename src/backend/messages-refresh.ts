@@ -5,8 +5,7 @@ import { errMsg } from '../util/coerce.js';
 import { hostMessageTime } from '../interpreter/message-time.js';
 import { log } from './log.js';
 
-// Strip msgs[0] when it's the greeting (non-user) so cached array sits in
-// Risu frame, currentMessageIndex (also Risu-frame) indexes correctly.
+// The greeting is not in Risu's message array, and currentMessageIndex counts without it.
 const messagesCacheInflight = new Map<string, Promise<void>>();
 export async function refreshMessagesCache(chatId: string, _userId: string | undefined): Promise<void> {
   if (!chatId) return;

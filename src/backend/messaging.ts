@@ -5,7 +5,6 @@ import type { BackendToFrontend } from '../types/messages.js';
 import { currentImportId } from './import-scope.js';
 import { log } from './log.js';
 
-/** With a session id only that tab receives the message. */
 export function send(msg: BackendToFrontend, userId: string | undefined, frontendSessionId?: string): void {
   // Refuse broadcast on undefined: operator-scoped sendToFrontend without a
   // userId fans out to every connected user, leaking a single user's reply.

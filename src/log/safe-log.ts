@@ -19,9 +19,9 @@ function getSpindle(): SpindleLogShape | undefined {
 }
 
 function consoleFor(level: 'info' | 'warn' | 'error'): LogFn {
-  if (level === 'error') return (m) => { try { console.error(m); } catch { /* */ } };
-  if (level === 'warn')  return (m) => { try { console.warn(m); }  catch { /* */ } };
-  return (m) => { try { console.log(m); } catch { /* */ } };
+  if (level === 'error') return (m) => { try { console.error(m); } catch { } };
+  if (level === 'warn')  return (m) => { try { console.warn(m); }  catch { } };
+  return (m) => { try { console.log(m); } catch { } };
 }
 
 function spindleChannel(level: LogLevel): 'info' | 'warn' | 'error' {

@@ -255,9 +255,6 @@ export function createWorldBookOps(deps: WorldBookOpsDeps): WorldBookOps {
     }, userId);
   }
 
-  // Global counterpart: one regex row set at global scope instead of N
-  // per-character copies, and the module's world book joins the user's global
-  // list rather than being linked to each character.
   async function dispatchGlobalModuleArtifactInstall(
     env: ModuleEnvelope,
     userId: string | undefined,
@@ -329,8 +326,6 @@ export function createWorldBookOps(deps: WorldBookOpsDeps): WorldBookOps {
         type: 'uninstall_module_artifacts',
         characterId: null,
         moduleId,
-        // Book removal is handled above via setGlobal; the shared book itself
-        // stays alive for any character that attached the module normally.
         worldBookId: null,
         regexScriptIds: artifacts.regexScriptIds,
       }, userId);

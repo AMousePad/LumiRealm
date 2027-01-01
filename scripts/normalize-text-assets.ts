@@ -1,4 +1,3 @@
-// Bun inlines these files byte for byte, so a CRLF checkout would change the committed bundles.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 

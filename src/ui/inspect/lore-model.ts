@@ -1,7 +1,6 @@
 import type { ViewerData, ViewerLorebookEntry, ViewerLorebookGroup } from '../../types/messages.js';
 import type { Library } from './source.js';
 
-/** World-book id used for module lore that only exists inside the module file. */
 const ENVELOPE_GROUP = 'module';
 
 export type LoreStatus = 'constant' | 'enabled' | 'disabled';
@@ -33,7 +32,6 @@ export function fallbackTitle(node: LoreNode): string {
   return node.entry.key.join(', ') || '(unnamed)';
 }
 
-/** Nests children under their folder. Entries whose folder is missing, or loops back to itself, stay at the top. */
 export function buildTree(entries: readonly ViewerLorebookEntry[]): LoreNode[] {
   const folders = new Map<string, ViewerLorebookEntry>();
   for (const entry of entries) {
@@ -66,7 +64,6 @@ export function buildTree(entries: readonly ViewerLorebookEntry[]): LoreNode[] {
   return roots.map(toNode);
 }
 
-/** The book the "open" action leads to: the source's own book first, then any live one. */
 export function primaryBook(groups: readonly ViewerLorebookGroup[]): ViewerLorebookGroup | null {
   const live = groups.filter(isLiveBook);
   return live.find(group => !group.moduleId) ?? live[0] ?? null;

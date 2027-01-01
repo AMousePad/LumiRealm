@@ -5,8 +5,6 @@ import { chromium, firefox } from 'playwright';
 import { engineCases } from './lua-engine-risu-cases';
 import { risuSource, risuWrapperSlices, risuPrelude, risuJsonSha256 } from './lua-engine-risu-oracle';
 
-// Run with: bun tests/browser/lua-engine-risu-harness.ts
-// RISUAI_DIR optionally verifies the oracle against a local Risu checkout.
 if (process.env.RISUAI_DIR) {
   const source = await Bun.file(join(process.env.RISUAI_DIR, 'src/ts/process/scriptings.ts')).text();
   const start = source.indexOf('function luaCodeWrapper(code:string)');

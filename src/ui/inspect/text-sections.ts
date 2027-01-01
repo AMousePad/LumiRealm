@@ -7,7 +7,6 @@ import { normalizeText, type Section } from './source.js';
 export interface TextSectionDeps {
   readonly drafts: DraftStore;
   readonly send: (msg: FrontendToBackend) => void;
-  /** Called after a draft changed, so every view of it repaints. */
   readonly changed: () => void;
 }
 

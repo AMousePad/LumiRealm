@@ -1,21 +1,14 @@
-// Per-chat variable snapshot state. Deduplicates pushes via stable JSON signature (sorted keys).
-// Order-insensitive: same vars in different order is not a change.
-
 import type { VariableScopes } from "../../types/messages.js";
 
 export interface VariableSnapshotEntry {
   readonly scopes: VariableScopes;
   readonly defaults: Readonly<Record<string, string>>;
-  /** Monotonic per-chat sequence; increments on every push. */
   readonly seq: number;
-  /** ms-since-epoch when assembled — surfaced to UI for "Last update". */
   readonly ts: number;
 }
 
 export interface VariableApplyResult {
-  /** True when the snapshot differs from the last pushed one. */
   readonly changed: boolean;
-  /** Always present. Caller decides whether to push. */
   readonly entry: VariableSnapshotEntry;
 }
 
@@ -49,13 +42,11 @@ export class VariableStateStore {
     return { changed: true, entry };
   }
 
-  /** Drop state for a chat (on CHAT_DELETED / CHARACTER_DELETED). */
   clearChat(chatId: string): void {
     this.#byChat.delete(chatId);
     this.#signatureByChat.delete(chatId);
   }
 
-  /** Read-only access for `request_variables_snapshot` replies. */
   current(chatId: string): VariableSnapshotEntry | null {
     return this.#byChat.get(chatId) ?? null;
   }

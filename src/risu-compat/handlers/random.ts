@@ -2,10 +2,6 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { parseArray, pickHashRand } from "../risu-helpers.js";
 
-// Random / dice / pick macros.
-// `random`/`roll` route through ctx.rng so tests can seed.
-// `pick`/`rollp` use Risu's character-ID + chat-ID seed.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Random", scoped: false });
 }

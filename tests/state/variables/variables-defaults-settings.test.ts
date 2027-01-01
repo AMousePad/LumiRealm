@@ -1,14 +1,3 @@
-/**
- * Coverage for three pure state stores that were previously untested:
- * variables state, defaults cache, settings store.
- *
- * Each is small and isolated; this batch ensures their semantic
- * contracts (signature dedup, character-vs-chat scoping, sampler
- * normalization, schema migration) are pinned so future refactors
- * don't silently break the var-update / panel-render / aux-model
- * paths that depend on them.
- */
-
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { VariableStateStore } from '../../../src/state/variables/variables-state.js';
 import {
@@ -26,8 +15,6 @@ import {
   DEFAULT_SETTINGS,
   type RisuCompatSettings,
 } from '../../../src/state/settings/settings-store.js';
-
-// ─── VariableStateStore ─────────────────────────────────────────────────
 
 describe('VariableStateStore: applySnapshot dedup + seq', () => {
   test('first snapshot for a chat: changed=true, seq=1', () => {
@@ -50,7 +37,7 @@ describe('VariableStateStore: applySnapshot dedup + seq', () => {
     const s = new VariableStateStore();
     s.applySnapshot('c-1', { local: { b: '2', a: '1' }, global: {}, chat: {} }, {});
     const r = s.applySnapshot('c-1', { local: { a: '1', b: '2' }, global: {}, chat: {} }, {});
-    expect(r.changed).toBe(false); // same content, different insertion order
+    expect(r.changed).toBe(false);
   });
 
   test('any value change triggers a new snapshot', () => {
@@ -74,7 +61,7 @@ describe('VariableStateStore: applySnapshot dedup + seq', () => {
     s.applySnapshot('A', { local: { a: '1' }, global: {}, chat: {} }, {});
     s.applySnapshot('A', { local: { a: '2' }, global: {}, chat: {} }, {});
     const rB = s.applySnapshot('B', { local: { x: 'y' }, global: {}, chat: {} }, {});
-    expect(rB.entry.seq).toBe(1); // chat B's first push
+    expect(rB.entry.seq).toBe(1);
     expect(s.current('A')!.seq).toBe(2);
   });
 
@@ -110,8 +97,6 @@ describe('VariableStateStore: applySnapshot dedup + seq', () => {
   });
 });
 
-// ─── defaults-cache ─────────────────────────────────────────────────────
-
 describe('defaults-cache: setActiveScriptstateDefaults + lookups', () => {
   beforeEach(() => resetAllScriptstateDefaults());
 
@@ -138,10 +123,6 @@ describe('defaults-cache: setActiveScriptstateDefaults + lookups', () => {
   test('character-level: two chats on the same character share defaults via the byCharacter index', () => {
     setActiveScriptstateDefaults('chat-A', 'char-1', { phase: 'A' });
     setActiveScriptstateDefaults('chat-B', 'char-1', { phase: 'B' });
-    // Both chats resolve via the byCharacter map, which got the LAST
-    // write (overwrite). This is
-    // intentional: defaults are character-level, not chat-level. Last
-    // import wins.
     expect(getActiveScriptstateDefaults('chat-A')).toEqual({ phase: 'B' });
     expect(getActiveScriptstateDefaults('chat-B')).toEqual({ phase: 'B' });
     expect(getScriptstateDefaultsByCharacter('char-1')).toEqual({ phase: 'B' });
@@ -150,9 +131,7 @@ describe('defaults-cache: setActiveScriptstateDefaults + lookups', () => {
   test('clearActiveScriptstateDefaults drops chat→character binding only', () => {
     setActiveScriptstateDefaults('chat-1', 'char-1', { phase: 'A' });
     clearActiveScriptstateDefaults('chat-1');
-    // chat lookup misses
     expect(getActiveScriptstateDefaults('chat-1')).toBeNull();
-    // character lookup still works (other chats may need it)
     expect(getScriptstateDefaultsByCharacter('char-1')).toEqual({ phase: 'A' });
   });
 
@@ -163,8 +142,6 @@ describe('defaults-cache: setActiveScriptstateDefaults + lookups', () => {
     expect(getScriptstateDefaultsByCharacter('char-1')).toBeNull();
   });
 });
-
-// ─── settings-store ─────────────────────────────────────────────────────
 
 describe('settings-store: schema validation + sampler normalization', () => {
   test('isStoredSettings accepts a valid stored shape', () => {
@@ -200,7 +177,7 @@ describe('settings-store: schema validation + sampler normalization', () => {
   test('isStoredSettings rejects mistyped fields', () => {
     expect(isStoredSettings({
       schema_version: 1,
-      auxConnectionId: 42, // not string|null
+      auxConnectionId: 42,
       auxModelOverride: null,
     })).toBe(false);
   });
@@ -294,14 +271,6 @@ describe('settings-store: schema validation + sampler normalization', () => {
   });
 });
 
-// ─── settings-store: submodel routing (Phase 5) ──────────────────────────
-//
-// V2-effect `runLLM(model='submodel')` routes through an independent
-// connection slot — separate from `axLLMMain`'s aux connection. Risu has
-// these as two distinct user settings (axmodel + submodel); we mirror.
-// Empty submodel fields fall back to aux at runtime, but the stored
-// settings shape keeps them as independent slots.
-
 describe('settings-store: submodel routing fields (Phase 5)', () => {
   test('DEFAULT_SETTINGS includes submodel fields, all null/inherit', () => {
     expect(DEFAULT_SETTINGS.submodelConnectionId).toBeNull();
@@ -320,8 +289,6 @@ describe('settings-store: submodel routing fields (Phase 5)', () => {
   });
 
   test('isStoredSettings accepts old shape WITHOUT submodel fields (forward-compat)', () => {
-    // Pre-Phase-5 setting files persisted to userStorage will not have
-    // these keys. The loader must accept them and fill in defaults.
     expect(isStoredSettings({
       schema_version: 1,
       auxConnectionId: 'aux-uuid',
@@ -334,7 +301,7 @@ describe('settings-store: submodel routing fields (Phase 5)', () => {
       schema_version: 1,
       auxConnectionId: null,
       auxModelOverride: null,
-      submodelConnectionId: 42, // wrong type
+      submodelConnectionId: 42,
     })).toBe(false);
   });
 
@@ -359,7 +326,7 @@ describe('settings-store: submodel routing fields (Phase 5)', () => {
       submodelSamplers: { temperature: 0.7, maxTokens: 'invalid' as unknown },
     });
     expect(out.submodelSamplers?.temperature).toBe(0.7);
-    expect(out.submodelSamplers?.maxTokens).toBeNull(); // string dropped per normalizeSamplers
+    expect(out.submodelSamplers?.maxTokens).toBeNull();
   });
 
   test('mergeSettings: aux + submodel are independent', () => {
@@ -368,11 +335,9 @@ describe('settings-store: submodel routing fields (Phase 5)', () => {
       auxConnectionId: 'aux-1',
       submodelConnectionId: 'sub-1',
     };
-    // Update aux only — submodel preserved.
     const m1 = mergeSettings(base, { auxConnectionId: 'aux-2' });
     expect(m1.auxConnectionId).toBe('aux-2');
     expect(m1.submodelConnectionId).toBe('sub-1');
-    // Update submodel only — aux preserved.
     const m2 = mergeSettings(base, { submodelConnectionId: 'sub-2' });
     expect(m2.auxConnectionId).toBe('aux-1');
     expect(m2.submodelConnectionId).toBe('sub-2');

@@ -33,7 +33,6 @@ export function registerContextHandler(deps: CreateLumiInterceptorsDeps): void {
 
     return userIdAls.run(userId, async () => {
       let stopSending = false;
-      // Request triggers run later against the fully assembled outbound array.
       if (ctx.generationType === 'normal') {
         const r = await deps.runBinding(card, chatId, 'input', userId, ctx.frontendSessionId, signal);
         stopSending = stopSending || r.stopSending;

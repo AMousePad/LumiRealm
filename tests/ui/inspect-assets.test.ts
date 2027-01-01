@@ -25,7 +25,6 @@ beforeEach(async () => {
   h.cards(card('c1'), card('c2'));
   h.modules([mod('m1')]);
   h.pick('module::m1');
-  // The picker focuses its search field one frame after opening.
   await wait(5);
   h.data(M1, { assets: assets(...NAMES) });
 });

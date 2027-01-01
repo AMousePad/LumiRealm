@@ -13,7 +13,6 @@ export interface ArtifactInstallerOptions {
   readonly log: FrontendLogger;
 }
 
-/** Regex and world book rows only the page session can verify and delete. Returns whether the message was one of these jobs. */
 export function createArtifactInstaller(opts: ArtifactInstallerOptions): (msg: BackendToFrontend) => boolean {
   const { sendToBackend, log } = opts;
 
@@ -41,13 +40,11 @@ export function createArtifactInstaller(opts: ArtifactInstallerOptions): (msg: B
     log.info(`artifacts: deleted ${count}/${ids.length} regex row(s)`);
   }
 
-  // Verify replacement ownership before deleting superseded rows.
   async function onInstallRegexScripts(
     msg: Extract<BackendToFrontend, { type: 'install_regex_scripts' }>,
   ): Promise<void> {
     log.info(`artifacts: install_regex_scripts characterId=${msg.characterId} name=${msg.characterName} count=${msg.scripts.length}`);
-    // Empty arrays are intentional: a verified empty replacement set removes
-    // stale card rows after the ownership phase succeeds.
+    // An empty list is valid: it removes stale rows once ownership is confirmed.
     const sampleDisplay = msg.scripts.find((s) => s.target === 'display');
     if (sampleDisplay) {
       log.info(
@@ -98,7 +95,6 @@ export function createArtifactInstaller(opts: ArtifactInstallerOptions): (msg: B
     }
   }
 
-  // Replies with resource ids retained for detach.
   async function installModuleArtifacts(
     msg: Extract<BackendToFrontend, { type: 'install_module_artifacts' }>,
   ): Promise<void> {

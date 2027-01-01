@@ -25,7 +25,6 @@ async function run(body: string, messagesRaw = messages) {
   return runtime.runLua(`function probe(id) ${body} end`, { entry: 'probe', args: ['read-key'] });
 }
 
-// Risu's runScripted uses Array.at for direct reads and count || 0 before flooring recent counts.
 describe('Lua direct and recent chat readers', () => {
   test.each([
     ['0', 'Hello|user'], ['-1', 'Welcome|char'], ['0.5', 'Hello|user'],

@@ -22,20 +22,16 @@ export interface RealmBackendDeps {
   readonly log: RealmBackendLog;
   readonly importCardFromBytes: (bytes: Uint8Array, fileName: string, userId: string) => Promise<void>;
   readonly createPreset?: (input: UserPresetCreateDTO, userId?: string) => Promise<UserPresetDTO>;
-  /** Removes a preset whose regex rules did not all install. */
   readonly deletePreset: (presetId: string, userId: string) => Promise<boolean>;
-  /** Rewrites imported preset display labels; absent when the host cannot generate. */
   readonly translatePresetLabels?: (
     preset: UserPresetCreateDTO,
     opts: { readonly connectionId: string; readonly userId: string },
   ) => Promise<UserPresetCreateDTO>;
-  /** Global regex surface the imported preset's rules are created through. */
   readonly regexApi: Pick<SpindleAPI['regex_scripts'], 'create' | 'delete'>;
   readonly notifyImportProgress?: (progress: { type: 'import_progress'; phase: string; message: string; fraction: number | null; error?: string | null }, userId?: string) => void;
   readonly toast?: (msg: string, kind: 'info' | 'error' | 'warning' | 'success', userId: string) => void;
 }
 
-/** A preset whose regex rules cannot all be installed is not imported. */
 export class PresetRegexImportError extends Error {
   constructor(message: string) {
     super(message);
@@ -44,7 +40,6 @@ export class PresetRegexImportError extends Error {
 }
 
 export interface PresetImportOptions {
-  /** Set when the user opted into label translation for this import. */
   readonly labelTranslation?: { readonly connectionId: string };
 }
 
@@ -164,7 +159,6 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
     deps.notifyImportProgress?.({ type: 'import_progress', phase: 'translating', message: `Translating preset ${raw.name || fileName}`, fraction: 0.5, error: null }, userId);
     const { preset: translatedPreset, regexScripts, skippedRegex } = translateRisuPreset(raw, fileName);
     if (skippedRegex.length > 0) {
-      // Risu's processScriptFull runs @@emo and @@inject against the open character, which a preset row cannot reach.
       failPresetRegexImport(translatedPreset.name, skippedRegex.map((s) =>
         `rule ${s.index + 1} "${s.script.comment ?? ''}" uses @@${s.action}, which LumiRealm cannot run from a preset`), userId);
     }
@@ -186,7 +180,6 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
     deps.notifyImportProgress?.({ type: 'import_progress', phase: 'done', message: `Preset "${created.name}" imported successfully`, fraction: 1.0, error: null }, userId);
   }
 
-  /** Creates the preset's regex rules bound to it; when any rule does not install, removes the preset and throws. */
   async function installPresetRegex(
     preset: UserPresetDTO,
     rules: readonly RegexScriptCreateDTO[],
@@ -195,7 +188,6 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
     const failures: string[] = [];
     const unboundIds: string[] = [];
     for (const rule of rules) {
-      // A preset-bound row is deleted by the host together with its preset. The pinned 0.6.25 types predate this create-only field.
       const input: RegexScriptCreateDTO & { readonly preset_id: string } = { ...suspendedPresetRule(rule), preset_id: preset.id };
       try {
         const row: RegexScriptDTO & { readonly preset_id?: string | null } = await deps.regexApi.create(input, userId);
@@ -208,7 +200,7 @@ export function setupRealmBackend(deps: RealmBackendDeps): RealmBackendHandle {
       }
     }
     if (failures.length === 0) return;
-    // Deleting the preset deletes its bound rows; a row the host left unbound needs its own delete.
+    // The host deletes bound rows with the preset. A row it left unbound needs its own delete.
     try {
       for (const id of unboundIds) await deps.regexApi.delete(id, userId);
       await deps.deletePreset(preset.id, userId);

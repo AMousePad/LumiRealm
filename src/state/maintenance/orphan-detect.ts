@@ -1,6 +1,3 @@
-// Pure orphan-detection logic. Tests inject mocks via OrphanDetectDeps,
-// backend wires the real Spindle / userStorage layer.
-
 import type { ImageJournalFile } from '../images/image-journal.js';
 import type { ModuleImageJournalFile } from '../images/module-image-journal.js';
 
@@ -19,16 +16,11 @@ export interface ModuleRecordView {
 }
 
 export interface OrphanDetectDeps {
-  /** Lumirealm-managed live characters (filtered already). */
   listLumirealmCharacters(): Promise<readonly CharacterRecordView[]>;
-  /** Live module envelopes. */
   listModules(): Promise<readonly ModuleRecordView[]>;
-  /** Active journals only (status === 'active'). Pending_delete is the caller's filter. */
   listActiveCharacterJournals(): Promise<readonly ImageJournalFile[]>;
   listActiveModuleJournals(): Promise<readonly ModuleImageJournalFile[]>;
-  /** Returns true if the character row still exists at the host. */
   characterExists(id: string): Promise<boolean>;
-  /** Returns true if the module envelope still exists locally. */
   moduleExists(id: string): Promise<boolean>;
 }
 
@@ -56,12 +48,6 @@ export function extractImageUrlIds(text: string | null | undefined): readonly st
   return out;
 }
 
-/**
- * Build the set of image IDs that live characters, live modules, and
- * still-attached journals reference. A journal whose owner (character or
- * module) is gone is intentionally NOT counted as "live", those IDs are
- * orphan candidates, not safety-net entries.
- */
 export async function buildLiveImageIdSet(
   deps: OrphanDetectDeps,
 ): Promise<LiveSetReport> {
@@ -99,13 +85,11 @@ export async function buildLiveImageIdSet(
     for (const id of m.asset_imageIds) addId(id, 'module');
   }
 
-  // Journals shield only when the owner still exists. A journal whose owner
-  // is gone is the deleted-while-off signal, its IDs are orphan candidates.
+  // A journal whose owner is gone does not protect its ids. They are the orphans.
   const skippedJournalCharacters: string[] = [];
   const skippedJournalModules: string[] = [];
   const charJournals = await deps.listActiveCharacterJournals();
   for (const j of charJournals) {
-    // Transient throw treated as absent: cleanup scan must not shield IDs we couldn't verify, matches pre-refactor inline behavior.
     let exists = false;
     try { exists = await deps.characterExists(j.characterId); } catch { exists = false; }
     if (!exists) {

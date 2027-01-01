@@ -29,12 +29,9 @@ export interface AssetPathInput {
 
 export interface PlannedAssetPath {
   readonly path: string;
-  /** Basename without extension, used for the `x_meta/<name>.json` companion. */
   readonly metaName: string;
 }
 
-/** Mirrors CharXWriter's per-archive `#sanitizeZipFilename`. One instance per
- *  archive: the taken-name set spans every entry, not just assets. */
 export class ZipNameSanitizer {
   readonly #taken = new Set<string>();
 
@@ -58,9 +55,6 @@ export class ZipNameSanitizer {
   }
 }
 
-/** Assigns the `assets/<type>/<itype>/<name>.<ext>` path for one asset.
- *  `seenPaths` must be shared across a single archive. `assetIndex` is the
- *  1-based counter over emitted assets, matching Risu's fallback name. */
 export function planAssetPath(
   asset: AssetPathInput,
   assetIndex: number,

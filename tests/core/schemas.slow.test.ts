@@ -86,12 +86,9 @@ describe("schemas — synthetic", () => {
     const res = parseRisuModule({
       name: "x", description: "d", id: "i",
       lorebook: [
-        // valid
         { key: "a", secondkey: "", insertorder: 1, comment: "", content: "c",
           mode: "normal", alwaysActive: false, selective: false },
-        // invalid (mode is wrong)
         { key: "b", mode: "bogus" },
-        // valid
         { key: "c", secondkey: "", insertorder: 3, comment: "", content: "c",
           mode: "constant", alwaysActive: true, selective: false },
       ],
@@ -120,9 +117,6 @@ describe("schemas — corpus", () => {
     return;
   }
 
-  // Aggregate stats across the corpus. These let us size M12 (per-opcode
-  // emitters) from real data, and they catch drift if the corpus ever gains
-  // a card using an unknown opcode.
   interface CorpusStats {
     modulesParsed: number;
     modulesWithIssues: number;
@@ -153,7 +147,6 @@ describe("schemas — corpus", () => {
   };
   const failures: { file: string; error: string }[] = [];
 
-  // Run once — subsequent tests just assert on the collected stats.
   for (const path of fixtures) {
     const name = path.split(/[\\/]/).pop()!;
     try {
@@ -200,7 +193,6 @@ describe("schemas — corpus", () => {
   });
 
   test("reports corpus statistics", () => {
-    // Print stats — observed once when the test runs.
     const header = (s: string) => console.log(`\n[corpus] ${s}`);
     header(`modules:         ${stats.modulesParsed} parsed, ${stats.modulesWithIssues} with per-entry issues (${stats.totalIssues} total)`);
     header(`lorebook:        ${stats.totalLorebookEntries} entries, modes=${JSON.stringify(stats.loreBookModes)}`);
@@ -220,9 +212,6 @@ describe("schemas — corpus", () => {
   });
 
   test("no unknown trigger effect types in corpus", () => {
-    // This guard fails only if we encounter an opcode Risu emits that we
-    // didn't enumerate in KNOWN_V1_EFFECTS/V2_OPCODES/CODE_EFFECTS. When it
-    // trips, update the constant — the corpus is telling us something new.
     const unknown = Object.keys(stats.unknownEffectTypes);
     if (unknown.length > 0) {
       console.warn(`corpus introduced ${unknown.length} unknown effect type(s): ${unknown.join(", ")}`);

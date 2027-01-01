@@ -8,7 +8,6 @@ export type Connection = Extract<BackendToFrontend, { type: 'connections_list_pu
 
 export interface SettingsStore extends Omit<PendingState<Settings>, 'edit' | 'renew'> {
   save(patch: SettingsPatch): void;
-  /** Sends saves again that the connection may have lost. */
   resend(): void;
   subscribe(listener: () => void): void;
   close(): void;

@@ -1,17 +1,15 @@
-// Ports of Risu's parseArray and makeArray.
-
 export function parseArray(s: string): unknown[] {
   try {
     const arr = JSON.parse(s);
     if (Array.isArray(arr)) return arr;
-  } catch { /* fall through */ }
+  } catch { }
   return s.split("§");
 }
 
 export function parseDict(s: string): Record<string, unknown> {
   try {
     return JSON.parse(s);
-  } catch { /* fall through */ }
+  } catch { }
   return {};
 }
 
@@ -21,8 +19,6 @@ export function makeArray(arr: readonly unknown[]): string {
     return v;
   }));
 }
-
-// Ports of Risu's sfc32 and pickHashRand.
 
 function sfc32(a: number, b: number, c: number, d: number): () => number {
   return function () {
@@ -82,8 +78,6 @@ export function formatDateTimeArgs(args: readonly string[], now: () => number): 
   const time = args[1] ? Number(args[1]) / 1000 : 0;
   return dateTimeFormat(args[0] ?? '', Number.isNaN(time) ? 0 : time, now);
 }
-
-// Ports of Risu's toRPN, calculateRPN, executeRPNCalculation and calcString.
 
 type VarReader = (name: string) => string;
 

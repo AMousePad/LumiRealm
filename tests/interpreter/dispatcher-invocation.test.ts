@@ -8,8 +8,6 @@ import {
   type DispatchCtx,
 } from '../../src/interpreter/dispatcher.js';
 
-// Risu: a display-declared trigger matched by comment fires on a manual click,
-// and `arg.displayMode` is set by a render pass only, so the write persists.
 const displayTrigger = {
   comment: 'wiki',
   type: 'display',
@@ -65,7 +63,6 @@ describe('trigger invocation vs declaration', () => {
   test('declared displayMode does not leak into the manual invocation', () => {
     const entry = prepareTriggers({ triggers: [displayTrigger] } as never, 'char-1')
       .find((e) => e.source?.comment === 'wiki')!;
-    // The compiled entry still records the declared type; only the invocation decides.
     expect(entry.binding).toBe('display');
     expect(entry.rtOpts.displayMode).toBe(true);
   });

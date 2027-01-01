@@ -46,7 +46,6 @@ export function isRisuRegexScript(script: Pick<FeRegexScript, 'metadata'>): bool
   return source !== null && typeof source === 'object' && !Array.isArray(source);
 }
 
-/** Fields that make the shared rule loop follow Risu's processScriptFull, for rules translated from Risu. */
 export function risuRuleFields(script: Pick<FeRegexScript, 'metadata' | 'flags'>): { flags?: string; risuActions?: readonly string[] } {
   if (!isRisuRegexScript(script)) return {};
   const risu = script.metadata!['_risu'] as Record<string, unknown>;

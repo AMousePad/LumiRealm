@@ -286,7 +286,6 @@ describe('character-owned Risu toggle DSL', () => {
 
     clearGlobalModuleIdsCache();
 
-    // Verify that both global and local toggles were pushed
     const names = pushedToggles.map((t) => t.name || t.key);
     expect(names).toContain('g_toggle');
     expect(names).toContain('l_toggle');

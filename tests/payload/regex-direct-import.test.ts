@@ -45,8 +45,6 @@ describe('parseDirectRegex', () => {
   test('drops elements that are not coercible to customscript', () => {
     const json = JSON.stringify({ type: 'regex', data: [{ comment: 'ok', in: 'p', out: 'q', type: 'editdisplay' }, 5, 'nope'] });
     const r = parseDirectRegex(json);
-    // Loose customscript schema coerces 5 → defaults, so only non-object array
-    // members that fail object parsing are dropped.
     expect(r.scripts.length).toBeGreaterThanOrEqual(1);
   });
 });

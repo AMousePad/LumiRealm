@@ -1,13 +1,3 @@
-/**
- * Pin pure trigger-lua replace helpers. Mutation strategy:
- *   - Empty newCode removes ALL triggerlua effects.
- *   - Non-empty newCode replaces the FIRST triggerlua's code,
- *     drops subsequent triggerlua entries (collapses multi-lua).
- *   - When the trigger had no triggerlua AND newCode is non-empty:
- *     append a single triggerlua at the end.
- * Non-triggerlua effects always stay in their original order.
- */
-
 import { describe, test, expect } from 'bun:test';
 import {
   extractLuaForTrigger,
@@ -154,7 +144,6 @@ describe('replaceTriggerLuaInArray — array indexing', () => {
     const r = replaceTriggerLuaInArray(triggers, 1, 'B2');
     expect(r.ok).toBe(true);
     expect(r.triggers!.length).toBe(3);
-    // Original triggers untouched.
     expect(r.triggers![0]).toBe(triggers[0]);
     expect(r.triggers![2]).toBe(triggers[2]);
     expect(extractLuaForTrigger(r.triggers![1])).toBe('B2');
@@ -206,8 +195,8 @@ describe('extractLuaForTrigger — sync re-derive', () => {
       type: 'manual',
       effect: [
         { type: 'triggerlua', code: 'kept' },
-        { type: 'triggerlua' }, // missing code
-        { type: 'triggerlua', code: 42 }, // wrong type
+        { type: 'triggerlua' },
+        { type: 'triggerlua', code: 42 },
       ],
     };
     expect(extractLuaForTrigger(t)).toBe('kept');

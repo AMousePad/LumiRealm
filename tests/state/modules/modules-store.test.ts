@@ -1,10 +1,3 @@
-/**
- * Pin behaviour of the user-global risum module library persistence
- * layer. Covers pure helpers (`summarizeEnvelope`, `upsertIndex`,
- * `removeFromIndex`) AND the storage round-trip against an in-memory
- * UserStorageLike fake.
- */
-
 import { describe, test, expect } from 'bun:test';
 import {
   MODULE_SCHEMA_VERSION,
@@ -29,8 +22,6 @@ import {
 } from '../../../src/state/modules/modules-store.js';
 import type { RisuModule } from '../../../src/core/schemas/module.js';
 
-// ─── Test fixtures ─────────────────────────────────────────────────────
-
 function moduleFixture(overrides: Partial<RisuModule> = {}): RisuModule {
   return {
     id: 'mod-A',
@@ -54,13 +45,6 @@ function envelopeFixture(overrides: Partial<ModuleEnvelope> = {}): ModuleEnvelop
     ...overrides,
   };
 }
-
-// ─── In-memory UserStorageLike fake ───────────────────────────────────
-//
-// The real spindle.userStorage is operator-scoped (userId argument
-// matters). Our fake honours the userId by partitioning paths into a
-// per-user map so test cases can verify the helpers thread userId
-// correctly. Pass `undefined` for the unscoped fallback bucket.
 
 function createFakeStorage(): UserStorageLike & {
   inspect(): Record<string, Record<string, Uint8Array>>;
@@ -94,7 +78,6 @@ function createFakeStorage(): UserStorageLike & {
       const normalized = prefix.endsWith('/') ? prefix : prefix + '/';
       for (const key of bucketFor(userId).keys()) {
         if (key.startsWith(normalized)) {
-          // Lumi's list returns prefix-relative paths, not full paths.
           out.push(key.slice(normalized.length));
         }
       }
@@ -124,8 +107,6 @@ function createFakeStorage(): UserStorageLike & {
     },
   };
 }
-
-// ─── Pure helper tests ─────────────────────────────────────────────────
 
 describe('summarizeEnvelope', () => {
   test('captures collection counts from a module body', () => {
@@ -311,8 +292,6 @@ describe('removeFromIndex', () => {
   });
 });
 
-// ─── Storage round-trip ────────────────────────────────────────────────
-
 describe('writeEnvelope + readEnvelope round-trip', () => {
   test('writes envelope JSON + upserts index entry', async () => {
     const storage = createFakeStorage();
@@ -348,7 +327,6 @@ describe('writeEnvelope + readEnvelope round-trip', () => {
 
   test('returns null for envelope with mismatched schema_version', async () => {
     const storage = createFakeStorage();
-    // Manually inject a corrupt envelope.
     await storage.setJson(
       envelopePath('mod-bad'),
       { schema_version: 999, id: 'mod-bad' },
@@ -388,7 +366,6 @@ describe('deleteModule', () => {
   test('idempotent on nonexistent id (no throw)', async () => {
     const storage = createFakeStorage();
     await deleteModule(storage, 'user-1', 'nope');
-    // succeeds without throwing
   });
 
   test('does not affect other modules', async () => {
@@ -426,7 +403,6 @@ describe('listModules', () => {
 describe('rebuildIndex', () => {
   test('walks envelopes when index file is missing', async () => {
     const storage = createFakeStorage();
-    // Write envelopes WITHOUT going through writeEnvelope (skip index update).
     await storage.setJson(envelopePath('mod-A'),
       envelopeFixture({ id: 'mod-A', uploaded_at: 100, module: moduleFixture({ id: 'mod-A', name: 'A' }) }),
       { userId: 'user-1' });
@@ -443,11 +419,9 @@ describe('rebuildIndex', () => {
     await storage.setJson(envelopePath('mod-good'),
       envelopeFixture({ id: 'mod-good', module: moduleFixture({ id: 'mod-good' }) }),
       { userId: 'user-1' });
-    // Stale index from a prior corrupted state.
     await storage.setJson('lumirealm/modules/index.json',
       { schema_version: MODULE_SCHEMA_VERSION, entries: [{ id: 'phantom' }] },
       { userId: 'user-1' });
-    // Garbage file (not .json).
     await storage.write('lumirealm/modules/leftover.bin',
       new TextEncoder().encode('garbage'),
       'user-1');
@@ -521,7 +495,6 @@ describe('envelopePath', () => {
 });
 
 describe('pairModuleAssetsForUpload', () => {
-  // Test stubs for the injected functions.
   const fakeBase64 = (b: Uint8Array): string => `b64(${Array.from(b).join(',')})`;
   const fakeMime = (name: string): string => `mime/${name.split('.').pop() ?? 'unknown'}`;
 
@@ -586,8 +559,6 @@ describe('pairModuleAssetsForUpload', () => {
   });
 
   test('skips entries with non-string name (defensive against bad module shapes)', () => {
-    // Cast the whole manifest through unknown to bypass tuple-shape
-    // narrowing; the runtime guard is what matters here.
     const manifest = [
       [null, '', ''],
       ['ok.png', '', 'h'],

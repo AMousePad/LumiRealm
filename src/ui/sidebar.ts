@@ -19,7 +19,6 @@ const TABS: readonly SegmentItem<SidebarViewId>[] = [
 ];
 const VIEW_IDS: readonly SidebarViewId[] = ['library', 'inspect', 'chat', 'settings'];
 
-// The installed types predate ctx.host.surfaces.
 interface WorldBookEditorHost {
   readonly surfaces?: {
     invoke(ref: { readonly kind: 'modal'; readonly id: 'world_book_editor' }, params: { readonly id: string; readonly entryId?: string }): void | Promise<void>;
@@ -31,7 +30,6 @@ export interface SidebarHandle {
   setActiveChatId(chatId: string | null): void;
   show(id: SidebarViewId): void;
   current(): SidebarViewId;
-  /** Header slot for controls owned by other features. */
   readonly headerActions: HTMLElement;
   destroy(): void;
 }
@@ -144,7 +142,6 @@ export function createSidebar(opts: CreateSidebarOptions): SidebarHandle {
     }
   });
 
-  // The library seeds the card list as soon as the extension loads.
   ensureMounted('library');
   show(view);
 

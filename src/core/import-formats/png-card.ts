@@ -98,7 +98,6 @@ export function convertPngCardToCharx(bytes: Uint8Array): PngCardConversionResul
 
   const entries: ZipWriterEntry[] = [
     { name: 'card.json', data: cardJsonBytes },
-    // PNG itself is the canonical avatar (CCv2/v3); pickAvatar finds it here.
     { name: 'assets/icon/main.png', data: bytes },
   ];
 

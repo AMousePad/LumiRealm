@@ -5,12 +5,6 @@ import { execute as luaExecute } from '../../helpers/lua-bridge.js';
 import type { HostApi, HostMessage } from '../../../src/interpreter/host.js';
 import type { ScriptNS, DispatchData } from '../../../src/interpreter/runtime/types.js';
 
-// Risu's addChat/removeChat mutate the in-memory chat.message array and
-// commit the net result at trigger end, so the show-then-clear idiom
-// (addChat temp -> work -> removeChat(-1)) nets to no persisted message.
-// Our addChat persists immediately via sendMessage, so removeChat must be
-// able to delete the row it created (real Lumi id, negative index resolved).
-
 interface MockChat {
   sends: { content: string; role: string; id: string; beforeId?: string }[];
   deletes: string[];
@@ -65,7 +59,6 @@ describe('runtime addChat + removeChat — Risu show-then-clear parity', () => {
     await rt.flush();
     expect(chat.sends.length).toBe(1);
     expect(chat.sends[0]!.content).toBe('TEMP');
-    // The created row's real id must be the one deleted (no orphan persists).
     expect(chat.deletes).toEqual([chat.sends[0]!.id]);
   });
 
@@ -75,7 +68,6 @@ describe('runtime addChat + removeChat — Risu show-then-clear parity', () => {
     const rt = await makeRisuTriggerRuntime(makeMockHostApi(initial, chat), dispatchData, makeMockScriptNS());
     await runLuaCallback(rt, 'removeChat(id, -2)');
     await rt.flush();
-    // JS splice(-2,1) on len 1 → start=max(1-2,0)=0 → removes the only message.
     expect(chat.deletes).toEqual(['only']);
   });
 
@@ -104,8 +96,6 @@ describe('runtime addChat + removeChat — Risu show-then-clear parity', () => {
     await rt.flush();
     expect(chat.sends.length).toBe(1);
     const id = chat.sends[0]!.id;
-    // setChat before the send resolved must not strand the row: removeChat
-    // still deletes the real id once it lands.
     expect(chat.deletes).toEqual([id]);
   });
 
@@ -133,7 +123,6 @@ describe('runtime addChat + removeChat — Risu show-then-clear parity', () => {
     );
     await runLuaCallback(rt, 'removeChat(id, -1)');
     await rt.flush();
-    // Negative index resolves from the end: -1 is the last message 'm-asst'.
     expect(chat.deletes).toEqual(['m-asst']);
   });
 });

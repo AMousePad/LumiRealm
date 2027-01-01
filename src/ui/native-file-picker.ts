@@ -1,4 +1,3 @@
-/** Resolves null when nothing was picked, or when `signal` aborts first. */
 export function pickNativeFile(accept: readonly string[], signal?: AbortSignal): Promise<File | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');

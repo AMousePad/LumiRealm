@@ -8,7 +8,6 @@ const distFrontend = join(import.meta.dir, '..', 'dist', 'frontend.js');
 
 // The frontend bundle must not reference crypto. Wasmoon only reads this for its /dev/random device, and check:fe-hazards fails the build if this stops matching.
 const WASMOON_RANDOM_DEVICE = /(\w+) = \(\) => \{\s*if \(typeof crypto == "object"[\s\S]*?g\("no cryptographic support[^\n]*\);\s*\}/;
-// Bun inlines the builder's absolute path for CommonJS dependencies.
 const BUILD_MACHINE_PATH = /\b(__filename|__dirname) = "(?:[^"\\]|\\.)*"/g;
 writeFileSync(distFrontend, readFileSync(distFrontend, 'utf-8')
   .replace(
@@ -77,8 +76,6 @@ function processBundle(label: string, path: string): void {
 
 processBundle('backend', distBackend);
 
-// regex-runner.js is a separate --target bun bundle the host spawns as a managed
-// backend process. It gets the same patch + safety check (deploy.ps1 already does).
 if (existsSync(distRunner)) {
   processBundle('regex-runner', distRunner);
 }

@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { LuaFactory } from 'wasmoon';
 import { execute, clearLuaEngines } from '../helpers/lua-bridge.js';
 
-// Run with BASELINE_DIR and RISUAI_DIR pointing at the comparison checkouts.
 const baselineDir = process.env.BASELINE_DIR;
 const risuDir = process.env.RISUAI_DIR;
 if (!baselineDir || !risuDir) throw new Error('Set BASELINE_DIR and RISUAI_DIR');

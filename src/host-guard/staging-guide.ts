@@ -1,4 +1,3 @@
-// The inline player and MP4 exports share the same timelines.
 export type Guide = "switch" | "update";
 export const durations = { switch: 24, update: 28 };
 

@@ -1,6 +1,3 @@
-// Risu screen_width / screen_height cache.
-// Keyed by userId; populated from screen_dims WS messages. Null before first report.
-
 export interface ScreenDims {
   readonly width: number;
   readonly height: number;

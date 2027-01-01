@@ -1,6 +1,3 @@
-// Two-domain sweep markers for the translator-schema mass migrations.
-// Legacy single-marker files are read as modules-only.
-
 export const MIGRATION_STATE_PATH = 'lumirealm/migration-state.json';
 
 export interface MigrationState {
@@ -11,8 +8,6 @@ export interface MigrationState {
   // Versioned so users who ran the earlier incomplete sweep still receive
   // the complete storage migration.
   readonly retired_macro_projection_migrated_v2: boolean;
-  // One-time move of per-chat scriptstate from macro_variables.local (transient
-  // in Lumi) to chat_variables (natively persisted + rehydrated).
   readonly vars_migrated_to_chat_scope: boolean;
 }
 

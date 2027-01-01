@@ -34,9 +34,8 @@ export interface LuaChat {
 export function createLuaChat(deps: LuaChatDeps): LuaChat {
   const { api, messages, shared, chatId, rememberOurWrite } = deps;
 
-  // Lumi stores chat messages as individual rows, while Risu mutates one
-  // in-memory array and commits its final state. Serialize every row mutation
-  // and track IDs assigned to new rows so later edits/deletes cannot race them.
+  // Host rows are written one by one while Risu commits one array, so row writes are queued and new ids
+  // tracked. Otherwise a later edit or delete races them.
   const pendingSendIds = new WeakMap<HostMessage, Promise<string>>();
   let chatMutationTail: Promise<void> = Promise.resolve();
   let cutChatFailure: { cause: unknown; previous: HostMessage[] } | undefined;
@@ -48,7 +47,6 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
       _logSetFullChat.warn(
         `${label} failed: ${err instanceof Error ? err.message : String(err)}`,
       );
-      // Frontend state records its own write failures and raises them from its flush.
       if (!shared?.enqueue) chatMutationFailures.push(err);
     });
     return chatMutationTail;
@@ -102,7 +100,7 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
     const id = await resolveHostMessageId(previous);
     if (!id) return;
     if (rememberOurWrite && chatId) {
-      try { rememberOurWrite(chatId, id, next.content); } catch { /* */ }
+      try { rememberOurWrite(chatId, id, next.content); } catch { }
     }
     const edit = luaMessageEdit(previous, next);
     if (edit) await (shared?.persistence ?? api.chat).editMessage(id, edit.content, edit.options);
@@ -150,7 +148,6 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
     let desiredStart = 0, previousStart = 0;
     for (const position of [...inPlace, desired.length]) {
       const previousEnd = position < desired.length ? matches[position]! : previous.length;
-      // Rows without a known chatId reuse the host rows at their place until the roles diverge.
       const unclaimed = previous.slice(previousStart, previousEnd).filter((_, offset) => !claimed.has(previousStart + offset));
       let reused = 0, reusing = true;
       for (let i = desiredStart; i < position; i++) {
@@ -196,7 +193,6 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
     globals: {
       getChatMain: (_id: unknown, index: unknown) => {
         const m = readMessages().at(Number(index));
-        // Cards branch on Risu's roles, 'user' and 'char'.
         return JSON.stringify(m ? luaMessageRow(m) : null);
       },
       setChat: (_id: unknown, index: unknown, value: unknown) => {
@@ -235,10 +231,8 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
             `len=${raw.length} chatId=${chatId ?? '<none>'}`,
         );
 
-        // Editing an addChat'd message before its sendMessage resolved: id is
-        // still ''. Carry the pending mapping to the replacement object (so a
-        // later removeChat can still delete the row) and apply the edit once
-        // the real id lands instead of dropping it on editMessage('').
+        // The row has no id until its send resolves, so the edit waits for the id and a later removeChat can
+        // still delete it.
         inheritPendingSend(oldEntry, newEntry);
         enqueueChatMutation('setChat', () => persistChatEdit(oldEntry, newEntry));
       },

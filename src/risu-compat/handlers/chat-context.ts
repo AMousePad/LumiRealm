@@ -2,8 +2,6 @@ import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { makeArray } from "../risu-helpers.js";
 
-// Chat-context macros. Risu uses 'char' for assistant role; normalized to 'assistant', mapped both ways.
-
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Chat", scoped: false });
 }
@@ -17,7 +15,6 @@ function selectedGreeting(ctx: Parameters<MacroHandler>[0]): string {
       ?? character.firstMessage);
 }
 
-// Serialize using Risu's role vocabulary for CBS templates that inspect .role.
 function risuRole(r: "user" | "assistant" | "system"): "user" | "char" | "system" {
   return r === "assistant" ? "char" : r;
 }
@@ -35,7 +32,6 @@ register("lorebook", (ctx) => {
   return makeArray(ctx.lorebook.map((e) => JSON.stringify(e)));
 }, "Returns all active lorebook entries as a JSON array (character + chat + module lore concatenated).");
 
-// Risu recursively parses each msg.data with the matcherArg flags.
 function evalMsg(
   ctx: import("../../core/cbs/index.js").RisuRuntimeContext,
   m: { role: "user" | "assistant" | "system"; content: string; createdAt: number; speaker?: string },
@@ -90,7 +86,6 @@ register("previouschatlog", (ctx, a) => {
   return msgs[idx]?.content ?? "Out of range";
 }, "Returns message[N].content, or 'Out of range' if index invalid.");
 
-// Risu uses chatID=-1 for both standalone CBS and greeting display.
 register("previouscharchat", (ctx) => {
   const msgs = ctx.messages.all();
   const start = ctx.cbsContext || ctx.currentMessageIndex === -1
@@ -103,7 +98,6 @@ register("previouscharchat", (ctx) => {
   return selectedGreeting(ctx);
 }, "Last character message before the current index; index -1 or no index searches from chat-end.");
 
-// Risu's chatID=-1 user lookup returns empty instead of the greeting fallback.
 register("previoususerchat", (ctx) => {
   if (ctx.cbsContext || ctx.currentMessageIndex === -1) return "";
   if (ctx.currentMessageIndex === null) return "";
@@ -120,7 +114,7 @@ register("lastmessage", (ctx) => {
   return last?.content ?? "";
 }, "Content of the most recent message, regardless of role.");
 
-// Off-by-one vs Lumi's native implementation; this uses Risu's count-1 formula.
+// Risu's count is one lower than Lumi's own macro.
 register("lastmessageid", (ctx) => {
   const n = ctx.messages.count();
   return Math.max(-1, n - 1).toString();

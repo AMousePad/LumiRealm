@@ -1,4 +1,3 @@
-// Set REALM_SHOTS to a directory to keep a screenshot of each view.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { chromium, firefox, type Page } from 'playwright';
@@ -12,7 +11,6 @@ const THEME = '--lumiverse-primary:rgba(147,112,219,.9);--lumiverse-primary-text
 const PAGE = `<!doctype html><html style="${THEME}"><head><style>*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}body{font-size:14px;line-height:1.5;background:#171717;color:#eee;font-family:system-ui,sans-serif}input,button,textarea,select{font:inherit}ul{list-style:none}@media(max-width:600px){input,textarea,select{font-size:max(16px,1em)!important}}</style></head><body></body></html>`;
 const COVER = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#557bc5"/><stop offset="1" stop-color="#c89d65"/></linearGradient></defs><rect width="400" height="600" fill="url(#g)"/><circle cx="200" cy="220" r="110" fill="#d9dfed"/></svg>';
 
-// Same boxes, sizing and modal limit as the host's showModal.
 const FIXTURE = `
   import { setupRealmModal } from '/frontend.js';
   import { STYLES } from '/styles.js';
@@ -174,7 +172,6 @@ for (const engine of [chromium, firefox]) {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       assert.equal(await grid.evaluate(el => getComputedStyle(el).transitionDuration), '0s');
 
-      // The character page covers the results and keeps their scroll position.
       await results.evaluate(el => { el.scrollTop = 200; });
       const opened = cards.nth(width === 1920 ? 20 : 4);
       const openedName = await opened.locator('.lr-realm-name').textContent();
@@ -199,7 +196,6 @@ for (const engine of [chromium, firefox]) {
       assert(await opened.evaluate(el => el === document.activeElement), 'focus must return to the card');
       assert.equal(await scrollTop(), listScroll);
 
-      // Real clobbering, focus loss on disabled buttons and summary markers, which the unit tests can only imitate.
       await page.evaluate(() => (window as unknown as { info(desc: string): void }).info(
         '<details><summary>Changes</summary>text</details><form><input name=tagName><input name=attributes><input name=childNodes><input name=parentNode><b onclick="x">kept</b></form><img name=body><p>after</p>'));
       const prose = page.locator('.lr-prose');
@@ -281,7 +277,6 @@ for (const engine of [chromium, firefox]) {
       const floating = await pager.boundingBox();
       assert(lastCard && floating && lastCard.y + lastCard.height < floating.y, 'last result must scroll clear of the paging control');
 
-      // A short result list keeps the modal at full height.
       const fullHeight = (await page.locator('#host-modal').boundingBox())!.height;
       await page.getByRole('tab', { name: 'Downloads', exact: true }).click();
       await reply('Few', 0);

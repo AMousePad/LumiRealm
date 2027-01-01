@@ -1,5 +1,3 @@
-// V2 trigger displayState / requestState opcodes. Dispatch-scoped; not persisted.
-
 import { toStr } from '../../util/coerce.js';
 
 export interface DisplayStateApi {

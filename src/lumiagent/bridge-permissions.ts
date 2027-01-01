@@ -12,7 +12,6 @@ export function filterBridgePermissions(permissions: readonly string[]): string[
 export function parseBridgePermissionError(message: string): readonly string[] | null {
   const match = /Shared RPC endpoint "[^"]+" requires (?:requester|owner) "([^"]+)"(?: to inherit owner "[^"]+")? permissions: ([^]+?)$/.exec(message);
   if (!match || match[1] !== manifest.identifier) return null;
-  // The banner can only request grants that this extension actually declares.
   const permissions = filterBridgePermissions(match[2]!.split(/,\s*/));
   return permissions.length > 0 ? permissions : null;
 }

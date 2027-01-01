@@ -82,8 +82,6 @@ export function createRegexImporter(deps: RegexImporterDeps): RegexImporter {
       return;
     }
 
-    // @@emo / @@repeat_back need card runtime context and can't run as plain
-    // regex rows, so they're surfaced as dropped.
     const dropped = parsed.dropped + result.skipped.length;
     const scripts = result.rows.map(toPendingMsg);
 

@@ -53,7 +53,6 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
   let refetchWhenLoaded = false;
   let refreshError: string | null = null;
   let stopWaiting = (): void => {};
-  /** When the newest data held per source was read, because overlapping replies can arrive out of order. */
   const newest = new Map<string, number>();
   let chosenByHand = false;
   let chat: { readonly chatId: string | null; readonly characterId: string | null } | null = null;
@@ -134,7 +133,6 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
     followPending = false;
     load(source, reason, at);
   }
-  /** Keeps what is on screen until the reply arrives. */
   function refetch(): void {
     if (state.kind === 'loading') refetchWhenLoaded = true;
     else if (selected) request(selected);
@@ -146,7 +144,6 @@ export function mountInspect(opts: InspectOptions): InspectPanel {
       ? library.cards?.some(card => card.character_id === source.characterId) ?? true
       : library.modules?.some(mod => mod.id === source.moduleId) ?? true;
   }
-  /** Returns true when the selection had to change. */
   function ensureSelection(): boolean {
     if (selected && exists(selected)) return false;
     const card = library.cards?.[0];

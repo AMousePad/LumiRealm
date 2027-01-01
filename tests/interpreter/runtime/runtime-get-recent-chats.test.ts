@@ -4,11 +4,6 @@ import { execute as luaExecute } from '../../helpers/lua-bridge.js';
 import type { HostApi, HostMessage } from '../../../src/interpreter/host.js';
 import type { ScriptNS, DispatchData } from '../../../src/interpreter/runtime/types.js';
 
-// Risu declareAPI('getRecentChatsMain') returns the last `count`
-// messages as {role, data, time}, oldest first, and the prelude wraps it in
-// getRecentChats(id, count). Cards call it to look back over the tail of the
-// chat, so the slice boundaries and the clamping both matter.
-
 function makeMockScriptNS(): ScriptNS {
   return {
     require: async (name: string) => {
@@ -60,7 +55,6 @@ describe('runtime getRecentChats — Risu parity', () => {
   test('returns the last count messages, oldest first', async () => {
     const rows = (await readRecent('2')) as RecentRow[];
     expect(rows.map((r) => r.data)).toEqual(['third', 'fourth']);
-    // Risu's own role names: the character side is 'char', not 'assistant'.
     expect(rows.map((r) => r.role)).toEqual(['user', 'char']);
   });
 

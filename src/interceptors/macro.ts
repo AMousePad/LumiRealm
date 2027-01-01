@@ -51,7 +51,6 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
 
   async function activeRuleWithFind(text: string, characterId: string, chatId: string, userId: string): Promise<ActiveRule | undefined> {
     const key = JSON.stringify([characterId, chatId, userId]);
-    // One host pass evaluates many rules, so its lookups share a read.
     if (activeRules?.key !== key || Date.now() - activeRules.at > 1_000) {
       const reads = (['prompt', 'response', 'display'] as const).map(target =>
         spindle.regex_scripts.getActive({ target, characterId, chatId, userId }));
@@ -290,7 +289,6 @@ export function registerMacroInterceptor(deps: CreateLumiInterceptorsDeps): void
         `marker=${resolvedMarker ?? 'none'} still_has_raw_cbs=${stillHasRaw} ` +
         `out_head=${JSON.stringify(resolved.slice(0, 120))}`,
     );
-    // Panel-shape diagnostics: emit a single fingerprint line when the resolved output looks like a status/sys panel wrapper.
     if (resolved.length > 200) {
       const panelMatches = resolved.match(/<div[^>]*class="[^"]*(?:sys-backdrop|sys-panel|status-?panel)[^"]*"/g);
       if (panelMatches && panelMatches.length > 0) {

@@ -1,10 +1,5 @@
-// Pure mutations for name → asset-id maps.
-// Characters use multi-source entries (imageIds[]); modules use single-source (imageId).
-// Character add appends to imageIds; module add replaces. Rename and delete are idempotent.
-
 import type { AssetIndexEntry } from '../../core/payload/types.js';
 
-/** Module-side asset entry shape (single-source per Risu module). */
 interface ModuleAssetRef {
   readonly imageId: string;
   readonly ext?: string;
@@ -17,7 +12,6 @@ export type ModuleAssetIndex = Readonly<Record<string, ModuleAssetRef>>;
 export interface AssetMutationResult<I> {
   readonly ok: boolean;
   readonly index: I;
-  /** Set when `ok === false`. */
   readonly reason?: string;
 }
 
@@ -38,13 +32,11 @@ export function addAssetToCharacterIndex(
   const next: Record<string, AssetIndexEntry> = { ...index };
   const existing = index[trimmed];
   if (existing) {
-    // Multi-source: append, de-dup.
     if (existing.imageIds.includes(imageId)) {
       return { ok: false, index, reason: `image already attached to ${trimmed}` };
     }
     next[trimmed] = {
       imageIds: [...existing.imageIds, imageId],
-      // Keep the first-seen ext; later entries don't override.
       ...(existing.ext !== undefined ? { ext: existing.ext } : {}),
     };
   } else {
@@ -88,7 +80,7 @@ export function deleteCharacterAsset(
   name: string,
 ): AssetMutationResult<CharacterAssetIndex> {
   if (!Object.prototype.hasOwnProperty.call(index, name)) {
-    return { ok: true, index }; // idempotent
+    return { ok: true, index };
   }
   const next: Record<string, AssetIndexEntry> = { ...index };
   delete next[name];
@@ -109,7 +101,6 @@ export function addAssetToModuleIndex(
   if (typeof imageId !== 'string' || imageId.length === 0) {
     return { ok: false, index, reason: 'imageId is empty' };
   }
-  // Modules are single-source: replace on existing name.
   const next: Record<string, ModuleAssetRef> = { ...index };
   next[trimmed] = {
     imageId,

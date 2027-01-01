@@ -1,6 +1,6 @@
 import { hostLuaOwnMetadata } from './lua-message-data.js';
 
-// Lumiverse stores seconds; Risu message timestamps and compatibility clocks use milliseconds.
+// Lumiverse stores seconds, Risu uses milliseconds.
 export function hostMessageTime(message: { send_date?: unknown; created_at?: unknown; ownMetadata?: unknown; metadata?: unknown; extra?: unknown }): number {
   const override = hostLuaOwnMetadata(message).createdAt;
   if (override !== undefined) return override;

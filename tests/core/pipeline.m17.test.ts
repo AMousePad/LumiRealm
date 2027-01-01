@@ -1,14 +1,6 @@
-/**
- * M17 — full-pipeline mode flag tests. Exercises the three modes through
- * `translateCharx` and asserts the bundle shape reflects each mode's
- * intended scope.
- */
-
 import { describe, test, expect } from "bun:test";
 import { translateCharx } from "../../src/core/pipeline/translate.js";
 
-// Minimal synthetic charx with every surface present: regex, trigger,
-// @@action, bg-html, CBS-ish text.
 function makeCharx(): Uint8Array {
   const card = {
     spec: "chara_card_v3",
@@ -54,7 +46,6 @@ function makeCharx(): Uint8Array {
   return buildMinimalZip(files);
 }
 
-// Minimal deflate-less ZIP builder for tests.
 function buildMinimalZip(files: { name: string; content: Uint8Array }[]): Uint8Array {
   const parts: Uint8Array[] = [];
   const entries: { name: string; offset: number; size: number }[] = [];
@@ -64,17 +55,17 @@ function buildMinimalZip(files: { name: string; content: Uint8Array }[]): Uint8A
     const nameBytes = enc.encode(f.name);
     const header = new Uint8Array(30 + nameBytes.length);
     const dv = new DataView(header.buffer);
-    dv.setUint32(0, 0x04034b50, true);       // signature
-    dv.setUint16(4, 20, true);                // version
-    dv.setUint16(6, 0, true);                 // flags
-    dv.setUint16(8, 0, true);                 // method: store
-    dv.setUint16(10, 0, true);                // time
-    dv.setUint16(12, 0, true);                // date
-    dv.setUint32(14, crc32(f.content), true); // crc32
-    dv.setUint32(18, f.content.length, true); // compressed size
-    dv.setUint32(22, f.content.length, true); // uncompressed size
-    dv.setUint16(26, nameBytes.length, true); // name length
-    dv.setUint16(28, 0, true);                // extra length
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);
+    dv.setUint16(6, 0, true);
+    dv.setUint16(8, 0, true);
+    dv.setUint16(10, 0, true);
+    dv.setUint16(12, 0, true);
+    dv.setUint32(14, crc32(f.content), true);
+    dv.setUint32(18, f.content.length, true);
+    dv.setUint32(22, f.content.length, true);
+    dv.setUint16(26, nameBytes.length, true);
+    dv.setUint16(28, 0, true);
     header.set(nameBytes, 30);
     parts.push(header);
     parts.push(f.content);
@@ -157,7 +148,6 @@ describe("M17 — mode flag", () => {
   test("mode=diagnostic emits all surfaces and preserves raw CBS in text", () => {
     const charx = makeCharx();
     const bundle = translateCharx(charx, { mode: "diagnostic" });
-    // Raw CBS preserved (no rewrite) — original `{{user}}` survives.
     expect(bundle.character.description).toBe("{{user}} meets {{char}}");
     expect(bundle.risuPayload!.triggers.length).toBeGreaterThan(0);
   });
@@ -204,11 +194,9 @@ describe("M17 — mode flag", () => {
     });
     const payload = bundle.risuPayload;
     expect(payload).not.toBeNull();
-    // The synthetic card has 1 trigger (input/setvar), 1 @@action (emo), 1 bg-html.
     expect(payload!.triggers.length).toBe(1);
     expect(payload!.at_actions.length).toBe(1);
     expect(payload!.background_html).toBe("<div>{mood}</div>");
-    // No triggerlua → empty string entry parallel to the one trigger.
     expect(payload!.lua_scripts).toEqual([""]);
     expect(payload!.utility_bot).toBe(false);
     expect(payload!.requires.lua).toBe(false);

@@ -13,7 +13,6 @@ export const stateReadKindSchema = z.enum([
 ]);
 export type StateReadKind = z.infer<typeof stateReadKindSchema>;
 
-// `none` is shorthand for an empty array.
 export const stateWriteKindSchema = z.enum([
   "none",
   "localVars",
@@ -55,10 +54,8 @@ export const macroCatalogEntrySchema = z.object({
   name: z.string().min(1),
   aliases: z.array(z.string()),
   category: macroCategorySchema,
-  /** "UNCERTAIN" marks a skeleton entry not yet audited against the handler. */
   argShape: z.string().min(1),
   minArgs: z.number().int().min(0),
-  /** -1 = variadic. */
   maxArgs: z.number().int().min(-1),
   pure: z.boolean(),
   readsState: z.array(stateReadKindSchema),

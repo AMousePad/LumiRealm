@@ -8,16 +8,10 @@ type PresetLabelGenerationInput = {
   userId?: string;
 };
 
-// `generate.raw` reads `model` off the top level of the request, but the
-// installed DTO declares only connection_id/parameters/userId there, so the
-// call is typed locally. `provider` is left out on purpose: the host's
-// resolveRawProviderAndKey returns early on connection_id and ignores it.
 const rawGenerate = spindle.generate.raw as unknown as (
   input: PresetLabelGenerationInput,
 ) => Promise<unknown>;
 
-// Preset label translation runs on the connection profile the user picked in
-// the import panel. The host call needs a model, so it comes from that profile.
 export const generatePresetLabels = async (request: {
   system: string;
   user: string;

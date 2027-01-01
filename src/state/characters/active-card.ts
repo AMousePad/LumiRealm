@@ -22,8 +22,6 @@ export interface ActiveCardLoaderDeps {
   readonly worldBookIdsByCharacter: Map<string, readonly string[]>;
   readonly translatorMigrationChecked: Set<string>;
   readonly repairInFlightByUser: Set<string>;
-  // Snapshot of unfulfilled REQUIRED_PERMISSIONS. Per-chat migration is
-  // deferred when non-empty so we don't burn through cards with PERMISSION_DENIED.
   readonly getMissingPermissions: () => readonly string[];
   readonly readLumirealm: (characterId: string, userId: string) => Promise<ReadLumirealmResult | null>;
   readonly preValidateRequires: (req: LumirealmCharacterData['payload']['requires']) => {
@@ -205,11 +203,7 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
         log.warn(`ensureActiveCardForChat: cache-hit owner mismatch chatId=${chatId} cachedOwner=${cached.ownerUserId} requester=${userId},refusing`);
         return null;
       }
-      // Lorebook cache is keyed by character, but the chat→character index is
-      // set per chat. On a warm worker the active card hits cache here without
-      // the miss-path populate ever running, so {{lorebook}} would stay empty.
-      // Populate once per character (Map.has guard keeps subsequent hits cheap)
-      // and always (re)index this chatId.
+      // The character can be cached before this chat was indexed, and {{lorebook}} would stay empty for it.
       const hitCharId = cached.card.character_id;
       if (!hasActiveLorebookForCharacter(hitCharId)) {
         try {
@@ -332,9 +326,6 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
         : '') +
       ` chats_get=${tChatsGet}ms readLumi=${tReadLumi}ms validate=${tValidate}ms modules=${tModules}ms build=${tBuild}ms`,
     );
-    // Effective (globals + per-character) ids ride on the active card, so every
-    // downstream reader of attached_module_ids sees globals without threading
-    // userId through to reach the cache.
     const active: ActiveCard = {
       card,
       chatId,
@@ -355,14 +346,11 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
         .filter((id): id is string => typeof id === 'string' && id.length > 0),
     );
     const characterOwnedWbIds = allWbIds.filter((id) => !moduleWbIdSet.has(id));
-    // World-book invalidation finds affected chats through this map during the fetch.
     pending.get(chatId)!.active = active;
     activeCardByChat.set(chatId, active);
     recordToggleDefaults(chatId, userId, card.toggle_defaults);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
-    // Risu's {{lorebook}} = characterLore + chatLore + moduleLore: feed all
-    // attached books. Awaited so the cache is warm before the macroInterceptor
-    // (which awaits ensureActiveCardForChat) resolves {{lorebook}}.
+    // Awaited, because {{lorebook}} is read synchronously right after this.
     let loreEntries;
     try {
       loreEntries = await fetchLorebookForCharacter(allWbIds, userId, moduleLorebooksForCard(card));
@@ -373,9 +361,8 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
     }
     if (activeCardByChat.get(chatId) !== active) return ensureActiveCardForChat(chatId, null, userId);
     setActiveLorebook(chatId, characterId, loreEntries);
-    // The character's OWN indexes, not `card`: the synthetic card folds attached
-    // modules' asset_index in, which would journal module-owned image ids against
-    // this character and make them deletion candidates when it is removed.
+    // The character's own indexes: the merged card includes module assets, which would be deleted with the
+    // character.
     void backfillImageJournalIfMissing(
       characterId,
       fetched.character.image_id ?? null,
@@ -396,7 +383,6 @@ export function createActiveCardLoader(deps: ActiveCardLoaderDeps): ActiveCardLo
       imageUrlFromId(fetched.character.image_id ?? null),
     );
     void refreshPersonaImage(userId);
-    // One-time seed of authors_note from CCSv3 depth_prompt on first chat-open.
     void seedAuthorsNoteFromDepthPrompt(chatId, userId, fetched.character.extensions ?? {});
     void maybeMigrateCharacterTranslator(characterId, fetched.character.name ?? '', userId, fetched.data);
     log.info(

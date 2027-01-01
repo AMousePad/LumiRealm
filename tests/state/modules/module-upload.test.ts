@@ -171,7 +171,6 @@ describe('createModuleUploader: schema + id validation', () => {
     const result = await u.upload(new Uint8Array(0), 'm.risum', 'u-1');
     expect(result.envelope.id).toBe('fresh-uuid-x');
     expect(result.envelope.module.id).toBe('fresh-uuid-x');
-    // syncWorldBook saw the fresh id, not the source
     expect(state.syncWorldBookCalls).toEqual([{ envId: 'fresh-uuid-x', userId: 'u-1' }]);
   });
 
@@ -501,9 +500,9 @@ describe('createModuleUploader: writeEnvelope + final shape', () => {
 describe('createModuleUploader: pairing + journal', () => {
   test('decoded assets > paired assets => warn about dropped count', async () => {
     const body = defaultModuleBody();
-    body.assets = [['a.png', '', '']]; // only 1 manifest entry
+    body.assets = [['a.png', '', '']];
     const { deps, state } = makeMockDeps({
-      decoded: { module: {}, assets: [new Uint8Array([1]), new Uint8Array([2])] }, // 2 bytes
+      decoded: { module: {}, assets: [new Uint8Array([1]), new Uint8Array([2])] },
       parse: { success: true, data: body },
     });
     const u = createModuleUploader(deps);

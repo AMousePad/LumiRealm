@@ -72,8 +72,6 @@ export async function makeRisuTriggerRuntime(
   const lowLevelAccess = !!opts.lowLevelAccess;
   const characterId = opts.characterId || null;
 
-  // Side-channel wins for `binding` so the dispatcher can run a start-declared
-  // Lua trigger on output mode (Risu type-bypass; see DispatchContext.binding).
   const dispatchCtx: DispatchContext = getDispatchContext() ?? {};
   const binding = toStr(dispatchCtx.binding ?? opts.binding ?? '');
   const portalChatId: string | undefined = opts.chatId ?? dispatchCtx.chatId;
@@ -111,15 +109,6 @@ export async function makeRisuTriggerRuntime(
     );
   }
 
-  // Per-await timing: every step here is an IPC round-trip in Spindle; the
-  // editDisplay listenEdit chain creates a fresh runtime per trigger (16x on
-  // a 16-trigger card), so the factory cost dominates the wall-clock budget.
-  //
-  // PRELOAD FAST-PATH: when caller passes `opts.preloaded`, we skip the
-  // matching IPC fetch and reuse the provided snapshot. Used by
-  // `runListenEditChain` to share one snapshot across all triggers in the
-  // same chain, dropping repeated Spindle worker IPC channel pressure that
-  // caused 4.5s stalls per stuck call.
   const preloaded = opts.preloaded;
   const _factoryStart = Date.now();
   const globalVarsPromise = preloaded?.globalVars
@@ -135,8 +124,6 @@ export async function makeRisuTriggerRuntime(
     isInheritedVarsCache = true;
     _varsSrc = 'inherited';
   } else if (preloaded?.varsCache) {
-    // Isolate invocation state from its preload; frontend Lua uses live
-    // variable accessors independently of this copy.
     varsPromise = Promise.resolve({ ...preloaded.varsCache });
     _varsSrc = 'preloaded';
   } else {
@@ -146,8 +133,6 @@ export async function makeRisuTriggerRuntime(
   const [varsCache, globalVarsCache] = await Promise.all([varsPromise, globalVarsPromise]);
   invocation.varsCache = varsCache;
   let messagesCache: HostMessage[] = [];
-  // Risu's `char.firstMessage` (greeting), excluded from messagesCache to
-  // match `chat.message[]`. getFirstMessage / getCharacterLastMessage use it.
   let firstMessage: string | undefined;
   let _msgsCount = 0;
   let _msgsSrc: 'preloaded' | 'fetched' = 'fetched';
@@ -185,7 +170,7 @@ export async function makeRisuTriggerRuntime(
   if (firstMessage !== undefined) invocation.firstMessage = firstMessage;
   initializeInvocation(invocation, api, (id, content) => {
     if (opts.invocationState && rememberOurWrite && portalChatId) {
-      try { rememberOurWrite(portalChatId, id, content); } catch { /* */ }
+      try { rememberOurWrite(portalChatId, id, content); } catch { }
     }
   });
   api = opts.invocationState ? invocationHostApi(invocation) : invocation.live!.api;
@@ -200,11 +185,6 @@ export async function makeRisuTriggerRuntime(
     moduleLorebooks: opts.moduleLorebooks ?? (preloadedLore ? undefined : dispatchCtx.moduleLorebooks),
   });
   const _factoryTotal = Date.now() - _factoryStart;
-  // Always emit so we capture per-trigger factory cost in editDisplay chains.
-  // The chain creates a fresh runtime per trigger; with 16 triggers and an
-  // IPC cost per await, even "fast" individual factories add up to seconds.
-  // src= field tells you which preload path actually fired (preloaded vs.
-  // fetched vs. inherited from a parent runTrigger).
   _logMake.info(
     `factory.timing total=${_factoryTotal}ms vars=${_tVars}ms (src=${_varsSrc}) ` +
       `msgs=${_tMsgs}ms (n=${_msgsCount} src=${_msgsSrc}) chars.get=${loreTiming.characterMs}ms ` +
@@ -222,7 +202,6 @@ export async function makeRisuTriggerRuntime(
     onMessageRead: opts.onMessageRead,
   });
 
-  // `dirty` boxed so flush() observes setVar writes across the closure boundary.
   const dirty = invocation.live!.dirty;
   const localState = opts.localState ?? createTriggerLocalState();
   const tempVars = displayMode ? {} : undefined;
@@ -311,7 +290,6 @@ export async function makeRisuTriggerRuntime(
       case 'normal':
       case 'error':
         if (!api.ui?.alert) return unsupported('showAlert', 'requires api.ui.alert');
-        // Risu runTrigger continues while the notice is open.
         void api.ui.alert(v, type === 'error' ? 'error' : 'info')
           .catch(error => _logAlert.error(`Alert failed: ${String(error)}`));
         break;
@@ -332,7 +310,6 @@ export async function makeRisuTriggerRuntime(
   async function alertSelect(display: unknown, options: unknown): Promise<string> {
     if (api.ui && typeof api.ui.pick === 'function') {
       const opts = Array.isArray(options) ? options.map(toStr) : [];
-      // Risu alertSelect and AlertComp serialize labels through this delimiter.
       const message = display === undefined ? opts.join('||') : `__DISPLAY__${toStr(display)}||${opts.join('||')}`;
       const hasDisplay = message.startsWith('__DISPLAY__');
       const parts = (hasDisplay ? message.substring(11) : message).split('||');
@@ -372,12 +349,10 @@ export async function makeRisuTriggerRuntime(
     if (!opts.invocationState) await commitInvocation(invocation, portalChatId);
   }
 
-  // Risu dropped triggercode; runCode is a no-op for parity.
   async function runCode(code: unknown): Promise<void> {
     warnDroppedTriggerCode(toStr(code).slice(0, 60));
   }
 
-  // Per-label dedup so each distinct triggercode body warns once per dispatch.
   const triggerCodeWarned = new Set<string>();
   function warnDroppedTriggerCode(label?: string): void {
     const key = label && label.length > 0 ? label : '<unspecified>';
@@ -518,7 +493,6 @@ export async function makeRisuTriggerRuntime(
       if (effective['entry'] === 'callListenMain' && effective['mode'] !== 'editDisplay') {
         try { result = JSON.parse(result as string); }
         catch (err) {
-          // runScripted retains the raw return when its JSON.parse assignment fails.
           rerr(`Lua edit result is not JSON: ${String(err)}`);
           return result;
         }
@@ -572,17 +546,17 @@ export async function makeRisuTriggerRuntime(
       // Risu parity: fire-and-forget. Returning the Promise would force Lua to await or leak an unhandledRejection on modal-infra throw.
       alertError: (_id: unknown, value: unknown) => {
         if (api.ui?.alert) {
-          api.ui.alert(toStr(value), 'error').catch(() => { /* swallow */ });
+          api.ui.alert(toStr(value), 'error').catch(() => { });
           return;
         }
-        try { api.ui?.toast?.(toStr(value), 'error'); } catch { /* */ }
+        try { api.ui?.toast?.(toStr(value), 'error'); } catch { }
       },
       alertNormal: (_id: unknown, value: unknown) => {
         if (api.ui?.alert) {
-          api.ui.alert(toStr(value), 'info').catch(() => { /* swallow */ });
+          api.ui.alert(toStr(value), 'info').catch(() => { });
           return;
         }
-        try { api.ui?.toast?.(toStr(value), 'info'); } catch { /* */ }
+        try { api.ui?.toast?.(toStr(value), 'info'); } catch { }
       },
       alertInput: (_id: unknown, value: unknown, defaultValue: unknown) => {
         if (!api.ui?.prompt) return Promise.reject(new Error('risu-compat: lua.alertInput requires api.ui.prompt'));
@@ -599,7 +573,6 @@ export async function makeRisuTriggerRuntime(
       sleep: (_id: unknown, ms: number) => new Promise<boolean>(resolve => setTimeout(() => resolve(true), ms)),
       cbs: luaCbs,
       logMain: (value: string) => { _logLuaPrint.debug(JSON.parse(value)); },
-      // reloadDisplay forces refresh from async/callback paths.
       reloadDisplay: (_id: unknown) => {
         notifyStateChanged('reloadDisplay');
       },
@@ -644,7 +617,6 @@ export async function makeRisuTriggerRuntime(
       getUserLastMessage: (_id: unknown) => { opts.onMessageRead?.(); return getLastUserMessage(''); },
       ...createLuaLlm({ api, lowLevelAccess, chatId: portalChatId, routing }),
       hash: (_id: unknown, value: unknown) => Promise.resolve(sha256Hex(new TextEncoder().encode(toStr(value)))),
-      // Falls back to length/4 when host doesn't expose tokens.
       getTokens: async (_id: unknown, value: unknown): Promise<number> => {
         const text = toStr(value);
         if (!api.tokens?.count) {
@@ -657,9 +629,6 @@ export async function makeRisuTriggerRuntime(
         }
       },
       similarity: luaReject('similarity', 'requires vector-store bridge'),
-      // Risu parity: declareAPI('request', ...). Mirrors upstream
-      // exactly: no lowLevelAccess -> nil (upstream `return`), every other path
-      // resolves JSON and never rejects, so one bad URL cannot kill the trigger.
       request: async (_id: unknown, urlVal: unknown): Promise<string | undefined> => {
         if (!lowLevelAccess) return undefined;
         return _luaRequest(urlVal);
@@ -669,7 +638,6 @@ export async function makeRisuTriggerRuntime(
         if (!lowLevelAccess) return undefined;
         if (!api.worldInfo?.resolveForChat) throw new RisuCompatUnsupportedError('loadLoreBooks', 'requires native resolved world info');
         await flush();
-        // Native activation and the host's configured lore budget remain authoritative.
         const entries = await api.worldInfo.resolveForChat(typeof reserve === 'number' ? reserve : undefined);
         return JSON.stringify(entries.map(entry => ({ data: entry.content, role: entry.role === 'assistant' ? 'char' : entry.role })));
       },
@@ -710,8 +678,6 @@ export async function makeRisuTriggerRuntime(
     deleteLorebookByIndex, setLorebookActivation, setLorebookAlwaysActive,
   } = _lore;
 
-  // Risu parity: declareAPI('request', ...). Rate-limit state is
-  // module-scoped inside makeLuaRequest, so every runtime shares one window.
   const _luaRequest = makeLuaRequest({ corsFetch: api.corsFetch });
 
   const _displayState = makeDisplayStateApi(opts.displayData, opts.requestData);

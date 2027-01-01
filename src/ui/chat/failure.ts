@@ -4,16 +4,13 @@ import type { Edits } from './edits.js';
 export interface Failure {
   readonly title: string;
   readonly body: string | Node;
-  /** Checked after every push, so the message goes away once the change is saved after all. */
   readonly resolved: () => boolean;
 }
 
 export const NO_ANSWER = 'LumiRealm did not answer in time.';
 
-/** Where the user finds what they entered: in a field, nowhere, or not applicable because a switch went back. */
 export type Remains = 'field' | 'lost' | 'reverted';
 
-/** Describes every change that is currently not saved, because a new message replaces the previous one. */
 export function describeUnsaved(edits: Edits, cause: string, name: (key: string) => string, remains: (key: string) => Remains): Failure {
   const keys = edits.failedKeys();
   const outcome = cause === NO_ANSWER ? 'not confirmed' : 'not saved';

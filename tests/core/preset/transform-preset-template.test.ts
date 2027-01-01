@@ -66,10 +66,6 @@ describe('transformPresetTemplate', () => {
   });
 
   it('routes global reads through the LumiRealm effective-globals macro', () => {
-    // {{var::}} reads the host preset prompt-variable store, which only ever
-    // holds the import-time defaults, so State → Toggles had no effect on
-    // preset text. Preset blocks are host-evaluated; risuGlobalVar is the
-    // reader that applies the persisted user preferences.
     const output = transformPresetTemplate('{{getglobalvar::toggle_endover}}');
     expect(output).toBe('{{risuGlobalVar::toggle_endover}}');
     expect(output).not.toContain('{{var::');

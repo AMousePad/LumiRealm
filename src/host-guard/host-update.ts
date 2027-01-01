@@ -13,7 +13,6 @@ interface Host {
 }
 
 function showUpdate(host: Host, branch?: unknown, desktop = false): () => void {
-  // Attribute the dialog to the extension that opened it. Later requests share it.
   const name = host.manifest.name;
   const existing = document.querySelector<HTMLElement>("[data-lv-staging-guide]");
   const others = existing?.shadowRoot?.querySelector<HTMLElement>(".others");
@@ -167,8 +166,6 @@ function showUpdate(host: Host, branch?: unknown, desktop = false): () => void {
   return () => modal.dismiss();
 }
 
-// Desktop's built-in server has no runner, so the Operator update controls are disabled there.
-// Android bundles the server too, but updates it with the APK.
 export async function hasDesktopServer(): Promise<boolean> {
   try {
     const response = await fetch("/api/v1/system/info", { signal: AbortSignal.timeout(3000) });
@@ -309,7 +306,6 @@ export function checkHost<T extends Host>(host: T, mount: (ctx: T) => void | (()
     if (reply?.type !== "lv_host_support") {
       if (state === "ready") deliver(raw);
       else {
-        // Match the host's startup queue limit during a prolonged disconnect.
         if (pending.length === 100) pending.shift();
         pending.push(raw);
       }

@@ -14,7 +14,7 @@ interface PendingConsent {
   readonly resolver: (confirmed: boolean) => void;
 }
 
-// Self-heal window for stuck FE: a disconnected client never replies, without this timeout the per-user consent chain blocks every later prompt forever.
+// A disconnected client never answers, and without this timeout every later prompt would wait behind it.
 const CONSENT_TIMEOUT_MS = 5 * 60_000;
 
 export interface ConsentApi {
@@ -34,7 +34,6 @@ export interface ConsentApiDeps {
 export function createConsentApi(deps: ConsentApiDeps): ConsentApi {
   const { send, log } = deps;
   const pendingConsents = new Map<string, PendingConsent>();
-  // Per-user serialization, user A's consent prompt must not block user B's.
   const consentChainByUser = new Map<string, Promise<unknown>>();
 
   function requestConsent(
@@ -161,7 +160,6 @@ export function makeDeleteCardByChar(deps: DeleteCardDeps): (
         log.warn(`deleteCardByChar: soft remove skipped,userId not yet captured for char=${characterId}`);
       }
     }
-    // Evict cached active-card entries owned by the same user only so user B's delete can't wipe user A's cache. Skip when userId unknown.
     let evictedChats = 0;
     if (userId !== undefined) {
       for (const [chatId, active] of activeCardByChat) {
@@ -176,7 +174,6 @@ export function makeDeleteCardByChar(deps: DeleteCardDeps): (
         }
       }
     }
-    // characterIds are Lumi-wide unique UUIDs so the compiled-trigger cache is safe to evict from any context (no cross-user collision possible).
     const compiledEvicted = compiledByCharacter.delete(characterId);
     log.info(`deleteCardByChar: evicted activeCard entries=${evictedChats} compiled=${compiledEvicted}`);
     // CHARACTER_DELETED fires before the row is removed, filter defensively.

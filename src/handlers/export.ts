@@ -24,8 +24,6 @@ export interface ExportHandlerDeps {
     characterId: string,
     userId: string,
   ) => Promise<ExportCharacterFetch | null>;
-  /** Character-scoped rows including disabled ones: a disable is a user edit.
-   *  Module-owned rows are excluded, they travel with the module's own export. */
   readonly listCharacterRegexRows: (
     characterId: string,
     userId: string,
@@ -99,7 +97,6 @@ export function createExportHandlers(deps: ExportHandlerDeps): {
         }
         const { character, data, worldBookIds } = fetched;
 
-        // Module-attached books travel with their module, not with the card.
         const moduleWbIds = new Set(
           Object.values(data.user_overrides.attached_module_world_books ?? {})
             .filter((v): v is string => typeof v === 'string'),

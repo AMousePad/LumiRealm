@@ -24,12 +24,10 @@ const OWNERS: Partial<Record<FrontendToBackend['type'], Owner>> = {
   set_trigger_lua: 'inspect',
 };
 
-/** The panel that shows this error. The library takes the ones no other panel can place. */
 export function errorOwner(msg: ErrorMessage): Owner {
   return (msg.request && OWNERS[msg.request]) ?? 'library';
 }
 
-/** The message without the request name that some handlers put in front. */
 export function errorText(msg: ErrorMessage): string {
   const prefix = `${msg.request}: `;
   return msg.message.startsWith(prefix) ? msg.message.slice(prefix.length) : msg.message;

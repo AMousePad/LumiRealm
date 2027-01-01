@@ -1,20 +1,3 @@
-/**
- * Lumirealm character extensions — read/write helper unit tests.
- *
- * Covers `readLumirealm` / `writeLumirealm` / `updateLumirealm` /
- * `clearLumirealm` / `listLumirealmCharacters` / `mergeUserOverrides`
- * against a mock Spindle that mimics the real worker host's
- * shallow-merge semantics.
- *
- * The mock is the load-bearing piece: it reproduces the
- * `mergedExtensions = { ...existing.extensions, ...input.extensions }`
- * behavior that determines how `lumirealm: null` round-trips. Without
- * matching that semantic, the soft-remove path's null-sentinel
- * regression test would be useless.
- *
- * No live Lumi dependency. Run with `bun test`.
- */
-
 import { describe, test, expect, beforeEach } from 'bun:test';
 import {
   readLumirealm,
@@ -36,8 +19,6 @@ import {
   type LumirealmUserOverrides,
   type RisuPayload,
 } from '../../../src/core/payload/types.js';
-
-// ─── Mock Spindle that mirrors Lumi's shallow-merge ─────────────
 
 interface MockChar {
   id: string;
@@ -79,7 +60,6 @@ function makeMockSpindle(): SpindleCharactersApi & {
     async update(characterId, input) {
       const existing = chars.get(characterId);
       if (!existing) throw new Error('Character not found');
-      // Match Lumi shallow-merge.
       if (input.extensions !== undefined) {
         existing.extensions = {
           ...existing.extensions,
@@ -132,8 +112,6 @@ function makeData(): LumirealmCharacterData {
   return buildLumirealmData(makePayload(), '0.1.0');
 }
 
-// ─── Tests ──────────────────────────────────────────────────────────────
-
 describe('readLumirealm', () => {
   let api: ReturnType<typeof makeMockSpindle>;
 
@@ -177,9 +155,6 @@ describe('readLumirealm', () => {
     api._put({ id: 'c-1', name: 'Risu', extensions: {} });
     await writeLumirealm(api, 'c-1', makeData(), 'user-1');
     await clearLumirealm(api, 'c-1', 'user-1');
-    // After clearLumirealm, Lumi shallow-merge keeps the key with literal
-    // null. We treat that as absent so the soft-remove path doesn't
-    // accidentally re-activate.
     const stored = api._chars.get('c-1');
     expect(stored!.extensions[LUMIREALM_EXT_KEY]).toBeNull();
     const r = await readLumirealm(api, 'c-1', 'user-1');
@@ -216,7 +191,6 @@ describe('writeLumirealm', () => {
     const v2 = buildLumirealmData(makePayload(), '0.1.0', [], { bar: { imageIds: ['img-2'] } });
     await writeLumirealm(api, 'c-1', v2, 'user-1');
     const r = await readLumirealm(api, 'c-1', 'user-1');
-    // v2 wholesale-replaces v1 — asset_index is { bar }, not { foo, bar }.
     expect(r!.data!.asset_index).toEqual({ bar: { imageIds: ['img-2'] } });
   });
 
@@ -241,7 +215,6 @@ describe('updateLumirealm', () => {
       { foo: { imageIds: ['img-1'] } },
     );
     await writeLumirealm(api, 'c-1', initial, 'user-1');
-    // Merge in a new asset key without touching anything else.
     const result = await updateLumirealm(api, 'c-1', 'user-1', (cur) => ({
       ...cur,
       asset_index: { ...cur.asset_index, bar: { imageIds: ['img-2'] } },
@@ -252,7 +225,6 @@ describe('updateLumirealm', () => {
       bar: { imageIds: ['img-2'] },
     });
     expect(result!.translator_version).toBe('test-1.2.3');
-    // Verify it actually persisted.
     const r = await readLumirealm(api, 'c-1', 'user-1');
     expect(r!.data!.asset_index).toEqual({
       foo: { imageIds: ['img-1'] },
@@ -316,7 +288,7 @@ describe('listLumirealmCharacters', () => {
     api._put({ id: 'c-4', name: 'Risu B', extensions: {} });
     await writeLumirealm(api, 'c-2', makeData(), 'user-1');
     await writeLumirealm(api, 'c-3', makeData(), 'user-1');
-    await clearLumirealm(api, 'c-3', 'user-1'); // Now has lumirealm: null
+    await clearLumirealm(api, 'c-3', 'user-1');
     await writeLumirealm(api, 'c-4', makeData(), 'user-1');
     const list = await listLumirealmCharacters(api, 'user-1');
     expect(list.map((e) => e.character.id).sort()).toEqual(['c-2', 'c-4']);
@@ -633,16 +605,12 @@ describe('buildDetachModulesPatch', () => {
 
 describe('buildSyntheticStoredCard', () => {
   test('reads bg-html / utility_bot / scriptstate_defaults from lumirealm.payload (primary source)', () => {
-    // This is the regression scenario from 2026-04-27: lumirealm-
-    // imported character has the data on payload.* but
-    // extensions.risuai is empty. Without dual-read fallback, runtime
-    // saw null bg-html → clear_bg_html fired → button clicks rejected.
     const data = buildLumirealmData(makePayload({
       background_html: '<div class="cog">cog button</div>',
       utility_bot: true,
       scriptstate_defaults: { jiyoon_current_icon: 'jiyoon_icon1.png' },
     }), '0.1.0');
-    const card = buildSyntheticStoredCard('c-1', data, /* empty risuai */ {});
+    const card = buildSyntheticStoredCard('c-1', data, {});
     expect(card.risuPayload.background_html).toBe('<div class="cog">cog button</div>');
     expect(card.risuPayload.utility_bot).toBe(true);
     expect(card.risuPayload.scriptstate_defaults).toEqual({
@@ -656,11 +624,6 @@ describe('buildSyntheticStoredCard', () => {
   });
 
   test('falls back to extensions[risuai].backgroundHTML when lumirealm.payload.background_html is null', () => {
-    // Realistic case: lumirealm.payload was written by an old version
-    // of the extension before the regression fix put background_html
-    // back on the blob. Or: blob got partially corrupted. Runtime
-    // should still find a usable bg-html via the risuai mirror so
-    // the chat doesn't fall back to clear_bg_html.
     const emptyData = buildLumirealmData(makePayload({
       background_html: null,
       scriptstate_defaults: {},
@@ -670,7 +633,6 @@ describe('buildSyntheticStoredCard', () => {
       defaultVariables: 'phase=A\naffection_total=0\n',
     });
     expect(card.risuPayload.background_html).toBe('<div>from risuai</div>');
-    // scriptstate_defaults: empty lumirealm → parse risuai.defaultVariables.
     expect(card.risuPayload.scriptstate_defaults).toEqual({
       phase: 'A',
       affection_total: '0',
@@ -678,10 +640,6 @@ describe('buildSyntheticStoredCard', () => {
   });
 
   test('falls back to extensions[risuai].utilityBot when lumirealm.payload.utility_bot is missing (old-schema blob)', () => {
-    // Pre-fix lumirealm blobs literally lacked the utility_bot key.
-    // TypeScript says the field is required, but runtime sees
-    // undefined for old data. Cast through unknown to construct that
-    // shape and verify the dual-read kicks in.
     const oldSchemaBlob = {
       ...buildLumirealmData(makePayload(), '0.1.0'),
       payload: (() => {
@@ -699,10 +657,6 @@ describe('buildSyntheticStoredCard', () => {
   });
 
   test('lumirealm.payload wins over risuai on conflict', () => {
-    // If both are populated (e.g. native CharX import where the
-    // user later wrote lumirealm via reimport), lumirealm.payload
-    // is the authoritative source — our writes are deterministic;
-    // risuai is just a fallback mirror.
     const data = buildLumirealmData(makePayload({
       background_html: '<div>lumirealm wins</div>',
       utility_bot: true,
@@ -738,25 +692,20 @@ describe('buildSyntheticStoredCard', () => {
     };
     const card = buildSyntheticStoredCard('c-1', data, {});
     expect(card.risuPayload.scriptstate_defaults).toEqual({
-      phase: 'C',                  // override wins
-      mood: 'neutral',             // untouched
-      custom_key: 'user-set',      // added
+      phase: 'C',
+      mood: 'neutral',
+      custom_key: 'user-set',
     });
   });
 
   test('regression smoke: a freshly-built lumirealm blob with bg-html must NOT produce a null bg in the synthesized card', () => {
-    // The 2026-04-27 user-reported bug compressed: import → readLumirealm
-    // → buildSyntheticStoredCard → card.risuPayload.background_html
-    // must be the actual bg, not null. If this test ever turns null
-    // again, refreshBgHtml will fire clear_bg_html → activeRisuChatId
-    // nulls → button clicks die. Pin the contract.
     const realisticPayload = makePayload({
       background_html: '<style>.cog{position:fixed}</style><div risu-trigger="setLangToEnglish">EN</div>',
       utility_bot: false,
       scriptstate_defaults: {},
     });
     const data = buildLumirealmData(realisticPayload, '0.1.0');
-    const card = buildSyntheticStoredCard('c-1', data, /* empty risuai */ {});
+    const card = buildSyntheticStoredCard('c-1', data, {});
     expect(card.risuPayload.background_html).not.toBeNull();
     expect(card.risuPayload.background_html?.length ?? 0).toBeGreaterThan(0);
   });

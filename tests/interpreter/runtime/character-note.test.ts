@@ -150,9 +150,9 @@ describe('character-note.authorNote', () => {
     expect(vars.getVar('__risu_author_note__')).toBe('important note');
     expect(fake.metadata.authors_note).toEqual({
       content: 'important note',
-      depth: 4,         // default
-      role: 'system',   // default
-      position: 0,      // default
+      depth: 4,
+      role: 'system',
+      position: 0,
     });
   });
 

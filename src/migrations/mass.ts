@@ -15,8 +15,6 @@ export interface MassMigrationsDeps {
   readonly currentCharacterSchemaVersion: number;
   readonly currentModuleSchemaVersion: number;
   readonly translatorMigrationChecked: Set<string>;
-  // Snapshot of unfulfilled REQUIRED_PERMISSIONS. Mass migration is skipped
-  // entirely when non-empty so partial-permission states never mass-fail rows.
   readonly getMissingPermissions: () => readonly string[];
   readonly listModules: (userId: string) => Promise<readonly ModuleIndexEntry[]>;
   readonly readModuleEnvelope: (userId: string, moduleId: string) => Promise<ModuleEnvelope | null>;
@@ -184,10 +182,7 @@ export function createMassMigrationsRunner(deps: MassMigrationsDeps): MassMigrat
     if (blockingPermissionsMissing('characters')) return;
     massCharacterMigrationStartedThisBoot.add(userId);
     let state = await readMigrationState(spindle.userStorage, userId);
-    // Self-healing every boot, not one-shot. A character imported before the
-    // import-path stamp fix (or any future slip) is unowned, which silently
-    // dead-zones its display, so re-stamp any unstamped character and surface
-    // failures loudly rather than leaving a broken card.
+    // Runs on every boot: an unstamped character silently never displays.
     {
       const owned = await listLumirealmCharacters(userId);
       const unstamped = owned.filter((entry) => entry.data.display_owner !== true);
@@ -241,7 +236,6 @@ export function createMassMigrationsRunner(deps: MassMigrationsDeps): MassMigrat
     let processed = 0;
     let failed = 0;
     for (const c of candidates) {
-      // Per-character per-boot dedupe in translatorMigrationChecked would short-circuit if the chat opened first, so mark and run inline so both paths agree on completion ordering.
       if (translatorMigrationChecked.has(c.id)) {
         processed++;
         continue;
@@ -295,8 +289,6 @@ export function createMassMigrationsRunner(deps: MassMigrationsDeps): MassMigrat
 
   const retiredMacroMigrationStartedThisBoot = new Set<string>();
 
-  // One-time storage migration for names emitted by the retired static macro
-  // projection. The evaluator intentionally does not recognize those names.
   async function runRetiredMacroMigrationIfNeeded(userId: string): Promise<void> {
     if (retiredMacroMigrationStartedThisBoot.has(userId)) return;
     if (blockingPermissionsMissing('retired-macros')) return;
@@ -495,9 +487,8 @@ export function createMassMigrationsRunner(deps: MassMigrationsDeps): MassMigrat
         for (const chat of page.data) {
           const msgs = await spindle.chat.getMessages(chat.id);
           const m = msgs[0];
-          // Lumi stores the card greeting as the leading assistant row. Only
-          // that translator-derived row is in scope; ordinary chat messages
-          // may contain author/LLM-defined names that LumiRealm never created.
+          // Only the greeting row came from the translator. Other messages can hold author text with the same
+          // names.
           if (m?.role === 'assistant') {
             const messagePatch: Record<string, unknown> = {};
             if (typeof m.content === 'string') {

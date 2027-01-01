@@ -1,6 +1,3 @@
-// Collapses multiple `triggerlua` entries in `effect[]` into one at the first position.
-// Appends if no `triggerlua` existed. Preserves ordering of other effect types.
-
 interface TriggerEffect {
   readonly type?: string;
   readonly code?: string;
@@ -16,7 +13,6 @@ interface TriggerWithEffects {
 
 export interface ReplaceTriggerLuaResult {
   readonly ok: boolean;
-  /** When ok=true: the new trigger object with the replaced effect array. */
   readonly trigger?: TriggerWithEffects;
   readonly reason?: string;
 }
@@ -46,12 +42,12 @@ export function replaceTriggerLua(
         next.push({ ...eff, type: 'triggerlua', code });
         replacedAtFirst = true;
       }
-      continue; // subsequent triggerluas dropped (collapsed)
+      continue;
     }
     next.push(eff);
   }
   if (!replacedAtFirst && hasContent) {
-    next.push({ type: 'triggerlua', code }); // no prior triggerlua — append
+    next.push({ type: 'triggerlua', code });
   }
 
   return {
@@ -60,10 +56,6 @@ export function replaceTriggerLua(
   };
 }
 
-/**
- * Replace the lua of `triggers[index]` and return the new array.
- * Pure. Returns `ok: false` when index is OOB.
- */
 export function replaceTriggerLuaInArray(
   triggers: readonly unknown[],
   index: number,

@@ -101,7 +101,6 @@ export function triggerMatchesBinding(
 }
 
 export interface DispatchBindingOutcome {
-  /** True when any trigger requested stopSending (Risu stopChat / v1 stop effect). */
   readonly stopSending: boolean;
   readonly sendAIprompt: boolean;
 }
@@ -276,7 +275,6 @@ export function registerManualTriggers(
   api: HostApi,
   opts: TriggerRuntimeOpts = {},
 ): void {
-  // Risu also resolves Lua function names that are absent from trigger comments.
   scriptNS.registerManual(async (name, ctx) => {
     // Risu clears the id when any manual trigger starts and doesn't restore it for the caller.
     setCurrentTriggerId(null);

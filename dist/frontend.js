@@ -26171,7 +26171,6 @@ var base_default = `/* The host pads its drawer panel. This UI scrolls and pads 
 .lr-link { color: var(--lr-accent); text-decoration: underline; text-underline-offset: 2px; }
 .lr-code { margin: 0; padding: 10px; max-height: 360px; overflow: auto; border: 1px solid var(--lr-line); border-radius: 9px; background: var(--lr-soft); font: 11px/1.6 var(--lr-mono); tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Shell */
 .lr-bar { display: flex; align-items: center; gap: 4px; flex: none; padding: 12px; border-bottom: 1px solid var(--lr-line); }
 .lr-tabs { display: flex; flex: 1; min-width: 0; gap: 3px; margin-right: 4px; padding: 3px; border: 1px solid color-mix(in srgb, var(--lr-line) 75%, transparent); border-radius: 13px; background: var(--lr-soft); }
 .lr-tab { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: 1; min-width: 0; min-height: 36px; padding: 8px 5px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--lr-muted); font: inherit; font-size: 12px; font-weight: 550; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
@@ -26184,7 +26183,6 @@ var base_default = `/* The host pads its drawer panel. This UI scrolls and pads 
 .lr-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .lr-stack-tight { gap: 8px; }
 
-/* Controls */
 .lr-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 7px 12px; border: 1px solid var(--lr-line); border-radius: 10px; background: var(--lr-panel); color: inherit; font: inherit; font-size: 12px; font-weight: 550; line-height: 1.35; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
 .lr-button:hover:not(:disabled) { border-color: var(--lr-accent); background: color-mix(in srgb, var(--lr-accent) 8%, var(--lr-panel)); }
 .lr-button:disabled, .lr-icon-button:disabled { opacity: .5; cursor: default; }
@@ -26230,7 +26228,6 @@ var base_default = `/* The host pads its drawer panel. This UI scrolls and pads 
 .lr-pill .lr-icon { width: 14px; height: 14px; }
 .lr-count { min-width: 18px; padding: 0 5px; border-radius: 7px; background: var(--lr-soft); color: var(--lr-muted); font-size: 10px; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
 
-/* Surfaces */
 .lr-group { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--lr-line); border-radius: 13px; background: color-mix(in srgb, var(--lr-panel) 55%, transparent); }
 .lr-group-head { display: grid; gap: 3px; }
 .lr-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; font-size: 12px; }
@@ -26275,7 +26272,7 @@ details[open] > summary > .lr-chevron { transform: rotate(90deg); }
 .lr-avatar { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; overflow: hidden; background: var(--lr-soft); color: var(--lr-accent); }
 .lr-avatar > img { width: 100%; height: 100%; object-fit: cover; }
 
-/* Select and chip picker. The option panel is attached to the body, outside .lr-root. */
+/* The option panel is attached to the body, outside .lr-root. */
 .lr-select { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--lr-line); border-radius: 10px; background: var(--lr-soft); color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .lr-select:hover:not(:disabled) { border-color: color-mix(in srgb, var(--lr-accent) 45%, var(--lr-line)); }
 .lr-select[aria-expanded=true] { border-color: var(--lr-accent); }
@@ -26383,7 +26380,6 @@ var inspect_default = `.lr-inspect-source { display: flex; align-items: center; 
 
 .lr-inspect .lr-notice .lr-actions > .lr-select { flex: 1 1 160px; }
 
-/* Creator notes */
 .lr-inspect-notes { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 12.5px; line-height: 1.65; overflow-wrap: anywhere; }
 .lr-inspect-notes > * { margin: 0; max-width: 100%; }
 .lr-inspect-notes :is(h1, h2, h3, h4, h5, h6) { margin: 6px 0 0; font-size: 13px; font-weight: 600; line-height: 1.4; }
@@ -26402,7 +26398,6 @@ var inspect_default = `.lr-inspect-source { display: flex; align-items: center; 
 .lr-inspect-notes table { display: block; overflow-x: auto; border-collapse: collapse; }
 .lr-inspect-notes :is(th, td) { padding: 5px 8px; border: 1px solid var(--lr-line); text-align: left; }
 
-/* Code editors */
 .lr-editor { display: grid; gap: 10px; min-width: 0; }
 .lr-editor-foot > .lr-actions { margin-left: auto; }
 .lr-editor-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
@@ -26410,7 +26405,7 @@ var inspect_default = `.lr-inspect-source { display: flex; align-items: center; 
 .lr-editor-state[data-tone=warn] { color: var(--lr-warn-text); }
 .lr-editor-state[data-tone=bad] { flex-basis: 100%; color: var(--lr-bad-text); }
 
-/* Assets. The grid scrolls on its own, and the page only scrolls when the drawer is too short for it. */
+/* The grid scrolls on its own, and the page only scrolls when the drawer is too short for it. */
 .lr-inspect-fill, .lr-inspect-fill > .lr-inspect { display: flex; flex-direction: column; }
 .lr-inspect-fill { padding-bottom: 0; }
 .lr-inspect-fill > .lr-inspect { flex: 1 0 auto; height: 0; min-height: 420px; }
@@ -26449,7 +26444,6 @@ var inspect_default = `.lr-inspect-source { display: flex; align-items: center; 
 .lr-tile-rename .lr-button { flex: 1; min-width: 0; padding-inline: 4px; }
 .lr-tile-note { color: var(--lr-bad-text); font-size: 10px; line-height: 1.35; }
 
-/* Lore */
 .lr-lore-bar { justify-content: space-between; }
 .lr-lore-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--lr-muted); font-size: 11px; }
 .lr-lore-legend > span { display: inline-flex; align-items: center; gap: 6px; }
@@ -26481,8 +26475,7 @@ var inspect_default = `.lr-inspect-source { display: flex; align-items: center; 
 `;
 
 // src/ui/styles/chat.css
-var chat_default = `/* Toggles */
-.lr-toggle-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+var chat_default = `.lr-toggle-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .lr-toggle-source { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--lr-muted); font-size: 11px; overflow-wrap: anywhere; }
 .lr-toggle-block > .lr-toggle-source { margin-top: 8px; font-size: 11px; }
 .lr-toggle-source .lr-icon { display: block; width: 13px; height: 13px; }
@@ -26503,7 +26496,6 @@ var chat_default = `/* Toggles */
 .lr-toggle-name > .lr-field-label { min-width: 0; }
 .lr-toggle-name > .lr-toggle-pin { width: 24px; height: 24px; margin-block: -4px; border-radius: 7px; color: var(--lr-accent); }
 
-/* Variables */
 .lr-var-toolbar { flex-wrap: nowrap; gap: 4px; }
 .lr-var-toolbar > .lr-search { flex: 1 1 auto; margin-right: 4px; }
 .lr-var-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
@@ -26548,8 +26540,7 @@ label.lr-var-name { cursor: text; }
 `;
 
 // src/ui/styles/settings.css
-var settings_default = `/* Settings */
-.lr-group-head:has(> .lr-group-tools) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+var settings_default = `.lr-group-head:has(> .lr-group-tools) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
 .lr-group-head:has(> .lr-group-tools) > p { grid-column: 1; }
 .lr-group-tools { display: flex; grid-column: 2; grid-row: 1 / span 2; align-self: start; margin: -6px -8px 0 0; }
 .lr-setting-title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
@@ -26626,8 +26617,7 @@ var progress_default = `.lr-progress-card { box-sizing: border-box; position: fi
 `;
 
 // src/ui/styles/capture.css
-var capture_default = `/* Model capture panel. Attached to the body, above the host app. */
-.lr-capture { position: fixed; right: 12px; bottom: 12px; z-index: 9990; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(460px, calc(100vw - 24px)); pointer-events: none; }
+var capture_default = `.lr-capture { position: fixed; right: 12px; bottom: 12px; z-index: 9990; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: min(460px, calc(100vw - 24px)); pointer-events: none; }
 /* The kit only hides what is inside a surface. */
 .lr-capture[hidden] { display: none; }
 .lr-capture > * { pointer-events: auto; }
@@ -26650,7 +26640,6 @@ var capture_default = `/* Model capture panel. Attached to the body, above the h
 var overlays_default = `.lr-toasts { position: fixed; bottom: 18px; left: 50%; z-index: 10020; display: grid; justify-items: center; gap: 8px; max-width: min(440px, 90vw); transform: translateX(-50%); pointer-events: none; }
 .lr-toast { padding: 10px 16px; border: 1px solid var(--lr-line); border-radius: 12px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; }
 
-/* Message, options and actions inside a host modal. */
 .lr-dialog { display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
 .lr-dialog-lead { font-size: 14px; font-weight: 600; }
 .lr-dialog-message { white-space: pre-wrap; }
@@ -39320,7 +39309,6 @@ var styles_default = `/* The host modal sizes itself to its content and scrolls 
 .lr-realm-browser, .lr-realm-detail { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
 .lr-realm-browser[inert] { visibility: hidden; }
 
-/* Toolbar */
 .lr-realm-toolbar { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "search view link" "sort nsfw nsfw"; align-items: center; gap: 10px 8px; flex: none; padding: 12px 14px 10px; }
 .lr-realm-toolbar::after { content: ""; position: absolute; inset: 100% 0 auto; height: 12px; background: linear-gradient(to bottom, var(--lr-bg), transparent); pointer-events: none; }
 .lr-realm-search { grid-area: search; }
@@ -39337,12 +39325,10 @@ var styles_default = `/* The host modal sizes itself to its content and scrolls 
 .lr-realm-link-error:empty { display: none; }
 .lr-realm-form-slot { position: relative; z-index: 3; flex: none; }
 
-/* Status */
 .lr-realm-status { position: relative; z-index: 3; flex: none; }
 .lr-realm-status > .lr-notice { margin: 4px 14px 8px; }
 .lr-realm-loading { position: absolute; top: 14px; left: 50%; display: flex; align-items: center; gap: 8px; transform: translateX(-50%); padding: 6px 14px; border: 1px solid var(--lr-line); border-radius: 16px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 6px 20px #00000040; font-size: 12px; white-space: nowrap; }
 
-/* Results */
 .lr-realm-results { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; margin-right: 6px; padding: 12px 6px 76px 14px; scrollbar-width: thin; scrollbar-gutter: stable; scrollbar-color: var(--lr-primary) transparent; }
 .lr-realm-banner { margin-bottom: 12px; overflow-wrap: anywhere; }
 .lr-realm-banner img { max-width: 100%; height: auto; border-radius: 13px; }
@@ -39368,7 +39354,7 @@ var styles_default = `/* The host modal sizes itself to its content and scrolls 
 }
 @keyframes lr-realm-tags { to { transform: translateX(var(--shift, 0)); } }
 
-/* Grid view. Text sits on the cover, so it uses fixed light on dark in every theme. */
+/* Text sits on the cover, so it uses fixed light on dark in every theme. */
 .lr-realm-grid[data-view=grid] { grid-template-columns: repeat(auto-fill, minmax(max(150px, (100% - 48px) / 5), 1fr)); gap: 12px; }
 .lr-realm-grid[data-view=grid] > .lr-realm-skeleton { height: auto; aspect-ratio: 1; }
 .lr-realm-grid[data-view=grid] > .lr-realm-card { display: block; height: auto; padding: 0; aspect-ratio: 1; border: 0; }
@@ -39383,14 +39369,12 @@ var styles_default = `/* The host modal sizes itself to its content and scrolls 
 .lr-realm-grid[data-view=grid] .lr-realm-tags { flex: none; width: 100%; }
 .lr-realm-grid[data-view=grid] .lr-realm-tag { background: rgb(255 255 255 / .18); color: white; }
 
-/* Paging */
 .lr-realm-pager { position: absolute; left: 50%; bottom: 12px; z-index: 2; display: flex; align-items: center; transform: translateX(-50%); padding: 1px; border: 1px solid var(--lr-line); border-radius: 14px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 6px 20px #00000040; }
 .lr-realm-previous > .lr-icon, .lr-realm-back > .lr-icon { transform: rotate(180deg); }
 .lr-realm-page { width: 46px; height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: var(--lr-soft); color: inherit; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; appearance: textfield; }
 .lr-realm-page::-webkit-inner-spin-button, .lr-realm-page::-webkit-outer-spin-button { margin: 0; appearance: none; }
 .lr-realm-page:disabled { opacity: .5; }
 
-/* Character page */
 .lr-realm-detail-bar { display: flex; flex: none; padding: 8px 10px; border-bottom: 1px solid var(--lr-line); }
 .lr-realm-detail-scroll { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--lr-line) transparent; }
 .lr-surface .lr-realm-detail-scroll:focus-visible { outline-offset: -2px; }
@@ -39406,7 +39390,6 @@ var styles_default = `/* The host modal sizes itself to its content and scrolls 
 .lr-realm-hint { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .lr-realm-toast { position: absolute; left: 50%; top: 60px; z-index: 5; pointer-events: none; transform: translateX(-50%); width: max-content; max-width: min(440px, calc(100% - 28px)); padding: 10px 16px; border: 1px solid color-mix(in srgb, var(--tone, var(--lr-line)) 50%, var(--lr-line)); border-radius: 12px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; overflow-wrap: anywhere; }
 
-/* Rendered descriptions */
 .lr-prose { min-width: 0; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .lr-prose > * + * { margin-top: 10px !important; }
 .lr-prose :is(h1, h2, h3, h4, h5, h6) { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }

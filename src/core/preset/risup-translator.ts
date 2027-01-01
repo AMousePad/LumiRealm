@@ -127,8 +127,6 @@ function namePresetBlockClosers(template: string): string {
   return result + template.slice(copied);
 }
 
-// Risu's blockEndMatcher passes an each body through trimLines unless its header
-// says ::keep, before any item is substituted, so the trim is static.
 function trimEachBodies(template: string): string {
   const openings: number[] = [];
   const blocks: { readonly inner: string; readonly bodyStart: number }[] = [];
@@ -159,12 +157,8 @@ function trimEachBodies(template: string): string {
   return result + template.slice(copied);
 }
 
-/**
- * Rewrites one Risu macro in place while keeping a dynamic body intact. A plain
- * regex cannot: Risu allows a macro as another macro's argument
- * ({{getglobalvar::{{slot::x}}}}), so the macro ends at the matching closing
- * brace, not at the first `}}`.
- */
+// A plain regex cannot do this: a macro can be another macro's argument, so it ends at the matching brace and
+// not at the first `}}`.
 function rewriteMacroBody(template: string, name: string, build: (body: string) => string, open = `{{${name}::`): string {
   let result = '';
   let i = 0;
@@ -185,7 +179,6 @@ function rewriteMacroBody(template: string, name: string, build: (body: string) 
         j++;
       }
     }
-    // An unterminated macro is left alone rather than guessed at.
     if (depth !== 0) return result + template.slice(i);
     result += template.slice(i, start) + build(template.slice(start + open.length, j - 2));
     i = j;
@@ -193,7 +186,6 @@ function rewriteMacroBody(template: string, name: string, build: (body: string) 
   return result;
 }
 
-/** Splits a macro body on `::`, ignoring separators inside nested macros. */
 function splitMacroArgs(body: string): string[] {
   const args: string[] = [];
   let depth = 0;
@@ -216,9 +208,6 @@ function splitMacroArgs(body: string): string[] {
   return args;
 }
 
-// Risu's each header (blockStartMatcher) is `[::keep] [as] LIST as NAME` or `LIST NAME`.
-// risuList re-joins the Risu array on §, which the host loop splits on instead of
-// commas; the # flag asks the host to keep item whitespace and blank items as Risu does.
 function translateEachHeader(header: string): string {
   let t2 = header.trim();
   if (t2.startsWith('::keep ')) t2 = t2.substring(7).trim();
@@ -262,10 +251,6 @@ function rewriteCalculations(template: string): string {
   return result;
 }
 
-/**
- * Translates embedded Risu CBS expressions in preset blocks into Lumiverse-compatible macros.
- * Recursively maps {{? expr}} -> {{risuCalc::expr}}, variable lookups, and boolean helpers.
- */
 export function transformPresetTemplate(template: string): string {
   if (!template || typeof template !== 'string' || !template.includes('{{')) {
     return template;
@@ -273,43 +258,24 @@ export function transformPresetTemplate(template: string): string {
 
   let result = rewriteCalculations(template);
 
-  // 2. Map global-variable getters: {{getglobalvar::x}} -> {{risuGlobalVar::x}}.
-  //    Preset blocks are evaluated by the HOST macro engine (prompt-assembly
-  //    passes sourceOwner:"host", which skips macro interceptor chains), so the
-  //    value must come from a LumiRealm-registered host macro. `{{var::}}` is the
-  //    wrong reader: it resolves the preset prompt-variable store, which holds
-  //    only the import-time toggle defaults and never the user's State → Toggles
-  //    choice. risuGlobalVar applies the same effective-globals overlay (chat
-  //    globals + persisted user toggle preferences) LumiRealm's own engine uses.
+  // The host engine evaluates preset blocks without the macro interceptor, so this needs a registered host
+  // macro. The host's own {{var::}} reads preset variables instead.
   result = rewriteMacroBody(result, 'getglobalvar', (body) => `{{risuGlobalVar::${body}}}`);
-  // Risu's getvar reads the chat variables the host holds in `variables.chat`,
-  // so it is mapped before the rewrites below emit the host's local {{getvar}}.
   result = rewriteMacroBody(result, 'getvar', (body) => `{{risuChatVar::${body}}}`);
 
-  // 3. Risu loop and scratch reads -> the host's local scope. Risu's #each
-  //    substitutes {{slot::NAME}} textually; the host's {{each}} binds the loop
-  //    variable in `variables.local`, which {{getvar::}} reads. Risu temp
-  //    variables live for a single parser pass and no host surface carries
-  //    per-pass state, so they share that local scope, which the host resets per
-  //    assembly and which extension macros (unlike host built-ins) cannot write.
   result = result.replace(/\{\{slot::([a-zA-Z0-9_]+)\}\}/g, '{{getvar::$1}}');
   result = result.replace(/\{\{(?:get)?tempvar::([a-zA-Z0-9_]+)\}\}/g, '{{getvar::$1}}');
   result = rewriteMacroBody(result, 'settempvar', (body) => {
     const args = splitMacroArgs(body);
-    // Risu reads a missing argument as "", so the one-argument form clears it.
     return `{{setvar::${args[0] ?? ''}::${args[1] ?? ''}}}`;
   });
 
-  // 4. Normalize pure-if conditionals: {{#if_pure ...}} -> {{#if ...}}, {{/if_pure}} -> {{/if}}
   result = result.replace(/\{\{#if_pure\b/g, '{{#if');
   result = result.replace(/\{\{\/if_pure\}\}/g, '{{/if}}');
 
   result = namePresetBlockClosers(result);
   result = trimEachBodies(result);
 
-  // 5. Map common CBS helpers to namespaced compatibility macros. Risu's list
-  //    construction ({{array::a::b}}) becomes the § list Risu's parseArray reads
-  //    back as the same items.
   result = rewriteMacroBody(result, '#each', translateEachHeader, '{{#each');
   result = rewriteMacroBody(result, 'array', (body) => splitMacroArgs(body).join('§'));
   result = result.replace(/\{\{contains::/g, '{{risuContains::');
@@ -319,14 +285,12 @@ export function transformPresetTemplate(template: string): string {
   result = result.replace(/\{\{any::/g, '{{risuAny::');
   result = result.replace(/\{\{not::/g, '{{risuNot::');
   result = result.replace(/\{\{equal::/g, '{{risuEqual::');
-  // Risu's primary name and its alias both mean the same macro.
   result = result.replace(/\{\{notequal::/g, '{{risuNotEqual::');
   result = result.replace(/\{\{not_equal::/g, '{{risuNotEqual::');
 
   return result;
 }
 
-/** A Risu chat item's slice as offsets from the chat end (0 is the end); a null start is the first message. */
 export interface RisuChatRange {
   readonly start: number | null;
   readonly end: number;
@@ -365,7 +329,6 @@ export function translateRisuPromptBlocks(
   const blocks: PromptBlockDTO[] = [];
   const defaultsByBlockId: Record<string, Record<string, unknown>> = {};
 
-  // 1. Structural category blocks for toggle groups
   for (const group of toggleGroups) {
     const blockId = newUuid();
     const defaults: Record<string, unknown> = {};
@@ -391,7 +354,6 @@ export function translateRisuPromptBlocks(
     } as PromptBlockDTO);
   }
 
-  // 2. Structural category block for prompt assembly (if toggles exist)
   if (toggleGroups.length > 0) {
     blocks.push({
       id: newUuid(),
@@ -409,11 +371,9 @@ export function translateRisuPromptBlocks(
     } as PromptBlockDTO);
   }
 
-  // 3. Prompt template items
   let seenChat = false;
   let seenPersona = false;
   let chats = 0;
-  // Without a template Risu sends the whole chat.
   let chatRanges: RisuChatRange[] = [{ start: null, end: 0 }];
   if (Array.isArray(template)) {
     chatRanges = risuChatRanges(template);
@@ -434,7 +394,6 @@ export function translateRisuPromptBlocks(
         : null;
       const type2 = typeof item['type2'] === 'string' ? item['type2'] : 'normal';
       const enabled = type2 !== 'disabled' && item['enabled'] !== false;
-      // The host renders one history, so items between two chat items sit inside it where the earlier slice ends.
       const position = !seenChat ? 'pre_history' : chats < chatRanges.length ? 'in_history' : 'post_history';
       const depth = position === 'in_history' ? -chatRanges[chats - 1]!.end : 0;
 
@@ -473,13 +432,10 @@ export function translateRisuPromptBlocks(
           } as PromptBlockDTO);
         }
       } else if (type === 'persona') {
-        // innerFormat holds the item's own CBS code, so it needs the same macro
-        // translation the plain path applies to `text`.
         const rawInner = typeof item['innerFormat'] === 'string' && item['innerFormat'].trim().length > 0 ? item['innerFormat'] : null;
         const personaContent = rawInner
           ? transformPresetTemplate(rawInner.includes('{{slot}}') ? rawInner.replace('{{slot}}', '{{persona}}') : rawInner)
           : (text || '{{persona}}');
-        // Host structural markers ignore content, including wrappers and placement gates.
         const personaMarker: PromptBlockDTO['marker'] = !seenPersona && personaContent === '{{persona}}'
           ? 'persona_description'
           : null;
@@ -525,7 +481,6 @@ export function translateRisuPromptBlocks(
           enabled,
           position,
           depth,
-          // Normal Risu lore uses the host's before bucket; position and depth place that bucket.
           marker: 'world_info_before',
           content: text,
           isLocked: false,
@@ -535,9 +490,8 @@ export function translateRisuPromptBlocks(
         } as PromptBlockDTO);
       } else if (type === 'authornote') {
         const rawInner = typeof item['innerFormat'] === 'string' && item['innerFormat'].trim().length > 0 ? item['innerFormat'] : null;
-        // {{authornote}} is the slot name Risu and LumiRealm's own evaluator use;
-        // neither it nor {{authors_note}} is registered in the host macro
-        // registry, so this slot needs a host macro to resolve.
+        // The host macro registry has neither {{authornote}} nor {{authors_note}}, so this slot needs a
+        // registered macro.
         const anContent = rawInner
           ? transformPresetTemplate(rawInner.includes('{{slot}}') ? rawInner.replace('{{slot}}', '{{authornote}}') : rawInner)
           : (text || '{{authornote}}');
@@ -601,7 +555,6 @@ export function translateRisuPromptBlocks(
           group: null,
         } as PromptBlockDTO);
       } else if (type === 'postEverything') {
-        // End-injected prompts marker in Risu; do not prematurely override chat history.
       } else {
         blocks.push({
           id: newUuid(),
@@ -644,7 +597,6 @@ export function translateRisuPromptBlocks(
 export interface TranslatedRisuPreset {
   readonly preset: UserPresetCreateDTO;
   readonly regexScripts: RegexScriptCreateDTO[];
-  /** Rules that need the card at-action runtime, which a preset row cannot reach. */
   readonly skippedRegex: readonly AtAtAction[];
 }
 

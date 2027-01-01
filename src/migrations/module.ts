@@ -1,6 +1,3 @@
-// Per-version module migration registry. Steps walked sequentially, persist
-// after each apply for resumability.
-
 import type { ModuleEnvelope } from '../state/modules/modules-store.js';
 import { unprefixCssInStyleBlocks } from '../core/mappers/html-classes.js';
 import { replaceStringHasPerMessageMacro } from '../core/mappers/regex.js';
@@ -26,14 +23,10 @@ interface LiveModuleWorldBookEntry {
 }
 
 export interface ModuleMigrationDeps {
-  // Replacement-first refresh for every attached character. Stale rows are
-  // removed only after the new projection is verified live.
   refreshArtifactsForAttached: (moduleId: string) => Promise<number>;
   repairRegexBindingsForAttached: (
     moduleId: string,
   ) => Promise<{ repaired: number; refreshed: number }>;
-  // In-place patches per row, scoped to rows whose metadata._risu.module_id
-  // matches.
   applyModuleRegexReplaceStringTransform: (
     moduleId: string,
     transform: (replaceString: string) => string,
@@ -98,11 +91,6 @@ export type ModuleMigrationResult =
     }
   | { kind: 'failed'; moduleId: string; from: number; to: number; error: string; partialAt?: number };
 
-// v5: pre-fix uploads projected regex with name='rule_N' (instead of Risu's
-// `comment` field), prefixed with [ModuleName], and didn't strip <move_top> /
-// <order N> brackets from flag (causing Lumi to reject those rules entirely).
-// Detach + reattach every attached character so regex artifacts pick up the
-// new projection shape.
 async function applyV5RefreshAttachedRegex(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
@@ -170,8 +158,6 @@ async function applyV6StripStylePrefixInPlace(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
 ): Promise<ModuleMigrationStepResult> {
-  // Preserves user disable + edits by patching only replace_string on rows
-  // where the transform actually changes the content.
   const result = await deps.applyModuleRegexReplaceStringTransform(
     args.env.id,
     unprefixCssInStyleBlocks,
@@ -190,10 +176,6 @@ async function applyV7FixPhaseMapPlacement(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
 ): Promise<ModuleMigrationStepResult> {
-  // editprocess: drop world_info (Risu chat-history-only scope). edittrans:
-  // disable (no Lumi translation pipeline). editdisplay: add user_input
-  // placement (the pre-fix module mapping was ai_output-only, but Risu runs
-  // editdisplay on every rendered message regardless of role).
   const result = await deps.applyModuleRegexRowPatch(args.env.id, (row) => {
     const meta = row['metadata'] as { _risu?: { source_type?: unknown } } | undefined;
     const phase = meta?._risu?.source_type;
@@ -238,10 +220,6 @@ async function applyV8FixEscapedPerMessageGate(
   args: ModuleMigrationStepArgs,
   deps: ModuleMigrationDeps,
 ): Promise<ModuleMigrationStepResult> {
-  // Module-installed rows the projector previously set to 'escaped' but whose
-  // replace_string carries a per-message {{chat_index}} gate render flakily
-  // ('escaped' pre-resolves chat-wide). Re-route only those to 'after', in
-  // place, so user disable + edits survive.
   const result = await deps.applyModuleRegexRowPatch(args.env.id, (row) => {
     if (row['substitute_macros'] !== 'escaped') return null;
     const rs = row['replace_string'];
@@ -540,8 +518,8 @@ export const MODULE_MIGRATIONS: readonly ModuleMigrationStep[] = [
     touches: ['regex_scripts_attached_chars', 'regex_scripts_global'],
     apply: applyV18StripLegacyIslandWrappers,
   },
-  // v18 shipped with a scalar target gate; live rows carry target as an
-  // array, so the step stamped without patching. Corrected re-run.
+  // v18 compared target as a scalar while live rows hold an array, so it was stamped without patching
+  // anything.
   {
     version: 19,
     description:

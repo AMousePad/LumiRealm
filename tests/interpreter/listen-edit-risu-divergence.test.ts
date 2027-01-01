@@ -4,8 +4,6 @@ import { divergenceLuaScriptNS, makeLuaDivergenceHost } from '../helpers/lua-ris
 
 const divergence = test;
 
-// RisuAI e565563a288ebe4c65b6099a1645ba477d1c84b4: runLuaEditTrigger and runScripted.
-// Runtime callback errors are caught inside runScripted; chunk compilation errors reach the outer chain catch.
 async function runChain(
   codes: string[], mode: ListenEditMode = 'editOutput',
   input: string | { role: string; content: string }[] = 'Input',

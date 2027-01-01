@@ -4,13 +4,6 @@ import {
   prependCssToBgHtml,
 } from "../../src/core/mappers/font-hoist.js";
 
-// Font-hoist extracts `@font-face` and `@import` at-rules from
-// regex-rule replace_string `<style>` blocks so the bg-html pipeline can
-// propagate them globally. Without this, fonts declared in one rule's
-// island shadow aren't available in a sibling rule's island shadow —
-// which is what made a card's status-panel labels overflow when its
-// custom font failed to load in a sibling rule's island.
-
 describe("extractGlobalFontDeclarations", () => {
   test("empty input → empty string", () => {
     expect(extractGlobalFontDeclarations([])).toBe("");
@@ -63,7 +56,6 @@ describe("extractGlobalFontDeclarations", () => {
       `<style>${decl}</style>`,
       `<style>${decl}</style>`,
     ]);
-    // Only one copy of the declaration (dedup by normalized whitespace).
     const matches = out.match(/@font-face/g) ?? [];
     expect(matches.length).toBe(1);
   });
@@ -82,9 +74,6 @@ describe("extractGlobalFontDeclarations", () => {
   });
 
   test("@font-face with internal braces in src URL — not fractured", () => {
-    // `url("...")` shouldn't fool the brace matcher — the content is
-    // string-quoted. (Real-world `url(data:...,...)` can contain
-    // semicolons but not braces; defensive test.)
     const html =
       `<style>` +
       `@font-face { font-family: "X"; src: url("a.ttf"); font-display: swap; }` +
@@ -104,7 +93,6 @@ describe("extractGlobalFontDeclarations", () => {
     const out = extractGlobalFontDeclarations([html]);
     expect(out).toContain('font-family: "A"');
     expect(out).toContain('font-family: "B"');
-    // Style rule NOT hoisted.
     expect(out).not.toContain("color: red");
   });
 
@@ -143,9 +131,7 @@ describe("prependCssToBgHtml", () => {
     const bg = `<style>.foo { color: red; }</style><div></div>`;
     const out = prependCssToBgHtml(bg, `@font-face { font-family: "X"; }`);
     expect(out).toContain("@font-face");
-    // Existing rule preserved.
     expect(out).toContain(".foo { color: red; }");
-    // Hoisted comes BEFORE existing rule (so font registers first).
     const hoistedAt = out!.indexOf("@font-face");
     const fooAt = out!.indexOf(".foo");
     expect(hoistedAt).toBeGreaterThan(0);
@@ -164,9 +150,6 @@ describe("prependCssToBgHtml", () => {
     const bg = `<style>.foo { color: red; }</style>`;
     const css = `@font-face { font-family: "X"; }`;
     const once = prependCssToBgHtml(bg, css);
-    // Calling again would inject AGAIN — caller is responsible for
-    // computing hoisted CSS once at translate time. The test just
-    // documents that this function is a pure prepender.
     const twice = prependCssToBgHtml(once, css);
     const occurrences = (twice!.match(/@font-face/g) ?? []).length;
     expect(occurrences).toBe(2);

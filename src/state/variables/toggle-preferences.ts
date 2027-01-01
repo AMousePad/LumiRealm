@@ -50,13 +50,6 @@ export async function initializeTogglePreferences(userId: string, legacy: Record
   });
 }
 
-/**
- * Collect the chat-scoped ("legacy") globals the effective-global overlay starts
- * from: every host global (chat metadata `macro_variables.global`) plus any
- * `toggle_*` value that only exists in the host local map or in the host
- * preset prompt-variable snapshot. Shared by the macro interceptor and by the
- * Spindle compatibility macros so both read one definition of "legacy".
- */
 export function collectLegacyGlobals(sources: {
   readonly global?: unknown;
   readonly local?: unknown;
@@ -78,13 +71,8 @@ export function collectLegacyGlobals(sources: {
   return out;
 }
 
-/**
- * Overlay the toggle stores on the legacy globals, lowest precedence first:
- * preset variables the host resolved for the chat, then the chat globals, then
- * the persisted per-user preferences. Preferences are the only source that can
- * hide a legacy toggle, so deleting one cannot resurrect an old chat value, and
- * a key no store defines stays missing.
- */
+// Lowest precedence first: preset variables, chat globals, saved preferences. Preferences also hide older
+// values, so deleting a toggle cannot bring one back.
 export function mergeEffectiveGlobals<T extends string | null>(
   legacy: Record<string, T>,
   preferences: Record<string, string> | null,
@@ -100,7 +88,6 @@ export function mergeEffectiveGlobals<T extends string | null>(
   };
 }
 
-/** Uncached read of the persisted preferences. `null` = never initialized. */
 export async function readTogglePreferences(userId: string): Promise<Record<string, string> | null> {
   return exclusive(userId, () => read(userId));
 }

@@ -1,6 +1,3 @@
-// Pure shape-conversion: Risu module body → Lumi world_book / regex_script wire shapes.
-// Synchronous + side-effect-free.
-
 import type {
   ModuleLorebookEntry,
   PendingRegexScriptMsg,
@@ -68,10 +65,6 @@ function readModuleRegexSourceRow(
     : null;
 }
 
-/**
- * Restores host row ids to module source order after import. Host list order
- * may differ from source order because Risu order flags change sort_order.
- */
 export function recoverModuleRegexScriptIds(
   moduleId: string,
   projectedRows: readonly ModuleRegexIdentityRow[],
@@ -168,8 +161,6 @@ export function projectModuleLorebookEntries(
 export function projectModuleRegexEntries(
   moduleId: string,
   moduleName: string,
-  // `null` projects global scope: one row set that fires on every character,
-  // instead of N per-character copies.
   characterId: string | null,
   raw: readonly unknown[] | undefined,
   idGen: () => string,
@@ -312,8 +303,6 @@ export function projectModuleRegexEntries(
   return out;
 }
 
-// Mirrors RISU_PHASE_MAP from the character regex mapper. editinput max_depth=0
-// is enforced at the call site, not here.
 export function riskCustomScriptTypeToLumi(t: string): {
   placement: readonly string[];
   target: 'prompt' | 'response' | 'display';
@@ -323,7 +312,6 @@ export function riskCustomScriptTypeToLumi(t: string): {
     case 'editinput':
       return { placement: ['user_input'], target: 'prompt', disabled: false };
     case 'editprocess':
-      // Chat history loop only, never world_info.
       return {
         placement: ['user_input', 'ai_output'],
         target: 'prompt',
@@ -332,13 +320,11 @@ export function riskCustomScriptTypeToLumi(t: string): {
     case 'editoutput':
       return { placement: ['ai_output'], target: 'response', disabled: false };
     case 'edittrans':
-      // Lumi has no translation pipeline that fans through regex_scripts.
       return { placement: ['ai_output', 'user_input'], target: 'display', disabled: true };
     case 'disabled':
       return { placement: ['ai_output', 'user_input'], target: 'display', disabled: true };
     case 'editdisplay':
     default:
-      // Risu runs editdisplay on every rendered message regardless of role.
       return { placement: ['ai_output', 'user_input'], target: 'display', disabled: false };
   }
 }

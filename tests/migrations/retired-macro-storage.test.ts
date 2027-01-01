@@ -22,7 +22,6 @@ function harness(options: { failStandalone?: boolean } = {}): Harness {
   const data: Record<string, unknown> = {
     "lumirealm/migration-state.json": {
       ...EMPTY_MIGRATION_STATE,
-      // The earlier incomplete rollout marker must not suppress v2.
       macros_unprefixed: true,
     },
   };

@@ -11,9 +11,7 @@ const META_LINK_TITLE_BASE_RE = /<\/?(?:meta|title|base|link)\b[^>]*>/gi;
 const TITLE_BLOCK_RE = /<title\b[^>]*>[\s\S]*?<\/title\s*>/gi;
 const LEADING_WS_RE = /^\s+/;
 
-// Lumi shadow-islands depth-zero block wrappers from this set. A fragment
-// leading with <style> instead gets head-routed by DOMPurify and dropped
-// (CSS lost), which is why the wrap below exists.
+// The host isolates only these wrappers. DOMPurify moves a leading <style> into the head and drops it.
 const STRATEGY1_BLOCK_TAGS_RE = /^<(?:div|section|article|aside|nav|main|header|footer|form|fieldset|figure|details)\b/i;
 
 export const STYLE_WRAP_OPEN = '<div data-lr-style-wrap class="not-island-prose">';
@@ -24,16 +22,16 @@ function firstNonCommentElementIsBlockWrapper(html: string): boolean {
   const n = html.length;
   while (i < n) {
     const ch = html.charCodeAt(i);
-    if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d || ch === 0x0c) { // whitespace
+    if (ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d || ch === 0x0c) {
       i++;
       continue;
     }
-    if (ch === 0x3c /* < */ && // HTML comment
-        html.charCodeAt(i + 1) === 0x21 /* ! */ &&
-        html.charCodeAt(i + 2) === 0x2d /* - */ &&
-        html.charCodeAt(i + 3) === 0x2d /* - */) {
+    if (ch === 0x3c &&
+        html.charCodeAt(i + 1) === 0x21 &&
+        html.charCodeAt(i + 2) === 0x2d &&
+        html.charCodeAt(i + 3) === 0x2d ) {
       const close = html.indexOf('-->', i + 4);
-      if (close < 0) return false; // malformed, caller wraps if it has style
+      if (close < 0) return false;
       i = close + 3;
       continue;
     }
@@ -53,11 +51,10 @@ export function stripDocBoundaries(html: string): string {
 
   out = out.replace(BODY_TAG_RE, '');
 
-  // Lift style blocks out of head, drop everything else inside.
   out = out.replace(HEAD_BLOCK_RE, (_match, headContent: string) => {
     const titleScrubbed = headContent.replace(TITLE_BLOCK_RE, '');
     const styles: string[] = [];
-    STYLE_INNER_RE.lastIndex = 0; // global flag persists between calls
+    STYLE_INNER_RE.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = STYLE_INNER_RE.exec(titleScrubbed)) !== null) {
       styles.push(m[0]);
@@ -65,7 +62,6 @@ export function stripDocBoundaries(html: string): string {
     return styles.join('\n');
   });
 
-  // Stray boundary tags from malformed / unclosed <head> blocks.
   out = out.replace(HEAD_ORPHAN_RE, '');
   out = out.replace(META_LINK_TITLE_BASE_RE, '');
 

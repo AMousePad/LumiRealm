@@ -27,7 +27,6 @@ function carryRisuMarkup(body: HTMLElement): void {
   }
 }
 
-// Risu's DOMPurify attribute hook keeps only http links and opens them in a new tab.
 function restrictLinks(root: ParentNode): void {
   for (const link of Array.from(root.querySelectorAll('[href]'))) {
     if (!/^https?:\/\//.test(link.getAttribute('href') ?? '')) { link.removeAttribute('href'); continue; }

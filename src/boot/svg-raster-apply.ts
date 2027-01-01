@@ -56,7 +56,6 @@ export function createApplySvgRasterIndex(
   return async function applySvgRasterIndex(args): Promise<void> {
     const { characterId, imageIdByMarker, userId } = args;
 
-    // Wire format keys are strings, marker-substitution helper expects numeric.
     const markerToImageId: Record<number, string | null> = {};
     for (const [k, v] of Object.entries(imageIdByMarker)) {
       const n = Number.parseInt(k, 10);
@@ -91,7 +90,6 @@ export function createApplySvgRasterIndex(
       return;
     }
 
-    // Runtime DOM lifter handles fixed-position content post-render, so re-install all rules with no extension-managed partition.
     const lumiManaged = regexScriptsAfterSubstitution;
     if (lumiManaged.length > 0) {
       let characterName = characterId;
@@ -100,7 +98,7 @@ export function createApplySvgRasterIndex(
         if (ch && typeof (ch as { name?: unknown }).name === 'string') {
           characterName = (ch as { name: string }).name;
         }
-      } catch { /* falls back to id */ }
+      } catch { }
       log.info(
         `applySvgRasterIndex: re-dispatching install_regex_scripts char=${characterId} ` +
           `count=${lumiManaged.length} (post-SVG-substitution)`,

@@ -21,11 +21,9 @@ export interface UploadFlowDeps {
 export interface UploadFlowKind {
   readonly name: string;
   readonly accept: readonly string[];
-  /** The backend can stop this kind of import after the upload has finished. */
   readonly serverCancel: boolean;
   metadata?(file: File): Record<string, string>;
   request(uploadId: string, fileName: string): FrontendToBackend;
-  /** What to do when the server stays silent after the upload. */
   readonly silence: { readonly ms: number; readonly message: string };
 }
 
@@ -33,7 +31,6 @@ export interface UploadFlow {
   isRunning(): boolean;
   pick(): Promise<void>;
   handleBackendMessage(msg: BackendToFrontend): void;
-  /** Call when the shared lock changes. */
   onLockChange(): void;
   destroy(): void;
 }
@@ -43,12 +40,10 @@ type Phase =
   | { readonly name: 'uploading'; readonly job: UploadJob }
   | { readonly name: 'server'; readonly uploadId: string }
   | { readonly name: 'cancelling' }
-  /** The user stopped waiting. A late answer is still shown. */
   | { readonly name: 'abandoned' };
 
 const IDLE: Phase = { name: 'idle' };
 
-/** One file import: pick, resumable upload, then the backend's own progress. */
 export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): UploadFlow {
   const { log, setStatus } = deps;
   let phase: Phase = IDLE;
@@ -99,7 +94,6 @@ export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): Up
     deps.sendToBackend({ type: 'cancel_module_import', uploadId, stagedUpload: true });
   }
 
-  /** Returns true when the backend still has to confirm the cancel. */
   function cancel(): boolean | void {
     log.info(`library: cancel ${kind.name} import phase=${phase.name}`);
     if (phase.name === 'uploading') {
@@ -168,7 +162,6 @@ export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): Up
       if (file && resting()) begin(file);
     },
     handleBackendMessage(msg) {
-      // The server cannot know a file that is still being sent, so that would be an import from another tab.
       if (msg.type !== 'import_progress' || phase.name === 'idle' || phase.name === 'uploading') return;
       if (importId && msg.importId && msg.importId !== importId) return;
       stopWaiting();

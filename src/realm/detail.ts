@@ -6,7 +6,6 @@ import type { RealmCard } from './messages.js';
 
 export interface DetailState {
   readonly downloading: boolean;
-  /** Label of another feature's running task, or null. */
   readonly waitingFor: string | null;
 }
 
@@ -53,7 +52,6 @@ export function createDetail(card: RealmCard, actions: { back(): void; share(): 
     focus: () => back.focus({ preventScroll: true }),
     update({ downloading, waitingFor }) {
       setButtonBusy(importButton, downloading ? 'Downloading…' : 'Import to Lumiverse', downloading, downloading || waitingFor !== null);
-      // The busy lock can outlast a failed download, so focus waits until the button works again.
       if (downloading) refocusImport = true;
       else if (refocusImport && waitingFor === null) {
         refocusImport = false;

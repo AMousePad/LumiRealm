@@ -9,11 +9,6 @@ import { DEFAULT_SETTINGS } from '../../src/state/settings/settings-store.js';
 import { resetMacroInterceptorCache } from '../../src/state/chat/macro-interceptor-cache.js';
 import { resetListenEditPreloadCache } from '../../src/interpreter/listenedit-preload.js';
 
-// Interceptor overrun report: the host abandons a whole interceptor once its
-// wall-clock budget passes and keeps the pre-interceptor messages, so an
-// overrun ships an un-mutated prompt behind one console error. These tests pin
-// the stage report that names which stage ate the budget.
-
 let interceptor: ((messages: unknown[], context: unknown) => Promise<unknown>) | null = null;
 
 function setupSpindle(): void {

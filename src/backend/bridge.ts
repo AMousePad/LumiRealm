@@ -24,13 +24,10 @@ function sendBridgeStatus(user: string, status: BridgeStatusBroadcast): void {
   }
 }
 
-// One phone-line handler per account answers describe, system_prompt,
-// check_write and the module_envelope surface for LumiAgent.
 export function createBridge(deps: BridgeDeps): { readonly activate: (user: string) => void } {
   const accounts = new Set<string>();
   const pendingProbes = new Set<string>();
 
-  // Permission changes have no caller. Probe on each account's next host callback.
   subscribeToMissingChanges(() => {
     for (const user of accounts) pendingProbes.add(user);
   });

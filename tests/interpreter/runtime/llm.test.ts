@@ -31,7 +31,6 @@ describe('runLLM', () => {
     const out = await runLLM(api, NO_ROUTING, 'hello', 'model');
     expect(out).toBe('reply');
     expect((captured as { messages: unknown[] }).messages).toEqual([{ role: 'user', content: 'hello' }]);
-    // Default channel: no submodel routing applied
     expect((captured as Record<string, unknown>).connectionId).toBeUndefined();
     expect((captured as Record<string, unknown>).model).toBeUndefined();
   });
@@ -138,8 +137,6 @@ describe('parseLuaPromptArg', () => {
   });
 
   test('coerces non-string input via toStr', () => {
-    // Number 42 → toStr → '42' → JSON.parse('42') = number 42 (parsed)
-    // → not string, not array → JSON.stringify(42) = '42'
     const r = parseLuaPromptArg(42);
     expect(r).toEqual([{ role: 'user', content: '42' }]);
   });

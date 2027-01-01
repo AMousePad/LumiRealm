@@ -143,10 +143,7 @@ describe('splitString', () => {
   });
 
   test('non-regex when kind absent — literal string match', () => {
-    // Without kind=regex, '\\d' is the literal 2-char string '\d'.
-    // 'a\db'.split('\d') splits ON the literal sequence.
     expect(splitString('a\\db', '\\d')).toEqual(['a', 'b']);
-    // Same delimiter against text WITHOUT a literal `\d` → single element.
     expect(splitString('abc', '\\d')).toEqual(['abc']);
   });
 

@@ -3,8 +3,6 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 import { currentUserId } from '../interpreter/runtime/als.js';
 import { logStore } from '../log/store.js';
 
-// Outside an event's user frame the entry is system-tagged (null) instead of
-// being attributed to whichever user was active last.
 export function logUid(): string | null {
   return currentUserId() ?? null;
 }

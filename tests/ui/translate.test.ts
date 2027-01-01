@@ -7,7 +7,6 @@ import { installDom, LOG } from './chat-harness.js';
 type Translation = typeof import('./translate-entry.js');
 type Reply = { status: number; body: string } | 'offline';
 
-// The translator remembers failures and rate limits for the whole page, so each test loads its own copy.
 let bundle: string;
 beforeAll(async () => {
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, 'translate-entry.ts')], target: 'bun' });

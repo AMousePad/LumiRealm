@@ -19,7 +19,6 @@ export function createDisplayDelivery(deps: RuntimeConfigDeps & {
   // Edits and module invalidation replace the active card. Never retain its assets in a signature.
   const versions = new WeakMap<ActiveCard, number>();
   let nextCard = 0, sequence = 0;
-  // User preferences cross chat boundaries, so a different chat breaks a run of identical broadcasts.
   const last = new Map<string, Omit<DisplayUpdate, 'configVersion'>>();
 
   function inputs(active: ActiveCard, togglePreferences: RuntimeConfig['togglePreferences']) {

@@ -1,21 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { parseBgmCtrl } from '../../src/audio/bgm.js';
 
-// ─── Phase 8 — bgm marker parser tests ───────────────────────────────
-//
-// The DOM-walking observer in `setupBgmPlayer` needs a browser env to
-// test (Audio, MutationObserver, document). The load-bearing parser is
-// pure — pin it here so a corner-case marker format doesn't silently
-// stop matching a card.
-//
-// Risu source:
-//   const split = ctrlName.split('___');
-//   if (split[0] === 'bgm') {
-//     const volume = split[1] === 'auto' ? 0.5 : parseFloat(split[1]);
-//     ...
-//     bgmElement = new Audio(split[2]);
-//   }
-
 describe('parseBgmCtrl — Phase 8 BGM marker parser', () => {
   test('volume=auto → 0.5', () => {
     expect(parseBgmCtrl('bgm___auto___https://x.example/song.mp3'))
@@ -58,10 +43,7 @@ describe('parseBgmCtrl — Phase 8 BGM marker parser', () => {
   });
 
   test('does NOT split on extra "___" past the third (URL preserves)', () => {
-    // If a URL itself contains "___" (rare), Risu's `split('___')` and
-    // `split[2]` would truncate. Our impl matches Risu's behaviour
-    // verbatim — preserve the parity quirk.
     const parsed = parseBgmCtrl('bgm___auto___http://x___y');
-    expect(parsed?.url).toBe('http://x'); // Risu byte-for-byte
+    expect(parsed?.url).toBe('http://x');
   });
 });

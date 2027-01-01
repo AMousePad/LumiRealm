@@ -2,7 +2,6 @@ import type { AttachedModuleSummary, CardSummary, ModuleSummary, ViewerSourceRef
 import type { PanelDeps } from '../panel.js';
 import type { ModuleActions } from './actions.js';
 
-/** `cards` and `modules` are null until their first push arrives. */
 export interface LibraryState {
   cards: readonly CardSummary[] | null;
   modules: readonly ModuleSummary[] | null;

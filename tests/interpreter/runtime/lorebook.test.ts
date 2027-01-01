@@ -267,7 +267,6 @@ describe('lorebook with worldInfo unavailable', () => {
     await expect(api.createLorebook('n', 'k', 'c', 0)).rejects.toThrow('requires world book writes');
     await api.deleteLorebookByIndex(0);
     await api.setLorebookActivation(0, true);
-    // Cache untouched (still 3 entries)
     expect(cache.entries.length).toBe(3);
   });
 });

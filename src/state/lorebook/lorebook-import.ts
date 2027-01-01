@@ -38,7 +38,6 @@ export interface LorebookImporter {
 
 type LorebookImportResult = Extract<BackendToFrontend, { type: 'lorebook_import_result' }>;
 
-/** `remove` is set only for a book that this import created. */
 interface CreatedBook {
   remove: (() => Promise<unknown>) | null;
 }

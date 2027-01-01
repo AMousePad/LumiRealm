@@ -1,6 +1,3 @@
-// Async-context-pinned alternatives to module-global mutable state, so
-// concurrent dispatches for different users do not clobber each other.
-
 import { createAls } from './als-compat.js';
 
 export const userIdAls = createAls<string>();

@@ -9,21 +9,6 @@ import type { ScriptNS, DispatchData } from '../../src/interpreter/runtime/types
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
 
-// ─── Phase 6 — listenEdit orchestrator tests ─────────────────────────────
-//
-// Verifies:
-//   1. Filter — non-triggerlua triggers are skipped.
-//   2. Chain — output of trigger N feeds trigger N+1.
-//   3. JSON round-trip — string values survive JSON encode/decode through
-//      the Lua prelude's `callListenMain`.
-//   4. Per-trigger isolation — one bad hook doesn't kill siblings.
-//   5. No-op when no listenEdit hooks are registered.
-//
-// Tests run upstream Wasmoon via the lua-bridge without host
-// dependencies. HostApi is a minimal in-memory mock; listenEdit
-// hooks generally don't touch chat APIs (lowLevelAccess is hardcoded
-// false at edit-time in Risu).
-
 function makeMockHostApi(messages: HostMessage[] = []): HostApi {
   return {
     chat: {
@@ -45,8 +30,6 @@ function makeMockHostApi(messages: HostMessage[] = []): HostApi {
 function makeMockScriptNS(): ScriptNS {
   return {
     require: async (name: string) => {
-      // Provide the risu-compat / risu-compat-lua libraries the runtime
-      // expects. Both are referenced by makeRisuTriggerRuntime/runLua.
       if (name === 'risu-compat') return { makeRisuTriggerRuntime };
       if (name === 'risu-compat-lua') return { execute: luaExecute };
       throw new Error('mock require: unknown ' + name);
@@ -56,7 +39,6 @@ function makeMockScriptNS(): ScriptNS {
 
 const dispatchData: DispatchData = { characterId: 'c-test' };
 
-// Risu's runLuaEditTrigger preserves nullish results between scripts, after luaCodeWrapper threads listeners within each script.
 describe('listenEdit nullish script results', () => {
   async function runChain(mode: ListenEditMode, codes: string[], value: unknown) {
     const api = makeMockHostApi();
@@ -90,7 +72,6 @@ describe('listenEdit nullish script results', () => {
         `listenEdit('${mode}', function(id, v) return nil end)
          listenEdit('${mode}', function(id, v) return type(v) end)`,
       ], mode === 'editRequest' ? [{ role: 'user', content: 'Input' }] : 'Input');
-      // Only display listeners keep the last string.
       expect(result.output).toBe(mode === 'editDisplay' ? 'string' : 'nil');
     });
   }
@@ -216,13 +197,10 @@ end)
       dispatchData,
       makeMockScriptNS(),
     );
-    // First trigger appended ' OK'. Second threw — chain step dropped,
-    // value carried forward. Third appended ' AFTER'.
     expect(out).toBe('init OK AFTER');
   });
 
   test('hook for a different mode does not fire', async () => {
-    // Card registers an editInput hook but we run editDisplay.
     const triggers: ListenEditTrigger[] = [
       {
         source: { effect: [{ type: 'triggerlua' }] },
@@ -238,7 +216,7 @@ end)
       dispatchData,
       makeMockScriptNS(),
     );
-    expect(out).toBe('hello'); // editInput hook didn't fire on editDisplay
+    expect(out).toBe('hello');
   });
 
   test('meta is passed through and accessible inside hook', async () => {
@@ -292,10 +270,6 @@ end)
   });
 
   test('triggers without listenEdit hook are silent no-ops', async () => {
-    // The Lua chunk runs but never calls listenEdit. The prelude's
-    // editXxxFuncs arrays stay empty. callListenMain returns the
-    // original value unchanged (json.encode of input == json.encode of
-    // unmutated value).
     const triggers: ListenEditTrigger[] = [
       {
         source: { effect: [{ type: 'triggerlua' }] },

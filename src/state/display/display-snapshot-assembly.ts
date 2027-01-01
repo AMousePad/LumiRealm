@@ -34,8 +34,6 @@ function buildDisplayChatStateFromView(view: RisuChatView): DisplaySnapshot['cha
     if (lastUser && lastChar) break;
   }
   return {
-    // Evaluator context accepts Lumi's greeting-included frame and shifts it
-    // once. Preserve that frame while sourcing every field from this one view.
     messageCount: risuLen + 1,
     lastMessage: risuLen > 0 ? messages[risuLen - 1]!.content : '',
     lastUserMessage: lastUser,

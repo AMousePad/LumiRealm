@@ -83,9 +83,6 @@ function matchesRuntimeSource(
     );
 }
 
-/**
- * Direct port of RisuAI's pre-v2 lore update used before decorator parsing.
- */
 function migrateLegacyLoreContent(lore: LoreBook): string {
   const version = lore.bookVersion ?? 1;
   if (version >= 2) return lore.content;
@@ -104,9 +101,6 @@ type DecoratorHook = (
   args: readonly string[],
 ) => false | void;
 
-/**
- * Direct port of CCardLib.decorator.parse used by RisuAI.
- */
 function parseRisuDecorators(data: string, hook: DecoratorHook): void {
   const lines = data.trim().split('\n');
   let suspended = false;
@@ -130,10 +124,7 @@ function parseRisuDecorators(data: string, hook: DecoratorHook): void {
   }
 }
 
-/**
- * Port of RisuAI's lorebook placement callback. Non-placement cases retain
- * their return behavior because it controls @@@ fallback execution.
- */
+// Port of Risu's lorebook placement callback. Its return value controls whether an @@@ fallback runs.
 export function resolveRisuChatDepthPlacement(
   content: string,
 ): WorldInfoInterceptorPlacementDTO | null {
@@ -242,8 +233,6 @@ export function resolveRisuChatDepthPlacement(
     return {
       type: 'chat_depth',
       role,
-      // Negative reverse depths append. Positive infinity is represented by
-      // the largest accepted integer and still resolves to the first boundary.
       depth: depth === Number.POSITIVE_INFINITY
         ? Number.MAX_SAFE_INTEGER
         : Math.max(0, depth),
@@ -419,9 +408,6 @@ function resolveModuleRows(
   return plan.moduleRows.get(matches[0]!.resolvedId) ?? null;
 }
 
-/**
- * Resolve source-owned chat-depth placement without changing stored rows.
- */
 export function buildRisuWorldInfoChatPlacements(
   active: ActiveCard,
   entries: readonly WorldInfoInterceptorEntryDTO[],

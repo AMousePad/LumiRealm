@@ -22,7 +22,7 @@ import {
 import type { RisuPayload } from "../payload/types.js";
 
 
-const TRANSLATOR_VERSION = "0.1.0"; // M17-lite
+const TRANSLATOR_VERSION = "0.1.0";
 
 const RISU_SPEC_VERSION = "risu-1";
 
@@ -41,7 +41,6 @@ export interface TranslateCharxOptions {
   readonly emitRegex?: boolean;
   readonly emitTriggers?: boolean;
   readonly emitBgHtml?: boolean;
-  /** Existing-character authoring override, translated with the same SVG index as the card. */
   readonly backgroundHtmlOverride?: string | null;
 }
 
@@ -52,8 +51,6 @@ export function translateCharx(
   return translateFromCharxBundle(readCharx(bytes), opts);
 }
 
-// Synthesizes a CharxBundle from stored Risu source so we can re-run the
-// translator without keeping the original .charx bytes.
 export function translateFromStoredSource(
   source: { card: unknown; module: unknown | null },
   opts: TranslateCharxOptions = {},
@@ -78,8 +75,6 @@ export function translateFromStoredSource(
   return translateFromCharxBundle(bundle as ReturnType<typeof readCharx>, opts);
 }
 
-// Decode inline `data:` URIs in card.data.assets[] into ZIP-shaped entries so
-// the rest of the pipeline only sees `embeded://` references.
 const SYNTHETIC_DATA_URI_PREFIX = "__data_uri_";
 function expandInlineDataUriAssets(
   card: unknown,
@@ -126,7 +121,6 @@ export function translateFromCharxBundle(
   const uuid = opts.uuid ?? newUuid;
   const issues: { path: string; message: string }[] = [];
 
-  // ReadonlyMap is a compile-time view of the underlying mutable Map.
   expandInlineDataUriAssets(
     bundle.card,
     bundle.assets as Map<string, Uint8Array>,
@@ -190,7 +184,8 @@ export function translateFromCharxBundle(
         });
       }
     } catch (e) {
-      // Existing module validation is stricter than Risu's reader; rejection must not emit an empty replacement.
+      // Module validation is stricter than Risu's reader, so a rejected module must not become an empty
+      // replacement.
       if (e instanceof TranslationError) throw e;
       throw new TranslationError(
         "pipeline/module_parse",
@@ -201,9 +196,6 @@ export function translateFromCharxBundle(
   }
 
   const charBookEntriesRaw = extractCharacterBookEntries(charMap.extracted.characterBook, issues);
-  // Match Risu .charx import: when module.risum carries a lorebook, use ONLY
-  // that and discard character_book entries. For non-charx formats (PNG/JSON,
-  // no moduleEnvelope), use character_book.entries as before.
   const haveModuleLore = moduleLorebook.length > 0;
   const allLoreEntries: LoreBook[] = haveModuleLore
     ? [...moduleLorebook]
@@ -276,9 +268,6 @@ export function translateFromCharxBundle(
         now,
         uuid,
         origin: "module",
-        // Risu stores a card's own regexes in its embedded module.risum
-        // sidecar. They are still card-owned; attached modules use the
-        // separate module-artifact install path and carry a module_id.
         folder: regexFolder("CharX", charMap.character.name),
       })
     : { rows: [] as LumiRegexScript[], skipped: [] as AtAtAction[], issues: [] as { path: string; message: string }[] };
@@ -516,7 +505,6 @@ function filterValidTriggerScripts(
   return out;
 }
 
-// Mirrors Risu icon-hoist: find {type:'icon',name:'main'}, last match wins.
 export function pickPreferredAvatar<T>(
   card: unknown,
   assets: ReadonlyMap<string, T>,
@@ -609,7 +597,7 @@ function detectMacrosInText(c: { description: string; personality: string; scena
     const i = t.indexOf("{");
     if (i >= 0 && i + 1 < t.length) {
       const next = t.charCodeAt(i + 1);
-      if (next !== 0x7b /* { */ && next !== 0x20 /* space */ && next !== 0x0a /* \n */) return true;
+      if (next !== 0x7b && next !== 0x20 && next !== 0x0a ) return true;
     }
   }
   return false;

@@ -10,7 +10,6 @@ import {
 
 const USER = 'u1';
 const RULE_NAMES = ['tag alpha', 'tag beta', 'tag gamma'];
-// Risu's translation phase has no host equivalent, so this rule imports disabled on its own.
 const REGEX = [...SYNTHETIC_REGEX, { comment: 'tag delta', in: '<delta>', out: '', type: 'edittrans', ableFlag: false }];
 
 async function importTwoPresets(store: RegexStore = makeRegexStore()) {

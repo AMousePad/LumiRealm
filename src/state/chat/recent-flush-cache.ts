@@ -1,5 +1,3 @@
-// Holds the post-saveVars var map so the next listenEdit preload skips the chat.metadata.getMetadata IPC. Entries live until invalidateRecentFlush, LRU-capped by chat count.
-
 const MAX_CHATS = 100;
 const cache = new Map<string, Record<string, string | null>>();
 

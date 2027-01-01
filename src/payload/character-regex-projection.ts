@@ -7,7 +7,6 @@ export type ProjectedCharacterRegexScript = StoredRegexScript & {
 
 export const INVALID_SOURCE_REGEX_KEY = '_lr_invalid_source_regex';
 
-// Same never-match pattern the translator emits for divider rows.
 const NEVER_MATCH_PATTERN = '(?!)';
 const SAFE_FLAGS = 'g';
 
@@ -39,12 +38,8 @@ export function hostRegexCompileError(
   }
 }
 
-/**
- * Cards ship rules that no engine can compile (Risu swallows the error, so
- * authors never notice). The host rejects them on create, which would fail the
- * whole install and pin the character below the failing migration forever.
- * Park them as visible, disabled, never-matching rows instead of dropping them.
- */
+// The host rejects patterns that no engine compiles, which would fail the whole install on every retry. They
+// are kept as disabled rows that never match.
 export function neutralizeUncompilableRegex(
   row: ProjectedCharacterRegexScript,
 ): { readonly row: ProjectedCharacterRegexScript; readonly error: string | null } {
@@ -70,10 +65,6 @@ export function neutralizeUncompilableRegex(
   };
 }
 
-/**
- * Rebinds translator-generated character rows to the real Lumiverse character.
- * Fresh import and in-place re-translation must use the same projection.
- */
 export function projectCharacterRegexScripts(
   rows: readonly LumiRegexScript[],
   characterId: string,

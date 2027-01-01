@@ -10,7 +10,6 @@ export const quietLog = { info() {}, warn() {}, error() {}, debug() {}, trace() 
 export const confirms: string[] = [];
 export const answer = { confirm: true };
 
-/** Installs a page with only the globals the panel is allowed to rely on. */
 export function usePage(): void {
   const saved = new Map<string, PropertyDescriptor | undefined>();
   let win: Window;

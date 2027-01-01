@@ -7,8 +7,6 @@ import {
 } from "../../../src/core/mappers/html-classes.js";
 import { BG_CSS_SCOPE } from "../../../src/bghtml/mount.js";
 
-// ─── Class token rewriter ────────────────────────────────────────────
-
 describe("rewriteClassValue", () => {
   test("prefixes simple class", () => {
     expect(rewriteClassValue("foo")).toBe("x-risu-foo");
@@ -19,12 +17,10 @@ describe("rewriteClassValue", () => {
   });
 
   test("preserves hljs-* tokens (code highlighting carve-out)", () => {
-    // Risu: `if (v.startsWith('hljs')) return v;`
     expect(rewriteClassValue("hljs-keyword foo")).toBe("hljs-keyword x-risu-foo");
   });
 
   test("idempotent on already-prefixed x-risu-* tokens", () => {
-    // Risu: `if (v.startsWith('x-risu-')) return v;`
     expect(rewriteClassValue("x-risu-foo bar")).toBe("x-risu-foo x-risu-bar");
   });
 
@@ -36,8 +32,6 @@ describe("rewriteClassValue", () => {
     expect(rewriteClassValue("")).toBe("");
   });
 });
-
-// ─── HTML-level class attribute rewriter ─────────────────────────────
 
 describe("rewriteHtmlClasses", () => {
   test("rewrites a single class attribute", () => {
@@ -61,8 +55,6 @@ describe("rewriteHtmlClasses", () => {
   });
 
   test("preserves hljs and hljs-* tokens inside class attr", () => {
-    // Risu uses `.startsWith('hljs')` (no dash) so
-    // BOTH `hljs` (bare) and `hljs-keyword` are carved out.
     const input = '<code class="hljs hljs-keyword foo">x</code>';
     expect(rewriteHtmlClasses(input)).toBe(
       '<code class="hljs hljs-keyword x-risu-foo">x</code>',
@@ -82,11 +74,8 @@ describe("rewriteHtmlClasses", () => {
   });
 });
 
-// ─── CSS rewriter — happy path ───────────────────────────────────────
-
 describe("rewriteCss — single simple rule", () => {
   test("prefixes class selector + adds .chattext scope", () => {
-    // Risu: walkClasses renames + `.chattext ` prefix.
     const out = rewriteCss(".foo { color: red }");
     expect(out).toContain(".chattext .x-risu-foo");
     expect(out).toContain("color: red");
@@ -119,8 +108,6 @@ describe("rewriteCss — single simple rule", () => {
   });
 });
 
-// ─── CSS rewriter — universal selectors (divergence from Risu) ───────
-
 describe("rewriteCss with the document-mounted background scope", () => {
   const scope = BG_CSS_SCOPE;
 
@@ -148,7 +135,6 @@ describe("rewriteCss with the document-mounted background scope", () => {
 describe("rewriteCss — universal → :host rewrite", () => {
   test("body { ... } → :host { ... }", () => {
     const out = rewriteCss("body { background: red }");
-    // Should NOT be prefixed with .chattext — :host owns the root.
     expect(out).toContain(":host");
     expect(out).not.toContain(".chattext :host");
     expect(out).not.toContain(".chattext body");
@@ -172,13 +158,11 @@ describe("rewriteCss — universal → :host rewrite", () => {
   test("body > .foo → :host > .x-risu-foo", () => {
     const out = rewriteCss("body > .foo { color: red }");
     expect(out).toContain(":host > .x-risu-foo");
-    // Must NOT re-prefix — :host lead should suppress scope prefix.
     expect(out).not.toContain(".chattext :host");
   });
 
   test("body.dark → :host.dark (class gets rewritten too)", () => {
     const out = rewriteCss("body.dark { color: red }");
-    // body is replaced with :host; .dark becomes .x-risu-dark.
     expect(out).toContain(":host.x-risu-dark");
   });
 
@@ -196,11 +180,6 @@ describe("rewriteCss — rewriteClassNames opt-out", () => {
     expect(out).not.toMatch(/\.image-container[\s{]/);
   });
   test("rewriteClassNames=false preserves original class tokens", () => {
-    // Chat-scope injection path: selectors must target unprefixed classes
-    // emitted by display-regex replace_strings. Evidence for the need:
-    // a real card's ASSET rule produces `<div class="image-container">`
-    // in message content; chat-scope CSS with `.x-risu-image-container`
-    // would never match, sizing the div 0×0 (invisible).
     const out = rewriteCss(".image-container { height: 25em }", {
       rewriteClassNames: false,
       scopePrefix: "[data-message-id] ",
@@ -217,13 +196,9 @@ describe("rewriteCss — rewriteClassNames opt-out", () => {
     expect(out).toContain(".foo");
     expect(out).toContain(".bar");
     expect(out).not.toContain("x-risu-");
-    // Universal rewrite still fires (body/html → :host) because that opt
-    // is independent.
     expect(out).toContain(":host");
   });
 });
-
-// ─── CSS rewriter — at-rules ─────────────────────────────────────────
 
 describe("rewriteCss — at-rule handling", () => {
   test("@media block recurses", () => {
@@ -241,10 +216,8 @@ describe("rewriteCss — at-rule handling", () => {
   test("@keyframes inner selectors NOT rewritten", () => {
     const out = rewriteCss("@keyframes spin { 0% { opacity: 0 } 100% { opacity: 1 } }");
     expect(out).toContain("@keyframes spin");
-    // 0% / 100% should survive verbatim.
     expect(out).toContain("0%");
     expect(out).toContain("100%");
-    // Must NOT rewrite to `.chattext 0%` — that would be invalid.
     expect(out).not.toContain(".chattext 0%");
   });
 
@@ -263,30 +236,20 @@ describe("rewriteCss — at-rule handling", () => {
   });
 
   test("@font-face declarations are NOT rewritten as selectors (regression: 2026-05-02)", () => {
-    // `parseAtRule` previously recursed into the @font-face body via
-    // the general `parseBlock` path. That made the serializer treat
-    // `font-family: "Distrela"` as a selector and, with chat-scope
-    // active, emit `[data-message-id] font-family: "Distrela" {}`,
-    // breaking the declaration. Verified live against a real card's bg_html output.
     const css =
       `@font-face {
         font-family: "Distrela";
         src: url("d.ttf");
       }`;
     const out = rewriteCss(css, { scopePrefix: "[data-message-id] " });
-    // Body must NOT be wrapped in chat-scope selector + braces.
     expect(out).not.toContain("[data-message-id] font-family");
     expect(out).not.toContain("[data-message-id] src:");
-    // Declarations must survive intact.
     expect(out).toContain('font-family: "Distrela"');
     expect(out).toContain("src: url(");
     expect(out).toContain("d.ttf");
   });
 
   test("@font-face declarations also preserved with .chattext class-prefix path", () => {
-    // The shadow-mounted bg-host path uses class-prefix rewriting +
-    // `.chattext` ancestor scope. Same regression mechanism: parsing
-    // declarations as nested rules.
     const css =
       `@font-face {
         font-family: "Distrela";
@@ -302,7 +265,6 @@ describe("rewriteCss — at-rule handling", () => {
   });
 
   test("@page / @property declaration at-rules also preserved verbatim", () => {
-    // Same parser path; declaration-form at-rules generally.
     const out = rewriteCss(
       `@property --foo { syntax: "<color>"; initial-value: red; inherits: false; }`,
       { scopePrefix: "[data-message-id] " },
@@ -314,7 +276,6 @@ describe("rewriteCss — at-rule handling", () => {
   });
 
   test("@import url(https://...) preserved", () => {
-    // Google Fonts etc. survive.
     const out = rewriteCss("@import url('https://fonts.googleapis.com/css2?family=Orbitron');");
     expect(out).toContain("https://fonts.googleapis.com/css2");
   });
@@ -330,8 +291,6 @@ describe("rewriteCss — at-rule handling", () => {
     expect(out).toContain("data:,");
   });
 });
-
-// ─── CSS rewriter — edge cases ───────────────────────────────────────
 
 describe("rewriteCss — edge cases", () => {
   test("preserves comments", () => {
@@ -356,14 +315,10 @@ describe("rewriteCss — edge cases", () => {
 
   test("paren-delimited commas inside :is() / :where()", () => {
     const out = rewriteCss(":is(.foo, .bar) { color: red }");
-    // The inner comma shouldn't split the selector list.
-    // :is is a pseudo-class; we rewrite the classes inside it.
     expect(out).toContain(":is(.x-risu-foo, .x-risu-bar)");
   });
 
   test("id selector: NOT renamed, but scope prepended", () => {
-    // Risu uses walkClasses only. IDs pass through untouched for
-    // name, but line 910 prepends .chattext unconditionally.
     const out = rewriteCss("#my-id { color: red }");
     expect(out).toContain(".chattext #my-id");
   });
@@ -374,15 +329,10 @@ describe("rewriteCss — edge cases", () => {
   });
 
   test("malformed CSS does not crash (degrades gracefully)", () => {
-    // Unterminated rule — we emit it rather than discard.
     const out = rewriteCss(".foo { color: red");
-    // No throw; output is something. Specific form is implementation-
-    // defined; just assert the function didn't reject.
     expect(typeof out).toBe("string");
   });
 });
-
-// ─── Full bundle split ───────────────────────────────────────────────
 
 describe("splitAndRewriteBgBundle", () => {
   test("separates <style> blocks from markup", () => {
@@ -420,8 +370,6 @@ describe("splitAndRewriteBgBundle", () => {
   });
 
   test("realistic bg_html snippet: large bundled-card pattern", () => {
-    // Based on a real card's charx structure (89KB of bg_html with
-    // @import + :root + ID selectors), abbreviated for test.
     const input = `<style>
       @import url('https://fonts.googleapis.com/css2?family=Orbitron');
       :root { --accent: #ff00aa; }
@@ -432,19 +380,12 @@ describe("splitAndRewriteBgBundle", () => {
       <div class="image-container"></div>
     </div>`;
     const { css, html } = splitAndRewriteBgBundle(input);
-    // @import URL preserved (not data:).
     expect(css).toContain("fonts.googleapis.com");
-    // :root → :host
     expect(css).toContain(":host");
-    // Universal selector doesn't get .chattext prefix
     expect(css).not.toContain(".chattext :host");
-    // #sip-wrap gets .chattext prefix
     expect(css).toContain(".chattext #sip-wrap");
-    // .image-container class rewritten + scoped
     expect(css).toContain(".chattext .x-risu-image-container");
-    // HTML classes rewritten
     expect(html).toContain('class="x-risu-image-container"');
-    // IDs passed through unchanged
     expect(html).toContain('id="sip-wrap"');
   });
 });

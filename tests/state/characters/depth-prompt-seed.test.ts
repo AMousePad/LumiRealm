@@ -35,9 +35,7 @@ describe('computeDepthPromptSeed', () => {
     );
     expect(decision.shouldWrite).toBe(true);
     expect(decision.preservedExisting).toBe(true);
-    // Flag is set even though we didn't overwrite — prevents re-prompting.
     expect(decision.nextMetadata['_lumirealm_authors_note_seeded']).toBe(true);
-    // User's value retained verbatim.
     expect(decision.nextMetadata['authors_note']).toEqual({
       content: 'user wrote this',
       depth: 2,

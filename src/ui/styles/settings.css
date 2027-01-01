@@ -1,4 +1,3 @@
-/* Settings */
 .lr-group-head:has(> .lr-group-tools) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
 .lr-group-head:has(> .lr-group-tools) > p { grid-column: 1; }
 .lr-group-tools { display: flex; grid-column: 2; grid-row: 1 / span 2; align-self: start; margin: -6px -8px 0 0; }

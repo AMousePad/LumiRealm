@@ -1,8 +1,3 @@
-// Per-character scriptstate defaults cache. Written by
-// ensureActiveCardForChat, read by macro + trigger runtime.
-// Keyed by characterId; secondary index by chatId for callers that only have chatId.
-// Risu consults these on getChatVar miss before returning "null".
-
 const byCharacter = new Map<string, Readonly<Record<string, string>>>();
 const chatToCharacter = new Map<string, string>();
 

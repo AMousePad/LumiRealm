@@ -1,4 +1,4 @@
-const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04] as const; // PK\x03\x04
+const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04] as const;
 const JPEG_SOI = [0xff, 0xd8, 0xff] as const;
 const JPEG_EOI = [0xff, 0xd9] as const;
 const POLYGLOT_SCAN_LIMIT = 10 * 1024 * 1024;

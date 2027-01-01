@@ -1,6 +1,3 @@
-// Console shim, DOM/CSS snapshot, bundle download.
-// Pairs with the log store and the backend log_request_export round-trip.
-
 import { logStore, redact } from './store.js';
 import type { LogEventWire } from '../types/messages.js';
 import type { HostBuildReport } from '../util/version-check.js';
@@ -26,7 +23,7 @@ export function installConsoleCapture(): void {
     const original = console[m] as (...args: unknown[]) => void;
     originalConsole[m] = original.bind(console);
     (console as unknown as Record<string, (...args: unknown[]) => void>)[m] = (...args: unknown[]) => {
-      try { originalConsole[m]?.(...args); } catch { /* */ }
+      try { originalConsole[m]?.(...args); } catch { }
       try {
         const level = methodToLevel(m);
         if (!logStore.shouldEmit(level)) return;
@@ -109,7 +106,7 @@ function captureDomSnapshot(includeChatData: boolean): string | null {
         const cloned = el.cloneNode(true) as Element;
         sanitizeNode(cloned);
         fragments.push(`<!-- ${sel} -->\n${cloned.outerHTML}`);
-      } catch { /* skip on serialization errors */ }
+      } catch { }
     }
   }
   return fragments.length > 0 ? fragments.join('\n\n') : null;

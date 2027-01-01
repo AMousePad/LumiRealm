@@ -43,11 +43,6 @@ export interface CharacterRetranslateDeps {
   };
 }
 
-/**
- * Runs an existing character's captured source through today's translator and
- * applies today's projection directly. Historical migrations are deliberately
- * not involved.
- */
 export async function retranslateCharacterFromCurrentSource(
   args: {
     readonly characterId: string;
@@ -135,8 +130,6 @@ export async function retranslateCharacterFromCurrentSource(
       ...rebuilt,
     };
 
-    // The envelope is stamped current only after the complete owned regex
-    // replacement has been acknowledged and its stale cleanup verified.
     await deps.installCharacterRegexScripts(
       args.characterId,
       args.characterName,

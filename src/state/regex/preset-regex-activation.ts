@@ -1,6 +1,5 @@
 import type { RegexScriptCreateDTO, RegexScriptDTO, SpindleAPI } from 'lumiverse-spindle-types';
 
-/** Set on a preset rule this extension disabled because its preset is not the active one. */
 const SUSPENDED_KEY = 'lumirealm_preset_inactive';
 const PAGE_SIZE = 200;
 
@@ -18,16 +17,11 @@ export function runPresetRegexExclusive<T>(userId: string, fn: () => Promise<T>)
   return run;
 }
 
-/** A just-created preset is never the active one, so its rules start suspended. */
 export function suspendedPresetRule(rule: RegexScriptCreateDTO): RegexScriptCreateDTO {
   if (rule.disabled) return rule;
   return { ...rule, disabled: true, metadata: { ...rule.metadata, [SUSPENDED_KEY]: true } };
 }
 
-/**
- * Enables the preset rules this extension suspended for the active preset and suspends every other
- * enabled preset rule. Risu's setPreset replaces db.presetRegex with the selected preset's rules.
- */
 export function applyActivePreset(api: RegexApi, userId: string, activePresetId: string | null): Promise<void> {
   return runPresetRegexExclusive(userId, async () => {
     const rows: (RegexScriptDTO & { readonly preset_id?: string | null })[] = [];

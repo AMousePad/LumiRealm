@@ -4,7 +4,6 @@ import type { TriggerEffect } from "../../../../src/core/schemas/triggerscript.j
 
 
 function emitSetvar(op: TriggerEffect, ctx: EmitContext): EmitResult {
-  // Risu: setvar coerces both sides via Number(), falls back to 0 on NaN.
   const effect = op as unknown as {
     var: string;
     value: string;
@@ -172,8 +171,6 @@ function emitImgGen(op: TriggerEffect, ctx: EmitContext): EmitResult {
 }
 
 function emitTriggerCode(op: TriggerEffect, ctx: EmitContext): EmitResult {
-  // triggercode has no executor case in Risu, no-op at runtime. Warn rather
-  // than execute arbitrary card JS (ACE risk).
   const effect = op as { code?: string };
   const label = JSON.stringify(String(effect.code ?? '').slice(0, 60));
   const code = line(

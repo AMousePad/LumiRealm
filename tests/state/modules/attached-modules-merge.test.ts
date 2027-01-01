@@ -1,20 +1,3 @@
-/**
- * Pin behaviour of `mergeAttachedModulesIntoPayload` +
- * `buildSyntheticStoredCard` when attached modules are passed in.
- *
- * Modules contribute triggers, parallel Lua bodies, and assets to the
- * runtime view. Lorebook + regex DON'T pass through the synthesizer
- * (those go to Lumi's tables at attach time via cookie-auth round-trip).
- *
- * Apply-order semantics:
- *   - Triggers append AFTER the character's own (later modules append
- *     after earlier ones).
- *   - Lua scripts stay parallel-indexed.
- *   - Asset names: character > later module > earlier module on
- *     collision.
- *   - `requires.lowLevelAccess` becomes the OR of base + every module.
- */
-
 import { describe, test, expect } from 'bun:test';
 import {
   type AttachedModuleForRuntime,
@@ -26,8 +9,6 @@ import type {
   LumirealmCharacterData,
   RisuPayload,
 } from '../../../src/core/payload/types.js';
-
-// ─── Fixtures ──────────────────────────────────────────────────────────
 
 function basePayload(overrides: Partial<RisuPayload> = {}): RisuPayload {
   return {
@@ -84,8 +65,6 @@ function lumirealmFixture(payload: RisuPayload): LumirealmCharacterData {
   };
 }
 
-// ─── mergeAttachedModulesIntoPayload — pure helper ───────────────────
-
 describe('mergeAttachedModulesIntoPayload — empty modules is a no-op', () => {
   test('returns the same shapes as input when modules array is empty', () => {
     const p = basePayload({
@@ -130,7 +109,7 @@ describe('mergeAttachedModulesIntoPayload — trigger append + parallel lua', ()
     const p = basePayload();
     const m = modFixture({
       triggers: ['a', 'b', 'c'],
-      lua_scripts: [], // shorter than triggers — runtime contract is parallel arrays
+      lua_scripts: [],
     });
     const out = mergeAttachedModulesIntoPayload(p, {}, [m]);
     expect(out.triggers.length).toBe(3);
@@ -222,7 +201,7 @@ describe('mergeAttachedModulesIntoPayload — requires folding', () => {
     const p = basePayload();
     const m = modFixture({
       triggers: ['t1'],
-      lua_scripts: [''], // empty lua body
+      lua_scripts: [''],
     });
     const out = mergeAttachedModulesIntoPayload(p, {}, [m]);
     expect(out.requires.lua).toBe(false);
@@ -237,8 +216,6 @@ describe('mergeAttachedModulesIntoPayload — requires folding', () => {
     expect(out.requires.hostFeatures).toEqual(['alertSelect']);
   });
 });
-
-// ─── buildSyntheticStoredCard with attached modules ──────────────────
 
 describe('buildSyntheticStoredCard — attached modules contribute to runtime card', () => {
   test('module triggers/lua/assets land on the synthesized card', () => {
@@ -323,7 +300,6 @@ describe('buildSyntheticStoredCard — attached modules contribute to runtime ca
 
   test('character asset_index wins over module on name collision', () => {
     const data = lumirealmFixture(basePayload());
-    // Inject a character-level asset directly on the data shape.
     const dataWithAsset: LumirealmCharacterData = {
       ...data,
       asset_index: { shared: { imageIds: ['char-shared'] } },
@@ -344,9 +320,6 @@ describe('buildSyntheticStoredCard — attached modules contribute to runtime ca
   });
 
   test('module asset shape (single imageId) is preserved as multi-source AssetIndexEntry shape', () => {
-    // The merge-helper consumes AttachedModuleForRuntime which already
-    // expects the imageIds[] shape (the projection from envelope happens
-    // upstream in loadAttachedModulesForRuntime).
     const data = lumirealmFixture(basePayload());
     const m: AttachedModuleForRuntime = modFixture({
       asset_index: { x: { imageIds: ['only-one'], ext: 'png' } },
@@ -356,8 +329,6 @@ describe('buildSyntheticStoredCard — attached modules contribute to runtime ca
   });
 });
 
-// ─── module_background_embedding concatenation ──
-
 describe('mergeAttachedModulesIntoPayload — backgroundEmbedding concat', () => {
   test('no modules → empty string', () => {
     const out = mergeAttachedModulesIntoPayload(basePayload(), {}, []);
@@ -365,7 +336,7 @@ describe('mergeAttachedModulesIntoPayload — backgroundEmbedding concat', () =>
   });
 
   test('module without backgroundEmbedding contributes nothing', () => {
-    const m = modFixture({ id: 'no-embed' }); // no background_embedding field
+    const m = modFixture({ id: 'no-embed' });
     const out = mergeAttachedModulesIntoPayload(basePayload(), {}, [m]);
     expect(out.module_background_embedding).toBe('');
   });
@@ -401,13 +372,6 @@ describe('mergeAttachedModulesIntoPayload — backgroundEmbedding concat', () =>
   });
 });
 
-// ─── lowLevelAccess flag overlay on per-trigger objects ──────────────────
-//
-// Risu sets `t.lowLevelAccess = module.lowLevelAccess` for every trigger
-// originating from a low-level module, so the
-// per-effect runtime gate sees the inherited
-// permission. We mirror via shallow-clone.
-
 describe('mergeAttachedModulesIntoPayload — lowLevelAccess flag overlay', () => {
   test('reuses matching trigger permissions and clones only changed permissions', () => {
     for (const access of [true, false]) {
@@ -432,7 +396,6 @@ describe('mergeAttachedModulesIntoPayload — lowLevelAccess flag overlay', () =
       low_level_access: true,
     });
     const out = mergeAttachedModulesIntoPayload(basePayload(), {}, [m]);
-    // First two are character's; module triggers come AFTER.
     expect(out.triggers).toHaveLength(2);
     expect((out.triggers[0] as { lowLevelAccess?: boolean }).lowLevelAccess).toBe(true);
     expect((out.triggers[1] as { lowLevelAccess?: boolean }).lowLevelAccess).toBe(true);

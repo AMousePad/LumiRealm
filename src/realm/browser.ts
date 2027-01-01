@@ -16,20 +16,17 @@ export interface BrowserActions extends Omit<ToolbarActions, 'toggleLinkForm'> {
   dismissViewError(): void;
   openCard(card: RealmCard): void;
   importLink(id: string): string | null;
-  /** Takes over focus from a control that is about to go away. */
   focusRoot(): void;
 }
 
 export interface BrowserHandle {
   readonly root: HTMLElement;
   update(state: RealmState, change?: 'search' | 'results'): void;
-  /** Returns false when the form was not open. */
   closeLinkForm(): boolean;
   setCovered(covered: boolean): void;
   focusCard(id: string): boolean;
 }
 
-/** Search, results and paging. Nodes persist for the life of the modal, and cards are rebuilt only for a new result list. */
 export function createBrowser(state: RealmState, actions: BrowserActions): BrowserHandle {
   let form: ReturnType<typeof createLinkForm> | null = null;
   const toolbar = createToolbar(state, {

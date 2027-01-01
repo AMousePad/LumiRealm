@@ -8,7 +8,6 @@ export interface TileGestureHandlers {
   onHold(name: string): void;
 }
 
-/** Clicks and touch holds on tiles, listened for once on the element that contains them. Returns an unsubscribe. */
 export function listenForTileGestures(host: HTMLElement, handlers: TileGestureHandlers): () => void {
   let hold: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null = null;
   let swallowClick = false;

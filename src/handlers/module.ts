@@ -201,9 +201,7 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
       try {
         const envelopeForDelete = await deps.readModuleEnvelope(ctx.userId, msg.moduleId);
         const sharedWbId = envelopeForDelete?.installed_world_book_id ?? null;
-        // Capture the journal's image-id list now, before the envelope is
-        // gone. Re-uploads append to the journal, the journal is the
-        // superset of every ID we ever uploaded for this module.
+        // Read before the envelope is gone. The journal lists every image ever uploaded for this module.
         const journalImageIds = await deps.readModuleImageJournalImageIds(ctx.userId, msg.moduleId);
 
         const touched = await deps.detachModuleFromAllCharacters(msg.moduleId, ctx.userId);
@@ -331,8 +329,6 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
       }
     },
     module_artifacts_installed: async (msg, ctx) => {
-      // Global installs have no character to stash against; their ids go in the
-      // module index so teardown can delete exactly what was created.
       if (msg.characterId === null) {
         if (msg.ok) {
           await deps.recordGlobalModuleArtifacts(
@@ -353,8 +349,6 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
         }
         return;
       }
-      // FE finished its cookie-auth POSTs. Stash resulting resource ids on
-      // the character's user_overrides for clean detach later.
       await deps.updateLumirealm(deps.charactersApi(), msg.characterId, ctx.userId, (cur) => {
         const wb = { ...(cur.user_overrides.attached_module_world_books ?? {}) };
         if (msg.worldBookId) wb[msg.moduleId] = msg.worldBookId;

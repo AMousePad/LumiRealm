@@ -7,7 +7,7 @@ import {
 import { DEFAULT_SETTINGS } from '../../../src/state/settings/settings-store.js';
 
 const NOOP_REMEMBER = (_chatId: string, _msgId: string, _content: string): void => { void _chatId; void _msgId; void _content; };
-const NOOP_STATE_CHANGED = (): void => { /* no-op */ };
+const NOOP_STATE_CHANGED = (): void => { };
 const NOOP_RESOLVE = async (text: string): Promise<string> => text;
 
 function baseArgs(overrides?: Partial<BuildDispatchSeamsArgs>): BuildDispatchSeamsArgs {
@@ -49,7 +49,7 @@ describe('buildDispatchSeams', () => {
 
   test('passes through chatId / binding / callbacks', () => {
     const remember = (_c: string, _m: string, _ct: string): void => { void _c; void _m; void _ct; };
-    const stateChanged = (): void => { /* */ };
+    const stateChanged = (): void => { };
     const resolveTemplate = async (text: string): Promise<string> => `RESOLVED:${text}`;
     const seams = buildDispatchSeams(baseArgs({
       chatId: 'chat-7',

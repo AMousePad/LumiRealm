@@ -243,7 +243,7 @@ describe('createOrphanOrchestrator: sweepOrphanModuleRegex', () => {
           data: [
             { id: 'r-1', metadata: { _risu: { module_id: 'm-dead' } } },
             { id: 'r-2', metadata: { _risu: { module_id: 'm-live' } } },
-            { id: 'r-3', metadata: {} }, // not module-owned, skip
+            { id: 'r-3', metadata: {} },
           ],
           total: 3,
         },

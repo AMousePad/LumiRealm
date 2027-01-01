@@ -9,8 +9,6 @@ function escapeAttribute(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// Matches Lumiverse's decorateMatchReplacement payload contract. The host still
-// validates and executes actions; display evaluation only binds match captures.
 export function decorateNativeRegexActions(
   html: string,
   scriptId: string,

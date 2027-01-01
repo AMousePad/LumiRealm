@@ -2,8 +2,6 @@ import { userIdAls } from '../interpreter/runtime/als.js';
 
 type EventHandler = (raw: unknown, userId: string | undefined, frontendSessionId?: string) => Promise<void>;
 
-// Runs each handler body under the firing user's frame, so attribution survives
-// awaits. System events without a user run unwrapped.
 export function makeUserScoped(onUser: (userId: string) => void): (handler: EventHandler) => EventHandler {
   return (handler) => (raw, userId, frontendSessionId) =>
     userId

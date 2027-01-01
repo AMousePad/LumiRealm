@@ -172,8 +172,6 @@ export function createModuleUploader(deps: ModuleUploaderDeps): ModuleUploader {
     const decoded = isCharx
       ? deps.decodeCharx(bytesIn)
       : deps.decodeRisum(bytesIn);
-    // Both decoders return independent per-asset buffers, so the source is no longer needed.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (bytesIn as any) = new Uint8Array(0);
     deps.log.info(
       `processModuleUpload: decode ${isCharx ? 'CharX' : 'RisuM'} done ` +
@@ -210,8 +208,6 @@ export function createModuleUploader(deps: ModuleUploaderDeps): ModuleUploader {
     if (typeof moduleBody.id !== 'string' || moduleBody.id.length === 0) {
       throw new Error('module is missing an `id` cannot store');
     }
-    // Risu parity: every upload of a module gets a fresh UUID, so two uploads
-    // of the same .risum produce two independent entries.
     const sourceModuleId = moduleBody.id;
     moduleBody.id = deps.newUuid();
     deps.log.info(

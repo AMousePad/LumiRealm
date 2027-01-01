@@ -21,7 +21,6 @@ export function createLuaLlm({ api, lowLevelAccess, chatId, routing }: LuaLlmDep
     auxDebugCapture,
   } = routing;
   return {
-    // Returns {success,result} JSON. Gated on lowLevelAccess.
     LLMMain: async (_id: unknown, promptStr: unknown, _useMulti: unknown, _optionsStr: unknown): Promise<string | undefined> => {
       if (!lowLevelAccess) {
         JSON.parse(promptStr as string);
@@ -49,7 +48,6 @@ export function createLuaLlm({ api, lowLevelAccess, chatId, routing }: LuaLlmDep
         return JSON.stringify({ success: false, result: 'Error: ' + msg });
       }
     },
-    // Same shape as LLMMain. Every mode but submodel uses the aux connection, the only other model setting here.
     axLLMMain: async (_id: unknown, promptStr: unknown, _useMulti: unknown, optionsStr: unknown): Promise<string | undefined> => {
       if (!lowLevelAccess) {
         JSON.parse(promptStr as string);
@@ -94,7 +92,7 @@ export function createLuaLlm({ api, lowLevelAccess, chatId, routing }: LuaLlmDep
             elapsedMs: null,
             payload: generateReq,
           });
-        } catch { /* never crash trigger work for diagnostic plumbing */ }
+        } catch { }
       }
       try {
         const r = await api.llm.generate(generateReq);
@@ -115,7 +113,7 @@ export function createLuaLlm({ api, lowLevelAccess, chatId, routing }: LuaLlmDep
               elapsedMs: elapsed,
               payload: { content: out },
             });
-          } catch { /* */ }
+          } catch { }
         }
         return JSON.stringify({ success: true, result: out });
       } catch (err) {
@@ -132,7 +130,7 @@ export function createLuaLlm({ api, lowLevelAccess, chatId, routing }: LuaLlmDep
               elapsedMs: elapsed,
               payload: { message: errMsg },
             });
-          } catch { /* */ }
+          } catch { }
         }
         return JSON.stringify({ success: false, result: 'Error: ' + errMsg });
       }

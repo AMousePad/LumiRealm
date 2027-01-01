@@ -67,7 +67,6 @@ export function createFrontendLuaBackend(host: Omit<SpindleAPI, keyof FrontendLu
             break;
           }
           case 'config.read':
-            // Enforce the same chat and character ownership check as bootstrap.
             await host.runtimeState.read(call.chatId, call.characterId, userId);
             value = (await bootstrap(call.chatId, call.characterId, userId)).snapshot;
             break;

@@ -16,7 +16,6 @@ test('translated toggles of a character are added to the stored ones', async () 
 test('caching a translation does not hide the next outside edit of the character', async () => {
   const pushes = createModulePushes({
     translateLang: 'en', readLumirealm: async () => ({ data: {} }),
-    // The stored write announces itself once, like the real one.
     writeLumirealm: async (id: string) => { expectCharacterEdit(id); },
     log: { info() {}, warn() {} }, errMsg: String,
   } as unknown as ModulePushesDeps);

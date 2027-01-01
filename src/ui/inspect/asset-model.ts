@@ -20,7 +20,6 @@ export function matching(assets: readonly ViewerAssetEntry[], query: string): re
   return needle ? assets.filter(asset => asset.name.toLowerCase().includes(needle)) : assets;
 }
 
-/** Names from the anchor to the target in display order, or null when the anchor is not on display. */
 export function rangeBetween(names: readonly string[], anchor: string | null, target: string): readonly string[] | null {
   const from = anchor === null ? -1 : names.indexOf(anchor);
   const to = names.indexOf(target);

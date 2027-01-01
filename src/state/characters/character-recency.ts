@@ -1,13 +1,7 @@
-// Last-opened timestamp per character, under `lumirealm/character-recency.json`.
-// Drives recency ordering in the character pickers, which would otherwise sort
-// by import time and bury whatever you actually use.
-
 import type { UserStorageLike } from '../../payload/installer.js';
 
 const PATH = 'lumirealm/character-recency.json';
 const SCHEMA_VERSION = 1;
-// Cap the map so a long-lived install doesn't grow it without bound. Well above
-// any realistic library, and only the newest survive a trim.
 const MAX_ENTRIES = 500;
 
 export interface CharacterRecency {

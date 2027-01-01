@@ -4,10 +4,6 @@ import {
   parseToggleSyntax,
 } from '../../src/core/toggle-syntax.js';
 
-// Direct port of Risu's `parseToggleSyntax` semantics: every test here
-// corresponds to a behaviour observable in Risu's toggle-string parser
-// and its sidebar toggle renderer.
-
 describe('parseToggleSyntax', () => {
   test('empty / null / undefined input → []', () => {
     expect(parseToggleSyntax('')).toEqual([]);
@@ -66,9 +62,9 @@ describe('parseToggleSyntax', () => {
   });
 
   test('plain row missing key OR value → dropped (Risu gate `if(key && value)`)', () => {
-    expect(parseToggleSyntax('=label')).toEqual([]); // missing key
-    expect(parseToggleSyntax('key=')).toEqual([]); // missing value
-    expect(parseToggleSyntax('=')).toEqual([]); // both empty
+    expect(parseToggleSyntax('=label')).toEqual([]);
+    expect(parseToggleSyntax('key=')).toEqual([]);
+    expect(parseToggleSyntax('=')).toEqual([]);
   });
 
   test('unknown type falls back to checkbox (undefined type)', () => {
@@ -114,7 +110,7 @@ describe('extractToggleKeys', () => {
        '=Group=group',
        'mode=Mode=select=a,b',
        '=Caption=caption',
-       'enable=Enable redux',  // dup — drop
+       'enable=Enable redux',
        '==groupEnd',
        'desc=Description=textarea'].join('\n'),
     );

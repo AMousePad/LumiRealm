@@ -53,7 +53,6 @@ export function createVariablesHandlers(deps: VariablesHandlerDeps): {
       if (active) {
         await deps.refreshVariables(active, msg.chatId, ctx.userId, { force: true, required: true });
       } else {
-        // The card loader reports a failed read as no card, which must not look like an empty chat.
         await deps.getChat(msg.chatId, ctx.userId);
         ctx.send({
           type: 'set_variables',

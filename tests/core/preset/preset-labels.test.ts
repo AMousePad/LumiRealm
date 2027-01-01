@@ -1,10 +1,3 @@
-/**
- * Pin preset label translation: an imported preset's toggle group,
- * variable and option labels are the only strings the translator rewrites.
- * Variable names, option ids/values, defaults and block content must survive
- * verbatim, because they drive prompt behavior and the user's stored choices.
- */
-
 import { describe, expect, test, mock } from 'bun:test';
 import type { PromptBlockDTO, UserPresetCreateDTO } from 'lumiverse-spindle-types';
 import {
@@ -114,7 +107,6 @@ describe('collectPresetLabels', () => {
     const labels = collectPresetLabels(preset({ prompt_order: [categoryBlock({ name: 'Group one' }), contentBlock()] }));
     expect(labels).not.toContain('Group one');
     expect(labels).not.toContain('Synthetic Rule');
-    // The variable labels are still Korean, so they stay in the request.
     expect(labels).toContain('선택 항목');
   });
 
@@ -187,7 +179,6 @@ describe('applyPresetLabelTranslations', () => {
     ]);
     expect(select.defaultValue).toBe('0');
     expect(variables[1]!.type === 'switch' && variables[1]!.defaultValue).toBe(0);
-    // Content, placement and metadata are shared with the input preset.
     expect(after.prompt_order![1]).toBe(before.prompt_order![1]);
     expect(after.parameters).toBe(before.parameters);
     expect(after.metadata).toBe(before.metadata);

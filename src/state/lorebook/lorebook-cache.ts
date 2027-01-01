@@ -1,8 +1,3 @@
-// Per-character active-lorebook cache. Written on ensureActiveCardForChat;
-// read by the macro runtime so {{lorebook}} resolves to real entries.
-// Keyed by characterId (all chats of a character share the same world books);
-// secondary chatId index for callers that only have a chatId.
-
 import type { LorebookEntry } from "../../core/cbs/runtime/context.js";
 
 export interface CachedLorebook { character: readonly LorebookEntry[]; modules: readonly LorebookEntry[] }

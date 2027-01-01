@@ -2,7 +2,6 @@ import { describe, test, expect } from "bun:test";
 import { encodeRPack, decodeRPack } from "../../src/core/rpack/rpack.js";
 
 function randomBytes(len: number, seed: number): Uint8Array {
-  // Mulberry32 deterministic PRNG — tests reproduce exactly across runs.
   let s = seed >>> 0;
   const out = new Uint8Array(len);
   for (let i = 0; i < len; i++) {
@@ -46,7 +45,6 @@ describe("rpack codec", () => {
     const a = encodeRPack(src);
     const b = encodeRPack(src);
     expect(a).toEqual(b);
-    // Mutating the input afterwards must not affect prior outputs.
     src[0] = (src[0]! ^ 0xff) & 0xff;
     expect(a).toEqual(b);
   });
@@ -57,15 +55,9 @@ describe("rpack codec", () => {
   });
 
   test("matches Risu's static map (sanity via known fixture)", () => {
-    // First 16 bytes of a decoded corpus payload start with '{' which is 0x7b.
-    // After RPack encoding they become a specific byte sequence. We verify
-    // encode('{') is deterministic and non-identity (confirms we actually
-    // loaded the real map, not an accidental identity table).
-    const input = new Uint8Array([0x7b]); // '{'
+    const input = new Uint8Array([0x7b]);
     const encoded = encodeRPack(input);
     expect(encoded.length).toBe(1);
-    // Either the map is identity (bad — would mean our file is wrong) or it's
-    // a genuine permutation. We require non-identity on at least one byte.
     const identityAll = new Uint8Array(256);
     for (let i = 0; i < 256; i++) identityAll[i] = i;
     const encodedAll = encodeRPack(identityAll);

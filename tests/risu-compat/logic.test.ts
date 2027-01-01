@@ -3,8 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Logic / comparison macros.
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -40,7 +38,6 @@ describe("logic: numeric comparison (cbs.ts:907-940)", () => {
   });
   test("coerces strings to Number", () => {
     expect(call("greater", ["10", "9"])).toBe("1");
-    // String compare would give "10" < "9", numeric gives 10 > 9.
   });
 });
 
@@ -48,7 +45,7 @@ describe("logic: and / or / not (cbs.ts:943-968)", () => {
   test("boolean literal-'1' semantics", () => {
     expect(call("and", ["1", "1"])).toBe("1");
     expect(call("and", ["1", "0"])).toBe("0");
-    expect(call("and", ["1", "true"])).toBe("0"); // only literal '1'
+    expect(call("and", ["1", "true"])).toBe("0");
     expect(call("or", ["0", "1"])).toBe("1");
     expect(call("or", ["0", "0"])).toBe("0");
     expect(call("not", ["1"])).toBe("0");

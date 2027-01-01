@@ -34,7 +34,6 @@ const MODULE: UploadFlowKind = {
 };
 
 export interface ImportsSection extends Section {
-  /** Call each time the section comes into view. */
   opened(): void;
   onLockChange(): void;
   handleBackendMessage(msg: BackendToFrontend): void;

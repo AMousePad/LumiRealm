@@ -1,5 +1,3 @@
-// Risu blockStartMatcher / blockEndMatcher / trimLines / risuEscape.
-
 import type { BlockMatch, EvaluatorCtx, BlockKind } from "./types.js";
 
 function isTruthy(s: string | undefined): boolean {

@@ -8,7 +8,6 @@ export interface TranslatorHandle {
 }
 
 const TARGET = 'en';
-/** Lets the fallback detect the language. The browser's own translator has no such source. */
 const UNKNOWN = 'auto';
 
 interface ChromeTranslatorCtor {
@@ -33,7 +32,6 @@ const translatorByPair = new Map<string, Promise<PairTranslator | null>>();
 const missingPairs = new Set<string>();
 let detectorPromise: Promise<{ detect(t: string): Promise<Array<{ detectedLanguage: string }>> } | null> | null = null;
 const resultCache = new Map<string, string>();
-// Kept so a repaint does not repeat a request that just failed.
 const failedKeys = new Set<string>();
 let unavailableLogged = false;
 
@@ -130,7 +128,6 @@ export function isTranslationAvailable(): boolean {
   return !fallbackDisabled;
 }
 
-/** Whether text can leave the browser, which also happens for languages its own translator lacks. */
 export function canUseFallback(): boolean {
   return !fallbackDisabled;
 }
@@ -139,7 +136,6 @@ export function isUsingFallback(): boolean {
   return chromeTranslator() === null && !fallbackDisabled;
 }
 
-// Unofficial gtx endpoint, no auth. 429 disables and surfaces to UI.
 async function googleTranslateFallback(text: string, src: string): Promise<string | null> {
   let res: { status: number; body: string };
   try {
@@ -232,7 +228,6 @@ async function detectLang(text: string): Promise<string | null> {
   }
 }
 
-// Hangul beats kana beats Han in priority since Hangul + kana are unambiguous.
 export function scriptLangFromText(text: string): string | null {
   const counts = countForeignScript(text);
   if (counts.hangul > 0) return 'ko';
@@ -241,7 +236,6 @@ export function scriptLangFromText(text: string): string | null {
   return null;
 }
 
-// Aggregate counts across many strings, used to classify a whole card.
 export function dominantScriptLang(texts: readonly string[]): string | null {
   let hangul = 0, kana = 0, han = 0;
   for (const t of texts) {

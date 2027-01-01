@@ -71,7 +71,6 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
     if (!previous) { invalidate(next.chatId, ['*'], true); return; }
     const changed = diffSnapshotVars(previous, next);
     if (snapshotMessagesChanged(previous, next)) changed.push(MSG_DEP_KEY);
-    // Risu retains script results across history/variable changes; host bookkeeping is not a GUI reload.
     const configurationMayChange = !keys || keys.some(key => !['vars', 'global', 'message'].includes(JSON.parse(key)[0]));
     if (configurationMayChange && !sameStateValue(displayConfiguration(previous), displayConfiguration(next))) changed.push('*');
     if (changed.length) invalidate(next.chatId, changed, changed.includes('*'));
@@ -119,7 +118,6 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
         const read = () => services.call<RuntimeConfig>(value.chatId, value.characterId, { kind: 'config.read' }, signal);
         try { config = await read(); }
         catch (error) {
-          // An unchanged card may never broadcast again. Retry once within this entry's lifetime.
           if (signal.aborted) throw error;
           await new Promise(resolve => setTimeout(resolve, 100));
           entry.lifetime.signal.throwIfAborted();
@@ -231,7 +229,6 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
     return promise;
   }
 
-  // Risu's row index excludes the greeting, which is row -1.
   function risuRowMessageId(entry: Entry, index: unknown): string | undefined {
     const row = typeof index === 'string' && !index.trim() ? NaN : Number(index);
     if (!Number.isInteger(row)) return undefined;
@@ -282,7 +279,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
     entry.lifetime.signal.throwIfAborted();
     const host = environment(entry);
     const options = host.prepareRuntime();
-    // Render arguments may precede persistence; keep that invocation's raw row without publishing it as stored state.
+    // Render arguments can arrive before they are stored, so this row stays private to the invocation.
     const view = entry.state.displayChat(snapshot.messagesHost, options.luaChat?.persistence);
     // Display Lua runs on every render, so a native reset here would wipe user state each time.
     return { api: host.api, options: { ...options, stateChanged: (source, index) => reloadRequested(entry, source, index, false), luaSignal: entry.lifetime.signal, luaChat: view.chat,
@@ -290,7 +287,6 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       async flush() { try { await entry.state.flush(); } finally { view.release(); } } };
   }, synchronize);
 
-  // Not awaited by the trigger: the new prompt runs its own Lua operations.
   async function startReply(entry: Entry): Promise<void> {
     try {
       if (!ctx.composer) throw new FrontendLuaUnavailableError('The card asked for another reply, which requires the Lumiverse capability composer-v1');
@@ -361,7 +357,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
   }
   cleanups.push(ctx.events.on('__ws_close', () => {
     socketAuthenticated = false;
-    // Worker lifecycle events can be missed offline; authenticate before probing the new connection.
+    // Worker events can be missed offline, so authenticate before probing the new connection.
     workerAvailable = true;
     disconnect();
   }));
@@ -420,7 +416,6 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       const entry = entries.get(chatId);
       if (!entry) throw new FrontendLuaUnavailableError('The display Lua runtime is not ready');
       entry.state.stageVariables(values);
-      // flush() rethrows a failed write.
       if (done) void entry.state.write({ kind: 'chat.metadata', key: ONBOARDING_DONE_KEY, value: true }).catch(() => {});
       await entry.state.flush();
     },

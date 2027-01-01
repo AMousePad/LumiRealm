@@ -11,11 +11,6 @@ import type {
   AssetIndexEntry,
 } from "../../src/core/payload/types.js";
 
-// Broken PNG import: a card imported under v4
-// (pre-`__asset:` strip / `ccdefault:` / data: URI / CCSv2 fallback fixes)
-// stored an empty asset_index. The migration rebuild path must repair the
-// index from the captured `source.path_to_image_id` without re-import.
-
 function makeDeps(overrides?: Partial<MigrationDeps>): MigrationDeps {
   return {
     extensionVersion: "0.1.0-test",
@@ -328,7 +323,6 @@ describe("character migration v21 — regex folders", () => {
         applyCharacterRegexRowPatch: async (_id, _uid, patch) => {
           patchPass += 1;
           if (patchPass > 1) return { scanned: 0, updated: 0, failed: 0 };
-          // Live rows carry array target/placement and parsed-object metadata.
           const row = (folder: string, risu: Record<string, unknown>) => ({
             folder, target: ["display"], placement: ["ai_output"], metadata: { _risu: risu },
           });
@@ -555,7 +549,6 @@ describe("character migration registry — targeted-step contract", () => {
         },
       }),
     );
-    // Pinned: writes match the per-step bumps, ending at CURRENT.
     expect(writes[writes.length - 1]).toBe(CURRENT_CHARACTER_SCHEMA_VERSION);
     expect(writes.length).toBeGreaterThanOrEqual(1);
   });
@@ -590,9 +583,6 @@ describe("migrateCharacterIfNeeded — v6 _risu_array_index backfill", () => {
     ]);
     const envelope = makeEnvelope({ card, pathToImageId: {}, storedVersion: 5 });
 
-    // Re-translate inline to compute the source hashes the migration will see.
-    // This mirrors what the runner does internally so tests don't depend on
-    // running the translator twice with different output shapes.
     const { translateFromStoredSource } = await import(
       "../../src/core/pipeline/translate.js"
     );
@@ -609,7 +599,6 @@ describe("migrateCharacterIfNeeded — v6 _risu_array_index backfill", () => {
       exclude_greeting: false,
       extensions: {
         _risu_source_hash: (e.extensions as Record<string, unknown>)['_risu_source_hash'],
-        // Strip _risu_array_index to simulate pre-v6 storage.
       } as Readonly<Record<string, unknown>>,
     }));
 

@@ -18,9 +18,6 @@ export interface PushViewerDataArgs {
   readonly userId: string;
 }
 
-// Mutation handlers re-push viewer data so the open viewer panel reflects the
-// change. Re-push is best-effort: throws are logged and swallowed so the
-// caller's primary side effect remains observable.
 export async function pushViewerData(
   args: PushViewerDataArgs,
   deps: ViewerPushDeps,

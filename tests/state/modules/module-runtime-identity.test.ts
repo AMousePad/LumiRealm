@@ -49,7 +49,6 @@ describe('attached module runtime identity', () => {
             : null;
       },
       writeModuleEnvelope: async () => {},
-      // Current Risu filters this library array without reordering it.
       listModuleStore: () => {
         libraryCalls += 1;
         return libraryGate;

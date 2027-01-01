@@ -46,7 +46,7 @@ export function createImageJournal<K extends 'characterId' | 'moduleId'>(directo
       await storage.setJson(path(id), { schema_version: 1, [idKey]: id, imageIds, status: 'active', updated_at: Date.now() }, scope(userId));
     },
     async clear(storage: JournalStorageBasic, userId: string | undefined, id: string): Promise<void> {
-      try { await storage.delete(path(id), userId); } catch { /* Already gone. */ }
+      try { await storage.delete(path(id), userId); } catch { }
     },
     async list(storage: JournalStorage, userId: string | undefined): Promise<readonly string[]> {
       let names: readonly string[];

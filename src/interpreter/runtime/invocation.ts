@@ -73,7 +73,6 @@ function messageBaseline(state: TriggerInvocationState): HostMessage[] {
 export function invocationHostApi(state: TriggerInvocationState): HostApi {
   const live = state.live!;
   const baseline = messageBaseline(state);
-  // Runtime mutations already update the frame's message array; only a successful caller commits it.
   return { ...live.api, chat: {
     ...live.api.chat,
     editMessage: async () => {},

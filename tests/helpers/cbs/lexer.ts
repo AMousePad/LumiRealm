@@ -3,13 +3,11 @@ export type TokenKind = "text" | "open" | "close" | "legacy_open" | "legacy_clos
 
 export interface Token {
   readonly kind: TokenKind;
-  /** Source substring the token spans. `open`/`close`/`legacy_*` are always two chars. */
   readonly value: string;
   readonly start: number;
   readonly end: number;
 }
 
-/** Lex a CBS source string into tokens. */
 export function lex(src: string): Token[] {
   const out: Token[] = [];
   const n = src.length;
@@ -24,33 +22,29 @@ export function lex(src: string): Token[] {
 
   while (i < n) {
     const c = src.charCodeAt(i);
-    if (c === 0x7b /* { */ && i + 1 < n) {
+    if (c === 0x7b && i + 1 < n) {
       const next = src.charCodeAt(i + 1);
       if (next === 0x7b) {
-        // `{{`
         flushText(i);
         out.push({ kind: "open", value: "{{", start: i, end: i + 2 });
         i += 2;
         textStart = i;
         continue;
       }
-      if (next === 0x23 /* # */) {
-        // `{#`
+      if (next === 0x23 ) {
         flushText(i);
         out.push({ kind: "legacy_open", value: "{#", start: i, end: i + 2 });
         i += 2;
         textStart = i;
         continue;
       }
-    } else if (c === 0x7d /* } */ && i + 1 < n && src.charCodeAt(i + 1) === 0x7d) {
-      // `}}`
+    } else if (c === 0x7d && i + 1 < n && src.charCodeAt(i + 1) === 0x7d) {
       flushText(i);
       out.push({ kind: "close", value: "}}", start: i, end: i + 2 });
       i += 2;
       textStart = i;
       continue;
-    } else if (c === 0x23 /* # */ && i + 1 < n && src.charCodeAt(i + 1) === 0x7d) {
-      // `#}`
+    } else if (c === 0x23 && i + 1 < n && src.charCodeAt(i + 1) === 0x7d) {
       flushText(i);
       out.push({ kind: "legacy_close", value: "#}", start: i, end: i + 2 });
       i += 2;

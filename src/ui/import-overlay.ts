@@ -20,7 +20,6 @@ export interface ImportOverlayHandle {
   notifyImportError(message: string): void;
   /** Reaching the total means the server has the whole file, so the local cancel no longer applies. */
   setUploadProgress(sent: number, total: number): void;
-  /** From here on the running import ignores progress with another id. */
   setImportId(importId: string): void;
   destroy(): void;
 }
@@ -152,7 +151,6 @@ export function setupImportOverlay(
   }
 
   function openImport(name: string): void {
-    // An operation the import covers up comes back once the import is gone.
     if (operation && operation.phase !== 'done') queue.set(operation.operationId, operation);
     operation = null;
     label = name;

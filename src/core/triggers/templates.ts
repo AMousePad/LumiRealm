@@ -7,8 +7,6 @@ export function hasTriggerTemplate(value: string): boolean {
 export function triggerNeedsTemplates(trigger: TriggerScript): boolean {
   const conditions = trigger.conditions ?? [];
   const effects = trigger.effect.filter(effect => effect.type !== 'triggerlua' && effect.type !== 'triggercode');
-  // Variable entry conditions also parse the stored value, which is not known
-  // until execution. Other operands parse their literal field before lookup.
   if (conditions.some(condition => condition.type === 'var')) return true;
   return [...conditions, ...effects].some(entry =>
     Object.values(entry).some(value => typeof value === 'string' && hasTriggerTemplate(value)),

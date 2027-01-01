@@ -16,7 +16,6 @@ export interface RealmHarness {
   readonly viewRead: ReturnType<typeof Promise.withResolvers<unknown>>;
   readonly host: { saveError: Error | null; saved: unknown; full: boolean; modals: number; reconnect: () => void };
   reply(cards: readonly RealmCard[], options?: { requestId?: string; error?: string; additionalHTML?: string }): void;
-  /** A control found by accessible name, tooltip or exact text. */
   control<T extends HTMLElement = HTMLButtonElement>(name: string): T;
   cards(): HTMLElement[];
   results(): HTMLElement;

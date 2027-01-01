@@ -24,7 +24,6 @@ export interface RisuTriggerRuntime {
   readonly characterId: string | null;
   stopSending: boolean;
   sendAIprompt: boolean;
-  // resolution
   prepareTemplates(): Promise<void>;
   resolve(value: unknown, kind: 'var' | 'value' | 'regex' | string): string;
   setVar(name: string, value: unknown): void;
@@ -36,10 +35,8 @@ export interface RisuTriggerRuntime {
   compare(a: unknown, b: unknown, op: string): boolean;
   checkConditions(conditions: readonly unknown[]): boolean;
   advanceControl(effects: readonly TriggerEffect[], index: number, state: TriggerControlState): Promise<number | undefined>;
-  // control flow
   loopTick(): number;
   sleep(ms: number): Promise<void>;
-  // chat / messaging
   impersonate(role: 'user' | 'char' | string, value: unknown): Promise<void>;
   systemPrompt(location: 'start' | 'historyend' | 'promptend' | string, value: unknown): Promise<void>;
   command(value: unknown): Promise<never>;
@@ -55,7 +52,6 @@ export interface RisuTriggerRuntime {
   getLastUserMessage(): string;
   getLastCharMessage(): string;
   getFirstMessage(): string;
-  // alert / llm / recursion
   showAlert(type: unknown, value: unknown, inputVar: string | null): Promise<void>;
   alertInput(display: unknown): Promise<string>;
   alertSelect(display: unknown, options: unknown): Promise<string>;
@@ -65,7 +61,6 @@ export interface RisuTriggerRuntime {
   runTrigger(name: unknown): Promise<void>;
   runCode(code: unknown): Promise<void>;
   runLua(code: unknown, luaOpts?: Record<string, unknown>): Promise<unknown>;
-  // string / regex / random
   extractRegex(value: unknown, regex: unknown, flags: unknown, result: unknown, v1?: boolean): string;
   regexEffect(effect: TriggerEffect): void;
   random(min: unknown, max: unknown): number;
@@ -73,7 +68,6 @@ export interface RisuTriggerRuntime {
   splitString(source: unknown, delimiter: unknown, kind?: string): readonly string[];
   calculate(expression: unknown, expressionType: string, outputVar: string): void;
   collectionEffect(effect: TriggerEffect): void;
-  // character / persona / note
   getCharacterDesc(): Promise<string>;
   setCharacterDesc(value: unknown): Promise<void>;
   getPersonaDesc(): Promise<string>;
@@ -82,7 +76,6 @@ export interface RisuTriggerRuntime {
   setReplaceGlobalNote(value: unknown): Promise<void>;
   getAuthorNote(): Promise<string>;
   setAuthorNote(value: unknown): Promise<void>;
-  // lorebook
   modifyLorebook(target: unknown, value: unknown): Promise<void>;
   getLorebookByKey(target: unknown): string;
   getLorebookCount(): number;
@@ -96,7 +89,6 @@ export interface RisuTriggerRuntime {
   modifyLorebookByIndex(index: unknown, name: unknown, key: unknown, content: unknown, order: unknown): Promise<void>;
   deleteLorebookByIndex(index: unknown): Promise<void>;
   setLorebookAlwaysActive(index: unknown, value: boolean): Promise<void>;
-  // display / request
   getDisplayState(): string;
   setDisplayState(v: unknown): void;
   getRequestState(i: unknown): string;
@@ -108,17 +100,12 @@ export interface RisuTriggerRuntime {
     readonly role: string;
     readonly content: string;
   }[];
-  // lifecycle
-  // Resolves true when a dirty var write was persisted (Risu varChanged analog).
   flush(): Promise<boolean>;
   warnDroppedTriggerCode(label?: string): void;
 }
 
-/** Chat data shared by every trigger of one chain. Each trigger still gets a fresh Lua state, and a missing field is read from the host. */
 export interface TriggerRuntimePreloaded {
-  /** Output of `loadVars`, with `$`-prefixed keys. */
   readonly varsCache?: Record<string, string | null>;
-  /** Risu's application-global chat variables (Lumiverse macro_variables.global). */
   readonly globalVars?: Readonly<Record<string, string | null>>;
   readonly scriptstateDefaults?: Readonly<Record<string, string>>;
   readonly messagesRaw?: readonly HostMessage[];
@@ -130,7 +117,6 @@ export interface TriggerRuntimeOpts {
   readonly localLore?: LocalLoreAccess;
   readonly copyCharacter?: boolean;
   readonly luaSignal?: AbortSignal;
-  /** runScripted shares its chat across modes; runTrigger supplies a copied invocation instead. */
   readonly luaChat?: {
     readonly messages: HostMessage[];
     readonly firstMessage?: string | undefined;
@@ -149,7 +135,6 @@ export interface TriggerRuntimeOpts {
   readonly binding?: string;
   readonly chatId?: string;
   readonly preloaded?: TriggerRuntimePreloaded;
-  /** Frontend display hooks use live chat state, as in Risu's runScripted. */
   readonly luaVariables?: {
     get(name: string, scope: 'chat' | 'global'): string;
     set(name: string, value: string | null): boolean | void;
@@ -157,7 +142,6 @@ export interface TriggerRuntimeOpts {
   };
   readonly localState?: TriggerLocalState;
   readonly moduleLorebooks?: readonly unknown[];
-  // Backend uses this to filter MESSAGE_EDITED self-echoes from Lua setChat.
   readonly rememberOurWrite?: (chatId: string, msgId: string, content: string) => void;
   readonly stateChanged?: (source?: string, index?: unknown) => void;
   readonly auxConnectionId?: string | null;
@@ -172,13 +156,9 @@ export interface TriggerRuntimeOpts {
   readonly imageModelOverride?: string | null;
   readonly naiSettings?: NaiSettings;
   readonly auxDebugCapture?: (event: AuxDebugCaptureEvent) => void;
-  /** Backs Lua `cbs(value)`. Used by listenEdit chains that don't run
-   *  inside a dispatch-context window. */
   readonly resolveTemplate?: (text: string) => Promise<string>;
   readonly templateContext?: TriggerTemplateContext;
   readonly luaTemplate?: (text: string) => string;
-  /** FE display dep recording: reports Lua-side var reads (getChatVar/getState/
-   *  getGlobalVar) that the CBS recorder cannot see. */
   readonly onVarRead?: (name: string, scope: 'chat' | 'global') => void;
   readonly onMessageRead?: () => void;
 }

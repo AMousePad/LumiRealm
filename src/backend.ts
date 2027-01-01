@@ -141,15 +141,11 @@ const EXTENSION_VERSION = runtimeVersionInfo.extensionVersion;
 
 log.info(`backend boot: version=${EXTENSION_VERSION} features=[lorebook-cache,worldbook-events]`);
 
-// Users already bootstrapped by `captureUserId`, so the settings preload runs once per session.
 const capturedUserIds = new Set<string>();
 const activeCardByChat = new Map<string, ActiveCard>();
-// Lets a page refresh (SETTINGS_UPDATED dedup'd on the same value) repaint bg-html.
 const lastActiveChatByUser = new Map<string, string>();
-// characterIds are Lumi-wide unique UUIDs, so these maps need no owner stamp.
 const compiledByCharacter = new Map<string, readonly CompiledTriggerEntry[]>();
 const worldBookIdsByCharacter = new Map<string, readonly string[]>();
-// Last bg-html signature, dedupes the SETTINGS_UPDATED + CHAT_CHANGED + GENERATION_* fan-out on chat-open.
 const lastSentBgHtmlByChat = new Map<string, string>();
 const pendingImportCompletions = new Map<string, PendingImportCompletion>();
 const translatorMigrationChecked = new Set<string>();
@@ -729,8 +725,6 @@ const massMigrations = createMassMigrationsRunner({
   errMsg,
 });
 
-// The per-chat path retries by itself on the next chat-open, because its gate
-// skips without marking translatorMigrationChecked.
 subscribeToMissingChanges((missing) => {
   if (missing.length > 0 || capturedUserIds.size === 0) return;
   log.info(`permissions.changed: re-running mass migrations for ${capturedUserIds.size} captured user(s)`);

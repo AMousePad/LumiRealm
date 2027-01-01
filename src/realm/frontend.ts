@@ -27,7 +27,6 @@ export interface RealmFrontendDeps {
   readonly ctx: SpindleFrontendContext;
   readonly sendToBackend: (msg: RealmFrontendToBackend) => void;
   readonly log: RealmFrontendLog;
-  /** Returning false means another import already holds the busy lock. */
   readonly onImportStart?: (label: string, importId: string) => boolean | void;
 }
 
@@ -105,7 +104,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     render('search');
     sendToBackend({ type: 'realm_search', requestId: searchId, search, page, nsfw, sort });
     stopWaiting();
-    // The id stays, so a late result is still shown.
     stopWaiting = visibleTimeout(() => {
       state.loading = false;
       state.error = 'The server did not answer.';
@@ -142,7 +140,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   }
 
   function goToPage(page: number): void {
-    // After a failure the same page is a retry.
     if (pagingLocked(state) || (page === state.page && state.error === null)) return;
     state.page = page;
     startSearch();
@@ -196,7 +193,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     session?.root.querySelector(':scope > .lr-realm-toast')?.remove();
   }
 
-  /** Returns why the import could not start, or null once it has. */
   function startImport(id: string, label: string): string | null {
     const task = currentTask();
     if (task) return `Waiting for ${task.label} to finish. Try again after that.`;
@@ -235,7 +231,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
   function closeDetail(): boolean {
     if (!session?.detail) return false;
     const { root, card } = session.detail;
-    // Disabling the import button moves focus from it to the body.
     const focused = root.contains(document.activeElement) || document.activeElement === document.body;
     root.remove();
     session.detail = null;
@@ -297,7 +292,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     document.addEventListener('keydown', onKeydown, true);
     modal.onDismiss(() => {
       log.info('realm: dismissed');
-      // The typed text stays pending, so the next open searches for it.
       clearTimeout(debounce);
       clearToast();
       removeGuard();
@@ -355,7 +349,6 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
 
   const removeStyles = ctx.dom.addStyle(REALM_STYLES);
   const unsubscribeTask = subscribeTask(() => {
-    // Dismissing the progress window gives up on the download.
     if (currentTask() === null) downloading = false;
     render();
   });

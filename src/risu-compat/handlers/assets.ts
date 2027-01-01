@@ -1,18 +1,13 @@
-// Asset macros.
-// `raw` is an alias of `path` registered by the evaluator's catalog alias walk.
-
 import type { CharacterAsset, MacroHandler, RisuRuntimeContext } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 import { pickHashRand } from "../risu-helpers.js";
 
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, description, category: "Risu / Assets", scoped: false,
-    // Risu's plain parser has no asset callbacks and preserves the original payload.
     handler: (ctx, args, raw) => ctx.cbsContext ? `{{${raw}}}` : handler(ctx, args, raw),
   });
 }
 
-/** Risu's assetWidth style string. Empty when the host setting is unavailable. */
 const ASSET_WIDTH_STYLE = "";
 
 const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "avi", "m4p", "m4v"]);
@@ -33,7 +28,6 @@ function trimAssetKey(s: string): string {
   return out.trim().replace(/[_ -.]/g, '');
 }
 
-/** 1D Int16Array DP table. */
 function getDistance(a: string, b: string): number {
   const h = a.length + 1;
   const w = b.length + 1;
@@ -52,7 +46,6 @@ function getDistance(a: string, b: string): number {
   return d[h * w - 1]!;
 }
 
-/** Candidates beyond this Levenshtein distance are rejected. */
 const ASSET_MAX_DIFFERENCE = 4;
 
 function findAsset(
@@ -62,7 +55,6 @@ function findAsset(
   legacyMediaFindings: boolean,
 ): CharacterAsset | null {
   const norm = name.toLowerCase();
-  // Collect all exact-name matches; multi-source cards emit one CharacterAsset per imageId.
   let matches: CharacterAsset[] | null = null;
   for (const a of list) {
     if (a.name.toLowerCase() === norm) {
@@ -72,7 +64,6 @@ function findAsset(
   }
   if (matches !== null) {
     if (matches.length === 1) return matches[0]!;
-    // Falls back to -1 for greeting frame.
     const chatID = ctx.currentMessageIndex ?? -1;
     const seedWord = (ctx.character.chaId || 'global') + String(chatID);
     const cx = pickHashRand(chatID, seedWord);
@@ -80,7 +71,6 @@ function findAsset(
     return matches[selIndex] ?? matches[0]!;
   }
   if (legacyMediaFindings) return null;
-  // Fuzzy fallback. O(N * |name|^2) per miss; cache later if profiling shows a hotspot.
   const trimmedName = trimAssetKey(norm);
   if (trimmedName.length === 0) return null;
   let closest: CharacterAsset | null = null;
@@ -91,7 +81,7 @@ function findAsset(
     if (dist < closestDist) {
       closest = a;
       closestDist = dist;
-      if (dist === 0) break; // can't do better than exact-trimmed match
+      if (dist === 0) break;
     }
   }
   if (closestDist > ASSET_MAX_DIFFERENCE) return null;
@@ -109,7 +99,6 @@ function videoTag(src: string, opts: { controls: boolean; muted: boolean }): str
 }
 
 
-// Bare URL (canonical; `raw` is an alias).
 register("path", (ctx, args) => {
   const name = String(args[0] ?? "");
   if (!name) return "";
@@ -130,7 +119,6 @@ register("image", (ctx, args) => {
   if (!name) return "";
   const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
   if (!hit) return "";
-  // Preserve both authored and Risu-prefixed class selectors.
   return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="${hit.src}" alt="${hit.src}" style="${ASSET_WIDTH_STYLE}"/></div>\n`;
 }, "Inlay image wrapper. parser.svelte.ts.");
 
@@ -153,7 +141,6 @@ register("asset", (ctx, args) => {
   return `${imgTag(hit.src)}\n`;
 }, "Asset by name — img or video depending on extension. parser.svelte.ts.");
 
-// Risu emits only in "back" mode; this handler always emits the back-mode div.
 register("bg", (ctx, args) => {
   const name = String(args[0] ?? "");
   if (!name) return "";
@@ -186,7 +173,6 @@ register("audio", (ctx, args) => {
   return `<audio controls autoplay loop><source src="${hit.src}" type="audio/mpeg"></audio>\n`;
 }, "Audio player. parser.svelte.ts.");
 
-// Lumi has no BGM engine; the div sits hidden. Preserving the shape means a future hook works without card changes.
 register("bgm", (ctx, args) => {
   const name = String(args[0] ?? "");
   if (!name) return "";
@@ -195,8 +181,6 @@ register("bgm", (ctx, args) => {
   return `<div risu-ctrl="bgm___auto___${hit.src}" style="display:none;"></div>\n`;
 }, "BGM control marker. parser.svelte.ts. Lumi has no engine to act on it.");
 
-// `<id>` is a Lumi image UUID; `/api/v1/images/<id>` serves the bytes.
-// All three handlers assume image; audio/video inlays are a known gap.
 register("inlay", (_ctx, args) => {
   const id = String(args[0] ?? "");
   if (!id) return "";
@@ -215,7 +199,6 @@ register("inlayeddata", (_ctx, args) => {
   return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>\n\n`;
 }, "Wrapped inlay image (data variant). Risu parser.svelte.ts + 688.");
 
-// Returns stable `/api/v1/images/<id>` URLs.
 register("source", (ctx, args) => {
   const kind = String(args[0] ?? "").toLowerCase();
   if (kind === "char") return ctx.character.image;

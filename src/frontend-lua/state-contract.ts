@@ -49,7 +49,6 @@ export type RuntimeConfig = Pick<DisplaySnapshot, 'configVersion' | 'chatId' | '
     readonly cardVersion?: number;
     readonly togglePreferences: Record<string, string> | null;
     readonly presetToggles: Readonly<Record<string, string>>;
-    /** Toggle values this chat keeps for itself, above the shared preferences. */
     readonly pinnedToggles?: Readonly<Record<string, string>>;
     readonly moduleLorebooks: readonly unknown[];
     readonly attachedModuleWorldBookIds: readonly string[];

@@ -3,9 +3,6 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Random / dice / pick macros.
-// Deterministic via SeededRng (seed = 0x6d2b79f5 default).
-
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
   if (!reg) throw new Error(`no handler registered for ${name}`);
@@ -31,7 +28,7 @@ describe("random (cbs.ts:2024)", () => {
   });
   test("escaped comma stays literal", () => {
     const out = call("random", ["a\\,b"]);
-    expect(out).toBe("a,b"); // single element, escape preserves comma
+    expect(out).toBe("a,b");
   });
   test("multi-arg → picks one", () => {
     const out = call("random", ["foo", "bar", "baz"]);
@@ -93,7 +90,7 @@ describe("roll / rollp (cbs.ts:2047, 2076)", () => {
   });
   test("invalid notation returns 'NaN'", () => {
     expect(call("roll", ["xdx"])).toBe("NaN");
-    expect(call("roll", ["0d6"])).toBe("NaN"); // num < 1
+    expect(call("roll", ["0d6"])).toBe("NaN");
   });
   test("rollp deterministic", () => {
     const a = call("rollp", ["2d6"]);
@@ -126,7 +123,7 @@ describe("dice (cbs.ts:1826)", () => {
   });
   test("invalid → NaN", () => {
     expect(call("dice", ["abc"])).toBe("NaN");
-    expect(call("dice", ["2"])).toBe("NaN"); // no 'd' split
+    expect(call("dice", ["2"])).toBe("NaN");
   });
 });
 

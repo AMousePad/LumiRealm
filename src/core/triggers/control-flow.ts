@@ -17,8 +17,8 @@ export interface TriggerControlRuntime {
   sleep(ms: number): Promise<void>;
 }
 
-// Risu runTrigger executes boundary markers themselves; skipped markers neither
-// clear local variables nor advance counters, including markers skipped by break.
+// Risu runs the boundary markers themselves. Skipped markers neither clear local variables nor advance
+// counters.
 export async function advanceTriggerControl(
   effects: readonly TriggerEffect[],
   index: number,

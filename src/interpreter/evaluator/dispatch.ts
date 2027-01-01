@@ -1,5 +1,3 @@
-// Handler dispatch table. Names normalised per Risu's `matcher()`.
-
 import { registry } from "../../risu-compat/index.js";
 import {
   normalizeMacroName,
@@ -40,12 +38,10 @@ function init(): void {
   if (initialised) return;
   initialised = true;
 
-  // 1. Risu-compat handlers use the exact names accepted by RisuAI.
   for (const reg of registry.entries()) {
     registerInto(reg.name, reg.handler, reg.scoped);
   }
 
-  // 2. Catalog aliases.
   try {
     const catalog = new CatalogIndex(parseCatalog(catalogJson as unknown));
     for (const entry of catalog.entries) {
@@ -59,10 +55,9 @@ function init(): void {
       }
     }
   } catch {
-    // Catalog parse failure; aliases won't resolve but primary names still work.
   }
 
-  // 3. Lumi-native mirrors (./builtins). Registered last; fills only unclaimed names.
+  // Registered last, so they fill only unclaimed names.
   registerBuiltins((name, handler, scoped) => {
     registerInto(name, handler, scoped);
   });

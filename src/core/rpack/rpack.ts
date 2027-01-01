@@ -1,7 +1,7 @@
 import { TranslationError } from "../errors.js";
 import { RPACK_MAP_BYTES } from "./rpack-map-data.js";
 
-// HACK: table is inlined; fs-relative path breaks after bun bundle flattens the output.
+// Inlined, because a path relative to this file breaks once the output is bundled.
 
 let ENCODE_MAP: Uint8Array | null = null;
 let DECODE_MAP: Uint8Array | null = null;

@@ -1,5 +1,3 @@
-// Risu's per-chat "Local Toggles": while enabled, toggle changes stay with the chat and override the shared values.
-
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 export const LOCAL_TOGGLES_KEY = 'lumirealm_local_toggles';
@@ -44,7 +42,6 @@ export function withoutPin(toggles: LocalToggles, key: string): LocalToggles {
   return { ...toggles, values };
 }
 
-/** Values that override every other source. Risu treats an empty pin as absent. */
 export function pinnedToggleValues(chatId: string, userId: string): Record<string, string> {
   return Object.fromEntries(Object.entries(localToggles(chatId, userId).values).filter(([, value]) => value !== '' && value !== 'null'));
 }

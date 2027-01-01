@@ -4,14 +4,6 @@ import { join } from "node:path";
 import { registry } from "../../src/risu-compat/index.js";
 import { parseCatalog, CatalogIndex, isComplete } from "../../src/core/cbs/index.js";
 
-/**
- * Registry + catalog discipline tests.
- *
- * Every registered handler in `risu-compat` MUST correspond to a catalog
- * entry that passes `isComplete()`. Runtime names are registered exactly as
- * RisuAI accepts them; host collisions do not alter the compatibility name.
- */
-
 const CATALOG_PATH = join(
   import.meta.dir,
   "..",

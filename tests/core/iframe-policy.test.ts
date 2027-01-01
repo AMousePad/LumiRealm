@@ -1,11 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { applyIframePolicy } from '../../src/core/mappers/iframe-policy.js';
 
-// Mirrors Lumi's `extractTrustedYouTubeEmbed` validator.
-// Output must be a
-// pure-iframe markup pointing at youtube-nocookie.com so the React component
-// detects + sandboxes it.
-
 describe('applyIframePolicy', () => {
   test('passthrough when no iframe', () => {
     const { html, youtubeReplaced, stripped } = applyIframePolicy('<p>hello world</p>');
@@ -143,27 +138,18 @@ describe('applyIframePolicy', () => {
   });
 
   test('output for emitted YouTube iframe is the sole element of its container', () => {
-    // Lumi's `extractTrustedYouTubeEmbed` parses each matched iframe with
-    // DOMParser and rejects the embed unless the body has exactly one child
-    // (the iframe) and no surrounding text. Our emitted markup MUST
-    // round-trip cleanly through that validator.
     const input = '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>';
     const r = applyIframePolicy(input);
     expect(r.html.startsWith('<iframe')).toBe(true);
     expect(r.html.endsWith('</iframe>')).toBe(true);
-    // Exactly one iframe (no nested / sibling elements).
     expect(r.html.match(/<iframe\b/g)?.length).toBe(1);
     expect(r.html.match(/<\/iframe>/g)?.length).toBe(1);
-    // No text / element content between open and close tags.
     const inner = r.html.replace(/^<iframe\b[^>]*>/, '').replace(/<\/iframe>$/, '');
     expect(inner).toBe('');
   });
 
   test('attribute-injection attempt cannot smuggle iframe', () => {
     const r = applyIframePolicy('<iframe src=\'https://www.youtube.com/embed/abc"><iframe src="evil\'></iframe>');
-    // The src value contains a `"` which terminates the [A-Za-z0-9_-]
-    // charset before the regex's required boundary, so the iframe doesn't
-    // match the validator and is stripped.
     expect(r.stripped).toBe(1);
     expect(r.youtubeReplaced).toBe(0);
     expect(r.html).not.toContain('<iframe');

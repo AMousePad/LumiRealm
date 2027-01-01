@@ -14,7 +14,7 @@ export function createFrontendLuaRpc(send: (message: FrontendLuaCall | { type: '
     call.reject(error);
     // The rejected call must stay settled even when its transport has already closed.
     try { send({ type: 'lua_cancel', sessionId: call.sessionId, requestId }, call.userId); }
-    catch { /* The caller already receives the cancellation error. */ }
+    catch { }
   }
   return {
     call(userId: string, input: CallInput, options: { signal?: AbortSignal; timeoutMs: number }): Promise<unknown> {

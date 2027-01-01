@@ -9,13 +9,11 @@ export function plural(count: number, noun: string, many = `${noun}s`): string {
   return `${count} ${count === 1 ? noun : many}`;
 }
 
-/** Accepts a decimal comma. Whole numbers may also group thousands with commas. Returns NaN for anything else. */
 export function parseNumber(text: string, whole: boolean): number {
   if (whole && /^\d{1,3}(,\d{3})+$/.test(text)) return Number(text.replaceAll(',', ''));
   return Number(text.replace(',', '.'));
 }
 
-/** Ends backend text with exactly one period. */
 export function sentence(text: string): string {
   return `${text.trim().replace(/[.\s]+$/, '')}.`;
 }
@@ -36,7 +34,6 @@ export interface TextSettingOptions {
   readonly hint?: string;
   readonly inputMode?: 'numeric' | 'decimal';
   readonly multiline?: boolean;
-  /** Sends the trimmed text, or returns why it cannot be used. */
   readonly save: (text: string) => string | null;
   readonly isPending: () => boolean;
   readonly isRejected: () => boolean;
@@ -48,7 +45,6 @@ export interface TextSettingHandle {
   discard(): void;
 }
 
-/** Text field that saves on Enter or blur and reverts on Escape. */
 export function textSetting(options: TextSettingOptions): TextSettingHandle {
   const input = options.multiline ? el('textarea', 'lr-textarea lr-setting-prompt') : el('input', 'lr-input');
   input.id = uniqueId();
@@ -124,7 +120,6 @@ export function textSetting(options: TextSettingOptions): TextSettingHandle {
           mark('Saved');
         }
       }
-      // A rejected save can still turn up later when the error belonged to something else.
       if (failed && input.value.trim() === value) {
         draft = false;
         mark('Saved');
@@ -134,7 +129,6 @@ export function textSetting(options: TextSettingOptions): TextSettingHandle {
   };
 }
 
-/** `error` says why the last attempt to read the list failed. What was read before is kept. */
 export interface ConnectionList {
   readonly connections: readonly Connection[] | null;
   readonly error: string | null;
@@ -143,7 +137,6 @@ export interface ConnectionList {
 export interface ConnectionPickerOptions {
   readonly label: string;
   readonly none: string;
-  /** Whether "no specific connection" stays pickable without any connection to fall back on. */
   readonly noneAlways?: boolean;
   readonly noun: string;
   readonly onPick: (id: string) => void;

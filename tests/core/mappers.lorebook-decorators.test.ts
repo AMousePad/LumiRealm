@@ -10,11 +10,6 @@ import { mapLoreBookEntryWithStats, mapLoreBook } from "../../src/core/mappers/l
 import { loreBookSchema } from "../../src/core/schemas/lorebook.js";
 import type { LumiWorldBookEntry } from "../../src/core/lumiverse/types.js";
 
-// Risu source under test: ccardlib's decorator parser (function `Ce`) and
-// the lorebook loader's per-decorator switch.
-
-// Test helper: minimal LumiWorldBookEntry skeleton sufficient for
-// applyDecoratorsToEntry. We only read `key` + `extensions`.
 function draftEntry(overrides: Partial<LumiWorldBookEntry> = {}): Pick<LumiWorldBookEntry, "key" | "extensions"> {
   return {
     key: ["apple", "banana"],
@@ -44,7 +39,6 @@ describe("parseDecorators — Risu Ce port", () => {
   });
 
   test("decorator with single arg (no space → empty arg list per Risu)", () => {
-    // Risu: g = h.indexOf(' '); if (g===-1) g = h.length;  arg = "".split(",").map(trim).filter ≠ ""
     const r = parseDecorators("@@activate\n");
     expect(r.decorators[0]?.args).toEqual([]);
   });
@@ -72,7 +66,6 @@ describe("parseDecorators — Risu Ce port", () => {
 
   test("blank line ends decorator block (.trim() makes it non-@@)", () => {
     const r = parseDecorators("@@activate\n\n@@depth 3\nbody");
-    // Per Risu: blank line trimmed → '' → does not start with '@@' → falls through to content.
     expect(r.decorators).toHaveLength(1);
     expect(r.decorators[0]?.name).toBe("activate");
     expect(r.remainingContent).toBe("@@depth 3\nbody");
@@ -120,8 +113,6 @@ describe("parseDecorators — Risu Ce port", () => {
 
 
 describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
-  // ─── @@position ──────────────────────────────────────────────────────
-
   test("@@position before_desc → Lumi position=0 (before)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@position before_desc\nbody").decorators);
     expect(r.patch.position).toBe(0);
@@ -162,8 +153,6 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.dropped[0]?.reason).toContain("bogus");
   });
 
-  // ─── @@depth / @@reverse_depth ──────────────────────────────────────
-
   test("@@depth 5 → position=4, depth=5", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@depth 5\nbody").decorators);
     expect(r.patch.position).toBe(4);
@@ -182,8 +171,6 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.patch.depth).toBe(3);
     expect(typeof r.patch.extensions?._risu_reverse_depth_note).toBe("string");
   });
-
-  // ─── @@role ─────────────────────────────────────────────────────────
 
   test("@@role user → role='user'", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@role user\nbody").decorators);
@@ -206,8 +193,6 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.patch.role).toBeUndefined();
   });
 
-  // ─── @@scan_depth ───────────────────────────────────────────────────
-
   test("@@scan_depth 7 → scan_depth=7", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@scan_depth 7\nbody").decorators);
     expect(r.patch.scan_depth).toBe(7);
@@ -216,10 +201,8 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@scan_depth NaN → no override (Risu: parseInt without NaN check, propagates)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@scan_depth abc\nbody").decorators);
     expect(r.patch.scan_depth).toBeUndefined();
-    expect(r.applied).toHaveLength(1); // Risu still treats as "applied" — value just propagates as NaN
+    expect(r.applied).toHaveLength(1);
   });
-
-  // ─── @@priority / @@ignore_on_max_context ───────────────────────────
 
   test("@@priority 10 → priority=10", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@priority 10\nbody").decorators);
@@ -236,8 +219,6 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.patch.priority).toBe(-1000);
   });
 
-  // ─── @@probability ──────────────────────────────────────────────────
-
   test("@@probability 50 → probability=50, use_probability=true", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@probability 50\nbody").decorators);
     expect(r.patch.probability).toBe(50);
@@ -249,15 +230,11 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.dropped).toHaveLength(1);
   });
 
-  // ─── @@additional_keys ──────────────────────────────────────────────
-
   test("@@additional_keys stays inline as a runtime gate", () => {
     const r = applyDecoratorsToEntry(draftEntry({ key: ["apple"] }), parseDecorators("@@additional_keys foo, bar\nbody").decorators);
     expect(r.patch.key).toBeUndefined();
     expect(r.stashed).toHaveLength(1);
   });
-
-  // ─── @@match_full_word / @@match_partial_word ───────────────────────
 
   test("@@match_full_word → match_whole_words=true", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@match_full_word\nbody").decorators);
@@ -274,22 +251,9 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.patch.match_whole_words).toBe(false);
   });
 
-  // ─── @@unrecursive / @@recursive / @@no_recursive_search ────────────
-  // Risu has THREE recursion knobs that map to two distinct Lumi fields:
-  //   - `@@unrecursive`/`@@recursive` gates
-  //     `recursivePrompt.push`, i.e. whether THIS entry's content
-  //     propagates to subsequent recursive scan passes. Lumi field:
-  //     `prevent_recursion`.
-  //   - `@@no_recursive_search` gates the
-  //     `recursivePrompt`-concat in `searchMatch`, i.e. whether
-  //     THIS entry's keys are matched against accumulated lorebook content.
-  //     Lumi field: `exclude_recursion` ("cannot be activated by
-  //     a recursion pass").
-
   test("@@unrecursive → prevent_recursion=true", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@unrecursive\nbody").decorators);
     expect(r.patch.prevent_recursion).toBe(true);
-    // `exclude_recursion` should NOT be set — that's a different decorator.
     expect(r.patch.exclude_recursion).toBeUndefined();
   });
 
@@ -302,7 +266,6 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@no_recursive_search → exclude_recursion=true", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@no_recursive_search\nbody").decorators);
     expect(r.patch.exclude_recursion).toBe(true);
-    // `prevent_recursion` is a different knob — must not be set.
     expect(r.patch.prevent_recursion).toBeUndefined();
   });
 
@@ -322,8 +285,6 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.stashed.length).toBe(0);
   });
 
-  // ─── @@activate / @@dont_activate ───────────────────────────────────
-
   test("@@activate → constant=true (Lumi 'always-active' equivalent)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@activate\nbody").decorators);
     expect(r.patch.constant).toBe(true);
@@ -333,8 +294,6 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@dont_activate\nbody").decorators);
     expect(r.patch.disabled).toBe(true);
   });
-
-  // ─── @@end ──────────────────────────────────────────────────────────
 
   test("@@end → position=4 (depth-injected), depth=0 (Risu lorebook.svelte.ts:301-305)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@end\nbody").decorators);
@@ -353,16 +312,14 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
 
 describe("applyDecoratorsToEntry — @@@ fallback chain semantics", () => {
   test("@@@<name> SKIPPED when previous decorator did NOT suspend", () => {
-    // @@activate succeeds (no suspend); @@@activate following should be SKIPPED.
     const decs = parseDecorators("@@activate\n@@@activate\nbody").decorators;
     expect(decs).toHaveLength(2);
     const r = applyDecoratorsToEntry(draftEntry(), decs);
-    expect(r.applied).toHaveLength(1); // Only the first @@activate counted.
+    expect(r.applied).toHaveLength(1);
     expect(r.applied[0]?.isFallback).toBe(false);
   });
 
   test("@@@<name> RUNS when previous decorator suspended (returned false)", () => {
-    // @@position bogus → drops (suspends); @@@position before_desc → fires.
     const decs = parseDecorators("@@position bogus\n@@@position before_desc\nbody").decorators;
     const r = applyDecoratorsToEntry(draftEntry(), decs);
     expect(r.dropped).toHaveLength(1);
@@ -374,9 +331,6 @@ describe("applyDecoratorsToEntry — @@@ fallback chain semantics", () => {
     const decs = parseDecorators("@@position bogus\n@@@activate\n@@@dont_activate\nbody").decorators;
     expect(decs).toHaveLength(3);
     const r = applyDecoratorsToEntry(draftEntry(), decs);
-    // @@position bogus → dropped (suspends)
-    // @@@activate → fires (suspended → consumed → clears suspend)
-    // @@@dont_activate → SKIPPED (previous didn't suspend)
     expect(r.dropped).toHaveLength(1);
     expect(r.applied).toHaveLength(1);
     expect(r.patch.constant).toBe(true);
@@ -411,8 +365,6 @@ describe("applyDecoratorsToEntry — Tier 2/3 stashing", () => {
   });
 
   test("Tier 2 stash does NOT suspend (Risu DOES recognize these)", () => {
-    // After a stashed Tier 2 decorator, a following @@@ should be SKIPPED
-    // (because Tier 2 isn't a "drop" — Risu's callback didn't return false).
     const decs = parseDecorators("@@is_greeting 0\n@@@activate\nbody").decorators;
     const r = applyDecoratorsToEntry(draftEntry(), decs);
     expect(r.applied.find((d) => d.name === "activate")).toBeUndefined();
@@ -422,7 +374,7 @@ describe("applyDecoratorsToEntry — Tier 2/3 stashing", () => {
     const decs = parseDecorators("@@completely_made_up_name 1, 2\n@@@activate\nbody").decorators;
     const r = applyDecoratorsToEntry(draftEntry(), decs);
     expect(r.dropped).toHaveLength(1);
-    expect(r.applied.find((d) => d.name === "activate")).toBeDefined(); // suspension allowed @@@ to fire
+    expect(r.applied.find((d) => d.name === "activate")).toBeDefined();
   });
 });
 
@@ -447,9 +399,7 @@ describe("applyDecoratorsToEntry — composition", () => {
   test("@@depth then @@position after_desc — last position wins", () => {
     const decs = parseDecorators("@@depth 3\n@@position after_desc\nbody").decorators;
     const r = applyDecoratorsToEntry(draftEntry(), decs);
-    // @@depth set position=4 then @@position after_desc set position=1.
     expect(r.patch.position).toBe(1);
-    // depth value remains from @@depth (cleared not, just left)
     expect(r.patch.depth).toBe(3);
   });
 

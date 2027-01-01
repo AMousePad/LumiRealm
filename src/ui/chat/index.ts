@@ -137,7 +137,6 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
     pills.setCount('variables', snapshot ? Object.keys(snapshot.scopes.local).length : null);
   }
 
-  /** With no chat open, the last push is kept so that opening its chat shows it at once. */
   function accepts(held: Stamp | null, next: Stamp): boolean {
     return (chatId === null || next.chatId === chatId) && !isOutdated(held, next);
   }
@@ -180,7 +179,6 @@ export function mountChat({ root, sendToBackend, log }: PanelDeps): Panel {
         applySnapshot();
         if (failure?.resolved()) clearFailure();
       } else if (msg.type === 'toggle_preferences_changed') {
-        // The writing chat gets its own push, and every other chat has to ask.
         if (chatId !== null && msg.chatId !== chatId) sendToBackend({ type: 'request_variables_snapshot', chatId });
       } else if (msg.type === 'error') {
         if (errorOwner(msg) !== 'chat' || (msg.chatId && msg.chatId !== chatId)) return;

@@ -1,12 +1,7 @@
-// Per-chat asset + emotion index cache. Written on CHAT_CHANGED,
-// read while constructing the active in-worker evaluator context.
-
 import type { AssetIndexEntry } from '../core/payload/types.js';
 
 export interface AssetIndexes {
-  /** Name (lowercased) → Lumi image descriptor for `additionalAssets`. */
   readonly assets: Readonly<Record<string, AssetIndexEntry>>;
-  /** Name (lowercased) → Lumi image descriptor for emotion images. */
   readonly emotions: Readonly<Record<string, AssetIndexEntry>>;
 }
 

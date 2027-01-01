@@ -34,12 +34,10 @@ export class RisuConsentRequiredError extends Error {
   }
 }
 
-/** Capabilities this extension version is confirmed to handle faithfully. */
 const SUPPORTED_HOST_FEATURES = new Set<string>([
   'alertSelect',
 ]);
 
-// Card asks for these; warn but still load.
 const DEGRADED_HOST_FEATURES = new Set<string>([
   'utilityBot',
   'displayTriggerSemantics',

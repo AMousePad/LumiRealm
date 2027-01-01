@@ -4,7 +4,6 @@ export interface Row<T> {
   destroy(): void;
 }
 
-/** Keyed rows that survive updates, so open state, focus and half-made selections are kept. */
 export class RowList<T> {
   private readonly rows = new Map<string, Row<T>>();
 
@@ -14,7 +13,6 @@ export class RowList<T> {
     private readonly create: (item: T) => Row<T>,
   ) {}
 
-  /** Rows outside `visible` leave the page but keep their state until their item is gone from `items`. */
   sync(items: readonly T[], visible: readonly T[] = items): void {
     const focused = this.host.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
     const keys = new Set(items.map(this.key));

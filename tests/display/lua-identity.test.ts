@@ -5,7 +5,6 @@ import type { ActiveCard } from '../../src/interpreter/dispatch.js';
 import { clearLuaEngines } from '../helpers/lua-bridge.js';
 import { runtimeSnapshot } from '../helpers/runtime-snapshot.js';
 
-// Risu's runScripted getters read char.name and char.firstMessage, independent of the selected greeting.
 test.each([
   { name: 'Record name', firstMessage: 'Base greeting' },
   { name: '', firstMessage: '' },

@@ -1,6 +1,3 @@
-// Risu runLuaEditTrigger.
-// Iterates all triggerlua triggers, threading data through each in sequence.
-
 import type { HostApi } from "./host.js";
 import type { DispatchData, ScriptNS, TriggerRuntimeOpts, TriggerRuntimePreloaded } from "./runtime/types.js";
 import { makeRisuTriggerRuntime } from "./runtime.js";
@@ -32,7 +29,6 @@ export interface ListenEditOpts {
   readonly luaTemplate?: TriggerRuntimeOpts['luaTemplate'];
   readonly templateContext?: TriggerRuntimeOpts['templateContext'];
   readonly preloaded?: TriggerRuntimePreloaded;
-  /** Module lore rows for the active card; the preloaded snapshot has only the character's own books. */
   readonly moduleLorebooks?: readonly unknown[];
   readonly wasmoonKey?: string;
   readonly onVarRead?: (name: string, scope: 'chat' | 'global') => void;
@@ -40,25 +36,10 @@ export interface ListenEditOpts {
   readonly luaVariables?: TriggerRuntimeOpts['luaVariables'];
   readonly luaChat?: TriggerRuntimeOpts['luaChat'];
   readonly localLore?: TriggerRuntimeOpts['localLore'];
-  /**
-   * Diagnostics only: wall-clock thresholds (ms) at which the chain reports
-   * its slow-path breakdown without trace level being on. Defaults are the
-   * production values; tests lower them so a fast chain still exercises the
-   * report shape.
-   */
   readonly slowTriggerWarnMs?: number;
   readonly slowChainWarnMs?: number;
 }
 
-// ─── Slow-path attribution ────────────────────────────────────────────────
-//
-// The host gives an interceptor a fixed wall-clock budget (10s by default) and
-// drops the *entire* result when it overruns, keeping the pre-interceptor
-// messages. A slow
-// listenEdit chain therefore surfaces as one console error and a silently
-// un-mutated prompt. These probes exist to name the culprit: they time every
-// HostApi call and every resolveTemplate (`cbs`) call the chain makes, so an
-// overrun report separates host-RPC wait from pure Lua execution.
 const SLOW_TRIGGER_WARN_MS = 2_500;
 const SLOW_CHAIN_WARN_MS = 6_000;
 
@@ -96,9 +77,6 @@ function createChainProbe(): ChainProbe {
     api.set(name, stat);
   }
 
-  // Copies the HostApi tree, timing every leaf function. The original function
-  // is invoked with its own object as `this` and its return value is passed
-  // through untouched, so a wrapped API is behaviourally identical.
   function wrapFns<T extends object>(source: T, prefix: string): T {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(source)) {
@@ -168,7 +146,6 @@ export async function runListenEditChain<T>(
   scriptNS: ScriptNS,
   opts: ListenEditOpts = {},
 ): Promise<T> {
-  // Risu: skip non-triggerlua effect kinds.
   const eligible = triggers.filter((t) => {
     const luaTrigger = t.source.effect?.[0]?.type === "triggerlua";
     return luaTrigger;
@@ -183,17 +160,12 @@ export async function runListenEditChain<T>(
   }
 
   const chainStart = Date.now();
-  // valueLen is what we ship to the Lua across the JSON wire , the actual
-  // payload size matters for both Lua-bridge ser/de cost and downstream
-  // parse cost on each trigger.
   log.trace(
     `chain.start mode=${mode} eligible=${eligible.length}/${triggers.length} ` +
       `value_len=${typeof value === 'string' ? value.length : Array.isArray(value) ? value.length : -1} ` +
       `chatId=${opts.chatId ?? "<none>"} characterId=${opts.characterId ?? "<none>"}`,
   );
 
-  // Reuse preloaded context across the chain; frontend Lua variables use
-  // the caller's live accessors instead of that snapshot.
   const tPreload = Date.now();
   const snapshot = opts.preloaded ?? await preloadForListenEditChain(
     api,
@@ -206,8 +178,6 @@ export async function runListenEditChain<T>(
   const preloadMs = Date.now() - tPreload;
 
   let current = value;
-  // Per-step timing buckets so the post-chain summary attributes wall clock
-  // to factory work vs. Lua execute vs. JSON ser/de.
   let totalFactoryMs = 0;
   let totalRunLuaMs = 0;
   let totalSerdeMs = 0;
@@ -220,7 +190,6 @@ export async function runListenEditChain<T>(
     const t = eligible[i]!;
     const tStart = Date.now();
     try {
-      // Risu: lowLevelAccess false; edit hooks are text transforms.
       const tFactoryStart = Date.now();
       const probe = createChainProbe();
       const apiMsBefore = probe.apiMs();
@@ -244,8 +213,6 @@ export async function runListenEditChain<T>(
           ...(opts.luaVariables !== undefined ? { luaVariables: opts.luaVariables } : {}),
           ...(opts.localLore !== undefined ? { localLore: opts.localLore } : {}),
           ...(opts.moduleLorebooks !== undefined ? { moduleLorebooks: opts.moduleLorebooks } : {}),
-          // Hand the per-chain snapshot to the runtime so it skips its own
-          // repeated state fetches (local/global vars, messages, character/lorebook).
           preloaded,
           ...(opts.luaChat ? { luaChat: opts.luaChat } : { invocationState }),
           ...(opts.luaSignal ? { luaSignal: opts.luaSignal } : {}),
@@ -278,11 +245,6 @@ export async function runListenEditChain<T>(
       totalRunLuaMs += runLuaMs;
       current = (result ?? current) as T;
       const triggerTotal = Date.now() - tStart;
-      // Per-trigger breakdown , when triggerTotal >> (factory+serde+runLua),
-      // the gap is JS event loop time spent on concurrently queued Spindle
-      // IPC (e.g. Lumi's display-regex pipeline calling our macroInterceptor
-      // on adjacent fragments while we're awaiting). That "queued" cost is
-      // not under listenEdit's control; the factory cost IS.
       const otherMs = triggerTotal - factoryMs - serdeMs - runLuaMs;
       const apiMs = probe.apiMs() - apiMsBefore;
       const apiCalls = probe.apiCalls() - apiCallsBefore;

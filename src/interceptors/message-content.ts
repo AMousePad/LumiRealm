@@ -15,7 +15,6 @@ export function registerMessageContentProcessor(deps: CreateLumiInterceptorsDeps
   let mcpEnterSeq = 0;
 
   spindle.registerMessageContentProcessor((ctx) => withMaybeUser(ctx.userId, async () => {
-    // Gate only on "is this a Risu-imported chat?". Risu's semantic runs the pipeline always, with `resolved === ctx.content` as the short-circuit.
     const tStart = Date.now();
     const seq = ++mcpEnterSeq;
     const enteredAt = ++mcpInFlight;
@@ -36,7 +35,6 @@ export function registerMessageContentProcessor(deps: CreateLumiInterceptorsDeps
 
       if (ctx.origin === 'render') return;
 
-      // Write-time origins hold raw post-unbake (body macros resolve at the render origin), and we run editoutput @@-actions and the doc-boundary normalize so DOMPurify keeps leading style blocks.
       const isUserMessage = ctx.isUser;
       const isGreeting = ctx.extra?.['greeting'] === true;
       const atActions = coerceAtActions(

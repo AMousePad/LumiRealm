@@ -70,9 +70,7 @@ export interface ImportHandlerDeps {
   readonly errMsg: (e: unknown) => string;
 }
 
-// Coalesce concurrent get_cards per user. The FE handshake retries get_cards
-// until cards_updated lands, and each runs a heavy listCards + bg-html re-paint
-// that would otherwise pile onto the single worker and saturate it.
+// The handshake retries get_cards until it is answered, and each run is heavy enough to saturate the worker.
 const getCardsInFlight = new Set<string>();
 
 export function createImportHandlers(deps: ImportHandlerDeps): {
@@ -125,7 +123,6 @@ export function createImportHandlers(deps: ImportHandlerDeps): {
               ctx.userId,
             );
             if (active) {
-              // Host layout claims are frontend state and must be replayed after a reload.
               deps.setChatStyleMode(lastChat, 'extension-relaxed', ctx.userId);
               deps.invalidateMacroInterceptorForChat(lastChat);
               await deps.refreshBgHtml(active, lastChat, ctx.userId);
@@ -155,10 +152,8 @@ export function createImportHandlers(deps: ImportHandlerDeps): {
       }
     },
     register_svg_raster_index: async (msg, ctx) => {
-      // Migration/repair re-translation and bg-html edits also dispatch
-      // rasterize_svgs, with no import in flight. Those replies gate on
-      // character ownership: operator-scoped characterGet only returns rows
-      // the sender owns.
+      // Migrations and edits also rasterize with no import in flight, so those replies are checked by
+      // character ownership.
       const pendingForSvgCheck = deps.pendingImportCompletions.get(msg.characterId);
       if (pendingForSvgCheck && pendingForSvgCheck.ownerUserId !== ctx.userId) {
         deps.log.warn(`register_svg_raster_index: ownership mismatch char=${msg.characterId} owner=${pendingForSvgCheck.ownerUserId} sender=${ctx.userId}`);
@@ -169,7 +164,7 @@ export function createImportHandlers(deps: ImportHandlerDeps): {
         let owned: unknown = null;
         try {
           owned = await deps.characterGet(msg.characterId, ctx.userId);
-        } catch { /* treated as not owned */ }
+        } catch { }
         if (!owned) {
           deps.log.warn(`register_svg_raster_index: no pending import and sender does not own char=${msg.characterId} sender=${ctx.userId}, rejecting (late replay or fabrication)`);
           ctx.send({ type: 'error', message: 'register_svg_raster_index: sender does not own character' }, ctx.userId);
@@ -205,7 +200,7 @@ export function createImportHandlers(deps: ImportHandlerDeps): {
       try {
         const c = await deps.characterGet(msg.characterId, ctx.userId);
         if (c?.name) cardName = c.name;
-      } catch { /* fall through with id-based label */ }
+      } catch { }
       const opTitle = `Removing card "${cardName}" from LumiRealm`;
       deps.emitOperationProgress(ctx.userId, opId, 'started', opTitle, 'Clearing extension data…', null);
       try {

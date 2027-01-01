@@ -8,10 +8,6 @@ import {
 import type { HostApi, HostCorsFetch } from '../../src/interpreter/host.js';
 import type { ScriptNS } from '../../src/interpreter/runtime/types.js';
 
-// Risu parity: declareAPI('request', ...). https-only GET through
-// the host CORS proxy; every failure path resolves JSON instead of rejecting,
-// so a bad URL can no longer kill the trigger ("Lua await error" / red console).
-
 function scriptNs(): ScriptNS {
   return {
     require: async (name: string) => {
@@ -64,7 +60,6 @@ function baseApi(overrides: Partial<HostApi> = {}): HostApi {
   } as unknown as HostApi;
 }
 
-/** Runs `local res = request(triggerId, url):await()` plus a liveness marker. */
 function requestLua(url: string): string {
   return `
     onRun = async(function(triggerId)
@@ -170,7 +165,6 @@ describe('Lua request() — failure paths never reject', () => {
     const out = await runRequest(baseApi({ corsFetch }), 'https://example.com/boom');
 
     expect(JSON.parse(out.res)).toEqual({ status: 400, data: 'internal error' });
-    // The awaited call resolved, so the rest of the trigger body still ran.
     expect(out.after).toBe('alive');
     expect(calls.length).toBe(1);
   });

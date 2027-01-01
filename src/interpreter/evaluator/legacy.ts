@@ -1,5 +1,3 @@
-// Deprecated `{#if cond\nbody#}` block form (Risu parity).
-
 export function legacyBlockMatcher(p1: string): string | null {
   const bn = p1.indexOf("\n");
   if (bn === -1) return null;

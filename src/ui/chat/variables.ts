@@ -11,7 +11,6 @@ import { createVariableRow, isLuaKey, LUA_RULE, type VariableRow } from './varia
 const FILTER_DELAY_MS = 60;
 const COPIED_MS = 1200;
 
-/** Field order is the order in the copied JSON. */
 export interface Snapshot {
   readonly chatId: string;
   readonly seq: number;
@@ -34,9 +33,7 @@ export interface VariablesView {
   readonly root: HTMLElement;
   setSnapshot(snapshot: Snapshot | null): void;
   reset(): void;
-  /** Returns whether the message was about a write or delete made here in this chat. */
   handleError(message: string): boolean;
-  /** Call when the answer to a refresh will not come. */
   stopRefreshing(): void;
   resend(): void;
   destroy(): void;

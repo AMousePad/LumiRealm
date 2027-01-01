@@ -1,7 +1,6 @@
 .lr-toasts { position: fixed; bottom: 18px; left: 50%; z-index: 10020; display: grid; justify-items: center; gap: 8px; max-width: min(440px, 90vw); transform: translateX(-50%); pointer-events: none; }
 .lr-toast { padding: 10px 16px; border: 1px solid var(--lr-line); border-radius: 12px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; }
 
-/* Message, options and actions inside a host modal. */
 .lr-dialog { display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
 .lr-dialog-lead { font-size: 14px; font-weight: 600; }
 .lr-dialog-message { white-space: pre-wrap; }

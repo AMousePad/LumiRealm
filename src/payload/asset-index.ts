@@ -14,7 +14,6 @@ export function buildAssetIndexes(
   const assetIndex: Record<string, { imageIds: string[]; ext?: string }> = {};
   const emotionIndex: Record<string, { imageIds: string[]; ext?: string }> = {};
   let mappedCount = 0;
-  // ccdefault: is Risu's "use the icon image as this asset" alias.
   const resolveImageId = (path: string): string | undefined =>
     path === CCDEFAULT_PATH_MARKER ? (ccdefaultImageId ?? undefined) : uploads[path];
   for (const a of payload.additional_assets ?? []) {

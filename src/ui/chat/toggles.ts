@@ -18,7 +18,6 @@ type Values = Readonly<Record<string, string | null>>;
 export type LocalToggles = NonNullable<Extract<BackendToFrontend, { type: 'set_variables' }>['localToggles']>;
 
 const NO_LOCAL: LocalToggles = { enabled: false, pinned: [] };
-// Local Toggles and its pins are saved, confirmed and resent like toggle values, under keys no toggle can have.
 const LOCAL = '\0local';
 const PIN = '\0pin:';
 
@@ -33,9 +32,7 @@ export interface TogglesView {
   readonly root: HTMLElement;
   setDefinitions(definitions: Definitions | null): void;
   setValues(values: Values, local?: LocalToggles): void;
-  /** Drops everything that belongs to the previous chat. */
   reset(): void;
-  /** Returns whether the message was about a toggle written here in this chat. */
   handleError(message: string): boolean;
   resend(): void;
   destroy(): void;
@@ -68,7 +65,6 @@ function sourceLabel(tag: 'h3' | 'p'): SourceView {
 function nameSource(moduleId: string | null, attribution: Attribution) {
   const entry = Object.values(attribution).find(item => item.moduleId === moduleId);
   return {
-    // A module whose toggles were all defined earlier by another one arrives without its name.
     original: entry?.name ?? 'Another module',
     cached: entry?.translatedName,
     request: entry ? () => translateToggleOwner(entry.moduleId, entry.name) : null,
@@ -95,7 +91,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     },
     onUnconfirmed: () => showUnsaved(NO_ANSWER),
     keepsText: isText,
-    // An empty local value counts as absent, so the shared one shows through.
     yields: (_key, value) => local.enabled && (value === '' || value === 'null'),
   });
 
@@ -135,7 +130,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     localSwitch.input.checked = on;
     localSwitch.input.disabled = !loaded;
     localHint.textContent = on ? 'Changes stay in this chat and are marked with a pin.' : 'Changes apply in every chat.';
-    // Without toggles there is nothing to keep local, but a switch that is on must stay reachable.
     localRow.hidden = !current?.toggles.some(isInteractive) && !on;
   }
 
@@ -182,7 +176,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     from.hidden = several;
   }
 
-  /** Each module is classified from all its own texts, which is more reliable than one short label. */
   function pinLanguages(definitions: Definitions): void {
     const texts = new Map<string, string[]>();
     for (const toggle of definitions.toggles) {
@@ -263,7 +256,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     },
     handleError(message) {
       if (edits.sentKeys().length === 0) return false;
-      // The message does not say which toggle it is about.
       const pending = edits.pendingKeys();
       for (const key of pending.length ? pending : edits.sentKeys()) edits.fail(key);
       showUnsaved(`${message}.`);

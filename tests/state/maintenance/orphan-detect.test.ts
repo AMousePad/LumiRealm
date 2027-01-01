@@ -14,7 +14,6 @@ interface FixtureInput {
   modules?: readonly ModuleRecordView[];
   characterJournals?: readonly ImageJournalFile[];
   moduleJournals?: readonly ModuleImageJournalFile[];
-  /** IDs that characterExists() returns true for. Defaults to every journal owner. */
   existingCharacterIds?: readonly string[];
   existingModuleIds?: readonly string[];
 }
@@ -151,8 +150,6 @@ describe('buildLiveImageIdSet', () => {
     expect(r.skippedJournalCharacters).toEqual([]);
   });
 
-  // Repro of the deleted-while-off bug. Old code shielded these IDs and
-  // reported zero orphans on a library full of ghost references.
   it('does NOT shield journal IDs when owning character is GONE (deleted-while-off)', async () => {
     const deps = makeDeps({
       characterJournals: [journal('deleted-char', ['ghost-1', 'ghost-2', 'ghost-3'])],
@@ -220,9 +217,6 @@ describe('buildLiveImageIdSet', () => {
     expect(r.liveIds).toEqual(new Set(['real-id']));
   });
 
-  // Lumi-side duplicate deep-copies extensions verbatim, so both characters
-  // reference the same image IDs. Deleting the original while extension off
-  // leaves an orphaned journal, but the duplicate's extensions still shield.
   it('handles duplicated-card scenario: surviving duplicate shields, dead-original journal does not', async () => {
     const sharedIds = ['shared-img-1', 'shared-img-2'];
     const deps = makeDeps({
@@ -240,9 +234,6 @@ describe('buildLiveImageIdSet', () => {
   });
 });
 
-// Module-delete uses buildLiveImageIdSet AFTER removing the target envelope to
-// figure out which of the target's journal IDs are safe to delete. Other live
-// modules / characters that happen to reference the same IDs must shield them.
 describe('buildLiveImageIdSet for module-delete safety (post-envelope-removal scan)', () => {
   it('returns empty live set when only the target module existed', async () => {
     const targetIds = ['mod-img-1', 'mod-img-2', 'mod-img-3'];
@@ -296,10 +287,6 @@ describe('buildLiveImageIdSet for module-delete safety (post-envelope-removal sc
     expect(safeToDelete).toEqual([moduleOnly]);
   });
 
-  // Lumi's CHARACTER_DELETED event fires BEFORE the character row is removed,
-  // so listLumirealmCharacters still returns the about-to-be-deleted character.
-  // Auto-cleanup must explicitly exclude that ID, otherwise the doomed
-  // character's asset_index shields its own image IDs from cleanup.
   it('CHARACTER_DELETED scenario: excluding the deleted character lets its IDs be cleaned', async () => {
     const deletedId = 'deleted-char';
     const deletedAssetIds = ['del-img-1', 'del-img-2'];
@@ -316,7 +303,6 @@ describe('buildLiveImageIdSet for module-delete safety (post-envelope-removal sc
       characterExists: async (id) => id === deletedId || id === survivorId,
       moduleExists: async () => false,
     };
-    // Caller wraps the deps to exclude the about-to-be-deleted character.
     const excludingDeps: OrphanDetectDeps = {
       ...baseDeps,
       listLumirealmCharacters: async () => {
@@ -334,8 +320,6 @@ describe('buildLiveImageIdSet for module-delete safety (post-envelope-removal sc
     expect(safeToDelete).toEqual(deletedAssetIds);
   });
 
-  // Duplicate-character scenario via Lumi's deep-copy: deleting the original
-  // must NOT delete shared image IDs because the duplicate references them.
   it('CHARACTER_DELETED with surviving duplicate: shared IDs are shielded', async () => {
     const deletedId = 'original';
     const duplicateId = 'duplicate';
@@ -373,10 +357,6 @@ describe('buildLiveImageIdSet for module-delete safety (post-envelope-removal sc
   });
 
   it('handles re-uploaded module with stale journal IDs', async () => {
-    // Re-upload appends new IDs to the journal, leaving stale v1 IDs that the
-    // current envelope no longer references. After envelope removal, both v1
-    // and v2 IDs must be safe to delete, the live set shouldn't shield v1
-    // (no live thing references them anymore).
     const v1Ids = ['v1-a', 'v1-b'];
     const v2Ids = ['v2-c', 'v2-d'];
     const deps = makeDeps({

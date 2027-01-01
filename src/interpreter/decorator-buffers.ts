@@ -1,8 +1,3 @@
-// Cross-hook buffer for Tier 3 lorebook decorator runtime data. Stages
-// per-chat injectAt plans (consumed by the system-message mutator) and
-// positionPt content (consumed by {{position::NAME}}). 60s TTL covers
-// cancelled generations. Separate module to avoid a circular dep.
-
 export interface InjectAtBufferEntry {
   readonly entryId: string;
   readonly loc: string;

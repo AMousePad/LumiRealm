@@ -1,13 +1,9 @@
-// Module envelope storage under `lumirealm/modules/<moduleId>.json` in spindle.userStorage.
-// index.json caches a summary list so listModules avoids opening every envelope.
-
 import type { RisuModule } from '../../core/schemas/module.js';
 import { runChatMetadataExclusive as runExclusive } from '../chat/chat-metadata-queue.js';
 
 const MODULES_DIR = 'lumirealm/modules';
 const INDEX_PATH = `${MODULES_DIR}/index.json`;
 
-/** Bump on breaking changes; loader does additive forward-compat. */
 export const MODULE_SCHEMA_VERSION = 1 as const;
 
 export interface ModuleEnvelope {
@@ -18,12 +14,10 @@ export interface ModuleEnvelope {
   readonly module: RisuModule;
   readonly asset_index: Readonly<Record<string, AssetRef>>;
   readonly installed_world_book_id?: string;
-  // Lazy retranslation on attach fires when stored < current.
   readonly translator_schema_version?: number;
   readonly translations?: ModuleTranslations;
 }
 
-// Outer key = target language code, display-only browser-translated cache.
 interface ModuleTranslations {
   readonly [lang: string]: ModuleLangTranslation | undefined;
 }
@@ -31,10 +25,7 @@ interface ModuleTranslations {
 interface ModuleLangTranslation {
   readonly name?: string;
   readonly description?: string;
-  // Lorebook entry translations keyed by extensions._risu_source_hash.
   readonly lorebook?: Readonly<Record<string, EntryTranslation>>;
-  // Toggle DSL labels + caption / divider / group / option text, keyed by original text.
-  // Per-row identity is the text itself, so two rows with identical text share one translation.
   readonly toggles?: Readonly<Record<string, string>>;
 }
 
@@ -45,11 +36,9 @@ interface EntryTranslation {
 interface AssetRef {
   readonly imageId: string;
   readonly ext?: string;
-  /** Original byte length — useful for the editor UI's display ("3.2 MB"). */
   readonly bytes?: number;
 }
 
-/** Lightweight summary written to index.json on every envelope write. */
 export interface ModuleIndexEntry {
   readonly id: string;
   readonly filename: string;
@@ -62,8 +51,6 @@ export interface ModuleIndexEntry {
   readonly asset_count: number;
   readonly low_level_access: boolean;
   readonly has_cjs: boolean;
-  /** Per-language display-translation cache snapshot for name + description.
-   *  Lorebook entry translations stay on the envelope (size). */
   readonly translatedName?: Readonly<Record<string, string>>;
   readonly translatedDescription?: Readonly<Record<string, string>>;
 }
@@ -71,10 +58,7 @@ export interface ModuleIndexEntry {
 export interface ModuleIndex {
   readonly schema_version: typeof MODULE_SCHEMA_VERSION;
   readonly entries: readonly ModuleIndexEntry[];
-  /** Applied to every character, on top of that character's attached ids. */
   readonly global_module_ids?: readonly string[];
-  /** Regex rows a global install created, per module. Teardown deletes exactly
-   *  these, so rows the user made themselves are never touched. */
   readonly global_module_regex_script_ids?: Readonly<Record<string, readonly string[]>>;
   /** World books a global install added to `world_books.setGlobal`, per module.
    *  Tracked separately because the book may also have been added by the user,
@@ -121,7 +105,6 @@ export function envelopePath(moduleId: string): string {
   return `${MODULES_DIR}/${moduleId}.json`;
 }
 
-/** Build a `ModuleIndexEntry` from an envelope. Pure. */
 export function summarizeEnvelope(env: ModuleEnvelope): ModuleIndexEntry {
   const m = env.module;
   const translatedName: Record<string, string> = {};
@@ -153,7 +136,6 @@ export function summarizeEnvelope(env: ModuleEnvelope): ModuleIndexEntry {
   };
 }
 
-/** Insert / replace `entry` in `index.entries` keyed by `id`. Pure. */
 export function upsertIndex(index: ModuleIndex, entry: ModuleIndexEntry): ModuleIndex {
   const filtered = index.entries.filter((e) => e.id !== entry.id);
   return {
@@ -163,7 +145,6 @@ export function upsertIndex(index: ModuleIndex, entry: ModuleIndexEntry): Module
   };
 }
 
-/** Remove the entry with `id` from the index. Pure. Idempotent. */
 export function removeFromIndex(index: ModuleIndex, id: string): ModuleIndex {
   const next = index.entries.filter((e) => e.id !== id);
   if (next.length === index.entries.length) return index;
@@ -257,7 +238,6 @@ export async function writeEnvelope(
   return entry;
 }
 
-/** Delete the envelope file and remove its index entry. Idempotent. */
 export async function deleteModule(
   storage: UserStorageLike,
   userId: string | undefined,
@@ -266,7 +246,6 @@ export async function deleteModule(
   try {
     await storage.delete(envelopePath(moduleId), userId);
   } catch {
-    // may not exist
   }
   await updateIndex(storage, userId, (index) => {
     const next = removeFromIndex(index, moduleId);
@@ -354,7 +333,6 @@ export async function writeGlobalModuleArtifacts(
   });
 }
 
-/** Read the cached index. For a full rebuild use `rebuildIndex`. */
 export async function listModules(
   storage: UserStorageLike,
   userId: string | undefined,

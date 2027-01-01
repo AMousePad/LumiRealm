@@ -1,9 +1,3 @@
-/**
- * Pin behaviour of the pure module → Lumi-artifact projection
- * helpers. These convert a Risu module body's `lorebook[]` / `regex[]`
- * arrays into the wire shapes Lumi's REST routes accept.
- */
-
 import { describe, test, expect } from 'bun:test';
 import {
   projectModuleLorebookEntries,

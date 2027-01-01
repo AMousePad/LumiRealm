@@ -3,7 +3,6 @@ const ALLOWED_TAGS = new Set([
   'blockquote', 'ul', 'ol', 'li',
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
   'a', 'img', 'span', 'div',
-  // Card and module descriptions lean on these for license / changelog blocks.
   'details', 'summary',
   'table', 'thead', 'tbody', 'tr', 'th', 'td',
 ]);
@@ -52,12 +51,10 @@ function inlineMarkdown(input: string): string {
     .replace(/\[([^[\]]+)\]\(((?:[^()]|\([^()]*\))+)\)/g, (_m, text: string, href: string) =>
       keep(`<a href="${escapeHtml(href)}">${format(text)}</a>`));
   out = format(out);
-  // Link text can hold placeholders of its own.
   while (TOKEN.test(out)) out = out.replace(TOKEN, (_m, index: string) => done[Number(index)]!);
   return out;
 }
 
-// A repeated marker character later on the line means inline code or strikethrough instead.
 const FENCE = /^(`{3,}(?=[^`]*$)|~{3,}(?=[^~]*$))/;
 
 interface Fence { readonly code: string; readonly end: number }
@@ -186,8 +183,6 @@ function remoteImageUrl(value: string): string | null {
   }
 }
 
-// Numeric rather than Node.*: the `Node` global isn't guaranteed everywhere
-// this renders, but nodeType values are fixed by the DOM spec.
 const TEXT_NODE = 3;
 const ELEMENT_NODE = 1;
 
@@ -251,8 +246,6 @@ export function sanitizeHtml(html: string): DocumentFragment {
   const doc = document;
   const frag = doc.createDocumentFragment();
   if (!html) return frag;
-  // Inert document rather than DOMParser: same no-script-execution guarantee,
-  // one fewer global to depend on.
   const parsed = doc.implementation.createHTMLDocument('');
   // Named images replace properties of the document itself, so both are read before the markup goes in.
   const { body } = parsed;

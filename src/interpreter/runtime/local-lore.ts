@@ -5,7 +5,7 @@ export const LOCAL_LORE_KEY = 'lumirealm_local_lore';
 
 export interface LocalLoreAccess {
   selection?: LocalLoreSelection;
-  /** Writes replace snapshots; callers must not mutate these arrays or entries. */
+  // Writes replace snapshots, so callers must not mutate these arrays or entries.
   get(): readonly LoreBook[];
   upsert(entry: LoreBook): Promise<void>;
   replace?(entries: readonly LoreBook[]): Promise<void>;

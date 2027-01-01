@@ -13,7 +13,6 @@ function storageWith(value: unknown): UserStorageLike {
   };
 }
 
-// Default-on: new imports skip thumbnails unless the user opts back in.
 describe('skipAssetThumbnails setting', () => {
   test('DEFAULT_SETTINGS has it on', () => {
     expect(DEFAULT_SETTINGS.skipAssetThumbnails).toBe(true);

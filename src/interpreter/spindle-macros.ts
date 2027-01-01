@@ -1,9 +1,5 @@
 declare const spindle: any;
 
-// Spindle macro registrations for Risu compatibility macros in Lumiverse prompt assembly.
-// Allows Lumiverse native prompt assembly and Loom blocks to evaluate Risu-style expressions,
-// calculations, boolean operators, and string utilities.
-
 import '../risu-compat/handlers/logic.js';
 import { registry } from '../risu-compat/registry.js';
 import { buildEvaluatorContext } from './evaluator/context.js';
@@ -33,7 +29,6 @@ function getArgs(ctx: unknown): string[] {
   return [];
 }
 
-// Risu's getChatVar gives chat values precedence over character and preset defaults.
 function readChatVar(ctx: unknown, name: string): string {
   const variables = (ctx as { env?: { variables?: Record<string, unknown> } })?.env?.variables;
   const chat = varRecord(variables?.['chat']);
@@ -53,8 +48,6 @@ function readChatVar(ctx: unknown, name: string): string {
   return 'null';
 }
 
-// Risu's calcString reads `$name` with getChatVar and `@name` with
-// getGlobalChatVar, the same reads as {{getvar}} and {{getglobalvar}}.
 async function evalRisuCalc(ctx: unknown): Promise<string> {
   const expr = getArg(ctx, 0);
   if (!expr) return '0';
@@ -67,17 +60,9 @@ async function evalRisuCalc(ctx: unknown): Promise<string> {
   }
 }
 
-// ─── Effective global variables (`{{getglobalvar::}}` parity) ────────────────
-
-// One preset block can contain hundreds of toggle lookups and every occurrence
-// is an extension-macro round trip, so the preference file is memoized per user
-// instead of re-read each time. The toggle-write path invalidates the entry, so
-// a single window is always exact; the short TTL only bounds staleness when
-// another browser session of the same user changes the file.
 const PREFERENCE_CACHE_TTL_MS = 2000;
 const preferenceCache = new Map<string, { at: number; value: Record<string, string> | null }>();
 
-/** Drop the memoized toggle preferences for one user, or for every user. */
 export function invalidateToggleMacroCache(userId?: string): void {
   if (userId === undefined) preferenceCache.clear();
   else preferenceCache.delete(userId);
@@ -92,19 +77,14 @@ async function readPreferencesCached(userId: string): Promise<Record<string, str
   return value;
 }
 
-// The worker host serializes `env.variables.*` as plain objects; in-process
-// callers (tests, dry runs) pass Maps. Accept both shapes.
 function varRecord(raw: unknown): Record<string, unknown> | null {
   if (raw instanceof Map) return Object.fromEntries(raw as Map<string, unknown>);
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
   return null;
 }
 
-// Preset layer of the effective-globals overlay. Host preset blocks are
-// evaluated with sourceOwner "host", which skips the macro interceptor that
-// records the per-chat snapshot, so prefer the snapshot the host resolved for
-// this evaluation and use the recorded one only when this evaluation carries
-// no snapshot.
+// Preset blocks skip the macro interceptor that records the snapshot, so prefer the one the host resolved for
+// this evaluation.
 function presetToggleLayer(
   ctx: unknown,
   promptVariables: Record<string, unknown> | null,
@@ -115,8 +95,6 @@ function presetToggleLayer(
   return chatId ? baseToggleValues(chatId, userId) : {};
 }
 
-// `env.chat.id` is the chat this evaluation belongs to; the worker host also
-// mirrors it onto the invocation context it posts to the extension.
 function readChatId(ctx: unknown): string {
   const c = ctx as { chatId?: unknown; env?: { chat?: { id?: unknown } } };
   for (const candidate of [c?.env?.chat?.id, c?.chatId]) {
@@ -125,17 +103,6 @@ function readChatId(ctx: unknown): string {
   return '';
 }
 
-/**
- * Read the global variables with the same effective-globals overlay LumiRealm's
- * own engine applies to `{{getglobalvar::…}}`: the preset values the host
- * resolved for this evaluation, then the chat globals
- * (`macro_variables.global`), then the user's persisted State → Toggles
- * preferences.
- *
- * Preset blocks are evaluated by the HOST macro engine (sourceOwner: "host"),
- * which cannot see the extension's preference store, so translated global
- * lookups must be resolved here.
- */
 async function effectiveGlobals(ctx: unknown, caller: string): Promise<Record<string, string>> {
   const env = (ctx as { env?: { variables?: Record<string, unknown>; extra?: Record<string, unknown> } })?.env;
   const promptVariables = varRecord(env?.extra?.['promptVariables']);
@@ -158,18 +125,12 @@ async function effectiveGlobals(ctx: unknown, caller: string): Promise<Record<st
   }
 }
 
-// Unset names resolve to the literal `null` (Risu getGlobalChatVar).
 async function resolveGlobalVarMacro(ctx: unknown): Promise<string> {
   const key = getArg(ctx, 0).trim();
   if (!key) return '';
   return (await effectiveGlobals(ctx, `risuGlobalVar(${key})`))[key] ?? 'null';
 }
 
-// ─── Chat author's note (`{{authornote}}`) ───────────────────────────────────
-
-// The host engine has no author's-note slot, so the translated `{{authornote}}`
-// needs one. The reader and its per-chat memo live in state/authors-note-cache,
-// which LumiRealm's own author's-note writer also invalidates.
 async function resolveAuthornoteMacro(ctx: unknown): Promise<string> {
   const chatId = readChatId(ctx);
   if (!chatId) return '';
@@ -188,12 +149,6 @@ async function resolveAuthornoteMacro(ctx: unknown): Promise<string> {
   }
 }
 
-// ─── Chat history reads (`{{previous_chat_log::N}}`) ─────────────────────────
-
-// Risu's previouschatlog reads chat.message[Number(arg)], the same
-// array its lastmessageid counts. The host already serializes that array onto
-// env.extra.messages, so the read is served from it: one frame with
-// {{lastmessageid}}, one source of truth, and no RPC per occurrence.
 function resolveChatLogMacro(ctx: unknown): string {
   const env = (ctx as { env?: { extra?: Record<string, unknown> } })?.env;
   const messages = env?.extra?.['messages'];
@@ -205,11 +160,7 @@ function resolveChatLogMacro(ctx: unknown): string {
     );
     return '';
   }
-  // Risu indexes with Number(args[0]): a bare macro and a non numeric argument
-  // are NaN, which selects no message, and a negative index is not wrapped to
-  // the end of the list. A message that does not exist yields "" rather than
-  // Risu's "Out of range" sentinel, so a caller's {{contains::}} gate still
-  // evaluates and no sentinel text can reach the prompt.
+  // A missing message yields "" and not Risu's "Out of range", which would end up in the prompt text.
   const args = (ctx as { args?: unknown[] })?.args;
   const index = Array.isArray(args) && args.length > 0 ? Number(args[0]) : Number.NaN;
   const content = (messages as ReadonlyArray<{ content?: unknown } | null>)[index]?.content;
@@ -248,7 +199,6 @@ export function registerSpindleMacros(): void {
       category: MACRO_CATEGORY,
       description: 'Parses a Risu array (JSON, else § separated) into the § list a translated {{#each}} loops over.',
       returnType: 'string',
-      // Risu's each loop stringifies non-string items; `::` inside the list splits the arguments.
       handler: (ctx: unknown) => parseArray(getArgs(ctx).join('::'))
         .map((item) => (typeof item === 'string' ? item : JSON.stringify(item)))
         .join('§'),
@@ -289,7 +239,6 @@ export function registerSpindleMacros(): void {
     })),
     {
       name: 'previous_chat_log',
-      // Risu's primary spelling for the same macro.
       aliases: ['previouschatlog'],
       category: MACRO_CATEGORY,
       description: 'Reads one message of the chat history by index, like Risu chat.message[INDEX].',
@@ -298,7 +247,6 @@ export function registerSpindleMacros(): void {
     },
     {
       name: 'authornote',
-      // Risu's own alias for the same macro.
       aliases: ['author_note'],
       category: MACRO_CATEGORY,
       description: "Reads the chat's author's note (chat metadata authors_note.content).",

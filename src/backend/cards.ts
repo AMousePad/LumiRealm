@@ -30,8 +30,6 @@ export async function listCards(userId: string | undefined): Promise<readonly Ca
       ...(lastOpened !== undefined ? { last_opened_at: lastOpened } : {}),
     };
   });
-  // Recently opened first, then never-opened by import time. Sorting purely by
-  // import time buried whatever you actually use behind the newest download.
   summaries.sort((a, b) =>
     (b.last_opened_at ?? 0) - (a.last_opened_at ?? 0) || b.stored_at - a.stored_at);
   log.debug(`listCards: done count=${summaries.length} elapsed=${Date.now() - t0}ms`);
@@ -42,16 +40,12 @@ export function pushCards(cards: readonly CardSummary[], userId: string | undefi
   send({ type: 'cards_updated', cards }, userId);
 }
 
-// Fire-and-forget: chat-open must not block on a storage write, and a lost
-// timestamp only costs picker ordering.
 let recencyWriteChain: Promise<void> = Promise.resolve();
 export async function touchCharacterRecency(
   characterId: string,
   userId: string | undefined,
 ): Promise<void> {
   if (userId === undefined) return;
-  // Serialised, otherwise two rapid chat switches read the same map and the
-  // second write drops the first character's timestamp.
   recencyWriteChain = recencyWriteChain.then(async () => {
     try {
       const cur = await readCharacterRecency(userStorage(), userId);

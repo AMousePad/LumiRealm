@@ -167,7 +167,6 @@ export class FrontendRuntimeState {
   persona(): HostPersona | null { const value = this.object('persona'); return runtimePersona(value.id ? value as RuntimeStateDto['persona'] : null); }
   metadata(name: string): unknown { return name === 'chat_variables' ? this.variables() : this.state.get(key('metadata', '', name)); }
   variables(): Record<string, string | null> { return this.object('vars') as Record<string, string | null>; }
-  // Same overlay the backend applies in readEffectiveGlobals: saved toggles live outside chat metadata.
   setToggles(preferences: Record<string, string> | null, preset: Readonly<Record<string, string>>, pinned: Readonly<Record<string, string>> = {}): void {
     this.toggles = { preferences, preset, pinned };
   }
@@ -375,7 +374,7 @@ export class FrontendRuntimeState {
       this.stagedVariables = new Map();
       const values = Object.fromEntries([...new Set([...staged.values()].flat())].map(name => [name, this.variable(name) ?? null]));
       try { await this.write({ kind: 'chat.variables', values }, false, [...staged.keys()]); }
-      catch { /* write records the failure for the aggregate below. */ }
+      catch { }
       finally { for (const id of staged.keys()) this.state.discard(id); }
     }
     await this.tail;

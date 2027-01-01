@@ -22,7 +22,6 @@ export interface RepairTargetSummary {
   readonly moduleTargets: readonly RepairModuleTarget[];
 }
 
-/** Build the repair picker payload and the matching pair counts in one pass. */
 export function buildRepairTargetSummary(
   entries: readonly RepairTargetCharacterEntry[],
   modules: readonly RepairTargetModuleEntry[],

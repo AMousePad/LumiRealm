@@ -2,7 +2,6 @@ import { strict as assert } from 'node:assert';
 import { chromium } from 'playwright';
 import { rescopeRisuEnvironment } from '../../src/bghtml/island-styles.js';
 
-// Run with bun tests/bghtml/island-typography.browser.ts after playwright install chromium.
 const bundle = await Bun.file(new URL('../../src/bghtml/risu-environment.css', import.meta.url)).text();
 const css = rescopeRisuEnvironment(bundle);
 const html = `<div><p id="plain">Plain <span id="nested">nested</span></p>

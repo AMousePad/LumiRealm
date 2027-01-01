@@ -10,7 +10,6 @@ import { mountRepair } from './repair.js';
 import { createSettingsStore, type Connection } from './store.js';
 
 export interface SettingsPanel extends Panel {
-  /** Opens the leftover image cleanup and starts a scan. */
   showMaintenance(): void;
 }
 
@@ -66,7 +65,6 @@ export function mountSettings({ root, sendToBackend, log }: PanelDeps): Settings
 
   function select(id: SectionId): void {
     pills.select(id);
-    // The models section shows the same facts in its first group.
     summary.hidden = id !== 'diagnostics';
     for (const [key, panel] of panels) panel.hidden = key !== id;
     root.scrollTop = 0;

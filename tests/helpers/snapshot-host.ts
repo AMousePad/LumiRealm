@@ -9,7 +9,7 @@ export function makeSnapshotHostApi(
   onVarWrite?: DisplayVarWriteback,
   onEffect?: DisplayRuntimeEffectSink,
 ): HostApi {
-  const noWrite = async (): Promise<void> => { /* read-only display surfaces */ };
+  const noWrite = async (): Promise<void> => { };
   const emitEffect = async (effect: DisplayRuntimeEffect): Promise<void> => {
     await onEffect?.(effect);
   };

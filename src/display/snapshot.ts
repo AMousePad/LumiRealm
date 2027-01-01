@@ -162,7 +162,5 @@ export function snapshotMessagesChanged(prev: DisplaySnapshot, next: DisplaySnap
 }
 
 export function isDisplayResolutionReady(chatId: string): boolean {
-  // Host decides ownership per-character from character.extensions.lumirealm.display_owner.
-  // ready() means a snapshot landed so we can resolve, else the host shows raw until invalidate.
   return snapshots.has(chatId);
 }

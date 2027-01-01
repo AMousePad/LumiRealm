@@ -1,7 +1,3 @@
-// Risu match-template substitution ($0..$99, $&, $<name>) mirroring
-// ECMAScript GetSubstitution. `$NN` maps to capture NN when NN is in range,
-// else degrades to `$N` + literal second digit (needed for 10+ capture groups).
-
 export function applyMatchTemplate(template: string, match: RegExpMatchArray | null): string {
   if (!match) return template;
   let out = '';
@@ -12,7 +8,6 @@ export function applyMatchTemplate(template: string, match: RegExpMatchArray | n
     if (next === '&') { out += match[0] ?? ''; i++; continue; }
     if (next === '$') { out += '$'; i++; continue; }
     if (next !== undefined && next >= '0' && next <= '9') {
-      // Greedy two-digit reference: valid when twoDigit <= capture count.
       const next2 = template[i + 2];
       if (next2 !== undefined && next2 >= '0' && next2 <= '9') {
         const twoDigit = Number(next + next2);

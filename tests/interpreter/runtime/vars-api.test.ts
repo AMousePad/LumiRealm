@@ -49,8 +49,6 @@ describe('vars.getVar', () => {
 
   test('null characterId → no defaults consulted', () => {
     setActiveScriptstateDefaults('chat-vars-3', 'char-vars-3', { x: 'y' });
-    // characterId in state is null, so defaults shouldn't apply even though
-    // they were published for some other character.
     const api = makeVarsApi(makeState({ characterId: null }));
     expect(api.getVar('x')).toBe('null');
     clearActiveScriptstateDefaults('chat-vars-3');
@@ -92,7 +90,7 @@ describe('vars.setVar', () => {
     const state = makeState();
     const api = makeVarsApi(state);
     api.setVar('foo', 'first');
-    state.dirty.value = false; // simulate flush() resetting
+    state.dirty.value = false;
     api.setVar('foo', 'second');
     expect(state.varsCache['$foo']).toBe('second');
     expect(state.dirty.value).toBe(true);
@@ -311,6 +309,6 @@ describe('shared state semantics', () => {
     const api = makeVarsApi(state);
     expect(dirty.value).toBe(false);
     api.setVar('x', 'y');
-    expect(dirty.value).toBe(true); // outside-the-closure reader sees the flip
+    expect(dirty.value).toBe(true);
   });
 });

@@ -1,16 +1,9 @@
-// Port of Risu's bg-HTML rewrite pipeline (DOMPurify hook + decodeStyleRule).
-// Divergences: universal selectors (body/html/:root/*) rewrite to :host instead
-// of leaking into chrome (opt-in via rewriteUniversalToHost, default true). On
-// CSS parse error, emit the block verbatim. Pure string tokenizer, no DOM.
-
 const CLASS_PREFIX = "x-risu-";
 
-// Skip hljs* and x-risu-* in HTML classes (Risu parity).
 function shouldSkipHtmlClassToken(tok: string): boolean {
   return tok.startsWith("hljs") || tok.startsWith(CLASS_PREFIX);
 }
 
-// CSS skips only x-risu-*. hljs-* gets prefixed (Risu parity).
 function shouldSkipCssClassName(name: string): boolean {
   return name.startsWith(CLASS_PREFIX);
 }
@@ -39,9 +32,6 @@ export function rewriteHtmlClasses(html: string): string {
   ));
 }
 
-// Symmetric to unprefixCssClassSelectors, atomic per-attribute. The
-// quote-balanced regex skips fragmented class attrs across rule boundaries,
-// CBS-resolved tokens stay because they don't literal-start with `x-risu-`.
 function unprefixHtmlClassValue(value: string): string {
   if (!value) return value;
   const PREFIX = "x-risu-";
@@ -60,8 +50,6 @@ export function unprefixHtmlClasses(html: string): string {
   );
 }
 
-// Risu's DOMPurify normalizes incomplete entities like `&nbsp` (no semi).
-// Lumi's marked-first pipeline rejects them and escapes the `&`.
 const HTML_ENTITY_NORMALIZE_RE = /&(nbsp|amp|lt|gt|quot|apos|copy|reg|trade)(?![\w;])/g;
 
 export function normalizeIncompleteHtmlEntities(text: string): string {
@@ -70,16 +58,11 @@ export function normalizeIncompleteHtmlEntities(text: string): string {
 }
 
 export interface CssRewriteOpts {
-  /** Ancestor scope prepended to every rewritten selector (Risu uses `.chattext `). */
   readonly scopePrefix?: string;
-  /** Rewrite bare body/html/:root/* to :host. Default true (avoids full-page rules leaking into chrome). */
   readonly rewriteUniversalToHost?: boolean;
   readonly hostSelector?: string;
-  /** Replace @import url(data:*) with data:, Default true. */
   readonly killDataImports?: boolean;
   readonly rewriteClassNames?: boolean;
-  // Strip leading `x-risu-` from class selectors so author-prefixed rules
-  // match unprefixed HTML (Lumirealm doesn't apply Risu's render-time prefix).
   readonly unprefixClassNames?: boolean;
 }
 
@@ -98,7 +81,6 @@ export function unprefixCssClassSelectors(css: string): string {
   }
 }
 
-// Atomic per <style> block, safe for use over fragmented HTML.
 const STYLE_BLOCK_TAGGED_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi;
 export function unprefixCssInStyleBlocks(html: string): string {
   if (!html || html.indexOf("<style") < 0) return html;
@@ -121,8 +103,8 @@ const DEFAULT_OPTS: Required<CssRewriteOpts> = {
 export function rewriteCss(css: string, opts: CssRewriteOpts = {}): string {
   const o: Required<CssRewriteOpts> = { ...DEFAULT_OPTS, ...opts };
   const parser = new CssParser(css);
-  const nodes = parser.parseBlock(/* topLevel */ true);
-  return serializeNodes(nodes, o, /* inKeyframes */ false);
+  const nodes = parser.parseBlock(true);
+  return serializeNodes(nodes, o, false);
 }
 
 
@@ -157,7 +139,6 @@ const NESTING_AT_RULES = new Set([
   "scope",
 ]);
 
-// Declaration-like bodies; no selector rewrites inside.
 const DECLARATION_AT_RULES = new Set([
   "font-face",
   "page",
@@ -173,7 +154,6 @@ class CssParser {
   private pos = 0;
   constructor(private readonly src: string) {}
 
-  /** Parse until EOF (topLevel=true) or matching `}` (nested). */
   parseBlock(topLevel: boolean): Node[] {
     const out: Node[] = [];
     while (this.pos < this.src.length) {
@@ -190,7 +170,7 @@ class CssParser {
         continue;
       }
       if (!topLevel && ch === "}") {
-        this.pos++; // consume the closing brace; caller captured the block
+        this.pos++;
         return out;
       }
       if (ch === "@") {
@@ -204,7 +184,7 @@ class CssParser {
 
   private readComment(): string {
     const start = this.pos;
-    this.pos += 2; // skip /*
+    this.pos += 2;
     while (this.pos < this.src.length) {
       if (this.src[this.pos] === "*" && this.src[this.pos + 1] === "/") {
         this.pos += 2;
@@ -212,12 +192,11 @@ class CssParser {
       }
       this.pos++;
     }
-    return this.src.slice(start, this.pos); // unterminated; return rest as raw
+    return this.src.slice(start, this.pos);
   }
 
   private parseAtRule(): AtRule {
-    // Consume `@` then name
-    this.pos++; // @
+    this.pos++;
     const nameStart = this.pos;
     while (this.pos < this.src.length) {
       const c = this.src[this.pos]!;
@@ -225,7 +204,6 @@ class CssParser {
       this.pos++;
     }
     const name = this.src.slice(nameStart, this.pos);
-    // Read prelude until `{` or `;`, respecting string + paren nesting.
     const preludeStart = this.pos;
     this.skipUntilBlockOrSemi();
     const prelude = this.src.slice(preludeStart, this.pos);
@@ -235,7 +213,7 @@ class CssParser {
       return { kind: "at", name, prelude, block: null };
     }
     if (next === "{") {
-      this.pos++; // consume {
+      this.pos++;
       const lname = name.toLowerCase();
       if (DECLARATION_AT_RULES.has(lname)) {
         const bodyStart = this.pos;
@@ -249,10 +227,10 @@ class CssParser {
           block: [{ kind: "raw", text: bodyText }],
         };
       }
-      const block = this.parseBlock(/* topLevel */ false);
+      const block = this.parseBlock(false);
       return { kind: "at", name, prelude, block };
     }
-    return { kind: "at", name, prelude, block: null }; // EOF; treat as bodyless
+    return { kind: "at", name, prelude, block: null };
   }
 
   private parseStyleRule(): StyleRule {
@@ -260,13 +238,12 @@ class CssParser {
     this.skipUntilBlockOrSemi();
     const endCh = this.src[this.pos];
     if (endCh !== "{") {
-      // Malformed: emit as empty rule, browser ignores.
       const text = this.src.slice(selStart, this.pos);
       if (this.src[this.pos] === ";") this.pos++;
       return { kind: "style", selectorList: text, declarations: "" };
     }
     const selectorList = this.src.slice(selStart, this.pos);
-    this.pos++; // consume {
+    this.pos++;
     const bodyStart = this.pos;
     this.skipMatchingBrace();
     const body = this.src.slice(bodyStart, this.pos);
@@ -329,7 +306,7 @@ class CssParser {
   }
 
   private skipString(quote: string): void {
-    this.pos++; // consume opening quote
+    this.pos++;
     while (this.pos < this.src.length) {
       const c = this.src[this.pos]!;
       if (c === "\\") {
@@ -340,7 +317,7 @@ class CssParser {
         this.pos++;
         return;
       }
-      if (c === "\n") return; // malformed string, stop to avoid runaway
+      if (c === "\n") return;
       this.pos++;
     }
   }
@@ -368,7 +345,6 @@ function serializeNodes(nodes: Node[], opts: Required<CssRewriteOpts>, inKeyfram
 function serializeAtRule(at: AtRule, opts: Required<CssRewriteOpts>, parentIsKeyframes: boolean): string {
   const name = at.name.toLowerCase();
 
-  // Stub data: imports (Risu parity).
   if (name === "import" && opts.killDataImports) {
     const prelude = at.prelude;
     if (/\burl\(\s*['"]?data:/i.test(prelude) || /^\s*['"]?data:/i.test(prelude)) {
@@ -387,7 +363,7 @@ function serializeAtRule(at: AtRule, opts: Required<CssRewriteOpts>, parentIsKey
   }
 
   if (KEYFRAMES_AT_RULES.has(name)) {
-    const inner = serializeNodes(at.block, opts, /* inKeyframes */ true);
+    const inner = serializeNodes(at.block, opts, true);
     return `@${at.name}${preludeStr}{${inner}}`;
   }
 
@@ -396,14 +372,12 @@ function serializeAtRule(at: AtRule, opts: Required<CssRewriteOpts>, parentIsKey
     return `@${at.name}${preludeStr}{${inner}}`;
   }
 
-  // Unknown at-rule with a block, recurse conservatively.
   const inner = serializeNodes(at.block, opts, parentIsKeyframes);
   return `@${at.name}${preludeStr}{${inner}}`;
 }
 
 function serializeStyleRule(rule: StyleRule, opts: Required<CssRewriteOpts>, inKeyframes: boolean): string {
   if (inKeyframes) {
-    // Keyframe selectors pass through.
     return `${rule.selectorList}{${rule.declarations}}`;
   }
   const rewritten = rewriteSelectorList(rule.selectorList, opts);
@@ -411,7 +385,6 @@ function serializeStyleRule(rule: StyleRule, opts: Required<CssRewriteOpts>, inK
 }
 
 
-// Outer-level comma split. Preserves parens/brackets/strings.
 function splitSelectorList(list: string): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -468,7 +441,6 @@ function rewriteSelector(selector: string, opts: Required<CssRewriteOpts>): stri
   const rewrittenUniversal = opts.rewriteUniversalToHost ? rewriteUniversalLead(core, opts.hostSelector) : null;
   if (rewrittenUniversal !== null) return lead + rewrittenUniversal + tail;
 
-  // :host is already the shadow root anchor, don't add scope prefix.
   const startsAtHost = /^:host(\b|[^a-zA-Z_-])/.test(core);
   if (opts.scopePrefix && !startsAtHost) {
     core = opts.scopePrefix + core;
@@ -490,9 +462,7 @@ function rewriteSelectorList(list: string, opts: Required<CssRewriteOpts>): stri
 
 
 export interface BgBundle {
-  /** Rewritten CSS. Stable across state ticks; only needs to mount once. */
   readonly css: string;
-  /** HTML with style blocks stripped and class= rewritten. Changes per state tick. */
   readonly html: string;
 }
 
@@ -502,7 +472,7 @@ export function splitAndRewriteBgBundle(bgHtml: string, opts: CssRewriteOpts = {
   const styles: string[] = [];
   const htmlWithoutStyles = bgHtml.replace(STYLE_BLOCK_RE, (_match, body: string) => {
     styles.push(body);
-    return ""; // drop inline. <style> emitted by the mount instead.
+    return "";
   });
   const combinedCss = styles.join("\n");
   const rewrittenCss = combinedCss.length > 0 ? rewriteCss(combinedCss, opts) : "";
