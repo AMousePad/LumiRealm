@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { makeSpindleHost } from '../../src/interpreter/spindle-host.js';
-import { naiCharacterRequest, orientResolution } from '../../src/interpreter/runtime/nai-characters.js';
+import { naiCharacterRequest, orientResolution, withSavedOverride } from '../../src/interpreter/runtime/nai-characters.js';
 import { divergenceLuaScriptNS, makeLuaDivergenceHost } from '../helpers/lua-risu-divergence.js';
 import { clearLuaEngines } from '../helpers/lua-bridge.js';
 
@@ -69,4 +69,12 @@ test.each([['novel', true], ['other', false], [undefined, true]] as const)('char
   await host.imageGen!.generate('scene', { ...(connectionId ? { connectionId } : {}), parameters: { steps: 1 }, novelAiRequest: { parameters: { use_coords: true } } });
   expect(sent[0]!.parameters).toEqual({ steps: 1, ...(applied ? { rawRequestOverride: '{"parameters":{"use_coords":true}}' } : {}) });
   expect(sent[0]).not.toHaveProperty('novelAiRequest');
+});
+
+test('a raw override saved on the connection is kept and wins', () => {
+  const request = { parameters: { use_coords: true, v4_prompt: { use_coords: true } } };
+  expect(JSON.parse(withSavedOverride(request, '{"model":"m","parameters":{"steps":5,"v4_prompt":{"use_order":true}}}')))
+    .toEqual({ model: 'm', parameters: { use_coords: true, steps: 5, v4_prompt: { use_coords: true, use_order: true } } });
+  for (const empty of [undefined, '', '  ']) expect(withSavedOverride(request, empty)).toBe(JSON.stringify(request));
+  for (const invalid of ['{broken', '[1]']) expect(withSavedOverride(request, invalid)).toBe(invalid);
 });

@@ -32,6 +32,26 @@ export function naiCharacterRequest(options: { readonly characters?: unknown; re
   } };
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const merged = (base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> => {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    const current = out[key];
+    out[key] = isRecord(current) && isRecord(value) ? merged(current, value) : value;
+  }
+  return out;
+};
+
+/** Combines the request with the connection's saved raw override, which the host would otherwise drop. The saved fields win. */
+export function withSavedOverride(request: Record<string, unknown>, saved: unknown): string {
+  if (typeof saved !== 'string' || !saved.trim()) return JSON.stringify(request);
+  let fields: unknown;
+  try { fields = JSON.parse(saved); } catch { return saved; }
+  // The host reports an invalid saved override itself.
+  return isRecord(fields) ? JSON.stringify(merged(request, fields)) : saved;
+}
+
 /** Puts the longer edge of a WxH resolution on the width for landscape and on the height for portrait. */
 export function orientResolution(resolution: unknown, orientation: 'landscape' | 'portrait'): unknown {
   const edges = typeof resolution === 'string' ? /^(\d+)x(\d+)$/.exec(resolution.trim()) : null;

@@ -21486,6 +21486,28 @@ var init_request = __esm(() => {
   _logRequest = makeSafeLogger("runtime.lua.request");
   _clock = Date.now;
 });
+
+// src/interpreter/runtime/nai-characters.ts
+function withSavedOverride(request, saved) {
+  if (typeof saved !== "string" || !saved.trim())
+    return JSON.stringify(request);
+  let fields;
+  try {
+    fields = JSON.parse(saved);
+  } catch {
+    return saved;
+  }
+  return isRecord(fields) ? JSON.stringify(merged(request, fields)) : saved;
+}
+var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value), merged = (base, over) => {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    const current = out[key];
+    out[key] = isRecord(current) && isRecord(value) ? merged(current, value) : value;
+  }
+  return out;
+};
+
 // src/interpreter/runtime/llm.ts
 var _log2, AX_LLM_MODES;
 var init_llm = __esm(() => {
@@ -28578,7 +28600,7 @@ ${instruction}` }
           const connections = await spindle.imageGen.listConnections(uid);
           const connection = connections.find((row) => opts.connectionId ? row.id === opts.connectionId : row.is_default);
           if (connection?.provider === "novelai")
-            parameters = { ...parameters, rawRequestOverride: JSON.stringify(opts.novelAiRequest) };
+            parameters = { ...parameters, rawRequestOverride: withSavedOverride(opts.novelAiRequest, connection.default_parameters?.rawRequestOverride) };
         }
         const input = {
           prompt,

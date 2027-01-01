@@ -28,6 +28,7 @@ import { makeSafeLogger } from '../util/safe-log.js';
 import { filterSamplerParamsForProvider } from '../util/samplers-wire.js';
 import { awaitAlertDismissal } from './alert-bridge.js';
 import { awaitPickResolution } from './pick-bridge.js';
+import { withSavedOverride } from './runtime/nai-characters.js';
 import { backendLuaStateScope, hostCharacterState } from './runtime/lua-state.js';
 import { hostMessageTime } from '../util/message-time.js';
 import { hostLuaMessageData, luaOwnMetadata } from '../util/lua-message-data.js';
@@ -465,7 +466,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
         if (opts?.novelAiRequest) {
           const connections = await spindle.imageGen.listConnections(uid);
           const connection = connections.find(row => opts.connectionId ? row.id === opts.connectionId : row.is_default);
-          if (connection?.provider === 'novelai') parameters = { ...parameters, rawRequestOverride: JSON.stringify(opts.novelAiRequest) };
+          if (connection?.provider === 'novelai') parameters = { ...parameters, rawRequestOverride: withSavedOverride(opts.novelAiRequest, connection.default_parameters?.rawRequestOverride) };
         }
         const input: Record<string, unknown> = {
           prompt,
