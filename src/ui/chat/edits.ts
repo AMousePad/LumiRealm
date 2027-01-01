@@ -15,8 +15,6 @@ export interface EditsOptions {
   readonly onUnconfirmed: (key: string) => void;
   /** Whether failed input goes back into a field. Other controls return to the saved value. */
   readonly keepsText: (key: string) => boolean;
-  /** Whether a saved value can be read back under the same key at all. */
-  readonly confirmable?: (key: string) => boolean;
   /** Whether saving this value leaves another one in effect, so that any push after it counts as the answer. */
   readonly yields?: (key: string, value: string) => boolean;
 }
@@ -102,12 +100,10 @@ export class Edits {
   #dispatch(key: string, pending: PendingWrite, value: string): void {
     this.#sent.set(key, value);
     clearTimeout(pending.timer);
-    if (this.options.confirmable?.(key) ?? true) {
-      pending.timer = setTimeout(() => {
-        this.fail(key);
-        this.options.onUnconfirmed(key);
-      }, CONFIRM_MS);
-    }
+    pending.timer = setTimeout(() => {
+      this.fail(key);
+      this.options.onUnconfirmed(key);
+    }, CONFIRM_MS);
     this.options.send(key, value);
   }
 

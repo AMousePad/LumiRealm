@@ -1,4 +1,5 @@
 import type { FrontendToBackend } from '../types/messages.js';
+import { CHARACTER_TOGGLE_OWNER } from '../core/toggle-syntax.js';
 import { forgetFailedTranslations, getTranslator, scriptLangFromText } from './browser-translator.js';
 
 export interface TranslateOrchestratorOpts {
@@ -77,9 +78,23 @@ export async function translateLorebookComment(
   return singleton?.request(scope, sourceHash, comment, 'comment') ?? comment;
 }
 
-export async function translateModuleToggleText(moduleId: string, original: string): Promise<string> {
+function toggleScope(ownerId: string): Scope {
+  return ownerId.startsWith(CHARACTER_TOGGLE_OWNER)
+    ? { kind: 'character', characterId: ownerId.slice(CHARACTER_TOGGLE_OWNER.length) }
+    : { kind: 'module', moduleId: ownerId };
+}
+
+export async function translateToggleText(ownerId: string, original: string): Promise<string> {
   // Toggle row identity IS the text itself, so key === original.
-  return singleton?.request({ kind: 'module', moduleId }, original, original, 'toggle') ?? original;
+  return singleton?.request(toggleScope(ownerId), original, original, 'toggle') ?? original;
+}
+
+export async function translateToggleOwner(ownerId: string, name: string): Promise<string> {
+  return singleton?.request(toggleScope(ownerId), 'name', name, 'name') ?? name;
+}
+
+export function setToggleOwnerLang(ownerId: string, lang: string | null): void {
+  singleton?.setScopeLang(toggleScope(ownerId), lang);
 }
 
 // `lang === null` means the scope is already in the target language, skip translation.
@@ -105,6 +120,7 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
   const characterBatches = new Map<string, {
     name?: { translated: string };
     lorebook: Map<string, string>;
+    toggles: Map<string, string>;
   }>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let destroyed = false;
@@ -162,7 +178,6 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
     }
     moduleBatches.clear();
     for (const [characterId, batch] of characterBatches.entries()) {
-      if (batch.name === undefined && batch.lorebook.size === 0) continue;
       const lorebook: Array<{ sourceHash: string; comment?: string }> = [];
       for (const [hash, comment] of batch.lorebook.entries()) {
         lorebook.push({ sourceHash: hash, comment });
@@ -173,6 +188,7 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
         lang: 'en',
         ...(batch.name !== undefined ? { name: batch.name.translated } : {}),
         ...(lorebook.length > 0 ? { lorebook } : {}),
+        ...(batch.toggles.size > 0 ? { toggles: [...batch.toggles].map(([original, translated]) => ({ original, translated })) } : {}),
       });
     }
     characterBatches.clear();
@@ -192,11 +208,12 @@ export function setupTranslateOrchestrator(opts: TranslateOrchestratorOpts): Tra
     } else {
       let batch = characterBatches.get(scope.characterId);
       if (!batch) {
-        batch = { lorebook: new Map() };
+        batch = { lorebook: new Map(), toggles: new Map() };
         characterBatches.set(scope.characterId, batch);
       }
       if (kind === 'name') batch.name = { translated };
-      else if (kind === 'comment') batch.lorebook.set(key, translated);
+      else if (kind === 'toggle') batch.toggles.set(key, translated);
+      else batch.lorebook.set(key, translated);
     }
     scheduleFlush();
   }

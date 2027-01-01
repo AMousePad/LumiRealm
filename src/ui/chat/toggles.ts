@@ -1,8 +1,9 @@
 import type { BackendToFrontend } from '../../types/messages.js';
+import { CHARACTER_TOGGLE_OWNER } from '../../core/toggle-syntax.js';
 import { el, emptyState, skeleton, switchField } from '../kit/elements.js';
 import { icon } from '../kit/icons.js';
 import { dominantScriptLang } from '../browser-translator.js';
-import { setModuleScopeLang, translateModuleName } from '../translate-orchestrator.js';
+import { setToggleOwnerLang, translateToggleOwner } from '../translate-orchestrator.js';
 import { subscribeTranslateEnabled } from '../translate-toggle.js';
 import { keepFocus, place, uniqueId } from './dom.js';
 import { Edits } from './edits.js';
@@ -20,7 +21,6 @@ const NO_LOCAL: LocalToggles = { enabled: false, pinned: [] };
 // Local Toggles and its pins are saved, confirmed and resent like toggle values, under keys no toggle can have.
 const LOCAL = '\0local';
 const PIN = '\0pin:';
-const pinKey = (key: string): string => `${PIN}${key.trim()}`;
 
 export interface TogglesActions {
   readonly set: (key: string, value: string) => void;
@@ -59,7 +59,7 @@ function sourceLabel(tag: 'h3' | 'p'): SourceView {
   return {
     node, name,
     update(moduleId, attribution) {
-      glyph.replaceChildren(icon(moduleId?.startsWith('character:') ? 'person' : 'module'));
+      glyph.replaceChildren(icon(moduleId?.startsWith(CHARACTER_TOGGLE_OWNER) ? 'person' : 'module'));
       name.set(nameSource(moduleId, attribution));
     },
   };
@@ -71,7 +71,7 @@ function nameSource(moduleId: string | null, attribution: Attribution) {
     // A module whose toggles were all defined earlier by another one arrives without its name.
     original: entry?.name ?? 'Another module',
     cached: entry?.translatedName,
-    request: entry ? () => translateModuleName(entry.moduleId, entry.name) : null,
+    request: entry ? () => translateToggleOwner(entry.moduleId, entry.name) : null,
   };
 }
 
@@ -96,7 +96,6 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
     onUnconfirmed: () => showUnsaved(NO_ANSWER),
     keepsText: isText,
     // The backend stores the trimmed key, so a padded one never reads back as saved.
-    confirmable: key => key === key.trim(),
     // An empty local value counts as absent, so the shared one shows through.
     yields: (_key, value) => local.enabled && (value === '' || value === 'null'),
   });
@@ -107,9 +106,9 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
   const syncKey = (key: string): void => { for (const row of rows.values()) if (row.key === key) row.view.sync(); };
   const context: RowContext = {
     edits, syncKey,
-    isPinned: key => edits.saved(pinKey(key)) === '1',
+    isPinned: key => edits.saved(PIN + key) === '1',
     unpin(key) {
-      edits.write(pinKey(key), '0');
+      edits.write(PIN + key, '0');
       syncAll();
     },
   };
@@ -194,7 +193,7 @@ export function createTogglesView({ set, setLocal, unpin, onFailure }: TogglesAc
       if (toggle.value) list.push(toggle.value);
       if (toggle.type === 'select') list.push(...toggle.options);
     }
-    for (const [moduleId, list] of texts) setModuleScopeLang(moduleId, dominantScriptLang(list));
+    for (const [moduleId, list] of texts) setToggleOwnerLang(moduleId, dominantScriptLang(list));
   }
 
   function setDefinitions(definitions: Definitions | null): void {

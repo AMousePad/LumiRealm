@@ -54,6 +54,13 @@ test('toggles survive chat and character changes, service restart, and remain us
   expect((await f.snapshot(svc, 'b', 'other')).global).toEqual({ ordinary: 'b' });
 });
 
+test('a toggle key keeps its spaces, as in Risu', async () => {
+  const f = fixture(); const svc = f.service(); await f.snapshot(svc, 'a');
+  expect((await svc.writeToggleValue('a', ' spaced ', '1', 'user')).ok).toBe(true);
+  expect((await f.snapshot(svc, 'a')).global).toMatchObject({ 'toggle_ spaced ': '1' });
+  expect((await svc.writeToggleValue('a', '', '1', 'user')).ok).toBe(false);
+});
+
 test('zero, empty, deletion and concurrent distinct-key writes persist without legacy resurrection', async () => {
   const f = fixture(); const svc = f.service(); await f.snapshot(svc, 'a');
   const results = await Promise.all([

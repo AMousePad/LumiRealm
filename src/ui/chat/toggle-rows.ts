@@ -1,6 +1,6 @@
 import { el, disclosure, iconButton, switchField } from '../kit/elements.js';
 import { createSearchableSelect } from '../searchable-select.js';
-import { translateModuleToggleText } from '../translate-orchestrator.js';
+import { translateToggleText } from '../translate-orchestrator.js';
 import { bindText, fitRows, uniqueId } from './dom.js';
 import type { Edits } from './edits.js';
 import type { RowPlan, ToggleDef } from './toggle-plan.js';
@@ -28,7 +28,7 @@ export interface RowView {
 type SelectDef = Extract<ToggleDef, { type: 'select' }>;
 
 function source(text: string, cached: string | undefined, moduleId: string | null) {
-  return { original: text, cached, request: moduleId ? () => translateModuleToggleText(moduleId, text) : null };
+  return { original: text, cached, request: moduleId ? () => translateToggleText(moduleId, text) : null };
 }
 
 /** A row whose only dynamic part is its label. */
@@ -153,7 +153,7 @@ function selectRow(key: string, { edits, syncKey }: RowContext): RowView {
     setOptions(options.map(option => cached?.[option]));
     if (!moduleId || options.every(option => cached?.[option] || !option.trim())) return;
     // Applied together, because replacing the items resets the highlighted one in an open list.
-    void Promise.all(options.map(option => cached?.[option] || translateModuleToggleText(moduleId, option))).then(texts => {
+    void Promise.all(options.map(option => cached?.[option] || translateToggleText(moduleId, option))).then(texts => {
       if (mine === version) setOptions(texts);
     });
   }

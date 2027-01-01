@@ -1,5 +1,8 @@
 // Direct port of Risu parseToggleSyntax.
 
+/** Owner id of the toggles a character brings itself: this prefix and the character id. Any other owner is a module. */
+export const CHARACTER_TOGGLE_OWNER = 'character:';
+
 interface SidebarToggleGroup {
   readonly key?: string;
   readonly value?: string;

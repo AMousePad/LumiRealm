@@ -870,6 +870,7 @@ function extractToggleKeys(flat) {
   }
   return out;
 }
+var CHARACTER_TOGGLE_OWNER = "character:";
 
 // src/state/characters/own-character-edit.ts
 function expectCharacterEdit(characterId) {
@@ -35843,7 +35844,8 @@ function createModulePushes(deps) {
     const nextLang = mergeLangBlock({
       existing,
       ...msg.name !== undefined ? { name: msg.name } : {},
-      ...msg.lorebook !== undefined ? { lorebookItems: msg.lorebook } : {}
+      ...msg.lorebook !== undefined ? { lorebookItems: msg.lorebook } : {},
+      ...msg.toggles !== undefined ? { toggleItems: msg.toggles } : {}
     });
     const nextData = {
       ...fetched.data,
@@ -36944,7 +36946,7 @@ function createVariablesTogglesService(deps) {
       const ownerName = typeof m.name === "string" && m.name.length > 0 ? m.name : env.id;
       appendDsl(dsl, env.id, ownerName, env.translations?.[translateLang]?.toggles ?? {}, env.translations?.[translateLang]?.name);
     }
-    appendDsl(readCharacterToggleDsl(fetched.data, fetched.risuai ?? {}), `character:${characterId}`, fetched.character?.name || "Character");
+    appendDsl(readCharacterToggleDsl(fetched.data, fetched.risuai ?? {}), `${CHARACTER_TOGGLE_OWNER}${characterId}`, fetched.character?.name || "Character", fetched.data.translations?.[translateLang]?.toggles ?? {}, fetched.data.translations?.[translateLang]?.name);
     return { wireRows, attribution, keyCount };
   }
   async function refreshToggleDefinitions(active, chatId, userId, opts) {
@@ -36969,8 +36971,7 @@ function createVariablesTogglesService(deps) {
     }
   }
   async function writeToggleValue(chatId, key, value, userId) {
-    const trimmedKey = key.trim();
-    if (trimmedKey.length === 0) {
+    if (key === "") {
       return { ok: false, reason: "toggle key cannot be empty" };
     }
     const active = await ensureActiveCardForChat(chatId, null, userId);
@@ -36985,7 +36986,7 @@ function createVariablesTogglesService(deps) {
     }
     const meta = chat?.metadata ?? {};
     const legacyGlobals = sanitizeVarMap(meta["macro_variables"]?.global);
-    const storeKey = `toggle_${trimmedKey}`;
+    const storeKey = `toggle_${key}`;
     let pinned = false;
     const local = await updateLocalToggles(active, chatId, userId, (current) => {
       pinned = current.enabled && value !== null;

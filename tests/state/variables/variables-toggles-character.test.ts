@@ -72,7 +72,7 @@ describe('character-owned Risu toggle DSL', () => {
   test('pushes character toggles even when no modules are attached', async () => {
     const sent: BackendToFrontend[] = [];
     let attachedReads = 0;
-    const data = characterData('itemlist=Item list');
+    const data = { ...characterData('itemlist=Item list'), translations: { en: { name: 'Translated card', toggles: { 'Item list': 'Translated list' } } } };
     const active = {
       chatId: 'chat-1',
       ownerUserId: 'user-1',
@@ -138,11 +138,13 @@ describe('character-owned Risu toggle DSL', () => {
       expect.objectContaining({
         key: 'itemlist',
         value: 'Item list',
+        translatedValue: 'Translated list',
         moduleId: 'character:char-1',
       }),
     ]);
     expect(message?.attribution['itemlist']).toEqual({
       name: 'TestCard',
+      translatedName: 'Translated card',
       moduleId: 'character:char-1',
     });
   });

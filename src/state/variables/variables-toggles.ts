@@ -7,6 +7,7 @@ import { resolveEffectiveModuleIds, type ModuleEnvelope } from '../modules/modul
 import { getGlobalModuleIds } from '../modules/global-modules-cache.js';
 import { readCharacterToggleDsl } from '../characters/lumirealm-character.js';
 import {
+  CHARACTER_TOGGLE_OWNER,
   extractToggleKeys,
   parseToggleSyntax,
   type SidebarToggle,
@@ -377,8 +378,10 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
 
     appendDsl(
       readCharacterToggleDsl(fetched.data, fetched.risuai ?? {}),
-      `character:${characterId}`,
+      `${CHARACTER_TOGGLE_OWNER}${characterId}`,
       fetched.character?.name || 'Character',
+      fetched.data.translations?.[translateLang]?.toggles ?? {},
+      fetched.data.translations?.[translateLang]?.name,
     );
 
     return { wireRows, attribution, keyCount };
@@ -423,8 +426,7 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     value: string | null,
     userId: string,
   ): Promise<{ ok: boolean; reason?: string }> {
-    const trimmedKey = key.trim();
-    if (trimmedKey.length === 0) {
+    if (key === '') {
       return { ok: false, reason: 'toggle key cannot be empty' };
     }
     const active = await ensureActiveCardForChat(chatId, null, userId);
@@ -440,7 +442,7 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     }
     const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
     const legacyGlobals = sanitizeVarMap((meta['macro_variables'] as { global?: unknown } | undefined)?.global);
-    const storeKey = `toggle_${trimmedKey}`;
+    const storeKey = `toggle_${key}`;
     let pinned = false;
     const local = await updateLocalToggles(active, chatId, userId, (current) => {
       pinned = current.enabled && value !== null;

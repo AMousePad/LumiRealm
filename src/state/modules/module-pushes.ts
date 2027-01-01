@@ -217,6 +217,7 @@ export function createModulePushes(deps: ModulePushesDeps): ModulePushes {
       existing,
       ...(msg.name !== undefined ? { name: msg.name } : {}),
       ...(msg.lorebook !== undefined ? { lorebookItems: msg.lorebook } : {}),
+      ...(msg.toggles !== undefined ? { toggleItems: msg.toggles } : {}),
     });
     const nextData = {
       ...fetched.data,

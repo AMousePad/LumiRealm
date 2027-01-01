@@ -8,6 +8,8 @@ export interface TranslatorHandle {
 }
 
 const TARGET = 'en';
+/** Lets the fallback detect the language. The browser's own translator has no such source. */
+const UNKNOWN = 'auto';
 
 interface ChromeTranslatorCtor {
   create(opts: { sourceLanguage: string; targetLanguage: string }): Promise<{
@@ -185,13 +187,13 @@ export function getTranslator(): TranslatorHandle | null {
     translateOne: async (text, srcHint) => {
       const trimmed = (text ?? '').trim();
       if (trimmed.length === 0) return text;
-      const src = srcHint ?? (await detectLang(trimmed)) ?? 'ko';
+      const src = srcHint ?? (await detectLang(trimmed)) ?? UNKNOWN;
       if (src === TARGET) return text;
       const cacheKey = `${src}|${TARGET}|${text}`;
       const cached = resultCache.get(cacheKey);
       if (cached !== undefined) return cached;
       if (failedKeys.has(cacheKey)) return text;
-      if (haveLocal) {
+      if (haveLocal && src !== UNKNOWN) {
         const tr = await getTranslatorForPair(src, TARGET);
         if (tr) {
           try {

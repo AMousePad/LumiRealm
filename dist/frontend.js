@@ -26763,6 +26763,7 @@ function makeFrontendLogger(category) {
 // src/ui/browser-translator.ts
 var flog = makeFrontendLogger("translator");
 var TARGET = "en";
+var UNKNOWN = "auto";
 var translatorByPair = new Map;
 var missingPairs = new Set;
 var detectorPromise = null;
@@ -26916,7 +26917,7 @@ function getTranslator() {
       const trimmed = (text ?? "").trim();
       if (trimmed.length === 0)
         return text;
-      const src = srcHint ?? await detectLang(trimmed) ?? "ko";
+      const src = srcHint ?? await detectLang(trimmed) ?? UNKNOWN;
       if (src === TARGET)
         return text;
       const cacheKey = `${src}|${TARGET}|${text}`;
@@ -26925,7 +26926,7 @@ function getTranslator() {
         return cached;
       if (failedKeys.has(cacheKey))
         return text;
-      if (haveLocal) {
+      if (haveLocal && src !== UNKNOWN) {
         const tr = await getTranslatorForPair(src, TARGET);
         if (tr) {
           try {
@@ -27065,6 +27066,9 @@ function errorText(msg) {
   return msg.message.startsWith(prefix) ? msg.message.slice(prefix.length) : msg.message;
 }
 
+// src/core/toggle-syntax.ts
+var CHARACTER_TOGGLE_OWNER = "character:";
+
 // src/ui/translate-orchestrator.ts
 var FLUSH_INTERVAL_MS = 250;
 var singleton = null;
@@ -27099,8 +27103,17 @@ async function translateModuleDescription(moduleId, desc) {
 async function translateLorebookComment(scope, sourceHash, comment) {
   return singleton?.request(scope, sourceHash, comment, "comment") ?? comment;
 }
-async function translateModuleToggleText(moduleId, original) {
-  return singleton?.request({ kind: "module", moduleId }, original, original, "toggle") ?? original;
+function toggleScope(ownerId) {
+  return ownerId.startsWith(CHARACTER_TOGGLE_OWNER) ? { kind: "character", characterId: ownerId.slice(CHARACTER_TOGGLE_OWNER.length) } : { kind: "module", moduleId: ownerId };
+}
+async function translateToggleText(ownerId, original) {
+  return singleton?.request(toggleScope(ownerId), original, original, "toggle") ?? original;
+}
+async function translateToggleOwner(ownerId, name) {
+  return singleton?.request(toggleScope(ownerId), "name", name, "name") ?? name;
+}
+function setToggleOwnerLang(ownerId, lang) {
+  singleton?.setScopeLang(toggleScope(ownerId), lang);
 }
 function setModuleScopeLang(moduleId, lang) {
   singleton?.setScopeLang({ kind: "module", moduleId }, lang);
@@ -27169,8 +27182,6 @@ function setupTranslateOrchestrator(opts) {
     }
     moduleBatches.clear();
     for (const [characterId, batch] of characterBatches.entries()) {
-      if (batch.name === undefined && batch.lorebook.size === 0)
-        continue;
       const lorebook = [];
       for (const [hash, comment] of batch.lorebook.entries()) {
         lorebook.push({ sourceHash: hash, comment });
@@ -27180,7 +27191,8 @@ function setupTranslateOrchestrator(opts) {
         characterId,
         lang: "en",
         ...batch.name !== undefined ? { name: batch.name.translated } : {},
-        ...lorebook.length > 0 ? { lorebook } : {}
+        ...lorebook.length > 0 ? { lorebook } : {},
+        ...batch.toggles.size > 0 ? { toggles: [...batch.toggles].map(([original, translated]) => ({ original, translated })) } : {}
       });
     }
     characterBatches.clear();
@@ -27203,12 +27215,14 @@ function setupTranslateOrchestrator(opts) {
     } else {
       let batch = characterBatches.get(scope.characterId);
       if (!batch) {
-        batch = { lorebook: new Map };
+        batch = { lorebook: new Map, toggles: new Map };
         characterBatches.set(scope.characterId, batch);
       }
       if (kind === "name")
         batch.name = { translated };
-      else if (kind === "comment")
+      else if (kind === "toggle")
+        batch.toggles.set(key, translated);
+      else
         batch.lorebook.set(key, translated);
     }
     scheduleFlush();
@@ -34848,12 +34862,10 @@ class Edits {
   #dispatch(key, pending, value) {
     this.#sent.set(key, value);
     clearTimeout(pending.timer);
-    if (this.options.confirmable?.(key) ?? true) {
-      pending.timer = setTimeout(() => {
-        this.fail(key);
-        this.options.onUnconfirmed(key);
-      }, CONFIRM_MS);
-    }
+    pending.timer = setTimeout(() => {
+      this.fail(key);
+      this.options.onUnconfirmed(key);
+    }, CONFIRM_MS);
     this.options.send(key, value);
   }
   #forgetPending(key) {
@@ -34958,7 +34970,7 @@ class TranslatedText {
 
 // src/ui/chat/toggle-rows.ts
 function source2(text, cached, moduleId) {
-  return { original: text, cached, request: moduleId ? () => translateModuleToggleText(moduleId, text) : null };
+  return { original: text, cached, request: moduleId ? () => translateToggleText(moduleId, text) : null };
 }
 function labelled(node, apply, fallback = "", rest = {}) {
   const label = new TranslatedText(apply);
@@ -35101,7 +35113,7 @@ function selectRow(key, { edits, syncKey }) {
     setOptions(options.map((option) => cached?.[option]));
     if (!moduleId || options.every((option) => cached?.[option] || !option.trim()))
       return;
-    Promise.all(options.map((option) => cached?.[option] || translateModuleToggleText(moduleId, option))).then((texts) => {
+    Promise.all(options.map((option) => cached?.[option] || translateToggleText(moduleId, option))).then((texts) => {
       if (mine === version)
         setOptions(texts);
     });
@@ -35167,7 +35179,6 @@ function createRow2({ def }, context) {
 var NO_LOCAL = { enabled: false, pinned: [] };
 var LOCAL = "\x00local";
 var PIN = "\x00pin:";
-var pinKey = (key) => `${PIN}${key.trim()}`;
 function sourceLabel2(tag) {
   const text = el("span");
   const glyph = el("span", "lr-toggle-source-icon");
@@ -35181,7 +35192,7 @@ function sourceLabel2(tag) {
     node,
     name,
     update(moduleId, attribution) {
-      glyph.replaceChildren(icon(moduleId?.startsWith("character:") ? "person" : "module"));
+      glyph.replaceChildren(icon(moduleId?.startsWith(CHARACTER_TOGGLE_OWNER) ? "person" : "module"));
       name.set(nameSource(moduleId, attribution));
     }
   };
@@ -35191,7 +35202,7 @@ function nameSource(moduleId, attribution) {
   return {
     original: entry?.name ?? "Another module",
     cached: entry?.translatedName,
-    request: entry ? () => translateModuleName(entry.moduleId, entry.name) : null
+    request: entry ? () => translateToggleOwner(entry.moduleId, entry.name) : null
   };
 }
 function createTogglesView({ set, setLocal, unpin, onFailure }) {
@@ -35219,7 +35230,6 @@ function createTogglesView({ set, setLocal, unpin, onFailure }) {
     },
     onUnconfirmed: () => showUnsaved(NO_ANSWER2),
     keepsText: isText,
-    confirmable: (key) => key === key.trim(),
     yields: (_key, value) => local.enabled && (value === "" || value === "null")
   });
   const rows = new Map;
@@ -35233,9 +35243,9 @@ function createTogglesView({ set, setLocal, unpin, onFailure }) {
   const context = {
     edits,
     syncKey,
-    isPinned: (key) => edits.saved(pinKey(key)) === "1",
+    isPinned: (key) => edits.saved(PIN + key) === "1",
     unpin(key) {
-      edits.write(pinKey(key), "0");
+      edits.write(PIN + key, "0");
       syncAll();
     }
   };
@@ -35329,7 +35339,7 @@ function createTogglesView({ set, setLocal, unpin, onFailure }) {
         list.push(...toggle.options);
     }
     for (const [moduleId, list] of texts)
-      setModuleScopeLang(moduleId, dominantScriptLang(list));
+      setToggleOwnerLang(moduleId, dominantScriptLang(list));
   }
   function setDefinitions(definitions) {
     const next = definitions ? JSON.stringify([definitions.toggles, definitions.attribution]) : "";

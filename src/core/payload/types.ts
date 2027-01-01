@@ -132,6 +132,8 @@ interface CharacterTranslations {
 interface CharacterLangTranslation {
   readonly name?: string;
   readonly lorebook?: Readonly<Record<string, CharacterEntryTranslation>>;
+  /** Keyed by the original text. */
+  readonly toggles?: Readonly<Record<string, string>>;
 }
 
 interface CharacterEntryTranslation {

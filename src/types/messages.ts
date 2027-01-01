@@ -274,6 +274,7 @@ export type FrontendToBackend =
       lang: string;
       name?: string;
       lorebook?: ReadonlyArray<{ readonly sourceHash: string; readonly comment?: string }>;
+      toggles?: ReadonlyArray<{ readonly original: string; readonly translated: string }>;
     }
   | {
       type: 'request_connections_list';
