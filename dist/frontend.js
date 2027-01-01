@@ -27342,6 +27342,36 @@ function setupTranslateToggle(opts) {
   return { handleBackendMessage, destroy };
 }
 
+// src/ui/visible-timeout.ts
+function visibleTimeout(callback, ms) {
+  let remaining = ms;
+  let startedAt = 0;
+  let timer;
+  function cancel() {
+    clearTimeout(timer);
+    timer = undefined;
+    document.removeEventListener("visibilitychange", sync);
+  }
+  function sync() {
+    if (document.visibilityState === "hidden") {
+      if (timer === undefined)
+        return;
+      clearTimeout(timer);
+      timer = undefined;
+      remaining -= Date.now() - startedAt;
+    } else if (timer === undefined) {
+      startedAt = Date.now();
+      timer = setTimeout(() => {
+        cancel();
+        callback();
+      }, Math.max(0, remaining));
+    }
+  }
+  document.addEventListener("visibilitychange", sync);
+  sync();
+  return cancel;
+}
+
 // node_modules/tus-js-client/lib.esm/error.js
 function _typeof(o) {
   "@babel/helpers - typeof";
@@ -30139,6 +30169,7 @@ function startUpload(file, metadata, events, log) {
 }
 
 // src/ui/library/actions.ts
+var SILENCE_MS = 60000;
 function lockReason() {
   const task = currentTask();
   if (!task)
@@ -30147,10 +30178,21 @@ function lockReason() {
 }
 function createModuleActions(deps) {
   let pending = null;
+  let stopWaiting = () => {};
   function report(request, detail) {
     deps.onError(`${request.label} failed: ${detail}`, detail);
   }
+  function waitForServer() {
+    stopWaiting();
+    stopWaiting = visibleTimeout(() => {
+      const label = pending.request.label;
+      finish();
+      const text = `${label}: the server has not answered. The change may still go through, so check before you try again.`;
+      deps.onError(text, text);
+    }, SILENCE_MS);
+  }
   function finish() {
+    stopWaiting();
     if (!pending)
       return;
     const { id, request, origin } = pending;
@@ -30177,6 +30219,7 @@ function createModuleActions(deps) {
       deps.onStart();
       try {
         deps.sendToBackend(request.message(id));
+        waitForServer();
       } catch (err) {
         finish();
         report(request, errMsg2(err));
@@ -30185,14 +30228,17 @@ function createModuleActions(deps) {
     handleBackendMessage(msg) {
       if (msg.type !== "operation_progress" || msg.operationId !== pending?.id)
         return;
-      if (msg.phase !== "done" && msg.phase !== "error")
+      if (msg.phase !== "done" && msg.phase !== "error") {
+        waitForServer();
         return;
+      }
       const { request } = pending;
       finish();
       if (msg.phase === "error")
         report(request, msg.error ?? msg.message);
     },
     destroy() {
+      stopWaiting();
       if (!pending)
         return;
       const { id } = pending;
@@ -31022,39 +31068,9 @@ function pickNativeFile(accept, signal) {
   });
 }
 
-// src/ui/visible-timeout.ts
-function visibleTimeout(callback, ms) {
-  let remaining = ms;
-  let startedAt = 0;
-  let timer;
-  function cancel() {
-    clearTimeout(timer);
-    timer = undefined;
-    document.removeEventListener("visibilitychange", sync);
-  }
-  function sync() {
-    if (document.visibilityState === "hidden") {
-      if (timer === undefined)
-        return;
-      clearTimeout(timer);
-      timer = undefined;
-      remaining -= Date.now() - startedAt;
-    } else if (timer === undefined) {
-      startedAt = Date.now();
-      timer = setTimeout(() => {
-        cancel();
-        callback();
-      }, Math.max(0, remaining));
-    }
-  }
-  document.addEventListener("visibilitychange", sync);
-  sync();
-  return cancel;
-}
-
 // src/ui/library/text-import.ts
 var ACCEPT = [".json", ".lorebook", "application/json"];
-var SILENCE_MS = 120000;
+var SILENCE_MS2 = 120000;
 function createTextImport(kind, deps) {
   const { log, setStatus } = deps;
   let taskId = null;
@@ -31077,7 +31093,7 @@ function createTextImport(kind, deps) {
   }
   function wait() {
     stopWaiting();
-    stopWaiting = visibleTimeout(() => fail(sent ? "The server did not answer. Check whether the import arrived before you try again." : "The upload stalled, so nothing was imported. Try again."), SILENCE_MS);
+    stopWaiting = visibleTimeout(() => fail(sent ? "The server did not answer. Check whether the import arrived before you try again." : "The upload stalled, so nothing was imported. Try again."), SILENCE_MS2);
   }
   return {
     isRunning: () => taskId !== null,
@@ -38179,7 +38195,7 @@ var PHASE_LABEL = {
 };
 var PLACEHOLDER_NAME = /^realm-[0-9a-f-]+\.[a-z0-9]+$/i;
 var AUTO_HIDE_DELAY_MS = 1200;
-var SILENCE_MS2 = 60000;
+var SILENCE_MS3 = 60000;
 function setupImportOverlay(log, sendToBackend) {
   const state = el("span", "lr-progress-state");
   const title = el("strong", "lr-progress-title");
@@ -38289,12 +38305,12 @@ function setupImportOverlay(log, sendToBackend) {
     if (!importing)
       return;
     stopWaiting = visibleTimeout(() => {
-      log.warn(`import-overlay: no answer from the server for ${SILENCE_MS2} ms label=${label}`);
+      log.warn(`import-overlay: no answer from the server for ${SILENCE_MS3} ms label=${label}`);
       setMinimized(false);
       setTone("warn");
       setText("No answer", "The server has not answered. The import may still finish. Dismiss this to stop waiting.");
       dismiss.hidden = false;
-    }, SILENCE_MS2);
+    }, SILENCE_MS3);
   }
   function endImport() {
     stopWaiting();

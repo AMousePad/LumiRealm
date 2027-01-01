@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mountLibrary, type LibraryOptions } from '../../src/ui/library/index.js';
 import { currentTask, finishTask, startTask } from '../../src/ui/busy.js';
 import type { ViewerSourceRef } from '../../src/types/messages.js';
@@ -328,6 +328,25 @@ describe('the shared lock', () => {
     button('Attach', open).click();
     expect(currentTask()).toBeNull();
     expect(lib.root.querySelector('[role=alert]')!.textContent).toContain('Attaching module failed: socket closed');
+  });
+
+  test('an action without an answer frees the lock, and progress counts as an answer', () => {
+    jest.useFakeTimers();
+    try {
+      build();
+      lib.push({ type: 'modules_pushed', modules: [ALPHA] });
+      picker(region('Global modules')).pick('m-alpha');
+      const operationId = currentTask()!.id;
+      jest.advanceTimersByTime(50_000);
+      lib.push({ type: 'operation_progress', operationId, title: '', phase: 'progress', message: '', fraction: null });
+      jest.advanceTimersByTime(50_000);
+      expect(currentTask()?.id).toBe(operationId);
+      jest.advanceTimersByTime(11_000);
+      expect(currentTask()).toBeNull();
+      expect(lib.root.querySelector('[role=alert]')!.textContent).toContain('Updating global modules: the server has not answered.');
+      lib.push({ type: 'operation_progress', operationId, title: '', phase: 'done', message: '', fraction: 1 });
+      expect(currentTask()).toBeNull();
+    } finally { jest.useRealTimers(); }
   });
 
   test('teardown releases a pending action', () => {
