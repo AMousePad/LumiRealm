@@ -66,7 +66,7 @@ export function createLogHandlers(deps: LogHandlerDeps): {
           activeChatId: deps.lastActiveChatByUser.get(ctx.userId) ?? null,
           activeCharacterId: null,
         },
-      }, ctx.userId);
+      }, ctx.userId, ctx.frontendSessionId);
     },
     log_clear: async (_msg, ctx) => {
       deps.logStore.clear(ctx.userId);

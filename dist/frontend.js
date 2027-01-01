@@ -5961,8 +5961,7 @@ function createArtifactInstaller(opts) {
   }
   async function deleteRegexRows(ids) {
     const count = await hostCall("regex.delete", { ids: [...ids] });
-    if (count !== ids.length)
-      throw new Error(`Regex deletion count ${count}/${ids.length}`);
+    log.info(`artifacts: deleted ${count}/${ids.length} regex row(s)`);
   }
   async function onInstallRegexScripts(msg) {
     log.info(`artifacts: install_regex_scripts characterId=${msg.characterId} name=${msg.characterName} count=${msg.scripts.length}`);
@@ -31121,6 +31120,7 @@ function createUploadFlow(kind, deps) {
   const { log, setStatus } = deps;
   let phase = IDLE;
   let starting = false;
+  let importId = null;
   let stopWaiting = () => {};
   function enter(next) {
     phase = next;
@@ -31148,9 +31148,15 @@ function createUploadFlow(kind, deps) {
       log.warn("library: could not clear the saved upload", err);
     }
   }
+  function identify(uploadId) {
+    importId = uploadId;
+    deps.hooks.onImportId?.(uploadId);
+  }
   async function discard(url) {
+    const uploadId = uploadIdFromUrl(url);
+    identify(uploadId);
     await forget(url);
-    deps.sendToBackend({ type: "cancel_module_import", uploadId: uploadIdFromUrl(url), stagedUpload: true });
+    deps.sendToBackend({ type: "cancel_module_import", uploadId, stagedUpload: true });
   }
   function cancel() {
     log.info(`library: cancel ${kind.name} import phase=${phase.name}`);
@@ -31178,6 +31184,7 @@ function createUploadFlow(kind, deps) {
   function begin(file) {
     log.info(`library: ${kind.name} upload start file=${file.name} bytes=${file.size}`);
     starting = true;
+    importId = null;
     const accepted = deps.onImportStart?.(file.name, cancel, file.size);
     starting = false;
     if (accepted === false) {
@@ -31194,6 +31201,7 @@ function createUploadFlow(kind, deps) {
       onDone(uploadId) {
         log.info(`library: ${kind.name} upload done uploadId=${uploadId}`);
         setStatus("Processing on server…");
+        identify(uploadId);
         enter({ name: "server", uploadId });
         deps.sendToBackend(kind.request(uploadId, file.name));
         waitForServer();
@@ -31220,6 +31228,8 @@ function createUploadFlow(kind, deps) {
     },
     handleBackendMessage(msg) {
       if (msg.type !== "import_progress" || phase.name === "idle" || phase.name === "uploading")
+        return;
+      if (importId && msg.importId && msg.importId !== importId)
         return;
       stopWaiting();
       if (msg.phase === "done")
@@ -38169,6 +38179,7 @@ function setupImportOverlay(log, sendToBackend) {
   let visible = false;
   let importing = false;
   let uploading = false;
+  let importId = null;
   let failed = false;
   let backendStarted = false;
   let label = "";
@@ -38311,8 +38322,11 @@ function setupImportOverlay(log, sendToBackend) {
     endImport();
     hide();
   }
+  function isForeign(id) {
+    return importing && importId !== null && id !== undefined && id !== importId;
+  }
   function onImportProgress(msg) {
-    if (uploading)
+    if (uploading || isForeign(msg.importId))
       return;
     const terminal = msg.phase === "done" || msg.phase === "error";
     if (!visible && terminal)
@@ -38411,7 +38425,7 @@ function setupImportOverlay(log, sendToBackend) {
     handleBackendMessage(msg) {
       switch (msg.type) {
         case "realm_download_started": {
-          if (uploading)
+          if (uploading || isForeign(msg.requestId))
             break;
           if (!msg.ok) {
             if (visible && !operation) {
@@ -38437,8 +38451,9 @@ function setupImportOverlay(log, sendToBackend) {
           onOperation(msg);
           break;
         case "rasterize_svgs":
-          if (!visible)
+          if (!visible || failed || operation || uploading)
             break;
+          waitForServer();
           setText("Rasterizing SVGs", `Rasterizing ${msg.svgs.length} SVG${msg.svgs.length === 1 ? "" : "s"}…`);
           setFraction(null);
           break;
@@ -38449,6 +38464,7 @@ function setupImportOverlay(log, sendToBackend) {
         return false;
       log.info(`import-overlay: start label=${name} source=${source} cancellable=${!!onCancel} totalBytes=${totalBytes ?? "?"}`);
       importing = true;
+      importId = null;
       uploading = totalBytes !== undefined;
       openImport(name);
       pendingCancel = onCancel ?? null;
@@ -38476,6 +38492,9 @@ function setupImportOverlay(log, sendToBackend) {
       message.setAttribute("aria-live", "off");
       message.textContent = total > 0 ? `Sent ${formatBytes(sent)} of ${formatBytes(total)}…` : `Sent ${formatBytes(sent)}…`;
       setFraction(total > 0 ? sent / total : null);
+    },
+    setImportId(id) {
+      importId = id;
     },
     destroy() {
       clearTimeout(hideTimer);
@@ -39491,7 +39510,7 @@ function setupRealmModal(deps) {
     downloading = true;
     downloadId = newId("download");
     render();
-    if (deps.onImportStart?.(label) === false) {
+    if (deps.onImportStart?.(label, downloadId) === false) {
       downloading = false;
       downloadId = null;
       render();
@@ -41083,6 +41102,7 @@ function mount(ctx) {
       },
       onImportStart: (fileName, onCancel, totalBytes) => importOverlay.notifyImportStart(fileName, "drawer", onCancel, totalBytes),
       onUploadProgress: (sent, total) => importOverlay.setUploadProgress(sent, total),
+      onImportId: (importId) => importOverlay.setImportId(importId),
       onImportError: (message) => importOverlay.notifyImportError(message),
       onModuleImportStart: (fileName, onCancel, totalBytes) => importOverlay.notifyImportStart(fileName, "module", onCancel, totalBytes)
     });
@@ -41131,7 +41151,11 @@ function mount(ctx) {
       ctx,
       sendToBackend,
       log: flog2,
-      onImportStart: (label) => importOverlay.notifyImportStart(label, "realm")
+      onImportStart: (label, importId) => {
+        if (!importOverlay.notifyImportStart(label, "realm"))
+          return false;
+        importOverlay.setImportId(importId);
+      }
     });
     cleanups.push(() => realm?.destroy());
     flog2.info("frontend setup: realm modal registered");
@@ -41347,6 +41371,7 @@ function mount(ctx) {
     }
     if (msg.type === "rasterize_svgs") {
       svgRasterizer.handleRasterizeSvgsMessage(msg);
+      importOverlay.handleBackendMessage(msg);
       return;
     }
     if (msg.type === "aux_debug_capture") {

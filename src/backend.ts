@@ -43,6 +43,7 @@ import { createFrontendLuaBackend, type FrontendLuaHostContract } from './fronte
 import { applyAssetMutation, type AssetsHandlerDeps } from './handlers/assets.js';
 import type { PendingImportCompletion } from './handlers/import.js';
 import { createHandlerRegistry } from './handlers/registry.js';
+import { runAsImport } from './backend/import-scope.js';
 import { runHandler } from './handlers/run-handler.js';
 import { REPAIR_IN_PROGRESS, type Handler, type HandlerCallCtx } from './handlers/types.js';
 import { createHostServices } from './host-services/backend.js';
@@ -1080,9 +1081,11 @@ spindle.onFrontendMessage(userScoped(async (raw, userId, frontendSessionId) => {
   if (await receiveHostService(raw, userId, frontendSessionId)) return;
   if (await frontendLua.receive(raw, userId, frontendSessionId)) return;
   const base: HandlerCallCtx = { userId, send, log, errMsg, ...(frontendSessionId ? { frontendSessionId } : {}) };
-  await runHandler(msg.type, base, async (ctx) => {
+  const run = (): Promise<void> => runHandler(msg.type, base, async (ctx) => {
     if (isRealmFrontendMessage(msg)) return realm.handle(msg, userId);
     const handler = handlers[msg.type] as Handler<typeof msg.type>;
     await handler(msg as never, ctx);
   });
+  const importId = 'uploadId' in msg ? msg.uploadId : msg.type === 'realm_download' ? msg.requestId : undefined;
+  await (importId ? runAsImport(importId, run) : run());
 }));

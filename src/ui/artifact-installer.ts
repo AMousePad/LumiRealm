@@ -35,9 +35,10 @@ export function createArtifactInstaller(opts: ArtifactInstallerOptions): (msg: B
     return rows;
   }
 
+  /** A lower count only means that another tab was faster, because the host throws when it may not delete a row. */
   async function deleteRegexRows(ids: readonly string[]): Promise<void> {
     const count = await hostCall('regex.delete', { ids: [...ids] });
-    if (count !== ids.length) throw new Error(`Regex deletion count ${count}/${ids.length}`);
+    log.info(`artifacts: deleted ${count}/${ids.length} regex row(s)`);
   }
 
   // Verify replacement ownership before deleting superseded rows.

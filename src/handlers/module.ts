@@ -133,7 +133,10 @@ export function createModuleHandlers(deps: ModuleHandlerDeps): {
     process_module_from_upload: async (msg, ctx) => {
       if (activeImports.has(ctx.userId)) {
         if (activeImports.get(ctx.userId)!.uploadId === msg.uploadId) return;
-        ctx.send({ type: 'error', message: 'A module import is already running.' }, ctx.userId);
+        await deps.deleteUpload(msg.uploadId, ctx.userId).catch(err => {
+          deps.log.warn(`Module staged upload cleanup failed: ${deps.errMsg(err)}`);
+        });
+        ctx.send({ type: 'import_progress', phase: 'error', message: 'Module upload failed', fraction: null, error: 'Another module import is still running. Try again when it finishes.' }, ctx.userId);
         return;
       }
       const entry = { uploadId: msg.uploadId, controller: new AbortController(), saving: false };

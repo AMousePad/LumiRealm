@@ -2,16 +2,19 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import { PERMISSION_PURPOSE } from '../state/settings/permissions.js';
 import type { BackendToFrontend } from '../types/messages.js';
+import { currentImportId } from './import-scope.js';
 import { log } from './log.js';
 
-export function send(msg: BackendToFrontend, userId: string | undefined): void {
+/** With a session id only that tab receives the message. */
+export function send(msg: BackendToFrontend, userId: string | undefined, frontendSessionId?: string): void {
   // Refuse broadcast on undefined: operator-scoped sendToFrontend without a
   // userId fans out to every connected user, leaking a single user's reply.
   if (userId === undefined) {
     log.error(`send: refusing to broadcast type=${msg.type} (no userId)`);
     return;
   }
-  spindle.sendToFrontend(msg, userId);
+  const importId = msg.type === 'import_progress' ? msg.importId ?? currentImportId() : undefined;
+  spindle.sendToFrontend(importId ? { ...msg, importId } : msg, userId, frontendSessionId ? { frontendSessionId } : undefined);
 }
 
 export function toastFor(

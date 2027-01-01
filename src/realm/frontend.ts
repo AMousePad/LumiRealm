@@ -26,7 +26,7 @@ export interface RealmFrontendDeps {
   readonly sendToBackend: (msg: RealmFrontendToBackend) => void;
   readonly log: RealmFrontendLog;
   /** Returning false means another import already holds the busy lock. */
-  readonly onImportStart?: (label: string, onCancel?: () => void, totalBytes?: number) => boolean | void;
+  readonly onImportStart?: (label: string, importId: string) => boolean | void;
 }
 
 export interface RealmFrontendHandle {
@@ -194,7 +194,7 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
     downloading = true;
     downloadId = newId('download');
     render();
-    if (deps.onImportStart?.(label) === false) {
+    if (deps.onImportStart?.(label, downloadId) === false) {
       downloading = false;
       downloadId = null;
       render();

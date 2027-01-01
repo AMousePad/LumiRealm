@@ -423,13 +423,27 @@ var init_permissions = __esm(() => {
   missingChangeListeners = new Set;
 });
 
+// src/backend/import-scope.ts
+function runAsImport(importId, run) {
+  return scope.run(importId, run);
+}
+function currentImportId() {
+  return scope.getStore();
+}
+var scope;
+var init_import_scope = __esm(() => {
+  init_als_compat();
+  scope = createAls();
+});
+
 // src/backend/messaging.ts
-function send(msg, userId) {
+function send(msg, userId, frontendSessionId) {
   if (userId === undefined) {
     log.error(`send: refusing to broadcast type=${msg.type} (no userId)`);
     return;
   }
-  spindle.sendToFrontend(msg, userId);
+  const importId = msg.type === "import_progress" ? msg.importId ?? currentImportId() : undefined;
+  spindle.sendToFrontend(importId ? { ...msg, importId } : msg, userId, frontendSessionId ? { frontendSessionId } : undefined);
 }
 function toastFor(userId, kind, message, options) {
   if (userId === undefined) {
@@ -458,6 +472,7 @@ function sendMissingPermissions(missing, userId) {
 }
 var init_messaging = __esm(() => {
   init_permissions();
+  init_import_scope();
   init_log();
 });
 
@@ -13221,7 +13236,8 @@ function createImportCardOrchestrator(deps) {
           hasPendingSvgRaster,
           characterName: result.characterName,
           startedAt: Date.now(),
-          ownerUserId: userId
+          ownerUserId: userId,
+          importId: currentImportId()
         });
         log.info(`importCardFromBytes: deferring phase=done for char=${result.characterId} ` + `(pending: svg=${hasPendingSvgRaster})`);
       } else {
@@ -13271,6 +13287,7 @@ function createImportCardOrchestrator(deps) {
   };
 }
 var init_import_card = __esm(() => {
+  init_import_scope();
   init_import();
   init_codec();
 });
@@ -13423,7 +13440,8 @@ function makeMaybeFinalizeImport(deps) {
       phase: "done",
       message: `Imported ${pending.characterName}`,
       fraction: 1,
-      characterId
+      characterId,
+      ...pending.importId ? { importId: pending.importId } : {}
     }, pending.ownerUserId);
     try {
       pushCards(await listCards(pending.ownerUserId), pending.ownerUserId);
@@ -18320,7 +18338,7 @@ function createLogHandlers(deps) {
           activeChatId: deps.lastActiveChatByUser.get(ctx.userId) ?? null,
           activeCharacterId: null
         }
-      }, ctx.userId);
+      }, ctx.userId, ctx.frontendSessionId);
     },
     log_clear: async (_msg, ctx) => {
       deps.logStore.clear(ctx.userId);
@@ -18472,7 +18490,10 @@ function createModuleHandlers(deps) {
       if (activeImports.has(ctx.userId)) {
         if (activeImports.get(ctx.userId).uploadId === msg.uploadId)
           return;
-        ctx.send({ type: "error", message: "A module import is already running." }, ctx.userId);
+        await deps.deleteUpload(msg.uploadId, ctx.userId).catch((err) => {
+          deps.log.warn(`Module staged upload cleanup failed: ${deps.errMsg(err)}`);
+        });
+        ctx.send({ type: "import_progress", phase: "error", message: "Module upload failed", fraction: null, error: "Another module import is still running. Try again when it finishes." }, ctx.userId);
         return;
       }
       const entry = { uploadId: msg.uploadId, controller: new AbortController, saving: false };
@@ -19311,7 +19332,7 @@ var init_registry = __esm(() => {
 async function runHandler(type, base, run) {
   const ctx = {
     ...base,
-    send: (out, userId) => base.send(out.type === "error" ? { ...out, request: type } : out, userId)
+    send: (out, userId, frontendSessionId) => base.send(out.type === "error" ? { ...out, request: type } : out, userId, frontendSessionId)
   };
   try {
     await run(ctx);
@@ -38064,6 +38085,7 @@ var init_backend4 = __esm(() => {
   init_backend();
   init_assets();
   init_registry();
+  init_import_scope();
   init_backend2();
   init_lumi_hooks();
   init_prompt_regex_runner_client();
@@ -38981,12 +39003,14 @@ var init_backend4 = __esm(() => {
     if (await frontendLua.receive(raw, userId, frontendSessionId))
       return;
     const base = { userId, send, log, errMsg, ...frontendSessionId ? { frontendSessionId } : {} };
-    await runHandler(msg.type, base, async (ctx) => {
+    const run = () => runHandler(msg.type, base, async (ctx) => {
       if (isRealmFrontendMessage(msg))
         return realm.handle(msg, userId);
       const handler = handlers[msg.type];
       await handler(msg, ctx);
     });
+    const importId = "uploadId" in msg ? msg.uploadId : msg.type === "realm_download" ? msg.requestId : undefined;
+    await (importId ? runAsImport(importId, run) : run());
   }));
 });
 

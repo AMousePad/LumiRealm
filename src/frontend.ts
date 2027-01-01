@@ -268,6 +268,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       onImportStart: (fileName, onCancel, totalBytes) =>
         importOverlay.notifyImportStart(fileName, 'drawer', onCancel, totalBytes),
       onUploadProgress: (sent, total) => importOverlay.setUploadProgress(sent, total),
+      onImportId: importId => importOverlay.setImportId(importId),
       onImportError: message => importOverlay.notifyImportError(message),
       onModuleImportStart: (fileName, onCancel, totalBytes) =>
         importOverlay.notifyImportStart(fileName, 'module', onCancel, totalBytes),
@@ -321,7 +322,10 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       ctx,
       sendToBackend,
       log: flog,
-      onImportStart: (label) => importOverlay.notifyImportStart(label, 'realm'),
+      onImportStart: (label, importId) => {
+        if (!importOverlay.notifyImportStart(label, 'realm')) return false;
+        importOverlay.setImportId(importId);
+      },
     });
     cleanups.push(() => realm?.destroy());
     flog.info('frontend setup: realm modal registered');
@@ -553,6 +557,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
     }
     if (msg.type === 'rasterize_svgs') {
       svgRasterizer.handleRasterizeSvgsMessage(msg);
+      importOverlay.handleBackendMessage(msg);
       return;
     }
     if (msg.type === 'aux_debug_capture') {

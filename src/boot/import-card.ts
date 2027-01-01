@@ -2,6 +2,7 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { BackendToFrontend, CardSummary } from '../types/messages.js';
 import type { PendingImportCompletion } from '../handlers/import.js';
+import { currentImportId } from '../backend/import-scope.js';
 import type { UserStorageLike } from '../payload/installer.js';
 import { importCard, type SpindleImportApi } from '../payload/import.js';
 import { RisuConsentDeclinedError } from '../payload/codec.js';
@@ -202,6 +203,7 @@ export function createImportCardOrchestrator(deps: ImportCardOrchestratorDeps): 
           characterName: result.characterName,
           startedAt: Date.now(),
           ownerUserId: userId,
+          importId: currentImportId(),
         });
         log.info(
           `importCardFromBytes: deferring phase=done for char=${result.characterId} ` +

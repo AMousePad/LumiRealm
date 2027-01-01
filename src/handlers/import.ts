@@ -8,6 +8,7 @@ export interface PendingImportCompletion {
   characterName: string;
   startedAt: number;
   ownerUserId: string;
+  importId: string | undefined;
 }
 
 type OperationPhase = 'started' | 'progress' | 'done' | 'error';

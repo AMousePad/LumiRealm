@@ -20,6 +20,8 @@ export interface ImportOverlayHandle {
   notifyImportError(message: string): void;
   /** Reaching the total means the server has the whole file, so the local cancel no longer applies. */
   setUploadProgress(sent: number, total: number): void;
+  /** From here on the running import ignores progress with another id. */
+  setImportId(importId: string): void;
   destroy(): void;
 }
 
@@ -78,6 +80,7 @@ export function setupImportOverlay(
   let visible = false;
   let importing = false;
   let uploading = false;
+  let importId: string | null = null;
   let failed = false;
   let backendStarted = false;
   let label = '';
@@ -235,9 +238,13 @@ export function setupImportOverlay(
     hide();
   }
 
+  function isForeign(id: string | undefined): boolean {
+    return importing && importId !== null && id !== undefined && id !== importId;
+  }
+
   function onImportProgress(msg: Extract<BackendToFrontend, { type: 'import_progress' }>): void {
     // The server cannot know a file that is still being sent, so this reports an import from another tab.
-    if (uploading) return;
+    if (uploading || isForeign(msg.importId)) return;
     const terminal = msg.phase === 'done' || msg.phase === 'error';
     if (!visible && terminal) return;
     if (!visible || (!terminal && (failed || operation))) openImport(label || 'character');
@@ -327,7 +334,7 @@ export function setupImportOverlay(
     handleBackendMessage(msg) {
       switch (msg.type) {
         case 'realm_download_started': {
-          if (uploading) break;
+          if (uploading || isForeign(msg.requestId)) break;
           if (!msg.ok) {
             if (visible && !operation) { endImport(); fail(msg.error ?? 'Download failed'); }
             break;
@@ -342,7 +349,8 @@ export function setupImportOverlay(
         case 'consent_prompt': showConsent(msg); break;
         case 'operation_progress': onOperation(msg); break;
         case 'rasterize_svgs':
-          if (!visible) break;
+          if (!visible || failed || operation || uploading) break;
+          waitForServer();
           setText('Rasterizing SVGs', `Rasterizing ${msg.svgs.length} SVG${msg.svgs.length === 1 ? '' : 's'}…`);
           setFraction(null);
           break;
@@ -352,6 +360,7 @@ export function setupImportOverlay(
       if (!startTask({ id: 'import', kind: 'import', label: name })) return false;
       log.info(`import-overlay: start label=${name} source=${source} cancellable=${!!onCancel} totalBytes=${totalBytes ?? '?'}`);
       importing = true;
+      importId = null;
       uploading = totalBytes !== undefined;
       openImport(name);
       pendingCancel = onCancel ?? null;
@@ -378,6 +387,7 @@ export function setupImportOverlay(
       message.textContent = total > 0 ? `Sent ${formatBytes(sent)} of ${formatBytes(total)}…` : `Sent ${formatBytes(sent)}…`;
       setFraction(total > 0 ? sent / total : null);
     },
+    setImportId(id) { importId = id; },
     destroy() {
       clearTimeout(hideTimer);
       stopWaiting();

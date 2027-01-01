@@ -23,7 +23,8 @@ export type HandlerRegistry = {
 export interface HandlerCallCtx {
   readonly frontendSessionId?: string;
   readonly userId: string;
-  readonly send: (msg: BackendToFrontend, userId: string) => void;
+  /** With a session id only that tab receives the message. */
+  readonly send: (msg: BackendToFrontend, userId: string, frontendSessionId?: string) => void;
   readonly log: {
     readonly info: (m: string) => void;
     readonly warn: (m: string) => void;

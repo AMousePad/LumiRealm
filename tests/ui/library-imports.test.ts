@@ -58,6 +58,7 @@ function build(options: Partial<LibraryOptions> = {}): void {
     onImportStart: (name, cancel, bytes) => overlay.notifyImportStart(name, 'drawer', cancel, bytes),
     onModuleImportStart: (name, cancel, bytes) => overlay.notifyImportStart(name, 'module', cancel, bytes),
     onUploadProgress: overlay.setUploadProgress,
+    onImportId: overlay.setImportId,
     onImportError: overlay.notifyImportError,
     ...options,
   });
@@ -185,6 +186,18 @@ describe.each([...KINDS])('$kind upload', ({ kind, label, busy, file, request })
     expect(status(kind)).toBe(`Uploading ${file}… (50%)`);
     expect(dialog().textContent).not.toContain('Foreign');
     expect(button('Cancel', dialog()).hidden).toBe(false);
+  });
+
+  test('after the upload only progress with its own id, or without one, counts', async () => {
+    finishUpload(await upload(label, fileOf(file)));
+    const { uploadId } = lib.messages(request)[0]!;
+    for (const phase of ['translating', 'done', 'error'] as const) push({ type: 'import_progress', importId: 'other-tab', phase, message: 'Foreign', fraction: null });
+    expect(currentTask()?.id).toBe('import');
+    expect(status(kind)).toBe('Processing on server…');
+    expect(dialog().textContent).not.toContain('Foreign');
+    push({ type: 'import_progress', importId: uploadId, phase: 'done', message: 'Imported A', fraction: 1 });
+    expect(currentTask()).toBeNull();
+    expect(status(kind)).toBe('Imported A');
   });
 
   test('no answer after the upload can be dismissed, and a late answer is still shown', async () => {

@@ -12,7 +12,7 @@ export interface UploadFlowDeps {
   readonly log: FrontendLogger;
   readonly signal: AbortSignal;
   readonly sendToBackend: (msg: FrontendToBackend) => void;
-  readonly hooks: Pick<ImportHooks, 'onImportError' | 'onUploadProgress'>;
+  readonly hooks: Pick<ImportHooks, 'onImportError' | 'onUploadProgress' | 'onImportId'>;
   readonly onImportStart: ImportStart | undefined;
   readonly setStatus: SetStatus;
   onChange(): void;
@@ -53,6 +53,7 @@ export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): Up
   const { log, setStatus } = deps;
   let phase: Phase = IDLE;
   let starting = false;
+  let importId: string | null = null;
   let stopWaiting = (): void => {};
 
   function enter(next: Phase): void {
@@ -86,9 +87,16 @@ export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): Up
     }
   }
 
+  function identify(uploadId: string): void {
+    importId = uploadId;
+    deps.hooks.onImportId?.(uploadId);
+  }
+
   async function discard(url: string): Promise<void> {
+    const uploadId = uploadIdFromUrl(url);
+    identify(uploadId);
     await forget(url);
-    deps.sendToBackend({ type: 'cancel_module_import', uploadId: uploadIdFromUrl(url), stagedUpload: true });
+    deps.sendToBackend({ type: 'cancel_module_import', uploadId, stagedUpload: true });
   }
 
   /** Returns true when the backend still has to confirm the cancel. */
@@ -118,6 +126,7 @@ export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): Up
   function begin(file: File): void {
     log.info(`library: ${kind.name} upload start file=${file.name} bytes=${file.size}`);
     starting = true;
+    importId = null;
     const accepted = deps.onImportStart?.(file.name, cancel, file.size);
     starting = false;
     if (accepted === false) {
@@ -134,6 +143,7 @@ export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): Up
       onDone(uploadId) {
         log.info(`library: ${kind.name} upload done uploadId=${uploadId}`);
         setStatus('Processing on server…');
+        identify(uploadId);
         enter({ name: 'server', uploadId });
         deps.sendToBackend(kind.request(uploadId, file.name));
         waitForServer();
@@ -160,6 +170,7 @@ export function createUploadFlow(kind: UploadFlowKind, deps: UploadFlowDeps): Up
     handleBackendMessage(msg) {
       // The server cannot know a file that is still being sent, so that would be an import from another tab.
       if (msg.type !== 'import_progress' || phase.name === 'idle' || phase.name === 'uploading') return;
+      if (importId && msg.importId && msg.importId !== importId) return;
       stopWaiting();
       if (msg.phase === 'done') setStatus(msg.cancelled ? 'Import cancelled.' : msg.message, msg.cancelled ? 'neutral' : 'good');
       else if (msg.phase === 'error') setStatus(msg.error || msg.message || 'Import failed', 'bad');

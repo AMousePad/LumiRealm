@@ -479,6 +479,8 @@ export type BackendToFrontend =
   | { type: 'cards_updated'; cards: readonly CardSummary[] }
   | {
       type: 'import_progress';
+      /** The upload or download this is about. */
+      importId?: string;
       phase: ImportProgress['phase'];
       cancellable?: boolean;
       cancelled?: boolean;

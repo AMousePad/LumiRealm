@@ -24,4 +24,6 @@ export interface ImportHooks {
   readonly onModuleImportStart?: ImportStart;
   readonly onImportError?: (message: string) => void;
   readonly onUploadProgress?: (sent: number, total: number) => void;
+  /** The id the server puts on the progress of this import. */
+  readonly onImportId?: (importId: string) => void;
 }

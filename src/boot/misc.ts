@@ -109,6 +109,7 @@ export function makeMaybeFinalizeImport(deps: MaybeFinalizeImportDeps): (charact
       message: `Imported ${pending.characterName}`,
       fraction: 1,
       characterId,
+      ...(pending.importId ? { importId: pending.importId } : {}),
     }, pending.ownerUserId);
     try {
       pushCards(await listCards(pending.ownerUserId), pending.ownerUserId);

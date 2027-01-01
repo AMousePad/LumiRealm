@@ -75,6 +75,16 @@ describe('artifact installer', () => {
     expect(sent).toEqual([{ type: 'module_artifacts_uninstalled', characterId: 'c', moduleId: 'm', ok: true } as FrontendToBackend]);
   });
 
+  test('rows that another tab deleted first do not fail a job', async () => {
+    const { handle, sent } = setup(({ operation }) => {
+      if (operation === 'regex.list') return { data: [row('r1', 'character', 'c', 'm')], total: 1 };
+      return 0;
+    });
+    handle({ type: 'uninstall_module_artifacts', characterId: 'c', moduleId: 'm', worldBookId: null, regexScriptIds: ['r1'] });
+    await settle();
+    expect(sent).toMatchObject([{ type: 'module_artifacts_uninstalled', ok: true }]);
+  });
+
   test('character cleanup removes its regex rows and continues past a failing book', async () => {
     const { handle, calls } = setup(({ operation, input }) => {
       if (operation === 'regex.list') return { data: [row('r1', 'character', 'c')], total: 1 };

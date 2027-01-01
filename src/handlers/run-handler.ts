@@ -9,7 +9,7 @@ export async function runHandler(
 ): Promise<void> {
   const ctx: HandlerCallCtx = {
     ...base,
-    send: (out, userId) => base.send(out.type === 'error' ? { ...out, request: type } : out, userId),
+    send: (out, userId, frontendSessionId) => base.send(out.type === 'error' ? { ...out, request: type } : out, userId, frontendSessionId),
   };
   try {
     await run(ctx);
