@@ -1,3 +1,5 @@
+import type { CardOnboarding } from "../onboarding.js";
+
 export interface RisuRequires {
   readonly lowLevelAccess: boolean;
   readonly hostFeatures: readonly string[];
@@ -45,6 +47,7 @@ export interface StoredRisuCard {
   readonly asset_index: Readonly<Record<string, AssetIndexEntry>>;
   readonly emotion_index: Readonly<Record<string, AssetIndexEntry>>;
   readonly regex_scripts?: readonly StoredRegexScript[];
+  readonly onboarding?: CardOnboarding;
 }
 
 export interface StoredRegexScript {

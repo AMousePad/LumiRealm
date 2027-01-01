@@ -7,6 +7,7 @@ import { toRisuFirstMessageIndex } from '../interpreter/greeting-index.js';
 import { imageUrlFromId } from '../interpreter/image-cache.js';
 import { lumiEntryToRisuLore } from '../state/lorebook-fetch.js';
 import { sortLorebookEntriesBySourceOrder, moduleLorebookSources } from '../interpreter/runtime/lorebook.js';
+import { ONBOARDING_DONE_KEY } from '../core/onboarding.js';
 import { LOCAL_LORE_KEY, readLocalLore } from '../interpreter/runtime/local-lore.js';
 
 export function runtimeDisplaySnapshot({ moduleLorebooks, cardVersion: _card, togglePreferences: _preferences, presetToggles: _preset, ...config }: RuntimeConfig, state: FrontendRuntimeState): DisplaySnapshot {
@@ -32,6 +33,7 @@ export function runtimeDisplaySnapshot({ moduleLorebooks, cardVersion: _card, to
       selectedAlternateGreetingIndex: toRisuFirstMessageIndex(state.metadata('activeGreetingIndex') as number | undefined ?? view.greetingIndex),
       ...(view.greeting !== undefined ? { selectedGreeting: view.greeting } : {}),
     },
+    ...(config.onboarding ? { onboardingDone: state.metadata(ONBOARDING_DONE_KEY) === true } : {}),
     messagesHost, chat: buildDisplayChatState(messagesHost),
     vars: { local: state.variables(), global: state.globalVariables(), chat: {} },
     lorebookHost, lorebook: [...sources.character.map(lumiEntryToRisuLore),

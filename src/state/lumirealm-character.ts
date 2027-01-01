@@ -14,6 +14,7 @@ import {
   type StoredRisuCard,
 } from '../payload/types.js';
 import { parseScriptstateDefaults } from '../core/pipeline/risu-payload.js';
+import { readActiveOnboarding } from '../core/onboarding.js';
 import { expectCharacterEdit } from './own-character-edit.js';
 import { makeSafeLogger } from '../util/safe-log.js';
 
@@ -373,6 +374,18 @@ export function mergeAttachedModulesIntoPayload(
   };
 }
 
+function objectRecord(value: unknown): Readonly<Record<string, unknown>> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Readonly<Record<string, unknown>>
+    : null;
+}
+
+export function readSourceRisuai(data: LumirealmCharacterData): Readonly<Record<string, unknown>> | null {
+  const card = objectRecord(data.source?.card);
+  const cardData = objectRecord(card?.['data']) ?? card;
+  return objectRecord(objectRecord(cardData?.['extensions'])?.['risuai']);
+}
+
 export function buildSyntheticStoredCard(
   characterId: string,
   data: LumirealmCharacterData,
@@ -485,6 +498,8 @@ export function buildSyntheticStoredCard(
     ...(data.payload.untranslated ? { untranslated: data.payload.untranslated } : {}),
   };
 
+  const onboarding = readActiveOnboarding(readSourceRisuai(data)?.['onboarding'] ?? risuai['onboarding']);
+
   return {
     schema_version: 1,
     character_id: characterId,
@@ -496,6 +511,7 @@ export function buildSyntheticStoredCard(
     ...(data.regex_scripts.length > 0
       ? { regex_scripts: data.regex_scripts as readonly StoredRegexScript[] }
       : {}),
+    ...(onboarding ? { onboarding } : {}),
   };
 }
 

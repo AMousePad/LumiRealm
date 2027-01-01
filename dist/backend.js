@@ -14542,6 +14542,39 @@ var init_module2 = __esm(() => {
   CURRENT_MODULE_SCHEMA_VERSION = MODULE_MIGRATIONS.length > 0 ? Math.max(...MODULE_MIGRATIONS.map((m) => m.version)) : 4;
 });
 
+// src/core/onboarding.ts
+function records(value) {
+  return Array.isArray(value) ? value.filter((item) => item && typeof item === "object") : [];
+}
+function readActiveOnboarding(raw) {
+  if (!raw || typeof raw !== "object")
+    return;
+  const data = raw;
+  if (data["enabled"] !== true)
+    return;
+  const onboarding = {
+    mode: data["mode"] === "html" ? "html" : "form",
+    title: str(data["title"]),
+    description: str(data["description"]),
+    html: str(data["html"]),
+    fullCustomHTML: data["fullCustomHTML"] === true,
+    floatingButton: data["floatingButton"] === true,
+    floatingButtonHTML: str(data["floatingButtonHTML"]),
+    questions: records(data["questions"]).map((question) => ({
+      title: str(question["title"]),
+      description: str(question["description"]),
+      type: question["type"] === "multiple" || question["type"] === "text" ? question["type"] : "single",
+      varName: str(question["varName"]),
+      required: question["required"] === true,
+      placeholder: str(question["placeholder"]),
+      options: records(question["options"]).map((option) => ({ label: str(option["label"]), value: str(option["value"]) }))
+    }))
+  };
+  const hasContent = onboarding.mode === "html" ? onboarding.html.trim() !== "" : onboarding.questions.length > 0;
+  return hasContent ? onboarding : undefined;
+}
+var str = (value) => typeof value === "string" ? value : "";
+
 // src/state/lumirealm-character.ts
 async function readLumirealm(api, characterId, userId) {
   const t0 = Date.now();
@@ -14721,6 +14754,14 @@ function mergeAttachedModulesIntoPayload(basePayload, baseAssetIndex, modules, i
     modules_by_namespace: modulesByNamespace
   };
 }
+function objectRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function readSourceRisuai(data) {
+  const card = objectRecord(data.source?.card);
+  const cardData = objectRecord(card?.["data"]) ?? card;
+  return objectRecord(objectRecord(cardData?.["extensions"])?.["risuai"]);
+}
 function buildSyntheticStoredCard(characterId, data, risuai, attachedModules = []) {
   const lumiDefaults = data.payload.scriptstate_defaults;
   const cardDefaults = lumiDefaults && Object.keys(lumiDefaults).length > 0 ? lumiDefaults : parseScriptstateDefaults(typeof risuai.defaultVariables === "string" ? risuai.defaultVariables : null);
@@ -14788,6 +14829,7 @@ function buildSyntheticStoredCard(characterId, data, risuai, attachedModules = [
     requires: merged.requires,
     ...data.payload.untranslated ? { untranslated: data.payload.untranslated } : {}
   };
+  const onboarding = readActiveOnboarding(readSourceRisuai(data)?.["onboarding"] ?? risuai["onboarding"]);
   return {
     schema_version: 1,
     character_id: characterId,
@@ -14796,7 +14838,8 @@ function buildSyntheticStoredCard(characterId, data, risuai, attachedModules = [
     risuPayload,
     asset_index: merged.asset_index,
     emotion_index: data.emotion_index,
-    ...data.regex_scripts.length > 0 ? { regex_scripts: data.regex_scripts } : {}
+    ...data.regex_scripts.length > 0 ? { regex_scripts: data.regex_scripts } : {},
+    ...onboarding ? { onboarding } : {}
   };
 }
 function mergeUserOverrides(base, patch) {
@@ -22638,7 +22681,7 @@ function formatBody(type, e) {
     case "v2Header":
       return "\u2500\u2500 header \u2500\u2500";
     case "v2Comment":
-      return `// ${str(e["value"]).replace(/\r?\n/g, " ").slice(0, 120)}`;
+      return `// ${str2(e["value"]).replace(/\r?\n/g, " ").slice(0, 120)}`;
     case "v2StopTrigger":
       return "return";
     case "v2BreakLoop":
@@ -22650,77 +22693,77 @@ function formatBody(type, e) {
     case "v2Loop":
       return "while (true) {";
     case "v2LoopNTimes":
-      return `for ${fmtRef(str(e["value"]), valTy(e["valueType"]))} times {`;
+      return `for ${fmtRef(str2(e["value"]), valTy(e["valueType"]))} times {`;
     case "v2If":
-      return `if ${fmtRef(str(e["source"]), "var")} ${str(e["condition"])} ${fmtRef(str(e["target"]), valTy(e["targetType"]))} {`;
+      return `if ${fmtRef(str2(e["source"]), "var")} ${str2(e["condition"])} ${fmtRef(str2(e["target"]), valTy(e["targetType"]))} {`;
     case "v2IfAdvanced":
-      return `if ${fmtRef(str(e["source"]), valTy(e["sourceType"]))} ${str(e["condition"])} ${fmtRef(str(e["target"]), valTy(e["targetType"]))} {`;
+      return `if ${fmtRef(str2(e["source"]), valTy(e["sourceType"]))} ${str2(e["condition"])} ${fmtRef(str2(e["target"]), valTy(e["targetType"]))} {`;
     case "v2SetVar":
-      return `$${str(e["var"])} ${str(e["operator"])} ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `$${str2(e["var"])} ${str2(e["operator"])} ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2DeclareLocalVar":
-      return `local $${str(e["var"])} = ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `local $${str2(e["var"])} = ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2ConsoleLog":
-      return `console.log ${fmtRef(str(e["source"]), valTy(e["sourceType"]))}`;
+      return `console.log ${fmtRef(str2(e["source"]), valTy(e["sourceType"]))}`;
     case "v2RunTrigger":
-      return `runTrigger ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `runTrigger ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2RunLLM":
-      return `runLLM ${fmtRef(str(e["value"]), valTy(e["valueType"]))} \u2192 $${str(e["outputVar"])} (model=${str(e["model"])})`;
+      return `runLLM ${fmtRef(str2(e["value"]), valTy(e["valueType"]))} \u2192 $${str2(e["outputVar"])} (model=${str2(e["model"])})`;
     case "v2ShowAlert":
-      return `alert ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `alert ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2Wait":
-      return `wait ${fmtRef(str(e["value"]), valTy(e["valueType"]))}s`;
+      return `wait ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}s`;
     case "v2Impersonate":
-      return `impersonate(${str(e["role"])}) ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `impersonate(${str2(e["role"])}) ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2SystemPrompt":
-      return `systemPrompt @${str(e["location"])}: ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `systemPrompt @${str2(e["location"])}: ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2Tokenize":
-      return `tokenize ${fmtRef(str(e["value"]), valTy(e["valueType"]))} \u2192 $${str(e["outputVar"])}`;
+      return `tokenize ${fmtRef(str2(e["value"]), valTy(e["valueType"]))} \u2192 $${str2(e["outputVar"])}`;
     case "v2QuickSearchChat":
-      return `quickSearchChat ${fmtRef(str(e["value"]), valTy(e["valueType"]))} (${str(e["condition"])}) \u2192 $${str(e["outputVar"])}`;
+      return `quickSearchChat ${fmtRef(str2(e["value"]), valTy(e["valueType"]))} (${str2(e["condition"])}) \u2192 $${str2(e["outputVar"])}`;
     case "v2GetLastMessage":
-      return `getLastMessage \u2192 $${str(e["outputVar"])}`;
+      return `getLastMessage \u2192 $${str2(e["outputVar"])}`;
     case "v2GetMessageAtIndex":
-      return `getMessage[${fmtRef(str(e["index"]), valTy(e["indexType"]))}] \u2192 $${str(e["outputVar"])}`;
+      return `getMessage[${fmtRef(str2(e["index"]), valTy(e["indexType"]))}] \u2192 $${str2(e["outputVar"])}`;
     case "v2GetMessageCount":
-      return `getMessageCount \u2192 $${str(e["outputVar"])}`;
+      return `getMessageCount \u2192 $${str2(e["outputVar"])}`;
     case "v2GetLastUserMessage":
-      return `getLastUserMessage \u2192 $${str(e["outputVar"])}`;
+      return `getLastUserMessage \u2192 $${str2(e["outputVar"])}`;
     case "v2GetLastCharMessage":
-      return `getLastCharMessage \u2192 $${str(e["outputVar"])}`;
+      return `getLastCharMessage \u2192 $${str2(e["outputVar"])}`;
     case "v2GetFirstMessage":
-      return `getFirstMessage \u2192 $${str(e["outputVar"])}`;
+      return `getFirstMessage \u2192 $${str2(e["outputVar"])}`;
     case "v2CutChat":
-      return `cutChat ${fmtRef(str(e["start"]), valTy(e["startType"]))}..${fmtRef(str(e["end"]), valTy(e["endType"]))}`;
+      return `cutChat ${fmtRef(str2(e["start"]), valTy(e["startType"]))}..${fmtRef(str2(e["end"]), valTy(e["endType"]))}`;
     case "v2ModifyChat":
-      return `modifyChat[${fmtRef(str(e["index"]), valTy(e["indexType"]))}] = ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `modifyChat[${fmtRef(str2(e["index"]), valTy(e["indexType"]))}] = ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2Command":
-      return `command ${fmtRef(str(e["value"]), valTy(e["valueType"]))}`;
+      return `command ${fmtRef(str2(e["value"]), valTy(e["valueType"]))}`;
     case "v2UpdateGUI":
       return "updateGUI()";
     case "v2UpdateChatAt":
-      return `updateChatAt(${str(e["index"])})`;
+      return `updateChatAt(${str2(e["index"])})`;
     case "v2SendAIprompt":
       return "sendAIprompt = true";
     case "v2StopPromptSending":
       return "stopSending = true";
     case "v2GetAlertInput":
-      return `alertInput ${fmtRef(str(e["display"]), valTy(e["displayType"]))} \u2192 $${str(e["outputVar"])}`;
+      return `alertInput ${fmtRef(str2(e["display"]), valTy(e["displayType"]))} \u2192 $${str2(e["outputVar"])}`;
     case "v2GetAlertSelect":
-      return `alertSelect ${fmtRef(str(e["display"]), valTy(e["displayType"]))} options=${fmtRef(str(e["value"]), valTy(e["valueType"]))} \u2192 $${str(e["outputVar"])}`;
+      return `alertSelect ${fmtRef(str2(e["display"]), valTy(e["displayType"]))} options=${fmtRef(str2(e["value"]), valTy(e["valueType"]))} \u2192 $${str2(e["outputVar"])}`;
     case "v2CheckSimilarity":
-      return `checkSimilarity ${fmtRef(str(e["value"]), valTy(e["valueType"]))} vs ${fmtRef(str(e["source"]), valTy(e["sourceType"]))} \u2192 $${str(e["outputVar"])}`;
+      return `checkSimilarity ${fmtRef(str2(e["value"]), valTy(e["valueType"]))} vs ${fmtRef(str2(e["source"]), valTy(e["sourceType"]))} \u2192 $${str2(e["outputVar"])}`;
     case "v2ImgGen":
-      return `imgGen ${fmtRef(str(e["value"]), valTy(e["valueType"]))} \u2192 $${str(e["outputVar"])}`;
+      return `imgGen ${fmtRef(str2(e["value"]), valTy(e["valueType"]))} \u2192 $${str2(e["outputVar"])}`;
     case "triggerlua": {
-      const code = str(e["code"]);
+      const code = str2(e["code"]);
       return `(lua, ${code.length} chars)`;
     }
     case "triggercode":
       return "(triggercode, dropped \u2014 Risu parity)";
     case "setvar":
-      return `setvar $${str(e["var"])} = ${str(e["value"])}`;
+      return `setvar $${str2(e["var"])} = ${str2(e["value"])}`;
     case "showAlert":
-      return `alert ${str(e["value"])}`;
+      return `alert ${str2(e["value"])}`;
     case "imggen":
       return "imggen";
     default:
@@ -22744,7 +22787,7 @@ function genericFallback(type, e) {
   }
   return parts.length > 0 ? `${type}(${parts.join(", ")})` : type;
 }
-function str(x) {
+function str2(x) {
   return typeof x === "string" ? x : x == null ? "" : String(x);
 }
 function valTy(x) {
@@ -31447,7 +31490,8 @@ function assembleRuntimeConfig(deps, active, chatId, userId) {
     hasEditDisplayLua,
     hasEditAtActions,
     luaTriggers,
-    atActions: coerceAtActions(active.card.risuPayload.at_actions)
+    atActions: coerceAtActions(active.card.risuPayload.at_actions),
+    ...active.card.onboarding ? { onboarding: active.card.onboarding } : {}
   };
 }
 var init_display_snapshot_assembly = __esm(() => {
@@ -33736,15 +33780,8 @@ function sanitizeVarMap(raw) {
   }
   return out;
 }
-function objectRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
-}
 function readCharacterToggleDsl(data, risuai) {
-  const card = objectRecord(data.source?.card);
-  const cardData = objectRecord(card?.["data"]) ?? card;
-  const extensions = objectRecord(cardData?.["extensions"]);
-  const sourceRisuai = objectRecord(extensions?.["risuai"]);
-  const sourceDsl = sourceRisuai?.["toggles"];
+  const sourceDsl = readSourceRisuai(data)?.["toggles"];
   if (typeof sourceDsl === "string")
     return sourceDsl;
   const storedDsl = risuai["toggles"];
@@ -33999,6 +34036,7 @@ function createVariablesTogglesService(deps) {
 var init_variables_toggles = __esm(() => {
   init_modules_store();
   init_global_modules_cache();
+  init_lumirealm_character();
   init_own_chat_change();
   init_recent_flush_cache();
   init_macro_interceptor_cache();

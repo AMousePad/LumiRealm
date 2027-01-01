@@ -43,6 +43,7 @@ export interface BgHtmlRenderer {
   setActiveChat(chatId: string | null): void;
   handleMessage(msg: BgHtmlMessage | BgHtmlClearMessage): void;
   resetNativeControls(): void;
+  stylesheets(): readonly CSSStyleSheet[];
   destroy(): void;
 }
 
@@ -174,6 +175,7 @@ export function setupBgHtmlRenderer(
     resetNativeControls(): void {
       handle?.resetNativeControls();
     },
+    stylesheets: () => islandStyles.stylesheets(),
     destroy(): void {
       dismount();
       islandStyles.destroy();

@@ -128,6 +128,15 @@ function evalTemplate(
   }, { recorder, resolveLeaf: deferDisplayAssets });
 }
 
+// Risu's parseOnboardingHTML resolves assets before macros, and runs outside any message.
+export function renderOnboardingTemplate(snap: DisplaySnapshot, template: string): string {
+  const recorder: VarReadRecorder = { touched: new Set<string>(), volatile: false };
+  const input = { ...buildInput(snap, template, {} as SpindleDisplayContext), rmVar: false, currentMessageIndexOverride: -1 };
+  return evaluate(finalizeDisplayAssets(input, recorder), buildEvaluatorContext({
+    ...input, recorder, commit: false, runVar: false, visualize: false, reparseMacroResults: false, resolveLeaf: deferDisplayAssets,
+  }));
+}
+
 const warnedActionBindings = new Set<string>();
 
 function warnActionBinding(scriptId: string, reason: string): void {

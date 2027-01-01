@@ -21,6 +21,7 @@ import { setupTranslateToggle } from './ui/translate-toggle.js';
 import { initTranslateOrchestrator } from './ui/translate-orchestrator.js';
 import { setupAlertModal } from './ui/alert-modal.js';
 import { setupPickModal } from './ui/pick-modal.js';
+import { setupOnboarding } from './ui/onboarding.js';
 import { setupLegacyReimportModal } from './ui/legacy-reimport-modal.js';
 import { setupPermissionsModal } from './ui/permissions-modal.js';
 import { setupBridgeStatusBanner } from './ui/bridge-status-banner.js';
@@ -275,6 +276,11 @@ export function mount(ctx: SpindleFrontendContext): () => void {
   const bgRenderer = setupBgHtmlRenderer(ctx, flog);
   cleanups.push(() => bgRenderer.destroy());
 
+  const onboarding = setupOnboarding({
+    ctx, log: flog, stylesheets: () => bgRenderer.stylesheets(), save: (chatId, values, done) => frontendLua.saveOnboarding(chatId, values, done),
+  });
+  cleanups.push(() => onboarding.destroy());
+
   // BGM player: singleton <audio> driven by `risu-ctrl="bgm___volume___url"` markers.
   // Risu observer.svelte.ts
   const bgmPlayer = setupBgmPlayer(flog);
@@ -511,6 +517,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       const prevChatId = activeRisuChatId;
       activeRisuChatId = msg.chatId;
       bgRenderer.setActiveChat(msg.chatId);
+      onboarding.refresh();
       if (activeRisuChatId !== prevChatId) {
         displayResolver.resetScriptCache();
         activationPatterns.invalidate();
@@ -534,6 +541,7 @@ export function mount(ctx: SpindleFrontendContext): () => void {
       }
       try {
         bgRenderer.handleMessage(msg);
+        onboarding.refresh();
       } catch (err) {
         flog.error('bg-html dispatch failed:', err);
       }

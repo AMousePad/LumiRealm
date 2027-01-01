@@ -5,6 +5,7 @@ import type { AttributionWire, BackendToFrontend, SidebarToggleWire } from '../t
 import type { LumirealmCharacterData } from '../payload/types.js';
 import { resolveEffectiveModuleIds, type ModuleEnvelope } from './modules-store.js';
 import { getGlobalModuleIds } from './global-modules-cache.js';
+import { readSourceRisuai } from './lumirealm-character.js';
 import {
   extractToggleKeys,
   parseToggleSyntax,
@@ -35,21 +36,11 @@ function sanitizeVarMap(raw: unknown): Record<string, string | null> {
   return out;
 }
 
-function objectRecord(value: unknown): Readonly<Record<string, unknown>> | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Readonly<Record<string, unknown>>
-    : null;
-}
-
 export function readCharacterToggleDsl(
   data: LumirealmCharacterData,
   risuai: Readonly<Record<string, unknown>>,
 ): string {
-  const card = objectRecord(data.source?.card);
-  const cardData = objectRecord(card?.['data']) ?? card;
-  const extensions = objectRecord(cardData?.['extensions']);
-  const sourceRisuai = objectRecord(extensions?.['risuai']);
-  const sourceDsl = sourceRisuai?.['toggles'];
+  const sourceDsl = readSourceRisuai(data)?.['toggles'];
   if (typeof sourceDsl === 'string') return sourceDsl;
 
   const storedDsl = risuai['toggles'];

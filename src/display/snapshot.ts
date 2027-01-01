@@ -6,6 +6,7 @@ import type { CompiledTriggerEntry } from '../interpreter/dispatcher.js';
 import type { TriggerScript } from '../core/schemas/triggerscript.js';
 import { sameStateValue } from '../frontend-lua/ordered-state.js';
 import { luaMessageData } from '../util/lua-message-data.js';
+import type { CardOnboarding } from '../core/onboarding.js';
 
 export interface DisplayLuaTrigger {
   readonly source: TriggerScript;
@@ -78,10 +79,18 @@ export interface DisplaySnapshot {
   readonly attachedModuleWorldBookIds?: readonly string[];
   readonly atActions: readonly RuntimeAtAtAction[];
   readonly compiledLibraries: readonly CompiledTriggerEntry[];
+  readonly onboarding?: CardOnboarding;
+  readonly onboardingDone?: boolean;
 }
 
 const snapshots = new Map<string, DisplaySnapshot>();
 const snapshotWaiters = new Map<string, Array<(ok: boolean) => void>>();
+const snapshotListeners = new Set<(chatId: string) => void>();
+
+export function subscribeDisplaySnapshots(listener: (chatId: string) => void): () => void {
+  snapshotListeners.add(listener);
+  return () => { snapshotListeners.delete(listener); };
+}
 
 export function setDisplaySnapshot(snapshot: DisplaySnapshot): void {
   snapshots.set(snapshot.chatId, snapshot);
@@ -90,6 +99,7 @@ export function setDisplaySnapshot(snapshot: DisplaySnapshot): void {
     snapshotWaiters.delete(snapshot.chatId);
     for (const w of waiters) w(true);
   }
+  for (const listener of snapshotListeners) listener(snapshot.chatId);
 }
 
 export function waitForSnapshot(chatId: string, timeoutMs: number): Promise<boolean> {
@@ -127,6 +137,7 @@ export function applyVarDelta(
 
 export function clearDisplaySnapshot(chatId: string): void {
   snapshots.delete(chatId);
+  for (const listener of snapshotListeners) listener(chatId);
 }
 
 export function diffSnapshotVars(prev: DisplaySnapshot, next: DisplaySnapshot): string[] {

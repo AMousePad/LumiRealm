@@ -27,6 +27,19 @@ export function rescopeRisuEnvironment(css: string): string {
     + '\n:host{font-family:inherit;font-size:inherit;line-height:calc(20px * var(--lumiverse-font-scale,1));overflow:visible !important}\n';
 }
 
+let shellSheet: CSSStyleSheet | undefined;
+
+// Browsers ignore @property inside a shadow root, so the utilities need the fallback block Tailwind reserves for older engines.
+export function risuShellSheet(): CSSStyleSheet {
+  if (!shellSheet) {
+    shellSheet = new CSSStyleSheet();
+    shellSheet.replaceSync(environmentCss
+      .replace(/@layer properties\{@supports [^{]+\{/, '@layer properties{@supports (display:block){')
+      .replace(/:root\b(?!,)/g, ':root,:host'));
+  }
+  return shellSheet;
+}
+
 export function setupIslandStyles() {
   let chatId: string | null = null;
   let environment: CSSStyleSheet | null = null;
@@ -179,6 +192,7 @@ export function setupIslandStyles() {
   return {
     setActiveChat,
     setStylesheets,
+    stylesheets: (): readonly CSSStyleSheet[] => (environment ? [environment, ...shared] : shared),
     destroy: () => setActiveChat(null),
   };
 }

@@ -15,6 +15,7 @@ import { setDisplayLuaEnvironment } from '../display/lua-runner.js';
 import { FrontendLuaUnavailableError, type FrontendLuaCall, type FrontendLuaOperation } from './protocol.js';
 import type { DisplayUpdate, RuntimeBootstrap, RuntimeConfig, RuntimeSettings, RuntimeStateDto, RuntimeStatePatch } from './state-contract.js';
 import { sameStateValue, type StateRevision } from './ordered-state.js';
+import { ONBOARDING_DONE_KEY } from '../core/onboarding.js';
 
 type StateEvent = { event: string; payload: Record<string, unknown>; revision: StateRevision; mutationId?: string };
 interface Entry { config: RuntimeConfig; settings: RuntimeSettings; state: FrontendRuntimeState; updates: Promise<void>; lifetime: AbortController }
@@ -395,6 +396,14 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       if (!entry) throw new FrontendLuaUnavailableError('The display Lua runtime is not ready');
       entry.state.stageVariables(values);
       void entry.state.flush().catch(report);
+    },
+    async saveOnboarding(chatId: string, values: Record<string, string>, done: boolean): Promise<void> {
+      const entry = entries.get(chatId);
+      if (!entry) throw new FrontendLuaUnavailableError('The display Lua runtime is not ready');
+      entry.state.stageVariables(values);
+      // flush() rethrows a failed write.
+      if (done) void entry.state.write({ kind: 'chat.metadata', key: ONBOARDING_DONE_KEY, value: true }).catch(() => {});
+      await entry.state.flush();
     },
     async manual(chatId: string, operation: FrontendLuaOperation): Promise<boolean> {
       const value = getDisplaySnapshot(chatId);

@@ -45,7 +45,7 @@ export type RuntimeSettings = Pick<RisuCompatSettings, 'auxConnectionId' | 'auxM
   | 'imageConnectionId' | 'imageModelOverride' | 'naiSettings'>;
 export type RuntimeConfig = Pick<DisplaySnapshot, 'configVersion' | 'chatId' | 'characterId' | 'scriptstateDefaults'
   | 'screenWidth' | 'screenHeight' | 'legacyMediaFindings' | 'modulesByNamespace' | 'compiledLibraries'
-  | 'hasEditDisplayLua' | 'hasEditAtActions' | 'luaTriggers' | 'atActions'> & {
+  | 'hasEditDisplayLua' | 'hasEditAtActions' | 'luaTriggers' | 'atActions' | 'onboarding'> & {
     readonly cardVersion?: number;
     readonly togglePreferences: Record<string, string> | null;
     readonly presetToggles: Readonly<Record<string, string>>;
