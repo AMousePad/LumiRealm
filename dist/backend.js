@@ -15205,7 +15205,7 @@ var currentTriggerId = null, getCurrentTriggerId = () => currentTriggerId;
 var spindle_default;
 var init_spindle = __esm(() => {
   spindle_default = {
-    version: "0.12.10",
+    version: "0.12.11",
     name: "LumiRealm",
     identifier: "lumirealm",
     author: "amousepad",

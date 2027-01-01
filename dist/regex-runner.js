@@ -9559,7 +9559,7 @@ var currentTriggerId = null;
 var getCurrentTriggerId = () => currentTriggerId;
 // spindle.json
 var spindle_default = {
-  version: "0.12.10",
+  version: "0.12.11",
   name: "LumiRealm",
   identifier: "lumirealm",
   author: "amousepad",
