@@ -23418,30 +23418,49 @@ var init_viewer_assembly = __esm(() => {
 // src/state/lorebook-import.ts
 function createLorebookImporter(deps) {
   async function handle(msg, userId) {
+    const created = { remove: null };
+    let result;
+    try {
+      result = await importInto(msg, userId, created);
+    } catch (err) {
+      deps.log.warn(`import_lorebook: failed: ${deps.errMsg(err)}`);
+      result = { type: "lorebook_import_result", characterId: msg.characterId, ok: false, written: 0, dropped: 0, reason: `import failed: ${deps.errMsg(err)}` };
+    }
+    if (!result.ok && created.remove) {
+      const { worldBookId, worldBookName, ...failure } = result;
+      try {
+        await created.remove();
+        result = failure;
+      } catch (err) {
+        deps.log.warn(`import_lorebook: could not remove world_book ${worldBookId ?? ""} "${worldBookName ?? ""}": ${deps.errMsg(err)}`);
+        result = { ...result, reason: `${result.reason ?? "import failed"}. The empty world book could not be removed: ${deps.errMsg(err)}` };
+      }
+    }
+    deps.send(result, userId);
+  }
+  async function importInto(msg, userId, created) {
     const t0 = Date.now();
     const standalone = msg.characterId === null;
     const parsed = deps.parseDirectLorebook(msg.json);
     if (parsed.format === "unknown") {
-      deps.send({
+      return {
         type: "lorebook_import_result",
         characterId: msg.characterId,
         ok: false,
         written: 0,
         dropped: parsed.dropped,
         reason: "unrecognized lorebook format (expected Risu native or CCSv3)"
-      }, userId);
-      return;
+      };
     }
     if (parsed.entries.length === 0) {
-      deps.send({
+      return {
         type: "lorebook_import_result",
         characterId: msg.characterId,
         ok: false,
         written: 0,
         dropped: parsed.dropped,
         reason: "no entries found in lorebook file"
-      }, userId);
-      return;
+      };
     }
     let targetBookId = null;
     let targetBookName;
@@ -23451,31 +23470,30 @@ function createLorebookImporter(deps) {
       try {
         const wb = await deps.createWorldBook({ name: targetBookName }, userId);
         targetBookId = wb.id;
+        created.remove = () => deps.deleteWorldBook(wb.id, userId);
         deps.log.info(`import_lorebook: standalone created world_book ${wb.id} name="${targetBookName}"`);
       } catch (err) {
-        deps.send({
+        return {
           type: "lorebook_import_result",
           characterId: null,
           ok: false,
           written: 0,
           dropped: parsed.dropped,
           reason: `world_book create failed: ${deps.errMsg(err)}`
-        }, userId);
-        return;
+        };
       }
     } else {
       const characterId = msg.characterId;
       const fetched = await deps.readLumirealm(characterId, userId);
       if (!fetched || !fetched.data) {
-        deps.send({
+        return {
           type: "lorebook_import_result",
           characterId,
           ok: false,
           written: 0,
           dropped: 0,
           reason: "not a lumirealm character"
-        }, userId);
-        return;
+        };
       }
       const existing = fetched.character.world_book_ids ?? [];
       if (existing.length > 0) {
@@ -23488,18 +23506,24 @@ function createLorebookImporter(deps) {
           const wb = await deps.createWorldBook({ name: wbName }, userId);
           targetBookId = wb.id;
           targetBookName = wbName;
+          created.remove = async () => {
+            try {
+              await deps.updateCharacterWorldBookIds(characterId, existing, userId);
+            } finally {
+              await deps.deleteWorldBook(wb.id, userId);
+            }
+          };
           await deps.updateCharacterWorldBookIds(characterId, [...existing, wb.id], userId);
           deps.log.info(`import_lorebook: created world_book ${wb.id} for char=${characterId}`);
         } catch (err) {
-          deps.send({
+          return {
             type: "lorebook_import_result",
             characterId,
             ok: false,
             written: 0,
             dropped: parsed.dropped,
             reason: `world_book create failed: ${deps.errMsg(err)}`
-          }, userId);
-          return;
+          };
         }
       }
     }
@@ -23549,7 +23573,7 @@ function createLorebookImporter(deps) {
       }
     }
     deps.log.info(`import_lorebook: ${standalone ? "standalone" : `char=${msg.characterId}`} format=${parsed.format} ` + `written=${written}/${parsed.entries.length} drops=${parsed.dropped} ` + `entry_write_failures=${entryWriteFailures} elapsed=${Date.now() - t0}ms ` + `file=${msg.filename ?? "<unnamed>"} book=${targetBookId}`);
-    deps.send({
+    return {
       type: "lorebook_import_result",
       characterId: msg.characterId,
       ok: written > 0,
@@ -23557,7 +23581,7 @@ function createLorebookImporter(deps) {
       dropped: parsed.dropped + entryWriteFailures,
       ...targetBookId ? { worldBookId: targetBookId, worldBookName: targetBookName } : {},
       ...written === 0 && entryWriteFailures > 0 ? { reason: "all entry writes failed; see log for details" } : {}
-    }, userId);
+    };
   }
   return { handle };
 }
@@ -34387,6 +34411,7 @@ var init_display_delivery = __esm(() => {
 function createSettingsService(deps) {
   const { userStorage, listConnections, send, log, errMsg } = deps;
   const settingsByUser = new Map;
+  const patchQueue = new Map;
   let auxDebugCounter = 0;
   async function getSettingsForUser(userId) {
     const cached = settingsByUser.get(userId);
@@ -34402,7 +34427,17 @@ function createSettingsService(deps) {
       return DEFAULT_SETTINGS;
     return settingsByUser.get(userId) ?? DEFAULT_SETTINGS;
   }
-  async function applySettingsPatch(userId, patch) {
+  function applySettingsPatch(userId, patch) {
+    const result = (patchQueue.get(userId) ?? Promise.resolve()).then(() => writePatch(userId, patch));
+    const settled = result.catch(() => {});
+    patchQueue.set(userId, settled);
+    settled.then(() => {
+      if (patchQueue.get(userId) === settled)
+        patchQueue.delete(userId);
+    });
+    return result;
+  }
+  async function writePatch(userId, patch) {
     const current = await getSettingsForUser(userId);
     const merged = mergeSettings(current, patch);
     await saveSettings(userStorage(), merged, userId);
@@ -37920,6 +37955,7 @@ var init_backend4 = __esm(() => {
   lorebookImporter = createLorebookImporter({
     readLumirealm: (characterId, userId) => readLumirealm(charactersApi(), characterId, userId),
     createWorldBook: (input, userId) => spindle.world_books.create(input, userId),
+    deleteWorldBook: (bookId, userId) => spindle.world_books.delete(bookId, userId),
     updateCharacterWorldBookIds: async (characterId, ids, userId) => {
       expectCharacterEdit(characterId);
       await spindle.characters.update(characterId, { world_book_ids: ids }, userId);

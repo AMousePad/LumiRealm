@@ -3,6 +3,7 @@ import {
   createLorebookImporter,
   type LorebookImporterDeps,
 } from '../../src/state/lorebook-import.js';
+import { mapLoreBook } from '../../src/core/mappers/lorebook.js';
 import type { BackendToFrontend } from '../../src/types/messages.js';
 import type { DirectLorebookParse } from '../../src/payload/lorebook-direct-import.js';
 import type { LumiWorldBookEntry } from '../../src/core/lumiverse/types.js';
@@ -13,6 +14,7 @@ interface MockState {
   warns: string[];
   infos: string[];
   createdWorldBooks: Array<{ name: string; userId: string }>;
+  deletedWorldBooks: string[];
   characterUpdates: Array<{ characterId: string; ids: readonly string[]; userId: string }>;
   entryWrites: Array<{ bookId: string; input: Record<string, unknown>; userId: string }>;
   readLumirealmCalls: Array<{ characterId: string; userId: string }>;
@@ -85,12 +87,15 @@ function makeMockDeps(overrides: {
   createWorldBook?: LorebookImporterDeps['createWorldBook'];
   updateCharacterWorldBookIds?: LorebookImporterDeps['updateCharacterWorldBookIds'];
   createWorldBookEntry?: LorebookImporterDeps['createWorldBookEntry'];
+  deleteWorldBook?: LorebookImporterDeps['deleteWorldBook'];
+  mapLoreBook?: LorebookImporterDeps['mapLoreBook'];
 } = {}): { deps: LorebookImporterDeps; state: MockState } {
   const state: MockState = {
     sentMessages: [],
     warns: [],
     infos: [],
     createdWorldBooks: [],
+    deletedWorldBooks: [],
     characterUpdates: [],
     entryWrites: [],
     readLumirealmCalls: [],
@@ -115,6 +120,7 @@ function makeMockDeps(overrides: {
     updateCharacterWorldBookIds: overrides.updateCharacterWorldBookIds ?? (async (characterId, ids, userId) => {
       state.characterUpdates.push({ characterId, ids, userId });
     }),
+    deleteWorldBook: overrides.deleteWorldBook ?? (async (bookId) => { state.deletedWorldBooks.push(bookId); return true; }),
     createWorldBookEntry: overrides.createWorldBookEntry ?? (async (bookId, input, userId) => {
       state.entryWrites.push({ bookId, input, userId });
       return { id: `e-${state.entryWrites.length}` };
@@ -129,7 +135,7 @@ function makeMockDeps(overrides: {
       state.parseCalls += 1;
       return parsed;
     }) as never,
-    mapLoreBook: ((entries: readonly LoreBook[], opts: { worldBookId: string }) => {
+    mapLoreBook: overrides.mapLoreBook ?? ((entries: readonly LoreBook[], opts: { worldBookId: string }) => {
       state.mapCalls.push({ entriesLen: entries.length, worldBookId: opts.worldBookId });
       return mapped as LumiWorldBookEntry[];
     }) as never,
@@ -353,6 +359,51 @@ describe('createLorebookImporter: per-character path', () => {
   });
 });
 
+describe('createLorebookImporter: unexpected failures', () => {
+  const broken = { parsed: { entries: [loreBookStub({ content: null as never })], dropped: 0, format: 'risu' } as DirectLorebookParse, mapLoreBook };
+  const hero = (ids: string[]): LorebookImporterDeps['readLumirealm'] => async () => ({
+    character: { id: 'c-1', name: 'Hero', world_book_ids: ids }, data: { user_overrides: {} }, risuai: {},
+  }) as never;
+  const result = (state: MockState) => {
+    expect(state.sentMessages).toHaveLength(1);
+    return state.sentMessages[0]!.msg as Extract<BackendToFrontend, { type: 'lorebook_import_result' }>;
+  };
+
+  test('an entry with null content is answered and the new book is removed', async () => {
+    const { deps, state } = makeMockDeps(broken);
+    await createLorebookImporter(deps).handle(STANDALONE_MSG, 'u-1');
+    expect(result(state)).toMatchObject({ ok: false, characterId: null, written: 0 });
+    expect(result(state).reason).toStartWith('import failed: ');
+    expect(state.createdWorldBooks).toHaveLength(1);
+    expect(state.deletedWorldBooks).toEqual(['wb-1']);
+  });
+
+  test('a book created for a character is unlinked and removed', async () => {
+    const { deps, state } = makeMockDeps({ ...broken, readLumirealm: hero([]) });
+    await createLorebookImporter(deps).handle(PER_CHAR_MSG, 'u-1');
+    expect(result(state)).toMatchObject({ ok: false, characterId: 'c-1' });
+    expect(state.characterUpdates.map(update => update.ids)).toEqual([['wb-1'], []]);
+    expect(state.deletedWorldBooks).toEqual(['wb-1']);
+  });
+
+  test('an existing book is never removed', async () => {
+    const { deps, state } = makeMockDeps({ ...broken, readLumirealm: hero(['wb-existing']) });
+    await createLorebookImporter(deps).handle(PER_CHAR_MSG, 'u-1');
+    expect(result(state).ok).toBe(false);
+    expect(state.deletedWorldBooks).toEqual([]);
+  });
+
+  test('a failed link still removes the book, and a failed removal is reported', async () => {
+    const failing = { ...broken, readLumirealm: hero([]), updateCharacterWorldBookIds: async () => { throw new Error('locked'); } };
+    const first = makeMockDeps(failing);
+    await createLorebookImporter(first.deps).handle(PER_CHAR_MSG, 'u-1');
+    expect(first.state.deletedWorldBooks).toEqual(['wb-1']);
+    const second = makeMockDeps({ ...broken, deleteWorldBook: async () => { throw new Error('offline'); } });
+    await createLorebookImporter(second.deps).handle(STANDALONE_MSG, 'u-1');
+    expect(result(second.state).reason).toContain('could not be removed: offline');
+  });
+});
+
 describe('createLorebookImporter: entry-write loop', () => {
   test('mixed success + failures: counted, ok=true if any written', async () => {
     let call = 0;
@@ -390,7 +441,8 @@ describe('createLorebookImporter: entry-write loop', () => {
     expect(m.written).toBe(0);
     expect(m.dropped).toBe(2);
     expect(m.reason).toContain('all entry writes failed');
-    expect(m.worldBookId).toBe('wb-1');
+    expect(state.deletedWorldBooks).toEqual(['wb-1']);
+    expect('worldBookId' in m).toBe(false);
   });
 
   test('forwards every LumiWorldBookEntry field to createWorldBookEntry', async () => {

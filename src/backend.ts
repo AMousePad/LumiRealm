@@ -1332,6 +1332,7 @@ void worldBookOps.removeWorldBookFromCharacter;
 const lorebookImporter = createLorebookImporter({
   readLumirealm: (characterId, userId) => readLumirealm(charactersApi(), characterId, userId),
   createWorldBook: (input, userId) => spindle.world_books.create(input, userId),
+  deleteWorldBook: (bookId, userId) => spindle.world_books.delete(bookId, userId),
   updateCharacterWorldBookIds: async (characterId, ids, userId) => {
     expectCharacterEdit(characterId);
     await spindle.characters.update(

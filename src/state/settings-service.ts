@@ -39,6 +39,7 @@ export interface SettingsService {
 export function createSettingsService(deps: SettingsServiceDeps): SettingsService {
   const { userStorage, listConnections, send, log, errMsg } = deps;
   const settingsByUser = new Map<string, RisuCompatSettings>();
+  const patchQueue = new Map<string, Promise<unknown>>();
   let auxDebugCounter = 0;
 
   async function getSettingsForUser(userId: string): Promise<RisuCompatSettings> {
@@ -59,10 +60,16 @@ export function createSettingsService(deps: SettingsServiceDeps): SettingsServic
     return settingsByUser.get(userId) ?? DEFAULT_SETTINGS;
   }
 
-  async function applySettingsPatch(
-    userId: string,
-    patch: Partial<RisuCompatSettings>,
-  ): Promise<RisuCompatSettings> {
+  // Messages are handled concurrently, so a second patch must wait for the first write or it would merge into stale settings.
+  function applySettingsPatch(userId: string, patch: Partial<RisuCompatSettings>): Promise<RisuCompatSettings> {
+    const result = (patchQueue.get(userId) ?? Promise.resolve()).then(() => writePatch(userId, patch));
+    const settled = result.catch(() => {});
+    patchQueue.set(userId, settled);
+    void settled.then(() => { if (patchQueue.get(userId) === settled) patchQueue.delete(userId); });
+    return result;
+  }
+
+  async function writePatch(userId: string, patch: Partial<RisuCompatSettings>): Promise<RisuCompatSettings> {
     const current = await getSettingsForUser(userId);
     const merged = mergeSettings(current, patch);
     await saveSettings(userStorage(), merged, userId);
