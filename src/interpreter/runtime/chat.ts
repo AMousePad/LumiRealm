@@ -1,7 +1,7 @@
 // Risu triggers.ts,2364,2367. Chat-message accessors and mutators.
 // Reads from messagesCache; writes through host API.
 
-import { luaPlainTextEditOptions } from '../../util/lua-message-data.js';
+import { luaPlainTextEditOptions } from '../lua-message-data.js';
 import { toStr } from '../../util/coerce.js';
 import { risuRoleToLumi } from '../../util/role-coerce.js';
 import { unsupported } from './unsupported.js';

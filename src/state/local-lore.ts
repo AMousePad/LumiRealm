@@ -1,7 +1,7 @@
 import type { SpindleAPI, ChatDTO } from 'lumiverse-spindle-types';
 import type { LoreBook } from '../core/schemas/lorebook.js';
 import { LOCAL_LORE_KEY, readLocalLore, upsertLocalLore } from '../interpreter/runtime/local-lore.js';
-import { RisuCompatUnsupportedError } from '../interpreter/host.js';
+import { RisuCompatUnsupportedError } from '../core/errors.js';
 import { invalidateMacroInterceptorForChat } from './macro-interceptor-cache.js';
 
 export interface LocalLoreHost {

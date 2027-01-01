@@ -1,6 +1,7 @@
-import { FrontendLuaUnavailableError } from '../frontend-lua/protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 import type { SpindleDisplayContext } from 'lumiverse-spindle-types';
-import type { DispatchData, HostMessage, HostApi, TriggerRuntimeOpts } from '../interpreter/host.js';
+import type { HostMessage, HostApi } from '../interpreter/host.js';
+import type { DispatchData, TriggerRuntimeOpts } from '../interpreter/runtime/types.js';
 import { runListenEditChain } from '../interpreter/listen-edit.js';
 import {
   runAtActionsForPhase,
@@ -16,7 +17,7 @@ import { registerManualTriggers } from '../interpreter/dispatcher.js';
 import { setWasmoonExecutor } from '../interpreter/runtime.js';
 import { executeWasmoon } from '../interpreter/lua-wasmoon.js';
 import { makeFrontendScriptNS } from '../frontend-lua/executor.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 setWasmoonExecutor(executeWasmoon);
 const varLog = makeSafeLogger('runtime.setVar');

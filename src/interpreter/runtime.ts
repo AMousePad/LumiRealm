@@ -1,13 +1,8 @@
 // Risu parity: triggers.ts, scripts.ts, parser.svelte.ts, scriptings.ts.
 
-import {
-  type HostApi,
-  type DispatchData,
-  type ScriptNS,
-  type TriggerRuntimeOpts,
-  type HostMessage,
-  RisuCompatUnsupportedError,
-} from './host.js';
+import type { HostApi, HostMessage } from './host.js';
+import type { DispatchData, RisuTriggerRuntime, ScriptNS, TriggerRuntimeOpts } from './runtime/types.js';
+import { RisuCompatUnsupportedError } from '../core/errors.js';
 import { sha256Hex } from '../util/sha256.js';
 import { buildRisuChatView } from './risu-chat-view.js';
 import { makeVarsApi, createTriggerLocalState } from './runtime/vars.js';
@@ -16,8 +11,7 @@ import { prepareLuaHostState, type LuaHostState } from './runtime/lua-state.js';
 import { LuaCallbackError, type ExecuteOpts } from './lua-engine.js';
 import { currentUserId } from './runtime/als.js';
 import { hasTriggerTemplate } from '../core/triggers/templates.js';
-import { advanceTriggerControl, type TriggerControlState } from '../core/triggers/control-flow.js';
-import type { TriggerEffect } from '../core/schemas/triggerscript.js';
+import { advanceTriggerControl } from '../core/triggers/control-flow.js';
 import { runCollectionEffect } from './runtime/arrays-dicts.js';
 import { makeChatApi, retainedChatMessages, recoverFailedChatCut } from './runtime/chat.js';
 import { makeCharacterNoteApi } from './runtime/character-note.js';
@@ -27,6 +21,17 @@ import {
   withModuleLorebooks,
   type LorebookCache,
 } from './runtime/lorebook.js';
+import {
+  type DispatchContext,
+  type AuxDebugCaptureEvent,
+  getDispatchContext,
+} from './runtime/dispatch-context.js';
+import { loadGlobalVars, loadVars, saveVars } from './runtime/chat-state.js';
+import { adoptInvocation, cloneInvocation, commitInvocation, initializeInvocation, invocationHostApi, type TriggerInvocationState } from './runtime/invocation.js';
+import { calculate } from './runtime/calc.js';
+import { compareValues, compareTriggerCondition } from './runtime/compare.js';
+import { unsupported } from './runtime/unsupported.js';
+import { LOCAL_LORE_KEY, readLocalLore, upsertLocalLore, createLocalLoreFrame, publishLocalLoreFrame, upsertFrameLocalLore } from './runtime/local-lore.js';
 import { makeDisplayStateApi } from './runtime/display-state.js';
 import { makeLuaRequest } from './runtime/request.js';
 import { isNaiCharacterList, naiCharacterRequest, orientResolution } from './runtime/nai-characters.js';
@@ -39,9 +44,9 @@ import {
   splitString,
 } from './runtime/strings-regex.js';
 import { toStr } from '../util/coerce.js';
-import { encodeFullChatParts, longestIncreasingPositions, luaMessageData, luaMessageEdit, luaMessageFields, luaMessageRow } from '../util/lua-message-data.js';
-import { makeSafeLogger } from '../util/safe-log.js';
-import { samplersToWire } from '../util/samplers-wire.js';
+import { encodeFullChatParts, longestIncreasingPositions, luaMessageData, luaMessageEdit, luaMessageFields, luaMessageRow } from './lua-message-data.js';
+import { makeSafeLogger } from '../log/safe-log.js';
+import { samplersToWire } from './runtime/samplers-wire.js';
 import { risuRoleToLumi, lumiRoleToRisu } from '../util/role-coerce.js';
 
 const _logStateChanged    = makeSafeLogger('runtime.stateChanged');
@@ -69,128 +74,6 @@ export function setWasmoonExecutor(fn: WasmoonExec | null): void { _wasmoonExec 
 // Compiled triggers' rtOpts are JSON-frozen, so non-serialisable fields
 // (Function, Set) ride the side-channel. Safe: dispatch is serial,
 // workers are single-user-scoped.
-import {
-  type DispatchContext,
-  type AuxDebugCaptureEvent,
-  getDispatchContext,
-} from './runtime/dispatch-context.js';
-export {
-  withDispatchContext,
-} from './runtime/dispatch-context.js';
-export type { AuxDebugCaptureEvent } from './runtime/dispatch-context.js';
-
-import { loadGlobalVars, loadVars, saveVars } from './runtime/chat-state.js';
-import { adoptInvocation, cloneInvocation, commitInvocation, initializeInvocation, invocationHostApi, type TriggerInvocationState } from './runtime/invocation.js';
-import { calculate } from './runtime/calc.js';
-import { compareValues, compareTriggerCondition } from './runtime/compare.js';
-import { unsupported } from './runtime/unsupported.js';
-import { LOCAL_LORE_KEY, readLocalLore, upsertLocalLore, createLocalLoreFrame, publishLocalLoreFrame, upsertFrameLocalLore } from './runtime/local-lore.js';
-
-
-export type RisuBinding =
-  | 'input'
-  | 'request'
-  | 'output'
-  | 'display'
-  | 'start'
-  | 'manual';
-
-export interface RisuTriggerRuntime {
-  readonly displayMode: boolean;
-  readonly lowLevelAccess: boolean;
-  readonly characterId: string | null;
-  stopSending: boolean;
-  sendAIprompt: boolean;
-  // resolution
-  prepareTemplates(): Promise<void>;
-  resolve(value: unknown, kind: 'var' | 'value' | 'regex' | string): string;
-  setVar(name: string, value: unknown): void;
-  setResult(name: string, value: unknown): void;
-  getVar(name: string): string;
-  declareLocalVar(name: string, value: unknown, indent: number): void;
-  setvarV1(name: string, op: string, rawValue: unknown): void;
-  setvarV2(name: string, op: string, value: unknown): void;
-  compare(a: unknown, b: unknown, op: string): boolean;
-  checkConditions(conditions: readonly unknown[]): boolean;
-  advanceControl(effects: readonly TriggerEffect[], index: number, state: TriggerControlState): Promise<number | undefined>;
-  // control flow
-  loopTick(): number;
-  sleep(ms: number): Promise<void>;
-  // chat / messaging
-  impersonate(role: 'user' | 'char' | string, value: unknown): Promise<void>;
-  systemPrompt(location: 'start' | 'historyend' | 'promptend' | string, value: unknown): Promise<void>;
-  command(value: unknown): Promise<never>;
-  cutChat(start: unknown, end: unknown, defaultInvalidEnd?: boolean): Promise<void>;
-  modifyChat(index: unknown, value: unknown): Promise<void>;
-  updateGUI(): Promise<void>;
-  updateChatAt(i: unknown): Promise<void>;
-  tokenize(value: unknown): never;
-  quickSearchChat(value: unknown, condition: string, depth: unknown): boolean;
-  getLastMessage(): string;
-  getMessageAtIndex(i: unknown): string;
-  getMessageCount(): number;
-  getLastUserMessage(): string;
-  getLastCharMessage(): string;
-  getFirstMessage(): string;
-  // alert / llm / recursion
-  showAlert(type: unknown, value: unknown, inputVar: string | null): Promise<void>;
-  alertInput(display: unknown): Promise<string>;
-  alertSelect(display: unknown, options: unknown): Promise<string>;
-  runLLM(value: unknown, model: string, streaming?: boolean): Promise<string>;
-  checkSimilarity(value: unknown, source: unknown): Promise<never>;
-  runImgGen(value: unknown, neg: unknown): Promise<never>;
-  runTrigger(name: unknown): Promise<void>;
-  runCode(code: unknown): Promise<void>;
-  runLua(code: unknown, luaOpts?: Record<string, unknown>): Promise<unknown>;
-  // string / regex / random
-  extractRegex(value: unknown, regex: unknown, flags: unknown, result: unknown, v1?: boolean): string;
-  regexEffect(effect: TriggerEffect): void;
-  random(min: unknown, max: unknown): number;
-  setCharAt(source: unknown, index: unknown, value: unknown): string;
-  splitString(source: unknown, delimiter: unknown, kind?: string): readonly string[];
-  calculate(expression: unknown, expressionType: string, outputVar: string): void;
-  collectionEffect(effect: TriggerEffect): void;
-  // character / persona / note
-  getCharacterDesc(): Promise<string>;
-  setCharacterDesc(value: unknown): Promise<void>;
-  getPersonaDesc(): Promise<string>;
-  setPersonaDesc(value: unknown): Promise<void>;
-  getReplaceGlobalNote(): Promise<string>;
-  setReplaceGlobalNote(value: unknown): Promise<void>;
-  getAuthorNote(): Promise<string>;
-  setAuthorNote(value: unknown): Promise<void>;
-  // lorebook
-  modifyLorebook(target: unknown, value: unknown): Promise<void>;
-  getLorebookByKey(target: unknown): string;
-  getLorebookCount(): number;
-  getLorebookEntry(index: unknown): string;
-  setLorebookActivation(index: unknown, value: boolean): Promise<void>;
-  getLorebookIndexViaName(name: unknown): number;
-  getAllLorebooks(): string[];
-  getLorebookByName(name: unknown): number[];
-  getLorebookByIndex(index: unknown): string;
-  createLorebook(name: unknown, key: unknown, content: unknown, order: unknown): Promise<void>;
-  modifyLorebookByIndex(index: unknown, name: unknown, key: unknown, content: unknown, order: unknown): Promise<void>;
-  deleteLorebookByIndex(index: unknown): Promise<void>;
-  setLorebookAlwaysActive(index: unknown, value: boolean): Promise<void>;
-  // display / request
-  getDisplayState(): string;
-  setDisplayState(v: unknown): void;
-  getRequestState(i: unknown): string;
-  setRequestState(i: unknown, v: unknown): void;
-  getRequestStateRole(i: unknown): string;
-  setRequestStateRole(i: unknown, v: unknown): void;
-  getRequestStateLength(): number;
-  getRequestStateMessages(): readonly {
-    readonly role: string;
-    readonly content: string;
-  }[];
-  // lifecycle
-  // Resolves true when a dirty var write was persisted (Risu varChanged analog).
-  flush(): Promise<boolean>;
-  warnDroppedTriggerCode(label?: string): void;
-}
-
 
 export async function makeRisuTriggerRuntime(
   api: HostApi,
@@ -1422,7 +1305,6 @@ export async function makeRisuTriggerRuntime(
     };
   }
 
-
   const _charNote = makeCharacterNoteApi(api, { characterId, data: data as { characterId?: string } & Record<string, unknown> }, _vars, adoptCharacterLocalLore);
   const {
     getCharacterDesc, setCharacterDesc,
@@ -1450,7 +1332,6 @@ export async function makeRisuTriggerRuntime(
     getRequestStateRole, setRequestStateRole,
     getRequestStateLength, getRequestStateMessages,
   } = _displayState;
-
 
   function loopTick(): number { return ++loopCounter.value; }
   function sleep(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, Math.max(1, Number(ms) || 1))); }

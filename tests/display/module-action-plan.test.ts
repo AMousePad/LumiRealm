@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { buildModuleDisplayPlan } from '../../src/display/module-action-plan.js';
-import type { FeRegexScript } from '../../src/display/regex-apply.js';
+import type { FeRegexScript } from '../../src/core/regex/regex-apply.js';
 import type { RuntimeAtAtAction } from '../../src/interpreter/at-actions-runtime.js';
 
 function script(

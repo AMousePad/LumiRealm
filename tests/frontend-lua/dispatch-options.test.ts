@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { dispatchBinding, dispatchByManualName, makeDispatcherScriptNS, registerManualTriggers, type CompiledTriggerEntry } from '../../src/interpreter/dispatcher.js';
-import type { HostApi, TriggerRuntimeOpts } from '../../src/interpreter/host.js';
+import type { HostApi } from '../../src/interpreter/host.js';
+import type { TriggerRuntimeOpts } from '../../src/interpreter/runtime/types.js';
 import type { TriggerScript } from '../../src/core/schemas/triggerscript.js';
 import { execute } from '../helpers/lua-bridge.js';
 

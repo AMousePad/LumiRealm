@@ -1,4 +1,4 @@
-import { logStore, type LogLevel } from '../log/store.js';
+import { logStore, type LogLevel } from './store.js';
 
 type LogFn = (msg: string) => void;
 

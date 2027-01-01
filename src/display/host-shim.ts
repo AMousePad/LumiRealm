@@ -1,6 +1,6 @@
 import type { SpindleDisplayContext } from 'lumiverse-spindle-types';
 import type { HostMessage } from '../interpreter/host.js';
-import type { TriggerRuntimePreloaded } from '../interpreter/host.js';
+import type { TriggerRuntimePreloaded } from '../interpreter/runtime/types.js';
 import type { LorebookCache } from '../interpreter/runtime/lorebook.js';
 import { getDisplaySnapshot, type DisplaySnapshot } from './snapshot.js';
 

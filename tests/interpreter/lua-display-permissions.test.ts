@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { execute } from '../helpers/lua-bridge.js';
 import { makeDispatcherScriptNS } from '../../src/interpreter/dispatcher.js';
-import type { HostApi, HostMessage, TriggerRuntimePreloaded } from '../../src/interpreter/host.js';
+import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
+import type { TriggerRuntimePreloaded } from '../../src/interpreter/runtime/types.js';
 import { runListenEditChain, type ListenEditMode } from '../../src/interpreter/listen-edit.js';
 
 const mutations = [

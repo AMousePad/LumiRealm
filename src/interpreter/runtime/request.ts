@@ -6,7 +6,7 @@
 // here rejects, so a bad URL can never kill the trigger.
 
 import { toStr } from '../../util/coerce.js';
-import { makeSafeLogger } from '../../util/safe-log.js';
+import { makeSafeLogger } from '../../log/safe-log.js';
 import type { HostCorsFetch, HostCorsResponse } from '../host.js';
 
 const _logRequest = makeSafeLogger('runtime.lua.request');

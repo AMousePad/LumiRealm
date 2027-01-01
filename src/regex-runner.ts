@@ -1,5 +1,5 @@
 import type { SpindleBackendProcessContext } from 'lumiverse-spindle-types';
-import type { RegexCoreScript } from './display/regex-core.js';
+import type { RegexCoreScript } from './core/regex/regex-core.js';
 import type { PrebuiltPipelineInput } from './interceptors/prompt-regex-apply.js';
 import { applyPromptRegexToArray } from './interceptors/prompt-regex-apply.js';
 import type { LlmMessage } from './adapters/spindle-extras.js';

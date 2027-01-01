@@ -2,7 +2,8 @@ import { runLuaCallback } from '../helpers/trigger-runtime.js';
 import { describe, test, expect } from 'bun:test';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
-import type { HostApi, ScriptNS, DispatchData, HostMessage } from '../../src/interpreter/host.js';
+import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
+import type { ScriptNS, DispatchData } from '../../src/interpreter/runtime/types.js';
 
 // Risu's addChat/removeChat mutate the in-memory chat.message array and
 // commit the net result at trigger end, so the show-then-clear idiom

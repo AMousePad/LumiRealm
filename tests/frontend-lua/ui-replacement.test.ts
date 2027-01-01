@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import { createFrontendLuaUi } from '../../src/frontend-lua/ui';
-import { FrontendLuaUnavailableError } from '../../src/frontend-lua/protocol';
+import { FrontendLuaUnavailableError } from '../../src/core/errors';
 
 async function withUi(run: (ui: ReturnType<typeof createFrontendLuaUi>, roots: HTMLElement[]) => Promise<void>) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');

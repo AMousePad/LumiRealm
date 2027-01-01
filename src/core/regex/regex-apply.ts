@@ -1,4 +1,18 @@
-import type { NativeRegexAction } from './regex-actions.js';
+export interface NativeRegexAction {
+  readonly id: string;
+  readonly type: 'send' | 'append' | 'effects';
+  readonly multi_select: boolean;
+  readonly cost: string;
+  readonly limit: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly content: string;
+  readonly effects?: readonly (
+    | { readonly type: 'set_state'; readonly key: string; readonly value: string }
+    | { readonly type: 'draft'; readonly content: string; readonly mode: 'replace' | 'append' }
+    | { readonly type: 'fork' }
+  )[];
+}
 
 type FeRegexMode = 'none' | 'find' | 'raw' | 'after' | 'escaped';
 

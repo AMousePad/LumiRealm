@@ -12,7 +12,7 @@ import {
   stripDocBoundaries,
 } from "../../util/sanitizer-doc-shape.js";
 import { applyIframePolicy } from "./iframe-policy.js";
-import { unprefixHtmlClasses, normalizeIncompleteHtmlEntities, unprefixCssInStyleBlocks } from "../../bghtml/rewriter.js";
+import { unprefixHtmlClasses, normalizeIncompleteHtmlEntities, unprefixCssInStyleBlocks } from "./html-classes.js";
 
 
 // Risu scripts.ts+

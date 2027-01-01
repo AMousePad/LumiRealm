@@ -5,7 +5,8 @@ import {
   resetRequestRateLimit,
   setRequestClock,
 } from '../../src/interpreter/runtime/request.js';
-import type { HostApi, HostCorsFetch, ScriptNS } from '../../src/interpreter/host.js';
+import type { HostApi, HostCorsFetch } from '../../src/interpreter/host.js';
+import type { ScriptNS } from '../../src/interpreter/runtime/types.js';
 
 // Risu parity: scriptings.ts declareAPI('request', ...). https-only GET through
 // the host CORS proxy; every failure path resolves JSON instead of rejecting,

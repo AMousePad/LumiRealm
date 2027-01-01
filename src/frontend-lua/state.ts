@@ -1,7 +1,8 @@
-import { readLuaOwnMetadata } from '../util/lua-message-data.js';
+import { readLuaOwnMetadata } from '../interpreter/lua-message-data.js';
 import { newUuid } from '../util/uuid.js';
 import { LOCAL_LORE_KEY, readLocalLore, upsertLocalLore } from '../interpreter/runtime/local-lore.js';
-import type { HostMessage, HostCharacter, HostPersona, HostWorldInfoEntry, TriggerRuntimeOpts } from '../interpreter/host.js';
+import type { HostMessage, HostCharacter, HostPersona, HostWorldInfoEntry } from '../interpreter/host.js';
+import type { TriggerRuntimeOpts } from '../interpreter/runtime/types.js';
 import { OrderedRuntimeState, type StatePatch, type StateRevision } from './ordered-state.js';
 import { runtimeMessage, runtimeCharacter, runtimePersona, runtimeLore, type RuntimeStateDto, type RuntimeStatePatch, type RuntimeStateCommand, type RuntimeStateWrite } from './state-contract.js';
 import { buildRisuChatView, type RisuChatView } from '../interpreter/risu-chat-view.js';

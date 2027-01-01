@@ -20,7 +20,8 @@ import {
   makeDispatcherScriptNS,
   registerManualTriggers,
 } from '../../src/interpreter/dispatcher.js';
-import type { HostApi, HostMessage, DispatchData } from '../../src/interpreter/host.js';
+import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
+import type { DispatchData } from '../../src/interpreter/runtime/types.js';
 import type { RisuPayload } from '../../src/core/payload/types.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { interpretTrigger } from '../../src/interpreter/trigger-interpreter.js';

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { applyRegexScriptsCore, evaluateScriptText, type RegexCoreScript } from '../../src/display/regex-core.js';
+import { applyRegexScriptsCore, evaluateScriptText, type RegexCoreScript } from '../../src/core/regex/regex-core.js';
 
 const rule = (find_regex: string, replace_string: string, extra: Partial<RegexCoreScript> = {}): RegexCoreScript => ({
   find_regex, replace_string, flags: 'g', substitute_macros: 'none', placement: ['ai_output'], target: 'prompt',

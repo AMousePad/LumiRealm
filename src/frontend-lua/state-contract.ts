@@ -3,7 +3,7 @@ import type { HostApi, HostMessage, HostCharacter, HostPersona, HostWorldInfoEnt
 import type { DisplaySnapshot } from '../display/snapshot.js';
 import type { RisuCompatSettings } from '../state/settings-store.js';
 import { hostMessageTime } from '../util/message-time.js';
-import { hostLuaMessageData } from '../util/lua-message-data.js';
+import { hostLuaMessageData } from '../interpreter/lua-message-data.js';
 
 export interface RuntimeMessageDto {
   id: string; content: string; role?: string; is_user?: boolean; name?: string;

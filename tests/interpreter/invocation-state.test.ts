@@ -3,7 +3,8 @@ import type { TriggerScript, TriggerEffect } from '../../src/core/schemas/trigge
 import type { HostApi, HostMessage, InjectOpts } from '../../src/interpreter/host.js';
 import { dispatchByManualName, dispatchBinding, prepareTriggers, registerManualTriggers, makeDispatcherScriptNS } from '../../src/interpreter/dispatcher.js';
 import { execute } from '../helpers/lua-bridge.js';
-import { makeRisuTriggerRuntime, withDispatchContext } from '../../src/interpreter/runtime.js';
+import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
+import { withDispatchContext } from '../../src/interpreter/runtime/dispatch-context.js';
 import { initializeInvocation, type TriggerInvocationState } from '../../src/interpreter/runtime/invocation.js';
 import { basicTriggerContext } from '../helpers/trigger-runtime.js';
 

@@ -1,7 +1,7 @@
 import type { RealmFrontendToBackend, RealmBackendToFrontend } from './messages.js';
 import { searchRealm, getRealmInfo, downloadRealmCard } from './api.js';
-import { convertToCharx, type ImportFormatConversion } from './import-formats/index.js';
-import { withStagedCard, type PreparedCard } from '../core/charx/staged-reader.js';
+import { convertToCharx, type ImportFormatConversion } from '../core/import-formats/index.js';
+import { withStagedCard, type PreparedCard } from '../payload/staged-reader.js';
 import { readStagedBytes } from '../host-services/files.js';
 import type { SpindleFileSource } from 'lumiverse-spindle-types';
 declare const spindle: SpindleAPI;

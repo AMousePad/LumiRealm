@@ -1,6 +1,6 @@
 import { hostCall } from '../host-services/client.js';
 import type { SpindleDisplayContext, SpindleFrontendContext } from 'lumiverse-spindle-types';
-import { isRisuRegexScript, type FeRegexScript } from './regex-apply.js';
+import { isRisuRegexScript, type FeRegexScript } from '../core/regex/regex-apply.js';
 
 export class ActivationPatternError extends Error {
   override readonly name = 'ActivationPatternError';

@@ -1,4 +1,5 @@
-import type { HostApi, TriggerRuntimeOpts } from '../../src/interpreter/host.js';
+import type { HostApi } from '../../src/interpreter/host.js';
+import type { TriggerRuntimeOpts } from '../../src/interpreter/runtime/types.js';
 import type { TriggerEffect, TriggerScript } from '../../src/core/schemas/triggerscript.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { makeDispatcherScriptNS } from '../../src/interpreter/dispatcher.js';

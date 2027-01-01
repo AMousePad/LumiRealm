@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ActivationPatternError, ACTIVATION_INPUT_DEP_KEY, createActivationPatternCache, hasNativeActivationFind, subscribeActivationPatternChanges } from '../../src/display/activation-patterns.js';
-import type { FeRegexScript } from '../../src/display/regex-apply.js';
+import type { FeRegexScript } from '../../src/core/regex/regex-apply.js';
 
 const context = { chatId: 'chat', characterId: 'char', personaId: 'persona', isUser: false, depth: 0 };
 const activation = { source: 'ai_output', lifetime: 'latest', mappings: [{ capture: '0', value: 'yes', enabled: true, block_ids: ['block'] }] };

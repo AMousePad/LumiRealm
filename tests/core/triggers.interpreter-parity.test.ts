@@ -10,7 +10,7 @@ import {
   type TriggerScript,
   type TriggerEffect,
 } from '../../src/core/schemas/triggerscript.js';
-import type { RisuTriggerRuntime } from '../../src/interpreter/runtime.js';
+import type { RisuTriggerRuntime } from '../../src/interpreter/runtime/types.js';
 
 const AsyncFunctionCtor = Object.getPrototypeOf(async function () {}).constructor as new (
   ...args: string[]

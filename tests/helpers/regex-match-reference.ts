@@ -1,4 +1,4 @@
-import type { FeRegexMatch } from '../../src/display/regex-apply.js';
+import type { FeRegexMatch } from '../../src/core/regex/regex-apply.js';
 export function collectMatches(content: string, regex: RegExp): FeRegexMatch[] {
   const re = new RegExp(regex.source, regex.flags);
   const matches: FeRegexMatch[] = [];

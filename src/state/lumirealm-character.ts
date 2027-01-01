@@ -17,7 +17,7 @@ import { parseScriptstateDefaults } from '../core/pipeline/risu-payload.js';
 import { readActiveOnboarding } from '../core/onboarding.js';
 import { toggleDefaults } from '../core/toggle-syntax.js';
 import { expectCharacterEdit } from './own-character-edit.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 const logger = makeSafeLogger('lumirealm:character');
 const logInfo = (msg: string): void => logger.info(msg);

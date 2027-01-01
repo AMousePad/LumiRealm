@@ -1,15 +1,13 @@
 // @bun
-var __esm = (fn, res, err) => () => {
-  if (fn)
-    try {
-      res = fn(fn = 0);
-    } catch (e) {
-      err = [e];
-    }
-  if (err)
-    throw err[0];
-  return res;
-};
+// src/state/toggle-preferences.ts
+var chains = new Map;
+
+// src/state/preset-toggle-values.ts
+var snapshots = new Map;
+var definitionDefaults = new Map;
+
+// src/state/local-toggles.ts
+var chats = new Map;
 
 // src/interpreter/evaluator/scoped.ts
 function isTruthy(s) {
@@ -332,24 +330,18 @@ class HandlerRegistry {
     return this.byName.size;
   }
 }
-var registry;
-var init_registry = __esm(() => {
-  registry = new HandlerRegistry;
-});
+var registry = new HandlerRegistry;
 
 // src/risu-compat/handlers/trigger-id.ts
 var triggerIdHandler = (ctx) => {
   return ctx.triggerId ?? "null";
 };
-var init_trigger_id = __esm(() => {
-  init_registry();
-  registry.register({
-    name: "trigger_id",
-    handler: triggerIdHandler,
-    description: 'Returns the ID from the risu-id attribute of the last clicked trigger element, or the literal string "null".',
-    category: "Risu / Identity",
-    scoped: false
-  });
+registry.register({
+  name: "trigger_id",
+  handler: triggerIdHandler,
+  description: 'Returns the ID from the risu-id attribute of the last clicked trigger element, or the literal string "null".',
+  category: "Risu / Identity",
+  scoped: false
 });
 
 // src/util/role-coerce.ts
@@ -461,6 +453,24 @@ function executeRPN(text, readLocal, readGlobal) {
   const rpn = toRPN(substituted);
   return calculateRPN(rpn);
 }
+var OPERATORS = {
+  "+": { precedence: 2, associativity: "Left" },
+  "-": { precedence: 2, associativity: "Left" },
+  "*": { precedence: 3, associativity: "Left" },
+  "/": { precedence: 3, associativity: "Left" },
+  "^": { precedence: 4, associativity: "Left" },
+  "%": { precedence: 3, associativity: "Left" },
+  "<": { precedence: 1, associativity: "Left" },
+  ">": { precedence: 1, associativity: "Left" },
+  "|": { precedence: 1, associativity: "Left" },
+  "&": { precedence: 1, associativity: "Left" },
+  "\u2264": { precedence: 1, associativity: "Left" },
+  "\u2265": { precedence: 1, associativity: "Left" },
+  "=": { precedence: 1, associativity: "Left" },
+  "\u2260": { precedence: 1, associativity: "Left" },
+  "!": { precedence: 5, associativity: "Right" }
+};
+var OPERATOR_CHARS = new Set(Object.keys(OPERATORS));
 function toRPN(expression) {
   expression = expression.replace(/\s+/g, "");
   const expr2 = [];
@@ -559,27 +569,6 @@ function calculateRPN(expression) {
   }
   return stack.length === 0 ? 0 : stack.pop();
 }
-var OPERATORS, OPERATOR_CHARS;
-var init_risu_helpers = __esm(() => {
-  OPERATORS = {
-    "+": { precedence: 2, associativity: "Left" },
-    "-": { precedence: 2, associativity: "Left" },
-    "*": { precedence: 3, associativity: "Left" },
-    "/": { precedence: 3, associativity: "Left" },
-    "^": { precedence: 4, associativity: "Left" },
-    "%": { precedence: 3, associativity: "Left" },
-    "<": { precedence: 1, associativity: "Left" },
-    ">": { precedence: 1, associativity: "Left" },
-    "|": { precedence: 1, associativity: "Left" },
-    "&": { precedence: 1, associativity: "Left" },
-    "\u2264": { precedence: 1, associativity: "Left" },
-    "\u2265": { precedence: 1, associativity: "Left" },
-    "=": { precedence: 1, associativity: "Left" },
-    "\u2260": { precedence: 1, associativity: "Left" },
-    "!": { precedence: 5, associativity: "Right" }
-  };
-  OPERATOR_CHARS = new Set(Object.keys(OPERATORS));
-});
 
 // src/risu-compat/handlers/context-reads.ts
 function register(name, handler, description) {
@@ -594,6 +583,122 @@ function register(name, handler, description) {
 function recurse(ctx, field) {
   return ctx.evaluate ? ctx.evaluate(field) : field;
 }
+register("description", (ctx) => recurse(ctx, ctx.character.description), "Returns the character description, recursively parsed.");
+register("personality", (ctx) => recurse(ctx, ctx.character.personality), "Returns the character personality field, recursively parsed.");
+register("scenario", (ctx) => recurse(ctx, ctx.character.scenario), "Returns the character scenario field, recursively parsed.");
+register("persona", (ctx) => recurse(ctx, ctx.identity.personaText), "Returns the user persona prompt, recursively parsed.");
+register("exampledialogue", (ctx) => recurse(ctx, ctx.character.exampleDialogue), "Returns the character's example dialogue field, recursively parsed.");
+register("mainprompt", (ctx) => recurse(ctx, ctx.character.mainPrompt), "Returns the system/main prompt configured for the current character, recursively parsed.");
+register("jb", (ctx) => recurse(ctx, ctx.character.jailbreakPrompt), "Returns the jailbreak prompt text, recursively parsed.");
+register("globalnote", (ctx) => recurse(ctx, ctx.character.globalNote), "Returns the global note (system note / ujb), recursively parsed.");
+register("authornote", (ctx) => recurse(ctx, ctx.character.authorsNote), "Returns the author's note for the current chat, recursively parsed.");
+register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
+register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
+register("role", (ctx) => {
+  if (ctx.role !== null)
+    return lumiRoleToRisu(ctx.role);
+  if (ctx.cbsContext)
+    return "null";
+  if (ctx.promptRegexLiteralVars)
+    return "null";
+  if (ctx.isFirstMessage)
+    return "char";
+  return "null";
+}, "Returns the role of the current message ('user', 'char'/'assistant', 'system').");
+register("isfirstmsg", (ctx) => {
+  if (ctx.cbsContext)
+    return "0";
+  if (ctx.promptRegexLiteralVars)
+    return "0";
+  if (ctx.currentMessageIndex !== null && ctx.currentMessageIndex !== undefined) {
+    return ctx.currentMessageIndex === -1 ? "1" : "0";
+  }
+  return ctx.isFirstMessage ? "1" : "0";
+}, "Returns '1' if the current context is the first (greeting) message, '0' otherwise.");
+register("unixtime", (ctx) => Math.floor(ctx.clock.now() / 1000).toString(), "Returns the current unix timestamp in seconds.");
+register("time", (ctx, args) => {
+  if (args.length > 0)
+    return formatDateTimeArgs(args, () => ctx.clock.now());
+  const d = new Date(ctx.clock.now());
+  return `${d.getHours()}:${d.getMinutes()}:${d.getSeconds()}`;
+}, "Returns the current local time in H:M:S format (unpadded, matching Risu).");
+register("isotime", (ctx) => {
+  const d = new Date(ctx.clock.now());
+  return `${d.getUTCHours()}:${d.getUTCMinutes()}:${d.getUTCSeconds()}`;
+}, "Returns the current UTC time in H:M:S format.");
+register("isodate", (ctx) => {
+  const d = new Date(ctx.clock.now());
+  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
+}, "Returns the current UTC date in YYYY-M-D format (month/day not zero-padded, matching Risu).");
+register("messagetime", (ctx) => {
+  if (ctx.currentMessageIndex === null)
+    return "[Cannot get time]";
+  const msgs = ctx.messages.all();
+  const msg = msgs[ctx.currentMessageIndex];
+  if (!msg)
+    return "[Cannot get time]";
+  if (!msg.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  return new Date(msg.createdAt).toLocaleTimeString();
+}, "Returns the local time the current message was sent.");
+register("messagedate", (ctx) => {
+  if (ctx.currentMessageIndex === null)
+    return "[Cannot get time]";
+  const msgs = ctx.messages.all();
+  const msg = msgs[ctx.currentMessageIndex];
+  if (!msg)
+    return "[Cannot get time]";
+  if (!msg.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  return new Date(msg.createdAt).toLocaleDateString();
+}, "Returns the local date the current message was sent.");
+register("messageunixtimearray", (ctx) => {
+  const arr = ctx.messages.all().map((m) => String(m.createdAt ?? 0));
+  return makeArray2(arr);
+}, "Returns a JSON-encoded array of all message unix timestamps (milliseconds).");
+register("idleduration", (ctx) => {
+  const msgs = ctx.messages.all();
+  if (msgs.length === 0)
+    return "00:00:00";
+  const last = msgs[msgs.length - 1];
+  if (!last.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  return formatDuration(ctx.clock.now() - last.createdAt);
+}, "Returns HH:MM:SS since the most recent message.");
+register("messageidleduration", (ctx) => {
+  if (ctx.currentMessageIndex === null)
+    return "[Cannot get time]";
+  const msgs = ctx.messages.all();
+  let pointer = ctx.currentMessageIndex;
+  let message;
+  let previous;
+  let stage = "findLast";
+  while (pointer >= 0) {
+    const m = msgs[pointer];
+    if (m && m.role === "user") {
+      if (stage === "findLast") {
+        message = m;
+        stage = "findSecondLast";
+      } else {
+        previous = m;
+        break;
+      }
+    }
+    pointer--;
+  }
+  if (!message)
+    return "[No user message found]";
+  if (!previous)
+    return "[No previous user message found]";
+  if (!message.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  if (!previous.createdAt)
+    return "[Cannot get time, previous message was sent in older version]";
+  return formatDuration(message.createdAt - previous.createdAt);
+}, "Returns HH:MM:SS between the current and the previous user message.");
+register("br", () => `
+`, "Returns a literal newline character.");
+register("blank", () => "", "Returns an empty string.");
 function formatDuration(ms) {
   let seconds = Math.floor(ms / 1000);
   let minutes = Math.floor(seconds / 60);
@@ -609,323 +714,188 @@ function makeArray2(arr) {
     return v;
   }));
 }
-var init_context_reads = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register("description", (ctx) => recurse(ctx, ctx.character.description), "Returns the character description, recursively parsed.");
-  register("personality", (ctx) => recurse(ctx, ctx.character.personality), "Returns the character personality field, recursively parsed.");
-  register("scenario", (ctx) => recurse(ctx, ctx.character.scenario), "Returns the character scenario field, recursively parsed.");
-  register("persona", (ctx) => recurse(ctx, ctx.identity.personaText), "Returns the user persona prompt, recursively parsed.");
-  register("exampledialogue", (ctx) => recurse(ctx, ctx.character.exampleDialogue), "Returns the character's example dialogue field, recursively parsed.");
-  register("mainprompt", (ctx) => recurse(ctx, ctx.character.mainPrompt), "Returns the system/main prompt configured for the current character, recursively parsed.");
-  register("jb", (ctx) => recurse(ctx, ctx.character.jailbreakPrompt), "Returns the jailbreak prompt text, recursively parsed.");
-  register("globalnote", (ctx) => recurse(ctx, ctx.character.globalNote), "Returns the global note (system note / ujb), recursively parsed.");
-  register("authornote", (ctx) => recurse(ctx, ctx.character.authorsNote), "Returns the author's note for the current chat, recursively parsed.");
-  register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
-  register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
-  register("role", (ctx) => {
-    if (ctx.role !== null)
-      return lumiRoleToRisu(ctx.role);
-    if (ctx.cbsContext)
-      return "null";
-    if (ctx.promptRegexLiteralVars)
-      return "null";
-    if (ctx.isFirstMessage)
-      return "char";
-    return "null";
-  }, "Returns the role of the current message ('user', 'char'/'assistant', 'system').");
-  register("isfirstmsg", (ctx) => {
-    if (ctx.cbsContext)
-      return "0";
-    if (ctx.promptRegexLiteralVars)
-      return "0";
-    if (ctx.currentMessageIndex !== null && ctx.currentMessageIndex !== undefined) {
-      return ctx.currentMessageIndex === -1 ? "1" : "0";
-    }
-    return ctx.isFirstMessage ? "1" : "0";
-  }, "Returns '1' if the current context is the first (greeting) message, '0' otherwise.");
-  register("unixtime", (ctx) => Math.floor(ctx.clock.now() / 1000).toString(), "Returns the current unix timestamp in seconds.");
-  register("time", (ctx, args) => {
-    if (args.length > 0)
-      return formatDateTimeArgs(args, () => ctx.clock.now());
-    const d = new Date(ctx.clock.now());
-    return `${d.getHours()}:${d.getMinutes()}:${d.getSeconds()}`;
-  }, "Returns the current local time in H:M:S format (unpadded, matching Risu).");
-  register("isotime", (ctx) => {
-    const d = new Date(ctx.clock.now());
-    return `${d.getUTCHours()}:${d.getUTCMinutes()}:${d.getUTCSeconds()}`;
-  }, "Returns the current UTC time in H:M:S format.");
-  register("isodate", (ctx) => {
-    const d = new Date(ctx.clock.now());
-    return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
-  }, "Returns the current UTC date in YYYY-M-D format (month/day not zero-padded, matching Risu).");
-  register("messagetime", (ctx) => {
-    if (ctx.currentMessageIndex === null)
-      return "[Cannot get time]";
-    const msgs = ctx.messages.all();
-    const msg = msgs[ctx.currentMessageIndex];
-    if (!msg)
-      return "[Cannot get time]";
-    if (!msg.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    return new Date(msg.createdAt).toLocaleTimeString();
-  }, "Returns the local time the current message was sent.");
-  register("messagedate", (ctx) => {
-    if (ctx.currentMessageIndex === null)
-      return "[Cannot get time]";
-    const msgs = ctx.messages.all();
-    const msg = msgs[ctx.currentMessageIndex];
-    if (!msg)
-      return "[Cannot get time]";
-    if (!msg.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    return new Date(msg.createdAt).toLocaleDateString();
-  }, "Returns the local date the current message was sent.");
-  register("messageunixtimearray", (ctx) => {
-    const arr = ctx.messages.all().map((m) => String(m.createdAt ?? 0));
-    return makeArray2(arr);
-  }, "Returns a JSON-encoded array of all message unix timestamps (milliseconds).");
-  register("idleduration", (ctx) => {
-    const msgs = ctx.messages.all();
-    if (msgs.length === 0)
-      return "00:00:00";
-    const last = msgs[msgs.length - 1];
-    if (!last.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    return formatDuration(ctx.clock.now() - last.createdAt);
-  }, "Returns HH:MM:SS since the most recent message.");
-  register("messageidleduration", (ctx) => {
-    if (ctx.currentMessageIndex === null)
-      return "[Cannot get time]";
-    const msgs = ctx.messages.all();
-    let pointer = ctx.currentMessageIndex;
-    let message;
-    let previous;
-    let stage = "findLast";
-    while (pointer >= 0) {
-      const m = msgs[pointer];
-      if (m && m.role === "user") {
-        if (stage === "findLast") {
-          message = m;
-          stage = "findSecondLast";
-        } else {
-          previous = m;
-          break;
-        }
-      }
-      pointer--;
-    }
-    if (!message)
-      return "[No user message found]";
-    if (!previous)
-      return "[No previous user message found]";
-    if (!message.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    if (!previous.createdAt)
-      return "[Cannot get time, previous message was sent in older version]";
-    return formatDuration(message.createdAt - previous.createdAt);
-  }, "Returns HH:MM:SS between the current and the previous user message.");
-  register("br", () => `
-`, "Returns a literal newline character.");
-  register("blank", () => "", "Returns an empty string.");
-});
 
 // src/risu-compat/handlers/math.ts
 function register2(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Math", scoped: false });
 }
-var aggSource = (args) => args.length > 1 ? args : parseArray2(args[0]), toNum = (s) => {
+register2("round", (_c, a) => Math.round(Number(a[0])).toString(), "Rounds to nearest integer (half-up).");
+register2("floor", (_c, a) => Math.floor(Number(a[0])).toString(), "Floors (rounds toward negative infinity).");
+register2("ceil", (_c, a) => Math.ceil(Number(a[0])).toString(), "Ceils (rounds toward positive infinity).");
+register2("abs", (_c, a) => Math.abs(Number(a[0])).toString(), "Absolute value.");
+register2("remaind", (_c, a) => (Number(a[0]) % Number(a[1])).toString(), "Returns (a % b) as string.");
+register2("pow", (_c, a) => Math.pow(Number(a[0]), Number(a[1])).toString(), "Returns a^b.");
+var aggSource = (args) => args.length > 1 ? args : parseArray2(args[0]);
+var toNum = (s) => {
   const n = Number(s);
   return isNaN(n) ? 0 : n;
 };
-var init_math = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register2("round", (_c, a) => Math.round(Number(a[0])).toString(), "Rounds to nearest integer (half-up).");
-  register2("floor", (_c, a) => Math.floor(Number(a[0])).toString(), "Floors (rounds toward negative infinity).");
-  register2("ceil", (_c, a) => Math.ceil(Number(a[0])).toString(), "Ceils (rounds toward positive infinity).");
-  register2("abs", (_c, a) => Math.abs(Number(a[0])).toString(), "Absolute value.");
-  register2("remaind", (_c, a) => (Number(a[0]) % Number(a[1])).toString(), "Returns (a % b) as string.");
-  register2("pow", (_c, a) => Math.pow(Number(a[0]), Number(a[1])).toString(), "Returns a^b.");
-  register2("min", (_c, a) => Math.min(...aggSource(a).map(toNum)).toString(), "Minimum of the given values (non-numeric treated as 0).");
-  register2("max", (_c, a) => Math.max(...aggSource(a).map(toNum)).toString(), "Maximum of the given values.");
-  register2("sum", (_c, a) => aggSource(a).map(toNum).reduce((x, y) => x + y, 0).toString(), "Sum of the given values.");
-  register2("average", (_c, a) => {
-    const src = aggSource(a);
-    if (src.length === 0)
-      return "NaN";
-    return (src.map(toNum).reduce((x, y) => x + y, 0) / src.length).toString();
-  }, "Arithmetic mean of the given values.");
-  register2("tonumber", (_c, a) => {
-    const s = a[0];
-    let out = "";
-    for (const ch of s) {
-      if (!isNaN(Number(ch)) || ch === ".")
-        out += ch;
-    }
-    return out;
-  }, "Extracts digits (and decimal points) from the input string.");
-  register2("fixnum", (_c, a) => Number(a[0]).toFixed(Number(a[1])).toString(), "Rounds to N decimal places via toFixed.");
-  register2("calc", (ctx, a) => {
-    const expr = a[0];
-    const n = calcString(expr, (name) => ctx.vars.get("local", name), (name) => ctx.vars.get("global", name));
-    return n.toString();
-  }, "Evaluates a mathematical expression. Supports + - * / ^ % and comparison operators; $x reads local var, @x reads global var.");
-});
+register2("min", (_c, a) => Math.min(...aggSource(a).map(toNum)).toString(), "Minimum of the given values (non-numeric treated as 0).");
+register2("max", (_c, a) => Math.max(...aggSource(a).map(toNum)).toString(), "Maximum of the given values.");
+register2("sum", (_c, a) => aggSource(a).map(toNum).reduce((x, y) => x + y, 0).toString(), "Sum of the given values.");
+register2("average", (_c, a) => {
+  const src = aggSource(a);
+  if (src.length === 0)
+    return "NaN";
+  return (src.map(toNum).reduce((x, y) => x + y, 0) / src.length).toString();
+}, "Arithmetic mean of the given values.");
+register2("tonumber", (_c, a) => {
+  const s = a[0];
+  let out = "";
+  for (const ch of s) {
+    if (!isNaN(Number(ch)) || ch === ".")
+      out += ch;
+  }
+  return out;
+}, "Extracts digits (and decimal points) from the input string.");
+register2("fixnum", (_c, a) => Number(a[0]).toFixed(Number(a[1])).toString(), "Rounds to N decimal places via toFixed.");
+register2("calc", (ctx, a) => {
+  const expr = a[0];
+  const n = calcString(expr, (name) => ctx.vars.get("local", name), (name) => ctx.vars.get("global", name));
+  return n.toString();
+}, "Evaluates a mathematical expression. Supports + - * / ^ % and comparison operators; $x reads local var, @x reads global var.");
 
 // src/risu-compat/handlers/logic.ts
 function register3(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Logic", scoped: false });
 }
+register3("equal", (_c, a) => a[0] === a[1] ? "1" : "0", "Returns '1' if args[0] === args[1] (string compare), else '0'.");
+register3("notequal", (_c, a) => a[0] !== a[1] ? "1" : "0", "Returns '1' if args[0] !== args[1], else '0'.");
+register3("greater", (_c, a) => Number(a[0]) > Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) > Number(args[1]).");
+register3("less", (_c, a) => Number(a[0]) < Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) < Number(args[1]).");
+register3("greaterequal", (_c, a) => Number(a[0]) >= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) >= Number(args[1]).");
+register3("lessequal", (_c, a) => Number(a[0]) <= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) <= Number(args[1]).");
+register3("and", (_c, a) => a[0] === "1" && a[1] === "1" ? "1" : "0", "Boolean AND: returns '1' if both args are the literal string '1'.");
+register3("or", (_c, a) => a[0] === "1" || a[1] === "1" ? "1" : "0", "Boolean OR: returns '1' if either arg is '1'.");
+register3("not", (_c, a) => a[0] === "1" ? "0" : "1", "Boolean NOT of a '1'/'0' value.");
 var bag = (a) => a.length > 1 ? a : parseArray2(a[0]);
-var init_logic = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register3("equal", (_c, a) => a[0] === a[1] ? "1" : "0", "Returns '1' if args[0] === args[1] (string compare), else '0'.");
-  register3("notequal", (_c, a) => a[0] !== a[1] ? "1" : "0", "Returns '1' if args[0] !== args[1], else '0'.");
-  register3("greater", (_c, a) => Number(a[0]) > Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) > Number(args[1]).");
-  register3("less", (_c, a) => Number(a[0]) < Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) < Number(args[1]).");
-  register3("greaterequal", (_c, a) => Number(a[0]) >= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) >= Number(args[1]).");
-  register3("lessequal", (_c, a) => Number(a[0]) <= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) <= Number(args[1]).");
-  register3("and", (_c, a) => a[0] === "1" && a[1] === "1" ? "1" : "0", "Boolean AND: returns '1' if both args are the literal string '1'.");
-  register3("or", (_c, a) => a[0] === "1" || a[1] === "1" ? "1" : "0", "Boolean OR: returns '1' if either arg is '1'.");
-  register3("not", (_c, a) => a[0] === "1" ? "0" : "1", "Boolean NOT of a '1'/'0' value.");
-  register3("all", (_c, a) => bag(a).every((f) => f === "1") ? "1" : "0", "Returns '1' if every value is the literal string '1'.");
-  register3("any", (_c, a) => bag(a).some((f) => f === "1") ? "1" : "0", "Returns '1' if any value is '1'.");
-  register3("startswith", (_c, a) => a[0].startsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] starts with args[1].");
-  register3("endswith", (_c, a) => a[0].endsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] ends with args[1].");
-  register3("contains", (_c, a) => a[0].includes(a[1]) ? "1" : "0", "Returns '1' if args[0] contains args[1] anywhere.");
-  register3("iserror", (_c, a) => a[0].toLocaleLowerCase().startsWith("error:") ? "1" : "0", "Returns '1' if the argument begins with 'error:' (case-insensitive).");
-});
+register3("all", (_c, a) => bag(a).every((f) => f === "1") ? "1" : "0", "Returns '1' if every value is the literal string '1'.");
+register3("any", (_c, a) => bag(a).some((f) => f === "1") ? "1" : "0", "Returns '1' if any value is '1'.");
+register3("startswith", (_c, a) => a[0].startsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] starts with args[1].");
+register3("endswith", (_c, a) => a[0].endsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] ends with args[1].");
+register3("contains", (_c, a) => a[0].includes(a[1]) ? "1" : "0", "Returns '1' if args[0] contains args[1] anywhere.");
+register3("iserror", (_c, a) => a[0].toLocaleLowerCase().startsWith("error:") ? "1" : "0", "Returns '1' if the argument begins with 'error:' (case-insensitive).");
 
 // src/risu-compat/handlers/strings.ts
 function register4(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Strings", scoped: false });
 }
-var init_strings = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register4("replace", (_c, a) => a[0].replaceAll(a[1], a[2]), "Replaces all occurrences of needle with replacement.");
-  register4("split", (_c, a) => makeArray(a[0].split(a[1])), "Splits a string on the delimiter and returns a JSON array.");
-  register4("join", (_c, a) => parseArray2(a[0]).join(a[1]), "Joins a JSON array using the given separator.");
-  register4("spread", (_c, a) => parseArray2(a[0]).join("::"), "Joins a JSON array using :: as the separator.");
-  register4("trim", (_c, a) => a[0].trim(), "Strips leading/trailing whitespace.");
-  register4("length", (_c, a) => a[0].length.toString(), "Returns the character length of a string.");
-  register4("lower", (_c, a) => a[0].toLocaleLowerCase(), "Lowercases using locale-aware conversion.");
-  register4("upper", (_c, a) => a[0].toLocaleUpperCase(), "Uppercases using locale-aware conversion.");
-  register4("capitalize", (_c, a) => {
-    const s = a[0];
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  }, "Uppercases only the first character.");
-  register4("reverse", (_c, a) => [...a[0] ?? ""].reverse().join(""), "Reverses a string (code-point safe via iterator).");
-});
+register4("replace", (_c, a) => a[0].replaceAll(a[1], a[2]), "Replaces all occurrences of needle with replacement.");
+register4("split", (_c, a) => makeArray(a[0].split(a[1])), "Splits a string on the delimiter and returns a JSON array.");
+register4("join", (_c, a) => parseArray2(a[0]).join(a[1]), "Joins a JSON array using the given separator.");
+register4("spread", (_c, a) => parseArray2(a[0]).join("::"), "Joins a JSON array using :: as the separator.");
+register4("trim", (_c, a) => a[0].trim(), "Strips leading/trailing whitespace.");
+register4("length", (_c, a) => a[0].length.toString(), "Returns the character length of a string.");
+register4("lower", (_c, a) => a[0].toLocaleLowerCase(), "Lowercases using locale-aware conversion.");
+register4("upper", (_c, a) => a[0].toLocaleUpperCase(), "Uppercases using locale-aware conversion.");
+register4("capitalize", (_c, a) => {
+  const s = a[0];
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}, "Uppercases only the first character.");
+register4("reverse", (_c, a) => [...a[0] ?? ""].reverse().join(""), "Reverses a string (code-point safe via iterator).");
 
 // src/risu-compat/handlers/arrays.ts
 function register5(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Arrays", scoped: false });
 }
-var init_arrays = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register5("arraylength", (_c, a) => parseArray2(a[0]).length.toString(), "Returns the length of a JSON array.");
-  register5("arrayshift", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.shift();
-    return makeArray(arr);
-  }, "Removes and discards the first element.");
-  register5("arraypop", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.pop();
-    return makeArray(arr);
-  }, "Removes and discards the last element.");
-  register5("arraypush", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.push(a[1]);
-    return makeArray(arr);
-  }, "Appends a new element.");
-  register5("arraysplice", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.splice(Number(a[1]), Number(a[2]), a[3]);
-    return makeArray(arr);
-  }, "Risu-style splice: (array, start, deleteCount, newElement).");
-  register5("arrayassert", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    const idx = Number(a[1]);
-    if (idx >= arr.length)
-      arr[idx] = a[2];
-    return makeArray(arr);
-  }, "Sets arr[idx] = value if idx is out of bounds; else leaves array unchanged.");
-  register5("arrayelement", (_c, a) => {
-    const el = parseArray2(a[0]).at(Number(a[1])) ?? "null";
-    return typeof el === "object" ? JSON.stringify(el) : String(el);
-  }, "Returns the element at index (JSON-stringifies if object). 'null' if OOB.");
-  register5("dictelement", (_c, a) => {
-    const el = parseDict(a[0])[a[1]] ?? "null";
-    return typeof el === "object" ? JSON.stringify(el) : String(el);
-  }, "Returns dict[key] or 'null'.");
-  register5("objectassert", (_c, a) => {
-    const d = parseDict(a[0]);
-    if (!d[a[1]])
-      d[a[1]] = a[2];
-    return JSON.stringify(d);
-  }, "Sets obj[key] = value if missing or falsy; returns JSON.");
-  register5("element", (_c, a) => {
-    try {
-      let current = a[0] ?? "";
-      for (const step of a.slice(1)) {
-        const parsed = JSON.parse(current);
-        if (parsed === null || typeof parsed !== "object" && !Array.isArray(parsed))
-          return "null";
-        current = parsed[step];
-        if (!current)
-          return "null";
-      }
-      return String(current);
-    } catch {
-      return "null";
+register5("arraylength", (_c, a) => parseArray2(a[0]).length.toString(), "Returns the length of a JSON array.");
+register5("arrayshift", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.shift();
+  return makeArray(arr);
+}, "Removes and discards the first element.");
+register5("arraypop", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.pop();
+  return makeArray(arr);
+}, "Removes and discards the last element.");
+register5("arraypush", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.push(a[1]);
+  return makeArray(arr);
+}, "Appends a new element.");
+register5("arraysplice", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.splice(Number(a[1]), Number(a[2]), a[3]);
+  return makeArray(arr);
+}, "Risu-style splice: (array, start, deleteCount, newElement).");
+register5("arrayassert", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  const idx = Number(a[1]);
+  if (idx >= arr.length)
+    arr[idx] = a[2];
+  return makeArray(arr);
+}, "Sets arr[idx] = value if idx is out of bounds; else leaves array unchanged.");
+register5("arrayelement", (_c, a) => {
+  const el = parseArray2(a[0]).at(Number(a[1])) ?? "null";
+  return typeof el === "object" ? JSON.stringify(el) : String(el);
+}, "Returns the element at index (JSON-stringifies if object). 'null' if OOB.");
+register5("dictelement", (_c, a) => {
+  const el = parseDict(a[0])[a[1]] ?? "null";
+  return typeof el === "object" ? JSON.stringify(el) : String(el);
+}, "Returns dict[key] or 'null'.");
+register5("objectassert", (_c, a) => {
+  const d = parseDict(a[0]);
+  if (!d[a[1]])
+    d[a[1]] = a[2];
+  return JSON.stringify(d);
+}, "Sets obj[key] = value if missing or falsy; returns JSON.");
+register5("element", (_c, a) => {
+  try {
+    let current = a[0] ?? "";
+    for (const step of a.slice(1)) {
+      const parsed = JSON.parse(current);
+      if (parsed === null || typeof parsed !== "object" && !Array.isArray(parsed))
+        return "null";
+      current = parsed[step];
+      if (!current)
+        return "null";
     }
-  }, "Walks a JSON structure by successive keys/indices. Returns 'null' if any step fails.");
-  register5("makearray", (_c, a) => makeArray(a), "Creates a JSON array from the given arguments.");
-  register5("makedict", (_c, a) => {
-    const d = {};
-    for (const pair of a) {
-      const separator = pair.indexOf("=");
-      if (separator === -1)
-        continue;
-      d[pair.slice(0, separator)] = pair.slice(separator + 1);
+    return String(current);
+  } catch {
+    return "null";
+  }
+}, "Walks a JSON structure by successive keys/indices. Returns 'null' if any step fails.");
+register5("makearray", (_c, a) => makeArray(a), "Creates a JSON array from the given arguments.");
+register5("makedict", (_c, a) => {
+  const d = {};
+  for (const pair of a) {
+    const separator = pair.indexOf("=");
+    if (separator === -1)
+      continue;
+    d[pair.slice(0, separator)] = pair.slice(separator + 1);
+  }
+  return JSON.stringify(d);
+}, "Creates a JSON object from key=value arguments.");
+register5("range", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  const start = arr.length > 1 ? Number(arr[0]) : 0;
+  const end = arr.length > 1 ? Number(arr[1]) : Number(arr[0]);
+  const step = arr.length > 2 ? Number(arr[2]) : 1;
+  const out = [];
+  if (step !== 0) {
+    for (let i = start;i < end; i += step)
+      out.push(i.toString());
+  }
+  return makeArray(out);
+}, "Creates a range. [n] \u2192 [0,1,\u2026,n-1]. [a,b] \u2192 [a,\u2026,b-1]. [a,b,s] \u2192 step s.");
+register5("filter", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  const mode = ["all", "nonempty", "unique"].indexOf(a[1] ?? "all");
+  const filterType = mode === -1 ? 0 : mode;
+  return makeArray(arr.filter((f, i) => {
+    switch (filterType) {
+      case 0:
+        return f !== "" && i === arr.indexOf(f);
+      case 1:
+        return f !== "";
+      case 2:
+        return i === arr.indexOf(f);
+      default:
+        return true;
     }
-    return JSON.stringify(d);
-  }, "Creates a JSON object from key=value arguments.");
-  register5("range", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    const start = arr.length > 1 ? Number(arr[0]) : 0;
-    const end = arr.length > 1 ? Number(arr[1]) : Number(arr[0]);
-    const step = arr.length > 2 ? Number(arr[2]) : 1;
-    const out = [];
-    if (step !== 0) {
-      for (let i = start;i < end; i += step)
-        out.push(i.toString());
-    }
-    return makeArray(out);
-  }, "Creates a range. [n] \u2192 [0,1,\u2026,n-1]. [a,b] \u2192 [a,\u2026,b-1]. [a,b,s] \u2192 step s.");
-  register5("filter", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    const mode = ["all", "nonempty", "unique"].indexOf(a[1] ?? "all");
-    const filterType = mode === -1 ? 0 : mode;
-    return makeArray(arr.filter((f, i) => {
-      switch (filterType) {
-        case 0:
-          return f !== "" && i === arr.indexOf(f);
-        case 1:
-          return f !== "";
-        case 2:
-          return i === arr.indexOf(f);
-        default:
-          return true;
-      }
-    }));
-  }, "Filters an array. mode='all' (unique + nonempty), 'nonempty', or 'unique'.");
-});
+  }));
+}, "Filters an array. mode='all' (unique + nonempty), 'nonempty', or 'unique'.");
 
 // src/risu-compat/handlers/random.ts
 function register6(name, handler, description) {
@@ -949,77 +919,73 @@ function randomPickImpl(args, rand) {
   const el = arr[idx];
   return typeof el === "string" ? el.replace(/\u00A7X/g, ",") : JSON.stringify(el) ?? "";
 }
-var init_random = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register6("random", (ctx, a) => randomPickImpl(a, ctx.rng.random()), "Random element picker. No args \u2192 returns a random [0,1) number. One arg \u2192 picks from a JSON array or a comma/colon-delimited string. Multiple args \u2192 random one.");
-  register6("pick", (ctx, a) => {
-    const rand = pickHashRand(ctx.messages.count(), ctx.character.chaId + ctx.chatId);
-    return randomPickImpl(a, rand);
-  }, "Hash-deterministic pick. Same inputs at the same chat position return the same element.");
-  register6("roll", (ctx, a) => {
-    if (a.length === 0)
-      return "1";
-    const notation = (a[0] ?? "").split("d");
-    let num = 1;
-    let sides = 6;
-    if (notation.length === 2) {
-      num = Number(notation[0] || 1);
-      sides = Number(notation[1] || 6);
-    } else if (notation.length === 1) {
-      sides = Number(notation[0]);
-    }
-    if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
-      return "NaN";
-    let total = 0;
-    for (let i = 0;i < num; i++)
-      total += Math.floor(ctx.rng.random() * sides) + 1;
-    return total.toString();
-  }, "Dice roll. XdY syntax (default 1d6). Sum of N uniform rolls.");
-  register6("rollp", (ctx, a) => {
-    if (a.length === 0)
-      return "1";
-    const notation = (a[0] ?? "").split("d");
-    let num = 1;
-    let sides = 6;
-    if (notation.length === 2) {
-      num = Number(notation[0] || 1);
-      sides = Number(notation[1] || 6);
-    } else if (notation.length === 1) {
-      sides = Number(notation[0]);
-    }
-    if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
-      return "NaN";
-    let total = 0;
-    for (let i = 0;i < num; i++) {
-      const cid = ctx.messages.count() + i * 15;
-      total += Math.floor(pickHashRand(cid, ctx.character.chaId + ctx.chatId) * sides) + 1;
-    }
-    return total.toString();
-  }, "Hash-deterministic dice roll. Same chat position returns the same outcome.");
-  register6("dice", (ctx, a) => {
-    const notation = (a[0] ?? "").split("d");
-    const num = Number(notation[0]);
-    const sides = Number(notation[1]);
-    if (isNaN(num) || isNaN(sides))
-      return "NaN";
-    let total = 0;
-    for (let i = 0;i < num; i++)
-      total += Math.floor(ctx.rng.random() * sides) + 1;
-    return total.toString();
-  }, "Dice roll via NdS notation. No defaults \u2014 both numbers required.");
-  register6("randint", (ctx, a) => {
-    const min = Number(a[0]);
-    const max = Number(a[1]);
-    if (isNaN(min) || isNaN(max))
-      return "NaN";
-    return (Math.floor(ctx.rng.random() * (max - min + 1)) + min).toString();
-  }, "Uniform random integer in [min, max] (inclusive).");
-  register6("hash", (_c, a) => {
-    const v = pickHashRand(0, a[0] ?? "");
-    return (v * 1e7 + 1).toFixed(0).padStart(7, "0");
-  }, "Returns a deterministic 7-digit hash of the input string.");
-});
+register6("random", (ctx, a) => randomPickImpl(a, ctx.rng.random()), "Random element picker. No args \u2192 returns a random [0,1) number. One arg \u2192 picks from a JSON array or a comma/colon-delimited string. Multiple args \u2192 random one.");
+register6("pick", (ctx, a) => {
+  const rand = pickHashRand(ctx.messages.count(), ctx.character.chaId + ctx.chatId);
+  return randomPickImpl(a, rand);
+}, "Hash-deterministic pick. Same inputs at the same chat position return the same element.");
+register6("roll", (ctx, a) => {
+  if (a.length === 0)
+    return "1";
+  const notation = (a[0] ?? "").split("d");
+  let num = 1;
+  let sides = 6;
+  if (notation.length === 2) {
+    num = Number(notation[0] || 1);
+    sides = Number(notation[1] || 6);
+  } else if (notation.length === 1) {
+    sides = Number(notation[0]);
+  }
+  if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
+    return "NaN";
+  let total = 0;
+  for (let i = 0;i < num; i++)
+    total += Math.floor(ctx.rng.random() * sides) + 1;
+  return total.toString();
+}, "Dice roll. XdY syntax (default 1d6). Sum of N uniform rolls.");
+register6("rollp", (ctx, a) => {
+  if (a.length === 0)
+    return "1";
+  const notation = (a[0] ?? "").split("d");
+  let num = 1;
+  let sides = 6;
+  if (notation.length === 2) {
+    num = Number(notation[0] || 1);
+    sides = Number(notation[1] || 6);
+  } else if (notation.length === 1) {
+    sides = Number(notation[0]);
+  }
+  if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
+    return "NaN";
+  let total = 0;
+  for (let i = 0;i < num; i++) {
+    const cid = ctx.messages.count() + i * 15;
+    total += Math.floor(pickHashRand(cid, ctx.character.chaId + ctx.chatId) * sides) + 1;
+  }
+  return total.toString();
+}, "Hash-deterministic dice roll. Same chat position returns the same outcome.");
+register6("dice", (ctx, a) => {
+  const notation = (a[0] ?? "").split("d");
+  const num = Number(notation[0]);
+  const sides = Number(notation[1]);
+  if (isNaN(num) || isNaN(sides))
+    return "NaN";
+  let total = 0;
+  for (let i = 0;i < num; i++)
+    total += Math.floor(ctx.rng.random() * sides) + 1;
+  return total.toString();
+}, "Dice roll via NdS notation. No defaults \u2014 both numbers required.");
+register6("randint", (ctx, a) => {
+  const min = Number(a[0]);
+  const max = Number(a[1]);
+  if (isNaN(min) || isNaN(max))
+    return "NaN";
+  return (Math.floor(ctx.rng.random() * (max - min + 1)) + min).toString();
+}, "Uniform random integer in [min, max] (inclusive).");
+register6("hash", (_c, a) => {
+  const v = pickHashRand(0, a[0] ?? "");
+  return (v * 1e7 + 1).toFixed(0).padStart(7, "0");
+}, "Returns a deterministic 7-digit hash of the input string.");
 
 // src/risu-compat/handlers/variables.ts
 function register7(name, handler, description) {
@@ -1035,73 +1001,77 @@ function setvarMode(ctx) {
 function leaveVarLiteral(ctx) {
   return !ctx.commit || ctx.promptRegexLiteralVars === true;
 }
-var init_variables = __esm(() => {
-  init_registry();
-  register7("getvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a local chat variable. Empty string if unset.");
-  register7("setvar", (ctx, a, raw) => {
-    const mode = setvarMode(ctx);
-    if (mode === "hide")
-      return "";
-    if (mode === "literal")
-      return `{{${raw}}}`;
-    ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
+register7("getvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a local chat variable. Empty string if unset.");
+register7("setvar", (ctx, a, raw) => {
+  const mode = setvarMode(ctx);
+  if (mode === "hide")
     return "";
-  }, "Sets a local chat variable.");
-  register7("addvar", (ctx, a, raw) => {
-    const mode = setvarMode(ctx);
-    if (mode === "hide")
-      return "";
-    if (mode === "literal")
-      return `{{${raw}}}`;
-    ctx.vars.add("local", a[0] ?? "", Number(a[1]));
+  if (mode === "literal")
+    return `{{${raw}}}`;
+  ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
+  return "";
+}, "Sets a local chat variable.");
+register7("addvar", (ctx, a, raw) => {
+  const mode = setvarMode(ctx);
+  if (mode === "hide")
     return "";
-  }, "Adds delta to a local chat variable (coerces current value to number).");
-  register7("setdefaultvar", (ctx, a, raw) => {
-    const mode = setvarMode(ctx);
-    if (mode === "hide")
-      return "";
-    if (mode === "literal")
-      return `{{${raw}}}`;
-    const name = a[0] ?? "";
-    const current = ctx.vars.get("local", name);
-    if (!current || current === "null") {
-      ctx.vars.set("local", name, a[1] ?? "");
-    }
+  if (mode === "literal")
+    return `{{${raw}}}`;
+  ctx.vars.add("local", a[0] ?? "", Number(a[1]));
+  return "";
+}, "Adds delta to a local chat variable (coerces current value to number).");
+register7("setdefaultvar", (ctx, a, raw) => {
+  const mode = setvarMode(ctx);
+  if (mode === "hide")
     return "";
-  }, "Sets a local chat variable only if its current value is the empty string (Risu falsy check).");
-  register7("getglobalvar", (ctx, a) => ctx.vars.get("global", a[0] ?? ""), "Reads a global chat variable.");
-  register7("tempvar", (ctx, a) => ctx.tempVars[String(a[0])] ?? "", "Reads a temporary variable (per-evaluation scope).");
-  register7("settempvar", (ctx, a) => {
-    ctx.tempVars[String(a[0])] = a[1];
-    return "";
-  }, "Sets a temporary variable.");
-  register7("deletevar", (ctx, a) => {
-    if (leaveVarLiteral(ctx))
-      return `{{deletevar::${a[0] ?? ""}}}`;
-    ctx.vars.delete("local", a[0] ?? "");
-    return "";
-  }, "Deletes a local chat variable.");
-  register7("flushvar", (ctx, a) => {
-    if (leaveVarLiteral(ctx))
-      return `{{flushvar::${a[0] ?? ""}}}`;
-    ctx.vars.delete("local", a[0] ?? "");
-    return "";
-  }, "Alias of deletevar.");
-  register7("getchatvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a chat-scoped variable (aliased to local in Risu).");
-  register7("setchatvar", (ctx, a) => {
-    if (leaveVarLiteral(ctx))
-      return `{{setchatvar::${a[0] ?? ""}::${a[1] ?? ""}}}`;
-    ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
-    return "";
-  }, "Sets a chat-scoped variable.");
-  register7("return", (ctx, a) => {
-    ctx.tempVars.__return__ = a[0];
-    ctx.tempVars.__force_return__ = "1";
-    return "";
-  }, "Halts further macro resolution, returns the given value as the entire parser output (Risu parity).");
-});
+  if (mode === "literal")
+    return `{{${raw}}}`;
+  const name = a[0] ?? "";
+  const current = ctx.vars.get("local", name);
+  if (!current || current === "null") {
+    ctx.vars.set("local", name, a[1] ?? "");
+  }
+  return "";
+}, "Sets a local chat variable only if its current value is the empty string (Risu falsy check).");
+register7("getglobalvar", (ctx, a) => ctx.vars.get("global", a[0] ?? ""), "Reads a global chat variable.");
+register7("tempvar", (ctx, a) => ctx.tempVars[String(a[0])] ?? "", "Reads a temporary variable (per-evaluation scope).");
+register7("settempvar", (ctx, a) => {
+  ctx.tempVars[String(a[0])] = a[1];
+  return "";
+}, "Sets a temporary variable.");
+register7("deletevar", (ctx, a) => {
+  if (leaveVarLiteral(ctx))
+    return `{{deletevar::${a[0] ?? ""}}}`;
+  ctx.vars.delete("local", a[0] ?? "");
+  return "";
+}, "Deletes a local chat variable.");
+register7("flushvar", (ctx, a) => {
+  if (leaveVarLiteral(ctx))
+    return `{{flushvar::${a[0] ?? ""}}}`;
+  ctx.vars.delete("local", a[0] ?? "");
+  return "";
+}, "Alias of deletevar.");
+register7("getchatvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a chat-scoped variable (aliased to local in Risu).");
+register7("setchatvar", (ctx, a) => {
+  if (leaveVarLiteral(ctx))
+    return `{{setchatvar::${a[0] ?? ""}::${a[1] ?? ""}}}`;
+  ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
+  return "";
+}, "Sets a chat-scoped variable.");
+register7("return", (ctx, a) => {
+  ctx.tempVars.__return__ = a[0];
+  ctx.tempVars.__force_return__ = "1";
+  return "";
+}, "Halts further macro resolution, returns the given value as the entire parser output (Risu parity).");
 
 // src/util/base64.ts
+var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var DECODE = new Int16Array(256).fill(-1);
+for (let i = 0;i < B64_ALPHABET.length; i++) {
+  DECODE[B64_ALPHABET.charCodeAt(i)] = i;
+}
+DECODE[45] = 62;
+DECODE[95] = 63;
 function base64ToBytes(input) {
   const sextets = [];
   for (let i = 0;i < input.length; i++) {
@@ -1143,177 +1113,162 @@ function bytesToBase64(bytes) {
   }
   return out;
 }
-var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", DECODE;
-var init_base64 = __esm(() => {
-  DECODE = new Int16Array(256).fill(-1);
-  for (let i = 0;i < B64_ALPHABET.length; i++) {
-    DECODE[B64_ALPHABET.charCodeAt(i)] = i;
-  }
-  DECODE[45] = 62;
-  DECODE[95] = 63;
-});
 
 // src/risu-compat/handlers/misc.ts
 function register8(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Misc", scoped: false });
 }
+register8("u", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Returns the character for a hex codepoint.");
+register8("ue", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Alias for {{u}}.");
+register8("unicodeencode", (_c, a) => a[0].charCodeAt(a[1] ? Number(a[1]) : 0).toString(), "Returns the Unicode code point of a character at the given index (default 0).");
+register8("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0] ?? "0")), "Converts a Unicode code point back to a character.");
+register8("fromhex", (_c, a) => Number.parseInt(a[0], 16).toString(), "Converts a hex string to decimal.");
+register8("tohex", (_c, a) => Number.parseInt(a[0]).toString(16), "Converts a decimal number to hex.");
+register8("xor", (_c, a) => {
+  const bytes = new TextEncoder().encode(a[0] ?? "");
+  for (let i = 0;i < bytes.length; i++)
+    bytes[i] ^= 255;
+  return bytesToBase64(bytes);
+}, "XOR-encrypts a string with 0xFF and base64-encodes.");
+register8("xordecrypt", (_c, a) => {
+  const bytes = base64ToBytes(a[0] ?? "");
+  for (let i = 0;i < bytes.length; i++)
+    bytes[i] ^= 255;
+  return new TextDecoder().decode(bytes);
+}, "Decrypts an XOR-encrypted base64 string.");
+register8("crypt", (_c, a) => {
+  let shift = a[1] ? Number(a[1]) : 32768;
+  if (isNaN(shift))
+    shift = 32768;
+  const input = a[0];
+  let result = "";
+  for (let i = 0;i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code > 65535) {
+      result += input[i];
+      continue;
+    }
+    let shifted = code + shift;
+    if (shifted > 65535)
+      shifted -= 65536;
+    result += String.fromCharCode(shifted);
+  }
+  return result;
+}, "Caesar-style Unicode shift cipher (default shift 32768 which self-inverts).");
+register8("date", (ctx, a) => {
+  if (a.length === 0) {
+    const d = new Date(ctx.clock.now());
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  }
+  return formatDateTimeArgs(a, () => ctx.clock.now());
+}, "Formats a date. No args \u2192 YYYY-M-D. First arg is format, optional second arg is unix ms.");
+register8("datetimeformat", (ctx, a) => {
+  if (a.length === 0) {
+    const d = new Date(ctx.clock.now());
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  }
+  return formatDateTimeArgs(a, () => ctx.clock.now());
+}, "Alias of {{date::fmt}}.");
+register8("hiddenkey", () => "", "A key that activates lorebook entries without being sent to the model.");
+register8("comment", (ctx, a) => {
+  const visualize = ctx.visualize ?? !(ctx.commit || ctx.cbsContext);
+  if (!visualize)
+    return "";
+  return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
+}, "Comment macro. Shown only when the parser caller enables visualization.");
+registry.register({
+  name: "//",
+  handler: () => "",
+  description: "Inline comment. Returns empty string.",
+  category: "Risu / Misc",
+  scoped: false
+});
+register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
+register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
+register8("codeblock", (_c, a) => {
+  const code = (a[a.length - 1] ?? "").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  if (a.length > 1)
+    return `<pre-hljs-placeholder lang="${a[0]}">${code}</pre-hljs-placeholder>`;
+  return `<pre><code>${code}</code></pre>`;
+}, "Code-block HTML wrapper. One arg \u2192 plain. Two args \u2192 highlighted, first is lang.");
+register8("risu", (_c, a) => {
+  const size = a[0] || "45";
+  return `<img src="/logo2.png" style="height:${size}px;width:${size}px" />`;
+}, "Embeds the RisuAI logo image.");
+var BARE_AMP_RE = /&(?!#x[0-9a-fA-F]+;|#[0-9]+;|[a-zA-Z][a-zA-Z0-9]*;)/g;
 function escapeButtonLabel(s) {
   return s.replace(BARE_AMP_RE, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
-var BARE_AMP_RE;
-var init_misc = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  init_base64();
-  register8("u", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Returns the character for a hex codepoint.");
-  register8("ue", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Alias for {{u}}.");
-  register8("unicodeencode", (_c, a) => a[0].charCodeAt(a[1] ? Number(a[1]) : 0).toString(), "Returns the Unicode code point of a character at the given index (default 0).");
-  register8("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0] ?? "0")), "Converts a Unicode code point back to a character.");
-  register8("fromhex", (_c, a) => Number.parseInt(a[0], 16).toString(), "Converts a hex string to decimal.");
-  register8("tohex", (_c, a) => Number.parseInt(a[0]).toString(16), "Converts a decimal number to hex.");
-  register8("xor", (_c, a) => {
-    const bytes = new TextEncoder().encode(a[0] ?? "");
-    for (let i = 0;i < bytes.length; i++)
-      bytes[i] ^= 255;
-    return bytesToBase64(bytes);
-  }, "XOR-encrypts a string with 0xFF and base64-encodes.");
-  register8("xordecrypt", (_c, a) => {
-    const bytes = base64ToBytes(a[0] ?? "");
-    for (let i = 0;i < bytes.length; i++)
-      bytes[i] ^= 255;
-    return new TextDecoder().decode(bytes);
-  }, "Decrypts an XOR-encrypted base64 string.");
-  register8("crypt", (_c, a) => {
-    let shift = a[1] ? Number(a[1]) : 32768;
-    if (isNaN(shift))
-      shift = 32768;
-    const input = a[0];
-    let result = "";
-    for (let i = 0;i < input.length; i++) {
-      const code = input.charCodeAt(i);
-      if (code > 65535) {
-        result += input[i];
-        continue;
-      }
-      let shifted = code + shift;
-      if (shifted > 65535)
-        shifted -= 65536;
-      result += String.fromCharCode(shifted);
-    }
-    return result;
-  }, "Caesar-style Unicode shift cipher (default shift 32768 which self-inverts).");
-  register8("date", (ctx, a) => {
-    if (a.length === 0) {
-      const d = new Date(ctx.clock.now());
-      return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-    }
-    return formatDateTimeArgs(a, () => ctx.clock.now());
-  }, "Formats a date. No args \u2192 YYYY-M-D. First arg is format, optional second arg is unix ms.");
-  register8("datetimeformat", (ctx, a) => {
-    if (a.length === 0) {
-      const d = new Date(ctx.clock.now());
-      return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-    }
-    return formatDateTimeArgs(a, () => ctx.clock.now());
-  }, "Alias of {{date::fmt}}.");
-  register8("hiddenkey", () => "", "A key that activates lorebook entries without being sent to the model.");
-  register8("comment", (ctx, a) => {
-    const visualize = ctx.visualize ?? !(ctx.commit || ctx.cbsContext);
-    if (!visualize)
-      return "";
-    return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
-  }, "Comment macro. Shown only when the parser caller enables visualization.");
-  registry.register({
-    name: "//",
-    handler: () => "",
-    description: "Inline comment. Returns empty string.",
-    category: "Risu / Misc",
-    scoped: false
-  });
-  register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
-  register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
-  register8("codeblock", (_c, a) => {
-    const code = (a[a.length - 1] ?? "").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    if (a.length > 1)
-      return `<pre-hljs-placeholder lang="${a[0]}">${code}</pre-hljs-placeholder>`;
-    return `<pre><code>${code}</code></pre>`;
-  }, "Code-block HTML wrapper. One arg \u2192 plain. Two args \u2192 highlighted, first is lang.");
-  register8("risu", (_c, a) => {
-    const size = a[0] || "45";
-    return `<img src="/logo2.png" style="height:${size}px;width:${size}px" />`;
-  }, "Embeds the RisuAI logo image.");
-  BARE_AMP_RE = /&(?!#x[0-9a-fA-F]+;|#[0-9]+;|[a-zA-Z][a-zA-Z0-9]*;)/g;
-  register8("button", (_c, a) => {
-    const label = escapeButtonLabel(a[0] ?? "");
-    const trigger = (a[1] ?? "").replace(/"/g, "&quot;");
-    return `<button class="button-default x-risu-button-default" risu-trigger="${trigger}">${label}</button>`;
-  }, "HTML button that fires the named risu-trigger when clicked.");
-  register8("screenwidth", (ctx) => String(ctx.screenWidth ?? 0), "Viewport width in pixels. Read from the frontend-reported value; 0 before the first report.");
-  register8("screenheight", (ctx) => String(ctx.screenHeight ?? 0), "Viewport height in pixels. Read from the frontend-reported value; 0 before the first report.");
-  register8("moduleenabled", (ctx, a) => {
-    const ns = a[0] ?? "";
-    if (ns.length === 0)
-      return "0";
-    const map = ctx.modulesByNamespace;
-    if (map && map[ns])
-      return "1";
+register8("button", (_c, a) => {
+  const label = escapeButtonLabel(a[0] ?? "");
+  const trigger = (a[1] ?? "").replace(/"/g, "&quot;");
+  return `<button class="button-default x-risu-button-default" risu-trigger="${trigger}">${label}</button>`;
+}, "HTML button that fires the named risu-trigger when clicked.");
+register8("screenwidth", (ctx) => String(ctx.screenWidth ?? 0), "Viewport width in pixels. Read from the frontend-reported value; 0 before the first report.");
+register8("screenheight", (ctx) => String(ctx.screenHeight ?? 0), "Viewport height in pixels. Read from the frontend-reported value; 0 before the first report.");
+register8("moduleenabled", (ctx, a) => {
+  const ns = a[0] ?? "";
+  if (ns.length === 0)
     return "0";
-  }, "Returns 1 if a module with the specified namespace is attached, 0 otherwise.");
-  register8("moduleassetlist", (ctx, a) => {
-    const ns = a[0] ?? "";
-    if (ns.length === 0)
-      return "";
-    const map = ctx.modulesByNamespace;
-    if (!map)
-      return "";
-    const list = map[ns];
-    if (!list || list.length === 0)
-      return "";
-    return makeArray(list);
-  }, "Returns a JSON array of asset names for the specified module namespace. Returns empty string if namespace not found.");
-  register8("metadata", (ctx, a) => {
-    const key = a[0].toLocaleLowerCase();
-    switch (key) {
-      case "imateapot":
-        return "\uD83E\uDED6";
-      case "mobile":
-      case "local":
-      case "node":
-        return "0";
-      case "risutype":
-        return "web";
-      case "modelname":
-      case "modelshortname":
-      case "modelinternalid":
-        return ctx.aiModel || "";
-      case "version":
-        return ctx.appVersion;
-      case "majorversion":
-      case "majorver":
-      case "major":
-        return ctx.appVersion.split(".")[0] ?? "";
-      case "maxcontext":
-        return ctx.maxContext.toString();
-      case "language":
-      case "locale":
-      case "lang":
-      case "browserlanguage":
-      case "browserlocale":
-      case "browserlang":
-        return ctx.language;
-      default:
-        return `Error: ${a[0]} is not a valid metadata key.`;
-    }
-  }, "Returns host metadata. Subset implemented \u2014 model fields read from ctx.aiModel; platform fields default to non-native; language and browserlanguage collapse to one value.");
-  register8("chatindex", (ctx) => {
-    const idx = ctx.currentMessageIndex;
-    return idx === null ? "" : idx.toString();
-  }, "Index of the current message being processed. Risu cbs() default returns -1.");
-  register8("firstmsgindex", (ctx) => {
-    const idx = ctx.character.selectedAlternateGreetingIndex;
-    return String(typeof idx === "number" ? idx : -1);
-  }, "Returns chat.fmIndex (selected alternate greeting index). -1 = default firstMessage.");
-});
+  const map = ctx.modulesByNamespace;
+  if (map && map[ns])
+    return "1";
+  return "0";
+}, "Returns 1 if a module with the specified namespace is attached, 0 otherwise.");
+register8("moduleassetlist", (ctx, a) => {
+  const ns = a[0] ?? "";
+  if (ns.length === 0)
+    return "";
+  const map = ctx.modulesByNamespace;
+  if (!map)
+    return "";
+  const list = map[ns];
+  if (!list || list.length === 0)
+    return "";
+  return makeArray(list);
+}, "Returns a JSON array of asset names for the specified module namespace. Returns empty string if namespace not found.");
+register8("metadata", (ctx, a) => {
+  const key = a[0].toLocaleLowerCase();
+  switch (key) {
+    case "imateapot":
+      return "\uD83E\uDED6";
+    case "mobile":
+    case "local":
+    case "node":
+      return "0";
+    case "risutype":
+      return "web";
+    case "modelname":
+    case "modelshortname":
+    case "modelinternalid":
+      return ctx.aiModel || "";
+    case "version":
+      return ctx.appVersion;
+    case "majorversion":
+    case "majorver":
+    case "major":
+      return ctx.appVersion.split(".")[0] ?? "";
+    case "maxcontext":
+      return ctx.maxContext.toString();
+    case "language":
+    case "locale":
+    case "lang":
+    case "browserlanguage":
+    case "browserlocale":
+    case "browserlang":
+      return ctx.language;
+    default:
+      return `Error: ${a[0]} is not a valid metadata key.`;
+  }
+}, "Returns host metadata. Subset implemented \u2014 model fields read from ctx.aiModel; platform fields default to non-native; language and browserlanguage collapse to one value.");
+register8("chatindex", (ctx) => {
+  const idx = ctx.currentMessageIndex;
+  return idx === null ? "" : idx.toString();
+}, "Index of the current message being processed. Risu cbs() default returns -1.");
+register8("firstmsgindex", (ctx) => {
+  const idx = ctx.character.selectedAlternateGreetingIndex;
+  return String(typeof idx === "number" ? idx : -1);
+}, "Returns chat.fmIndex (selected alternate greeting index). -1 = default firstMessage.");
 
 // src/risu-compat/handlers/chat-context.ts
 function register9(name, handler, description) {
@@ -1338,6 +1293,9 @@ function toSerializableMsg(m) {
     out.speaker = m.speaker;
   return out;
 }
+register9("lorebook", (ctx) => {
+  return makeArray(ctx.lorebook.map((e) => JSON.stringify(e)));
+}, "Returns all active lorebook entries as a JSON array (character + chat + module lore concatenated).");
 function evalMsg(ctx, m) {
   const data = ctx.evaluate ? ctx.evaluate(m.content) : m.content;
   const out = {
@@ -1349,161 +1307,146 @@ function evalMsg(ctx, m) {
     out.speaker = m.speaker;
   return out;
 }
-var init_chat_context = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register9("lorebook", (ctx) => {
-    return makeArray(ctx.lorebook.map((e) => JSON.stringify(e)));
-  }, "Returns all active lorebook entries as a JSON array (character + chat + module lore concatenated).");
-  register9("userhistory", (ctx) => {
-    const filtered = ctx.messages.all().filter((m) => m.role === "user").map((m) => JSON.stringify(evalMsg(ctx, m)));
-    return makeArray(filtered);
-  }, "Returns all user messages as a JSON array, each .data recursively parsed.");
-  register9("charhistory", (ctx) => {
-    const filtered = ctx.messages.all().filter((m) => m.role === "assistant").map((m) => JSON.stringify(evalMsg(ctx, m)));
-    return makeArray(filtered);
-  }, "Returns all character (assistant) messages as a JSON array, each .data recursively parsed.");
-  register9("history", (ctx, a) => {
-    const msgs = ctx.messages.all();
-    if (a.length === 0) {
-      const fm = selectedGreeting(ctx);
-      const head = [{
-        role: "char",
-        data: ctx.evaluate ? ctx.evaluate(fm) : fm
-      }];
-      return makeArray([
-        ...head,
-        ...msgs.map((m) => ({
-          ...toSerializableMsg(m),
-          data: ctx.evaluate ? ctx.evaluate(m.content) : m.content
-        }))
-      ].map((v) => JSON.stringify(v)));
-    }
-    const withRole = a.includes("role");
-    return makeArray(msgs.map((m) => withRole ? `${risuRole(m.role)}: ${m.content}` : m.content));
-  }, "No args \u2192 full JSON history with first-greeting at index 0. With 'role' arg \u2192 array of 'role: data' strings.");
-  register9("previouschatlog", (ctx, a) => {
-    const idx = Number(a[0]);
-    const msgs = ctx.messages.all();
-    return msgs[idx]?.content ?? "Out of range";
-  }, "Returns message[N].content, or 'Out of range' if index invalid.");
-  register9("previouscharchat", (ctx) => {
-    const msgs = ctx.messages.all();
-    const start = ctx.cbsContext || ctx.currentMessageIndex === -1 ? msgs.length - 1 : ctx.currentMessageIndex !== null ? ctx.currentMessageIndex - 1 : msgs.length - 1;
-    for (let i = start;i >= 0; i--) {
-      const m = msgs[i];
-      if (m.role === "assistant")
-        return m.content;
-    }
-    return selectedGreeting(ctx);
-  }, "Last character message before the current index; index -1 or no index searches from chat-end.");
-  register9("previoususerchat", (ctx) => {
-    if (ctx.cbsContext || ctx.currentMessageIndex === -1)
-      return "";
-    if (ctx.currentMessageIndex === null)
-      return "";
-    const msgs = ctx.messages.all();
-    for (let i = ctx.currentMessageIndex - 1;i >= 0; i--) {
-      const m = msgs[i];
-      if (m.role === "user")
-        return m.content;
-    }
-    return selectedGreeting(ctx);
-  }, "Last user message before the current index; index -1 or no index returns empty.");
-  register9("lastmessage", (ctx) => {
-    const last = ctx.messages.last();
-    return last?.content ?? "";
-  }, "Content of the most recent message, regardless of role.");
-  register9("lastmessageid", (ctx) => {
-    const n = ctx.messages.count();
-    return Math.max(-1, n - 1).toString();
-  }, "Index of the last message in Risu's greeting-excluded frame. Returns -1 when no messages (matches Risu cbs.ts (n-1).toString()).");
-  register9("jbtoggled", (ctx) => ctx.jailbreakToggle ? "1" : "0", "Returns '1' when the global jailbreak toggle is on.");
-  register9("maxcontext", (ctx) => ctx.maxContext.toString(), "Returns the configured max-context length as a string.");
-  register9("messagecount", (ctx) => ctx.messages.count().toString(), "Returns the total number of messages in the chat.");
-});
+register9("userhistory", (ctx) => {
+  const filtered = ctx.messages.all().filter((m) => m.role === "user").map((m) => JSON.stringify(evalMsg(ctx, m)));
+  return makeArray(filtered);
+}, "Returns all user messages as a JSON array, each .data recursively parsed.");
+register9("charhistory", (ctx) => {
+  const filtered = ctx.messages.all().filter((m) => m.role === "assistant").map((m) => JSON.stringify(evalMsg(ctx, m)));
+  return makeArray(filtered);
+}, "Returns all character (assistant) messages as a JSON array, each .data recursively parsed.");
+register9("history", (ctx, a) => {
+  const msgs = ctx.messages.all();
+  if (a.length === 0) {
+    const fm = selectedGreeting(ctx);
+    const head = [{
+      role: "char",
+      data: ctx.evaluate ? ctx.evaluate(fm) : fm
+    }];
+    return makeArray([
+      ...head,
+      ...msgs.map((m) => ({
+        ...toSerializableMsg(m),
+        data: ctx.evaluate ? ctx.evaluate(m.content) : m.content
+      }))
+    ].map((v) => JSON.stringify(v)));
+  }
+  const withRole = a.includes("role");
+  return makeArray(msgs.map((m) => withRole ? `${risuRole(m.role)}: ${m.content}` : m.content));
+}, "No args \u2192 full JSON history with first-greeting at index 0. With 'role' arg \u2192 array of 'role: data' strings.");
+register9("previouschatlog", (ctx, a) => {
+  const idx = Number(a[0]);
+  const msgs = ctx.messages.all();
+  return msgs[idx]?.content ?? "Out of range";
+}, "Returns message[N].content, or 'Out of range' if index invalid.");
+register9("previouscharchat", (ctx) => {
+  const msgs = ctx.messages.all();
+  const start = ctx.cbsContext || ctx.currentMessageIndex === -1 ? msgs.length - 1 : ctx.currentMessageIndex !== null ? ctx.currentMessageIndex - 1 : msgs.length - 1;
+  for (let i = start;i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role === "assistant")
+      return m.content;
+  }
+  return selectedGreeting(ctx);
+}, "Last character message before the current index; index -1 or no index searches from chat-end.");
+register9("previoususerchat", (ctx) => {
+  if (ctx.cbsContext || ctx.currentMessageIndex === -1)
+    return "";
+  if (ctx.currentMessageIndex === null)
+    return "";
+  const msgs = ctx.messages.all();
+  for (let i = ctx.currentMessageIndex - 1;i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role === "user")
+      return m.content;
+  }
+  return selectedGreeting(ctx);
+}, "Last user message before the current index; index -1 or no index returns empty.");
+register9("lastmessage", (ctx) => {
+  const last = ctx.messages.last();
+  return last?.content ?? "";
+}, "Content of the most recent message, regardless of role.");
+register9("lastmessageid", (ctx) => {
+  const n = ctx.messages.count();
+  return Math.max(-1, n - 1).toString();
+}, "Index of the last message in Risu's greeting-excluded frame. Returns -1 when no messages (matches Risu cbs.ts (n-1).toString()).");
+register9("jbtoggled", (ctx) => ctx.jailbreakToggle ? "1" : "0", "Returns '1' when the global jailbreak toggle is on.");
+register9("maxcontext", (ctx) => ctx.maxContext.toString(), "Returns the configured max-context length as a string.");
+register9("messagecount", (ctx) => ctx.messages.count().toString(), "Returns the total number of messages in the chat.");
 
 // src/risu-compat/handlers/display.ts
 function register10(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Display", scoped: false });
 }
-var init_display = __esm(() => {
-  init_registry();
-  register10("decbo", () => "\uE9B8", "Displays as { without being re-lexed by the parser (PUA sentinel).");
-  register10("decbc", () => "\uE9B9", "Displays as } without being re-lexed.");
-  register10("bo", () => "\uE9B8\uE9B8", "Displays as {{ without being re-lexed.");
-  register10("bc", () => "\uE9B9\uE9B9", "Displays as }} without being re-lexed.");
-  register10("displayescapedbracketopen", () => "\uE9BA", "Displays as ( (PUA sentinel).");
-  register10("displayescapedbracketclose", () => "\uE9BB", "Displays as ).");
-  register10("displayescapedanglebracketopen", () => "\uE9BC", "Displays as < (PUA sentinel).");
-  register10("displayescapedanglebracketclose", () => "\uE9BD", "Displays as >.");
-  register10("displayescapedcolon", () => "\uE9BE", "Displays as : without being parsed as a CBS separator.");
-  register10("displayescapedsemicolon", () => "\uE9BF", "Displays as ;.");
-  register10("cbr", (_c, a, raw) => {
-    if (a.length === 0)
-      return "\\n";
-    const n = Math.max(1, Number(a[0] ?? "1"));
-    return raw.repeat(n);
-  }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
-  register10("position", (ctx, args, raw) => {
-    if (ctx.cbsContext) {
-      const source = raw || `position::${args.join("::")}`;
-      return `{{${source}}}`;
-    }
-    const name = args[0];
-    if (typeof name !== "string" || name.length === 0)
-      return "";
-    const map = ctx.positionPt;
-    if (!map)
-      return "";
-    return map[name] ?? "";
-  }, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
-  register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
-  register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
-});
+register10("decbo", () => "\uE9B8", "Displays as { without being re-lexed by the parser (PUA sentinel).");
+register10("decbc", () => "\uE9B9", "Displays as } without being re-lexed.");
+register10("bo", () => "\uE9B8\uE9B8", "Displays as {{ without being re-lexed.");
+register10("bc", () => "\uE9B9\uE9B9", "Displays as }} without being re-lexed.");
+register10("displayescapedbracketopen", () => "\uE9BA", "Displays as ( (PUA sentinel).");
+register10("displayescapedbracketclose", () => "\uE9BB", "Displays as ).");
+register10("displayescapedanglebracketopen", () => "\uE9BC", "Displays as < (PUA sentinel).");
+register10("displayescapedanglebracketclose", () => "\uE9BD", "Displays as >.");
+register10("displayescapedcolon", () => "\uE9BE", "Displays as : without being parsed as a CBS separator.");
+register10("displayescapedsemicolon", () => "\uE9BF", "Displays as ;.");
+register10("cbr", (_c, a, raw) => {
+  if (a.length === 0)
+    return "\\n";
+  const n = Math.max(1, Number(a[0] ?? "1"));
+  return raw.repeat(n);
+}, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
+register10("position", (ctx, args, raw) => {
+  if (ctx.cbsContext) {
+    const source = raw || `position::${args.join("::")}`;
+    return `{{${source}}}`;
+  }
+  const name = args[0];
+  if (typeof name !== "string" || name.length === 0)
+    return "";
+  const map = ctx.positionPt;
+  if (!map)
+    return "";
+  return map[name] ?? "";
+}, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
+register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
+register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
 
 // src/risu-compat/handlers/metadata.ts
 function register11(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Metadata", scoped: false });
 }
-var init_metadata = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  init_base64();
-  register11("emotionlist", (ctx) => {
-    return makeArray(ctx.character.emotionImages.map((e) => e.name));
-  }, "JSON array of emotion image names for the current character.");
-  register11("assetlist", (ctx) => {
-    if (ctx.character.type === "group")
-      return "";
-    return makeArray(ctx.character.additionalAssets.map((a) => a.name));
-  }, "JSON array of additional asset names. '' for group characters.");
-  register11("prefillsupported", (ctx) => {
-    if (!ctx.aiModel.startsWith("claude"))
-      return "0";
-    const version = /^claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(ctx.aiModel);
-    const major = Number(version?.[1] ?? 0);
-    return major > 4 || major === 4 && Number(version?.[2] ?? 0) >= 6 ? "0" : "1";
-  }, "'1' if the current AI model is a Claude model that accepts a prefilled reply.");
-  register11("file", (ctx, a) => {
-    const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
-    if (visualize)
-      return `<br><div class="x-risu-risu-file">${a[0] ?? ""}</div><br>`;
-    const content = a[1] ?? "";
-    try {
-      return base64ToUtf8(content);
-    } catch {
-      return "";
-    }
-  }, "Shows the filename when visualization is enabled; otherwise decodes base64 content to UTF-8.");
-  register11("chardisplayasset", (ctx) => {
-    if (!ctx.character.prebuiltAssetCommand)
-      return makeArray([]);
-    const excludes = ctx.character.prebuiltAssetExclude;
-    const list = ctx.character.additionalAssets.filter((a) => !excludes.includes(a.src)).map((a) => a.name);
-    return makeArray(list);
-  }, "JSON array of character display assets, minus the excluded set. Empty array if prebuiltAssetCommand is off.");
-});
+register11("emotionlist", (ctx) => {
+  return makeArray(ctx.character.emotionImages.map((e) => e.name));
+}, "JSON array of emotion image names for the current character.");
+register11("assetlist", (ctx) => {
+  if (ctx.character.type === "group")
+    return "";
+  return makeArray(ctx.character.additionalAssets.map((a) => a.name));
+}, "JSON array of additional asset names. '' for group characters.");
+register11("prefillsupported", (ctx) => {
+  if (!ctx.aiModel.startsWith("claude"))
+    return "0";
+  const version = /^claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(ctx.aiModel);
+  const major = Number(version?.[1] ?? 0);
+  return major > 4 || major === 4 && Number(version?.[2] ?? 0) >= 6 ? "0" : "1";
+}, "'1' if the current AI model is a Claude model that accepts a prefilled reply.");
+register11("file", (ctx, a) => {
+  const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
+  if (visualize)
+    return `<br><div class="x-risu-risu-file">${a[0] ?? ""}</div><br>`;
+  const content = a[1] ?? "";
+  try {
+    return base64ToUtf8(content);
+  } catch {
+    return "";
+  }
+}, "Shows the filename when visualization is enabled; otherwise decodes base64 content to UTF-8.");
+register11("chardisplayasset", (ctx) => {
+  if (!ctx.character.prebuiltAssetCommand)
+    return makeArray([]);
+  const excludes = ctx.character.prebuiltAssetExclude;
+  const list = ctx.character.additionalAssets.filter((a) => !excludes.includes(a.src)).map((a) => a.name);
+  return makeArray(list);
+}, "JSON array of character display assets, minus the excluded set. Empty array if prebuiltAssetCommand is off.");
 
 // src/risu-compat/handlers/assets.ts
 function register12(name, handler, description) {
@@ -1515,6 +1458,23 @@ function register12(name, handler, description) {
     handler: (ctx, args, raw) => ctx.cbsContext ? `{{${raw}}}` : handler(ctx, args, raw)
   });
 }
+var ASSET_WIDTH_STYLE = "";
+var VIDEO_EXTENSIONS = new Set(["mp4", "webm", "avi", "m4p", "m4v"]);
+var TRIMMER_EXTS = [
+  "webp",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "mp4",
+  "webm",
+  "avi",
+  "m4p",
+  "m4v",
+  "mp3",
+  "wav",
+  "ogg"
+];
 function trimAssetKey(s) {
   let out = s;
   for (const e of TRIMMER_EXTS) {
@@ -1540,6 +1500,7 @@ function getDistance(a, b) {
   }
   return d[h * w - 1];
 }
+var ASSET_MAX_DIFFERENCE = 4;
 function findAsset(ctx, list, name, legacyMediaFindings) {
   const norm = name.toLowerCase();
   let matches = null;
@@ -1590,176 +1551,131 @@ function videoTag(src, opts) {
   return `<video ${controls}${muted}autoplay loop><source src="${src}" type="video/mp4"></video>
 `;
 }
-var ASSET_WIDTH_STYLE = "", VIDEO_EXTENSIONS, TRIMMER_EXTS, ASSET_MAX_DIFFERENCE = 4;
-var init_assets = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  VIDEO_EXTENSIONS = new Set(["mp4", "webm", "avi", "m4p", "m4v"]);
-  TRIMMER_EXTS = [
-    "webp",
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "mp4",
-    "webm",
-    "avi",
-    "m4p",
-    "m4v",
-    "mp3",
-    "wav",
-    "ogg"
-  ];
-  register12("path", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    return hit?.src ?? "";
-  }, "Asset URL by name, plain string (for src=/url()). parser.svelte.ts.");
-  register12("img", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return imgTag(hit.src);
-  }, "Inline <img> for a named asset. parser.svelte.ts.");
-  register12("image", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="${hit.src}" alt="${hit.src}" style="${ASSET_WIDTH_STYLE}"/></div>
-`;
-  }, "Inlay image wrapper. parser.svelte.ts.");
-  register12("emotion", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.emotionImages, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return imgTag(hit.src);
-  }, "Emotion image by name. parser.svelte.ts.");
-  register12("asset", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    if (hit.ext && VIDEO_EXTENSIONS.has(hit.ext.toLowerCase())) {
-      return videoTag(hit.src, { controls: false, muted: true });
-    }
-    return `${imgTag(hit.src)}
-`;
-  }, "Asset by name \u2014 img or video depending on extension. parser.svelte.ts.");
-  register12("bg", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<div style="width:100%;height:100%;background: linear-gradient(rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.8)),url(${hit.src}); background-size: cover;"></div>`;
-  }, "Background panel. parser.svelte.ts.");
-  register12("video", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return videoTag(hit.src, { controls: true, muted: false });
-  }, "Full-featured video. parser.svelte.ts.");
-  register12("video-img", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return videoTag(hit.src, { controls: false, muted: true });
-  }, "Muted autoplay video (image-substitute). parser.svelte.ts.");
-  register12("audio", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<audio controls autoplay loop><source src="${hit.src}" type="audio/mpeg"></audio>
-`;
-  }, "Audio player. parser.svelte.ts.");
-  register12("bgm", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<div risu-ctrl="bgm___auto___${hit.src}" style="display:none;"></div>
-`;
-  }, "BGM control marker. parser.svelte.ts. Lumi has no engine to act on it.");
-  register12("inlay", (_ctx, args) => {
-    const id = String(args[0] ?? "");
-    if (!id)
-      return "";
-    return `<img src="/api/v1/images/${id}"/>`;
-  }, "Bare inlay image (no wrapper). Risu parser.svelte.ts.");
-  register12("inlayed", (_ctx, args) => {
-    const id = String(args[0] ?? "");
-    if (!id)
-      return "";
-    return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
-
-`;
-  }, "Wrapped inlay image. Risu parser.svelte.ts + 688.");
-  register12("inlayeddata", (_ctx, args) => {
-    const id = String(args[0] ?? "");
-    if (!id)
-      return "";
-    return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
-
-`;
-  }, "Wrapped inlay image (data variant). Risu parser.svelte.ts + 688.");
-  register12("source", (ctx, args) => {
-    const kind = String(args[0] ?? "").toLowerCase();
-    if (kind === "char")
-      return ctx.character.image;
-    if (kind === "user")
-      return ctx.identity.personaImage;
+register12("path", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
     return "";
-  }, "{{source::char}} / {{source::user}} avatar URLs. parser.svelte.ts. Empty string when no avatar uploaded.");
-});
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  return hit?.src ?? "";
+}, "Asset URL by name, plain string (for src=/url()). parser.svelte.ts.");
+register12("img", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return imgTag(hit.src);
+}, "Inline <img> for a named asset. parser.svelte.ts.");
+register12("image", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="${hit.src}" alt="${hit.src}" style="${ASSET_WIDTH_STYLE}"/></div>
+`;
+}, "Inlay image wrapper. parser.svelte.ts.");
+register12("emotion", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.emotionImages, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return imgTag(hit.src);
+}, "Emotion image by name. parser.svelte.ts.");
+register12("asset", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  if (hit.ext && VIDEO_EXTENSIONS.has(hit.ext.toLowerCase())) {
+    return videoTag(hit.src, { controls: false, muted: true });
+  }
+  return `${imgTag(hit.src)}
+`;
+}, "Asset by name \u2014 img or video depending on extension. parser.svelte.ts.");
+register12("bg", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<div style="width:100%;height:100%;background: linear-gradient(rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.8)),url(${hit.src}); background-size: cover;"></div>`;
+}, "Background panel. parser.svelte.ts.");
+register12("video", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return videoTag(hit.src, { controls: true, muted: false });
+}, "Full-featured video. parser.svelte.ts.");
+register12("video-img", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return videoTag(hit.src, { controls: false, muted: true });
+}, "Muted autoplay video (image-substitute). parser.svelte.ts.");
+register12("audio", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<audio controls autoplay loop><source src="${hit.src}" type="audio/mpeg"></audio>
+`;
+}, "Audio player. parser.svelte.ts.");
+register12("bgm", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<div risu-ctrl="bgm___auto___${hit.src}" style="display:none;"></div>
+`;
+}, "BGM control marker. parser.svelte.ts. Lumi has no engine to act on it.");
+register12("inlay", (_ctx, args) => {
+  const id = String(args[0] ?? "");
+  if (!id)
+    return "";
+  return `<img src="/api/v1/images/${id}"/>`;
+}, "Bare inlay image (no wrapper). Risu parser.svelte.ts.");
+register12("inlayed", (_ctx, args) => {
+  const id = String(args[0] ?? "");
+  if (!id)
+    return "";
+  return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
 
-// src/risu-compat/handlers/index.ts
-var init_handlers = __esm(() => {
-  init_trigger_id();
-  init_context_reads();
-  init_math();
-  init_logic();
-  init_strings();
-  init_arrays();
-  init_random();
-  init_variables();
-  init_misc();
-  init_chat_context();
-  init_display();
-  init_metadata();
-  init_assets();
-});
+`;
+}, "Wrapped inlay image. Risu parser.svelte.ts + 688.");
+register12("inlayeddata", (_ctx, args) => {
+  const id = String(args[0] ?? "");
+  if (!id)
+    return "";
+  return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
 
-// src/risu-compat/index.ts
-var init_risu_compat = __esm(() => {
-  init_handlers();
-  init_registry();
-});
-
+`;
+}, "Wrapped inlay image (data variant). Risu parser.svelte.ts + 688.");
+register12("source", (ctx, args) => {
+  const kind = String(args[0] ?? "").toLowerCase();
+  if (kind === "char")
+    return ctx.character.image;
+  if (kind === "user")
+    return ctx.identity.personaImage;
+  return "";
+}, "{{source::char}} / {{source::user}} avatar URLs. parser.svelte.ts. Empty string when no avatar uploaded.");
 // src/core/cbs/normalize.ts
 function normalizeMacroName(raw) {
   let out = "";
@@ -1774,9 +1690,96 @@ function normalizeMacroName(raw) {
   }
   return out;
 }
-
 // node_modules/zod/v3/helpers/util.js
-var util, objectUtil, ZodParsedType, getParsedType = (data) => {
+var util;
+(function(util) {
+  util.assertEqual = (_) => {};
+  function assertIs(_arg) {}
+  util.assertIs = assertIs;
+  function assertNever(_x) {
+    throw new Error;
+  }
+  util.assertNever = assertNever;
+  util.arrayToEnum = (items) => {
+    const obj = {};
+    for (const item of items) {
+      obj[item] = item;
+    }
+    return obj;
+  };
+  util.getValidEnumValues = (obj) => {
+    const validKeys = util.objectKeys(obj).filter((k) => typeof obj[obj[k]] !== "number");
+    const filtered = {};
+    for (const k of validKeys) {
+      filtered[k] = obj[k];
+    }
+    return util.objectValues(filtered);
+  };
+  util.objectValues = (obj) => {
+    return util.objectKeys(obj).map(function(e) {
+      return obj[e];
+    });
+  };
+  util.objectKeys = typeof Object.keys === "function" ? (obj) => Object.keys(obj) : (object) => {
+    const keys = [];
+    for (const key in object) {
+      if (Object.prototype.hasOwnProperty.call(object, key)) {
+        keys.push(key);
+      }
+    }
+    return keys;
+  };
+  util.find = (arr, checker) => {
+    for (const item of arr) {
+      if (checker(item))
+        return item;
+    }
+    return;
+  };
+  util.isInteger = typeof Number.isInteger === "function" ? (val) => Number.isInteger(val) : (val) => typeof val === "number" && Number.isFinite(val) && Math.floor(val) === val;
+  function joinValues(array, separator = " | ") {
+    return array.map((val) => typeof val === "string" ? `'${val}'` : val).join(separator);
+  }
+  util.joinValues = joinValues;
+  util.jsonStringifyReplacer = (_, value) => {
+    if (typeof value === "bigint") {
+      return value.toString();
+    }
+    return value;
+  };
+})(util || (util = {}));
+var objectUtil;
+(function(objectUtil) {
+  objectUtil.mergeShapes = (first, second) => {
+    return {
+      ...first,
+      ...second
+    };
+  };
+})(objectUtil || (objectUtil = {}));
+var ZodParsedType = util.arrayToEnum([
+  "string",
+  "nan",
+  "number",
+  "integer",
+  "float",
+  "boolean",
+  "date",
+  "bigint",
+  "symbol",
+  "function",
+  "undefined",
+  "null",
+  "array",
+  "object",
+  "unknown",
+  "promise",
+  "void",
+  "never",
+  "map",
+  "set"
+]);
+var getParsedType = (data) => {
   const t = typeof data;
   switch (t) {
     case "undefined":
@@ -1817,212 +1820,120 @@ var util, objectUtil, ZodParsedType, getParsedType = (data) => {
       return ZodParsedType.unknown;
   }
 };
-var init_util = __esm(() => {
-  (function(util) {
-    util.assertEqual = (_) => {};
-    function assertIs(_arg) {}
-    util.assertIs = assertIs;
-    function assertNever(_x) {
-      throw new Error;
-    }
-    util.assertNever = assertNever;
-    util.arrayToEnum = (items) => {
-      const obj = {};
-      for (const item of items) {
-        obj[item] = item;
-      }
-      return obj;
-    };
-    util.getValidEnumValues = (obj) => {
-      const validKeys = util.objectKeys(obj).filter((k) => typeof obj[obj[k]] !== "number");
-      const filtered = {};
-      for (const k of validKeys) {
-        filtered[k] = obj[k];
-      }
-      return util.objectValues(filtered);
-    };
-    util.objectValues = (obj) => {
-      return util.objectKeys(obj).map(function(e) {
-        return obj[e];
-      });
-    };
-    util.objectKeys = typeof Object.keys === "function" ? (obj) => Object.keys(obj) : (object) => {
-      const keys = [];
-      for (const key in object) {
-        if (Object.prototype.hasOwnProperty.call(object, key)) {
-          keys.push(key);
-        }
-      }
-      return keys;
-    };
-    util.find = (arr, checker) => {
-      for (const item of arr) {
-        if (checker(item))
-          return item;
-      }
-      return;
-    };
-    util.isInteger = typeof Number.isInteger === "function" ? (val) => Number.isInteger(val) : (val) => typeof val === "number" && Number.isFinite(val) && Math.floor(val) === val;
-    function joinValues(array, separator = " | ") {
-      return array.map((val) => typeof val === "string" ? `'${val}'` : val).join(separator);
-    }
-    util.joinValues = joinValues;
-    util.jsonStringifyReplacer = (_, value) => {
-      if (typeof value === "bigint") {
-        return value.toString();
-      }
-      return value;
-    };
-  })(util || (util = {}));
-  (function(objectUtil) {
-    objectUtil.mergeShapes = (first, second) => {
-      return {
-        ...first,
-        ...second
-      };
-    };
-  })(objectUtil || (objectUtil = {}));
-  ZodParsedType = util.arrayToEnum([
-    "string",
-    "nan",
-    "number",
-    "integer",
-    "float",
-    "boolean",
-    "date",
-    "bigint",
-    "symbol",
-    "function",
-    "undefined",
-    "null",
-    "array",
-    "object",
-    "unknown",
-    "promise",
-    "void",
-    "never",
-    "map",
-    "set"
-  ]);
-});
 
 // node_modules/zod/v3/ZodError.js
-var ZodIssueCode, ZodError;
-var init_ZodError = __esm(() => {
-  init_util();
-  ZodIssueCode = util.arrayToEnum([
-    "invalid_type",
-    "invalid_literal",
-    "custom",
-    "invalid_union",
-    "invalid_union_discriminator",
-    "invalid_enum_value",
-    "unrecognized_keys",
-    "invalid_arguments",
-    "invalid_return_type",
-    "invalid_date",
-    "invalid_string",
-    "too_small",
-    "too_big",
-    "invalid_intersection_types",
-    "not_multiple_of",
-    "not_finite"
-  ]);
-  ZodError = class ZodError extends Error {
-    get errors() {
-      return this.issues;
+var ZodIssueCode = util.arrayToEnum([
+  "invalid_type",
+  "invalid_literal",
+  "custom",
+  "invalid_union",
+  "invalid_union_discriminator",
+  "invalid_enum_value",
+  "unrecognized_keys",
+  "invalid_arguments",
+  "invalid_return_type",
+  "invalid_date",
+  "invalid_string",
+  "too_small",
+  "too_big",
+  "invalid_intersection_types",
+  "not_multiple_of",
+  "not_finite"
+]);
+class ZodError extends Error {
+  get errors() {
+    return this.issues;
+  }
+  constructor(issues) {
+    super();
+    this.issues = [];
+    this.addIssue = (sub) => {
+      this.issues = [...this.issues, sub];
+    };
+    this.addIssues = (subs = []) => {
+      this.issues = [...this.issues, ...subs];
+    };
+    const actualProto = new.target.prototype;
+    if (Object.setPrototypeOf) {
+      Object.setPrototypeOf(this, actualProto);
+    } else {
+      this.__proto__ = actualProto;
     }
-    constructor(issues) {
-      super();
-      this.issues = [];
-      this.addIssue = (sub) => {
-        this.issues = [...this.issues, sub];
-      };
-      this.addIssues = (subs = []) => {
-        this.issues = [...this.issues, ...subs];
-      };
-      const actualProto = new.target.prototype;
-      if (Object.setPrototypeOf) {
-        Object.setPrototypeOf(this, actualProto);
-      } else {
-        this.__proto__ = actualProto;
-      }
-      this.name = "ZodError";
-      this.issues = issues;
-    }
-    format(_mapper) {
-      const mapper = _mapper || function(issue) {
-        return issue.message;
-      };
-      const fieldErrors = { _errors: [] };
-      const processError = (error) => {
-        for (const issue of error.issues) {
-          if (issue.code === "invalid_union") {
-            issue.unionErrors.map(processError);
-          } else if (issue.code === "invalid_return_type") {
-            processError(issue.returnTypeError);
-          } else if (issue.code === "invalid_arguments") {
-            processError(issue.argumentsError);
-          } else if (issue.path.length === 0) {
-            fieldErrors._errors.push(mapper(issue));
-          } else {
-            let curr = fieldErrors;
-            let i = 0;
-            while (i < issue.path.length) {
-              const el = issue.path[i];
-              const terminal = i === issue.path.length - 1;
-              if (!terminal) {
-                curr[el] = curr[el] || { _errors: [] };
-              } else {
-                curr[el] = curr[el] || { _errors: [] };
-                curr[el]._errors.push(mapper(issue));
-              }
-              curr = curr[el];
-              i++;
+    this.name = "ZodError";
+    this.issues = issues;
+  }
+  format(_mapper) {
+    const mapper = _mapper || function(issue) {
+      return issue.message;
+    };
+    const fieldErrors = { _errors: [] };
+    const processError = (error) => {
+      for (const issue of error.issues) {
+        if (issue.code === "invalid_union") {
+          issue.unionErrors.map(processError);
+        } else if (issue.code === "invalid_return_type") {
+          processError(issue.returnTypeError);
+        } else if (issue.code === "invalid_arguments") {
+          processError(issue.argumentsError);
+        } else if (issue.path.length === 0) {
+          fieldErrors._errors.push(mapper(issue));
+        } else {
+          let curr = fieldErrors;
+          let i = 0;
+          while (i < issue.path.length) {
+            const el = issue.path[i];
+            const terminal = i === issue.path.length - 1;
+            if (!terminal) {
+              curr[el] = curr[el] || { _errors: [] };
+            } else {
+              curr[el] = curr[el] || { _errors: [] };
+              curr[el]._errors.push(mapper(issue));
             }
+            curr = curr[el];
+            i++;
           }
         }
-      };
-      processError(this);
-      return fieldErrors;
+      }
+    };
+    processError(this);
+    return fieldErrors;
+  }
+  static assert(value) {
+    if (!(value instanceof ZodError)) {
+      throw new Error(`Not a ZodError: ${value}`);
     }
-    static assert(value) {
-      if (!(value instanceof ZodError)) {
-        throw new Error(`Not a ZodError: ${value}`);
+  }
+  toString() {
+    return this.message;
+  }
+  get message() {
+    return JSON.stringify(this.issues, util.jsonStringifyReplacer, 2);
+  }
+  get isEmpty() {
+    return this.issues.length === 0;
+  }
+  flatten(mapper = (issue) => issue.message) {
+    const fieldErrors = {};
+    const formErrors = [];
+    for (const sub of this.issues) {
+      if (sub.path.length > 0) {
+        const firstEl = sub.path[0];
+        fieldErrors[firstEl] = fieldErrors[firstEl] || [];
+        fieldErrors[firstEl].push(mapper(sub));
+      } else {
+        formErrors.push(mapper(sub));
       }
     }
-    toString() {
-      return this.message;
-    }
-    get message() {
-      return JSON.stringify(this.issues, util.jsonStringifyReplacer, 2);
-    }
-    get isEmpty() {
-      return this.issues.length === 0;
-    }
-    flatten(mapper = (issue) => issue.message) {
-      const fieldErrors = {};
-      const formErrors = [];
-      for (const sub of this.issues) {
-        if (sub.path.length > 0) {
-          const firstEl = sub.path[0];
-          fieldErrors[firstEl] = fieldErrors[firstEl] || [];
-          fieldErrors[firstEl].push(mapper(sub));
-        } else {
-          formErrors.push(mapper(sub));
-        }
-      }
-      return { formErrors, fieldErrors };
-    }
-    get formErrors() {
-      return this.flatten();
-    }
-  };
-  ZodError.create = (issues) => {
-    const error = new ZodError(issues);
-    return error;
-  };
-});
+    return { formErrors, fieldErrors };
+  }
+  get formErrors() {
+    return this.flatten();
+  }
+}
+ZodError.create = (issues) => {
+  const error = new ZodError(issues);
+  return error;
+};
 
 // node_modules/zod/v3/locales/en.js
 var errorMap = (issue, _ctx) => {
@@ -2124,24 +2035,41 @@ var errorMap = (issue, _ctx) => {
       util.assertNever(issue);
   }
   return { message };
-}, en_default;
-var init_en = __esm(() => {
-  init_ZodError();
-  init_util();
-  en_default = errorMap;
-});
+};
+var en_default = errorMap;
 
 // node_modules/zod/v3/errors.js
+var overrideErrorMap = en_default;
 function getErrorMap() {
   return overrideErrorMap;
 }
-var overrideErrorMap;
-var init_errors = __esm(() => {
-  init_en();
-  overrideErrorMap = en_default;
-});
 
 // node_modules/zod/v3/helpers/parseUtil.js
+var makeIssue = (params) => {
+  const { data, path, errorMaps, issueData } = params;
+  const fullPath = [...path, ...issueData.path || []];
+  const fullIssue = {
+    ...issueData,
+    path: fullPath
+  };
+  if (issueData.message !== undefined) {
+    return {
+      ...issueData,
+      path: fullPath,
+      message: issueData.message
+    };
+  }
+  let errorMessage = "";
+  const maps = errorMaps.filter((m) => !!m).slice().reverse();
+  for (const map of maps) {
+    errorMessage = map(fullIssue, { data, defaultError: errorMessage }).message;
+  }
+  return {
+    ...issueData,
+    path: fullPath,
+    message: errorMessage
+  };
+};
 function addIssueToContext(ctx, issueData) {
   const overrideMap = getErrorMap();
   const issue = makeIssue({
@@ -2212,50 +2140,22 @@ class ParseStatus {
     return { status: status.value, value: finalObject };
   }
 }
-var makeIssue = (params) => {
-  const { data, path, errorMaps, issueData } = params;
-  const fullPath = [...path, ...issueData.path || []];
-  const fullIssue = {
-    ...issueData,
-    path: fullPath
-  };
-  if (issueData.message !== undefined) {
-    return {
-      ...issueData,
-      path: fullPath,
-      message: issueData.message
-    };
-  }
-  let errorMessage = "";
-  const maps = errorMaps.filter((m) => !!m).slice().reverse();
-  for (const map of maps) {
-    errorMessage = map(fullIssue, { data, defaultError: errorMessage }).message;
-  }
-  return {
-    ...issueData,
-    path: fullPath,
-    message: errorMessage
-  };
-}, INVALID, DIRTY = (value) => ({ status: "dirty", value }), OK = (value) => ({ status: "valid", value }), isAborted = (x) => x.status === "aborted", isDirty = (x) => x.status === "dirty", isValid = (x) => x.status === "valid", isAsync = (x) => typeof Promise !== "undefined" && x instanceof Promise;
-var init_parseUtil = __esm(() => {
-  init_errors();
-  init_en();
-  INVALID = Object.freeze({
-    status: "aborted"
-  });
+var INVALID = Object.freeze({
+  status: "aborted"
 });
-
-// node_modules/zod/v3/helpers/typeAliases.js
-var init_typeAliases = () => {};
+var DIRTY = (value) => ({ status: "dirty", value });
+var OK = (value) => ({ status: "valid", value });
+var isAborted = (x) => x.status === "aborted";
+var isDirty = (x) => x.status === "dirty";
+var isValid = (x) => x.status === "valid";
+var isAsync = (x) => typeof Promise !== "undefined" && x instanceof Promise;
 
 // node_modules/zod/v3/helpers/errorUtil.js
 var errorUtil;
-var init_errorUtil = __esm(() => {
-  (function(errorUtil) {
-    errorUtil.errToObj = (message) => typeof message === "string" ? { message } : message || {};
-    errorUtil.toString = (message) => typeof message === "string" ? message : message?.message;
-  })(errorUtil || (errorUtil = {}));
-});
+(function(errorUtil) {
+  errorUtil.errToObj = (message) => typeof message === "string" ? { message } : message || {};
+  errorUtil.toString = (message) => typeof message === "string" ? message : message?.message;
+})(errorUtil || (errorUtil = {}));
 
 // node_modules/zod/v3/types.js
 class ParseInputLazyPath {
@@ -2277,6 +2177,25 @@ class ParseInputLazyPath {
     return this._cachedPath;
   }
 }
+var handleResult = (ctx, result) => {
+  if (isValid(result)) {
+    return { success: true, data: result.value };
+  } else {
+    if (!ctx.common.issues.length) {
+      throw new Error("Validation failed but no issues detected.");
+    }
+    return {
+      success: false,
+      get error() {
+        if (this._error)
+          return this._error;
+        const error = new ZodError(ctx.common.issues);
+        this._error = error;
+        return this._error;
+      }
+    };
+  }
+};
 function processCreateParams(params) {
   if (!params)
     return {};
@@ -2584,6 +2503,24 @@ class ZodType {
     return this.safeParse(null).success;
   }
 }
+var cuidRegex = /^c[^\s-]{8,}$/i;
+var cuid2Regex = /^[0-9a-z]+$/;
+var ulidRegex = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+var uuidRegex = /^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$/i;
+var nanoidRegex = /^[a-z0-9_-]{21}$/i;
+var jwtRegex = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]*$/;
+var durationRegex = /^[-+]?P(?!$)(?:(?:[-+]?\d+Y)|(?:[-+]?\d+[.,]\d+Y$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:(?:[-+]?\d+W)|(?:[-+]?\d+[.,]\d+W$))?(?:(?:[-+]?\d+D)|(?:[-+]?\d+[.,]\d+D$))?(?:T(?=[\d+-])(?:(?:[-+]?\d+H)|(?:[-+]?\d+[.,]\d+H$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:[-+]?\d+(?:[.,]\d+)?S)?)??$/;
+var emailRegex = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
+var _emojiRegex = `^(\\p{Extended_Pictographic}|\\p{Emoji_Component})+$`;
+var emojiRegex;
+var ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
+var ipv4CidrRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/(3[0-2]|[12]?[0-9])$/;
+var ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$/;
+var ipv6CidrRegex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
+var base64Regex = /^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$/;
+var base64urlRegex = /^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$/;
+var dateRegexSource = `((\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|(02)-(0[1-9]|1\\d|2[0-8])))`;
+var dateRegex = new RegExp(`^${dateRegexSource}$`);
 function timeRegexSource(args) {
   let secondsRegexSource = `[0-5]\\d`;
   if (args.precision) {
@@ -2646,6 +2583,550 @@ function isValidCidr(ip, version) {
   }
   return false;
 }
+
+class ZodString extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = String(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.string) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.string,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const status = new ParseStatus;
+    let ctx = undefined;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        if (input.data.length < check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            minimum: check.value,
+            type: "string",
+            inclusive: true,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        if (input.data.length > check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            maximum: check.value,
+            type: "string",
+            inclusive: true,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "length") {
+        const tooBig = input.data.length > check.value;
+        const tooSmall = input.data.length < check.value;
+        if (tooBig || tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          if (tooBig) {
+            addIssueToContext(ctx, {
+              code: ZodIssueCode.too_big,
+              maximum: check.value,
+              type: "string",
+              inclusive: true,
+              exact: true,
+              message: check.message
+            });
+          } else if (tooSmall) {
+            addIssueToContext(ctx, {
+              code: ZodIssueCode.too_small,
+              minimum: check.value,
+              type: "string",
+              inclusive: true,
+              exact: true,
+              message: check.message
+            });
+          }
+          status.dirty();
+        }
+      } else if (check.kind === "email") {
+        if (!emailRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "email",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "emoji") {
+        if (!emojiRegex) {
+          emojiRegex = new RegExp(_emojiRegex, "u");
+        }
+        if (!emojiRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "emoji",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "uuid") {
+        if (!uuidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "uuid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "nanoid") {
+        if (!nanoidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "nanoid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cuid") {
+        if (!cuidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cuid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cuid2") {
+        if (!cuid2Regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cuid2",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "ulid") {
+        if (!ulidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "ulid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "url") {
+        try {
+          new URL(input.data);
+        } catch {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "url",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "regex") {
+        check.regex.lastIndex = 0;
+        const testResult = check.regex.test(input.data);
+        if (!testResult) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "regex",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "trim") {
+        input.data = input.data.trim();
+      } else if (check.kind === "includes") {
+        if (!input.data.includes(check.value, check.position)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { includes: check.value, position: check.position },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "toLowerCase") {
+        input.data = input.data.toLowerCase();
+      } else if (check.kind === "toUpperCase") {
+        input.data = input.data.toUpperCase();
+      } else if (check.kind === "startsWith") {
+        if (!input.data.startsWith(check.value)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { startsWith: check.value },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "endsWith") {
+        if (!input.data.endsWith(check.value)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { endsWith: check.value },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "datetime") {
+        const regex = datetimeRegex(check);
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "datetime",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "date") {
+        const regex = dateRegex;
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "date",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "time") {
+        const regex = timeRegex(check);
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "time",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "duration") {
+        if (!durationRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "duration",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "ip") {
+        if (!isValidIP(input.data, check.version)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "ip",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "jwt") {
+        if (!isValidJWT(input.data, check.alg)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "jwt",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cidr") {
+        if (!isValidCidr(input.data, check.version)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cidr",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "base64") {
+        if (!base64Regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "base64",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "base64url") {
+        if (!base64urlRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "base64url",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  _regex(regex, validation, message) {
+    return this.refinement((data) => regex.test(data), {
+      validation,
+      code: ZodIssueCode.invalid_string,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  _addCheck(check) {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  email(message) {
+    return this._addCheck({ kind: "email", ...errorUtil.errToObj(message) });
+  }
+  url(message) {
+    return this._addCheck({ kind: "url", ...errorUtil.errToObj(message) });
+  }
+  emoji(message) {
+    return this._addCheck({ kind: "emoji", ...errorUtil.errToObj(message) });
+  }
+  uuid(message) {
+    return this._addCheck({ kind: "uuid", ...errorUtil.errToObj(message) });
+  }
+  nanoid(message) {
+    return this._addCheck({ kind: "nanoid", ...errorUtil.errToObj(message) });
+  }
+  cuid(message) {
+    return this._addCheck({ kind: "cuid", ...errorUtil.errToObj(message) });
+  }
+  cuid2(message) {
+    return this._addCheck({ kind: "cuid2", ...errorUtil.errToObj(message) });
+  }
+  ulid(message) {
+    return this._addCheck({ kind: "ulid", ...errorUtil.errToObj(message) });
+  }
+  base64(message) {
+    return this._addCheck({ kind: "base64", ...errorUtil.errToObj(message) });
+  }
+  base64url(message) {
+    return this._addCheck({
+      kind: "base64url",
+      ...errorUtil.errToObj(message)
+    });
+  }
+  jwt(options) {
+    return this._addCheck({ kind: "jwt", ...errorUtil.errToObj(options) });
+  }
+  ip(options) {
+    return this._addCheck({ kind: "ip", ...errorUtil.errToObj(options) });
+  }
+  cidr(options) {
+    return this._addCheck({ kind: "cidr", ...errorUtil.errToObj(options) });
+  }
+  datetime(options) {
+    if (typeof options === "string") {
+      return this._addCheck({
+        kind: "datetime",
+        precision: null,
+        offset: false,
+        local: false,
+        message: options
+      });
+    }
+    return this._addCheck({
+      kind: "datetime",
+      precision: typeof options?.precision === "undefined" ? null : options?.precision,
+      offset: options?.offset ?? false,
+      local: options?.local ?? false,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  date(message) {
+    return this._addCheck({ kind: "date", message });
+  }
+  time(options) {
+    if (typeof options === "string") {
+      return this._addCheck({
+        kind: "time",
+        precision: null,
+        message: options
+      });
+    }
+    return this._addCheck({
+      kind: "time",
+      precision: typeof options?.precision === "undefined" ? null : options?.precision,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  duration(message) {
+    return this._addCheck({ kind: "duration", ...errorUtil.errToObj(message) });
+  }
+  regex(regex, message) {
+    return this._addCheck({
+      kind: "regex",
+      regex,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  includes(value, options) {
+    return this._addCheck({
+      kind: "includes",
+      value,
+      position: options?.position,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  startsWith(value, message) {
+    return this._addCheck({
+      kind: "startsWith",
+      value,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  endsWith(value, message) {
+    return this._addCheck({
+      kind: "endsWith",
+      value,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  min(minLength, message) {
+    return this._addCheck({
+      kind: "min",
+      value: minLength,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  max(maxLength, message) {
+    return this._addCheck({
+      kind: "max",
+      value: maxLength,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  length(len, message) {
+    return this._addCheck({
+      kind: "length",
+      value: len,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  nonempty(message) {
+    return this.min(1, errorUtil.errToObj(message));
+  }
+  trim() {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "trim" }]
+    });
+  }
+  toLowerCase() {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "toLowerCase" }]
+    });
+  }
+  toUpperCase() {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "toUpperCase" }]
+    });
+  }
+  get isDatetime() {
+    return !!this._def.checks.find((ch) => ch.kind === "datetime");
+  }
+  get isDate() {
+    return !!this._def.checks.find((ch) => ch.kind === "date");
+  }
+  get isTime() {
+    return !!this._def.checks.find((ch) => ch.kind === "time");
+  }
+  get isDuration() {
+    return !!this._def.checks.find((ch) => ch.kind === "duration");
+  }
+  get isEmail() {
+    return !!this._def.checks.find((ch) => ch.kind === "email");
+  }
+  get isURL() {
+    return !!this._def.checks.find((ch) => ch.kind === "url");
+  }
+  get isEmoji() {
+    return !!this._def.checks.find((ch) => ch.kind === "emoji");
+  }
+  get isUUID() {
+    return !!this._def.checks.find((ch) => ch.kind === "uuid");
+  }
+  get isNANOID() {
+    return !!this._def.checks.find((ch) => ch.kind === "nanoid");
+  }
+  get isCUID() {
+    return !!this._def.checks.find((ch) => ch.kind === "cuid");
+  }
+  get isCUID2() {
+    return !!this._def.checks.find((ch) => ch.kind === "cuid2");
+  }
+  get isULID() {
+    return !!this._def.checks.find((ch) => ch.kind === "ulid");
+  }
+  get isIP() {
+    return !!this._def.checks.find((ch) => ch.kind === "ip");
+  }
+  get isCIDR() {
+    return !!this._def.checks.find((ch) => ch.kind === "cidr");
+  }
+  get isBase64() {
+    return !!this._def.checks.find((ch) => ch.kind === "base64");
+  }
+  get isBase64url() {
+    return !!this._def.checks.find((ch) => ch.kind === "base64url");
+  }
+  get minLength() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxLength() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+}
+ZodString.create = (params) => {
+  return new ZodString({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodString,
+    coerce: params?.coerce ?? false,
+    ...processCreateParams(params)
+  });
+};
 function floatSafeRemainder(val, step) {
   const valDecCount = (val.toString().split(".")[1] || "").length;
   const stepDecCount = (step.toString().split(".")[1] || "").length;
@@ -2654,6 +3135,788 @@ function floatSafeRemainder(val, step) {
   const stepInt = Number.parseInt(step.toFixed(decCount).replace(".", ""));
   return valInt % stepInt / 10 ** decCount;
 }
+
+class ZodNumber extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.min = this.gte;
+    this.max = this.lte;
+    this.step = this.multipleOf;
+  }
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = Number(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.number) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.number,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    let ctx = undefined;
+    const status = new ParseStatus;
+    for (const check of this._def.checks) {
+      if (check.kind === "int") {
+        if (!util.isInteger(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_type,
+            expected: "integer",
+            received: "float",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "min") {
+        const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
+        if (tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            minimum: check.value,
+            type: "number",
+            inclusive: check.inclusive,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
+        if (tooBig) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            maximum: check.value,
+            type: "number",
+            inclusive: check.inclusive,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "multipleOf") {
+        if (floatSafeRemainder(input.data, check.value) !== 0) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_multiple_of,
+            multipleOf: check.value,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "finite") {
+        if (!Number.isFinite(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_finite,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  gte(value, message) {
+    return this.setLimit("min", value, true, errorUtil.toString(message));
+  }
+  gt(value, message) {
+    return this.setLimit("min", value, false, errorUtil.toString(message));
+  }
+  lte(value, message) {
+    return this.setLimit("max", value, true, errorUtil.toString(message));
+  }
+  lt(value, message) {
+    return this.setLimit("max", value, false, errorUtil.toString(message));
+  }
+  setLimit(kind, value, inclusive, message) {
+    return new ZodNumber({
+      ...this._def,
+      checks: [
+        ...this._def.checks,
+        {
+          kind,
+          value,
+          inclusive,
+          message: errorUtil.toString(message)
+        }
+      ]
+    });
+  }
+  _addCheck(check) {
+    return new ZodNumber({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  int(message) {
+    return this._addCheck({
+      kind: "int",
+      message: errorUtil.toString(message)
+    });
+  }
+  positive(message) {
+    return this._addCheck({
+      kind: "min",
+      value: 0,
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  negative(message) {
+    return this._addCheck({
+      kind: "max",
+      value: 0,
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonpositive(message) {
+    return this._addCheck({
+      kind: "max",
+      value: 0,
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonnegative(message) {
+    return this._addCheck({
+      kind: "min",
+      value: 0,
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  multipleOf(value, message) {
+    return this._addCheck({
+      kind: "multipleOf",
+      value,
+      message: errorUtil.toString(message)
+    });
+  }
+  finite(message) {
+    return this._addCheck({
+      kind: "finite",
+      message: errorUtil.toString(message)
+    });
+  }
+  safe(message) {
+    return this._addCheck({
+      kind: "min",
+      inclusive: true,
+      value: Number.MIN_SAFE_INTEGER,
+      message: errorUtil.toString(message)
+    })._addCheck({
+      kind: "max",
+      inclusive: true,
+      value: Number.MAX_SAFE_INTEGER,
+      message: errorUtil.toString(message)
+    });
+  }
+  get minValue() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxValue() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+  get isInt() {
+    return !!this._def.checks.find((ch) => ch.kind === "int" || ch.kind === "multipleOf" && util.isInteger(ch.value));
+  }
+  get isFinite() {
+    let max = null;
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "finite" || ch.kind === "int" || ch.kind === "multipleOf") {
+        return true;
+      } else if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      } else if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return Number.isFinite(min) && Number.isFinite(max);
+  }
+}
+ZodNumber.create = (params) => {
+  return new ZodNumber({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodNumber,
+    coerce: params?.coerce || false,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodBigInt extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.min = this.gte;
+    this.max = this.lte;
+  }
+  _parse(input) {
+    if (this._def.coerce) {
+      try {
+        input.data = BigInt(input.data);
+      } catch {
+        return this._getInvalidInput(input);
+      }
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.bigint) {
+      return this._getInvalidInput(input);
+    }
+    let ctx = undefined;
+    const status = new ParseStatus;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
+        if (tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            type: "bigint",
+            minimum: check.value,
+            inclusive: check.inclusive,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
+        if (tooBig) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            type: "bigint",
+            maximum: check.value,
+            inclusive: check.inclusive,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "multipleOf") {
+        if (input.data % check.value !== BigInt(0)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_multiple_of,
+            multipleOf: check.value,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  _getInvalidInput(input) {
+    const ctx = this._getOrReturnCtx(input);
+    addIssueToContext(ctx, {
+      code: ZodIssueCode.invalid_type,
+      expected: ZodParsedType.bigint,
+      received: ctx.parsedType
+    });
+    return INVALID;
+  }
+  gte(value, message) {
+    return this.setLimit("min", value, true, errorUtil.toString(message));
+  }
+  gt(value, message) {
+    return this.setLimit("min", value, false, errorUtil.toString(message));
+  }
+  lte(value, message) {
+    return this.setLimit("max", value, true, errorUtil.toString(message));
+  }
+  lt(value, message) {
+    return this.setLimit("max", value, false, errorUtil.toString(message));
+  }
+  setLimit(kind, value, inclusive, message) {
+    return new ZodBigInt({
+      ...this._def,
+      checks: [
+        ...this._def.checks,
+        {
+          kind,
+          value,
+          inclusive,
+          message: errorUtil.toString(message)
+        }
+      ]
+    });
+  }
+  _addCheck(check) {
+    return new ZodBigInt({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  positive(message) {
+    return this._addCheck({
+      kind: "min",
+      value: BigInt(0),
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  negative(message) {
+    return this._addCheck({
+      kind: "max",
+      value: BigInt(0),
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonpositive(message) {
+    return this._addCheck({
+      kind: "max",
+      value: BigInt(0),
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonnegative(message) {
+    return this._addCheck({
+      kind: "min",
+      value: BigInt(0),
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  multipleOf(value, message) {
+    return this._addCheck({
+      kind: "multipleOf",
+      value,
+      message: errorUtil.toString(message)
+    });
+  }
+  get minValue() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxValue() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+}
+ZodBigInt.create = (params) => {
+  return new ZodBigInt({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodBigInt,
+    coerce: params?.coerce ?? false,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodBoolean extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = Boolean(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.boolean) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.boolean,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodBoolean.create = (params) => {
+  return new ZodBoolean({
+    typeName: ZodFirstPartyTypeKind.ZodBoolean,
+    coerce: params?.coerce || false,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodDate extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = new Date(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.date) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.date,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    if (Number.isNaN(input.data.getTime())) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_date
+      });
+      return INVALID;
+    }
+    const status = new ParseStatus;
+    let ctx = undefined;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        if (input.data.getTime() < check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            message: check.message,
+            inclusive: true,
+            exact: false,
+            minimum: check.value,
+            type: "date"
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        if (input.data.getTime() > check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            message: check.message,
+            inclusive: true,
+            exact: false,
+            maximum: check.value,
+            type: "date"
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return {
+      status: status.value,
+      value: new Date(input.data.getTime())
+    };
+  }
+  _addCheck(check) {
+    return new ZodDate({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  min(minDate, message) {
+    return this._addCheck({
+      kind: "min",
+      value: minDate.getTime(),
+      message: errorUtil.toString(message)
+    });
+  }
+  max(maxDate, message) {
+    return this._addCheck({
+      kind: "max",
+      value: maxDate.getTime(),
+      message: errorUtil.toString(message)
+    });
+  }
+  get minDate() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min != null ? new Date(min) : null;
+  }
+  get maxDate() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max != null ? new Date(max) : null;
+  }
+}
+ZodDate.create = (params) => {
+  return new ZodDate({
+    checks: [],
+    coerce: params?.coerce || false,
+    typeName: ZodFirstPartyTypeKind.ZodDate,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodSymbol extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.symbol) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.symbol,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodSymbol.create = (params) => {
+  return new ZodSymbol({
+    typeName: ZodFirstPartyTypeKind.ZodSymbol,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodUndefined extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.undefined) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.undefined,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodUndefined.create = (params) => {
+  return new ZodUndefined({
+    typeName: ZodFirstPartyTypeKind.ZodUndefined,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNull extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.null) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.null,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodNull.create = (params) => {
+  return new ZodNull({
+    typeName: ZodFirstPartyTypeKind.ZodNull,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodAny extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._any = true;
+  }
+  _parse(input) {
+    return OK(input.data);
+  }
+}
+ZodAny.create = (params) => {
+  return new ZodAny({
+    typeName: ZodFirstPartyTypeKind.ZodAny,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodUnknown extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._unknown = true;
+  }
+  _parse(input) {
+    return OK(input.data);
+  }
+}
+ZodUnknown.create = (params) => {
+  return new ZodUnknown({
+    typeName: ZodFirstPartyTypeKind.ZodUnknown,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNever extends ZodType {
+  _parse(input) {
+    const ctx = this._getOrReturnCtx(input);
+    addIssueToContext(ctx, {
+      code: ZodIssueCode.invalid_type,
+      expected: ZodParsedType.never,
+      received: ctx.parsedType
+    });
+    return INVALID;
+  }
+}
+ZodNever.create = (params) => {
+  return new ZodNever({
+    typeName: ZodFirstPartyTypeKind.ZodNever,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodVoid extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.undefined) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.void,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodVoid.create = (params) => {
+  return new ZodVoid({
+    typeName: ZodFirstPartyTypeKind.ZodVoid,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodArray extends ZodType {
+  _parse(input) {
+    const { ctx, status } = this._processInputParams(input);
+    const def = this._def;
+    if (ctx.parsedType !== ZodParsedType.array) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.array,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    if (def.exactLength !== null) {
+      const tooBig = ctx.data.length > def.exactLength.value;
+      const tooSmall = ctx.data.length < def.exactLength.value;
+      if (tooBig || tooSmall) {
+        addIssueToContext(ctx, {
+          code: tooBig ? ZodIssueCode.too_big : ZodIssueCode.too_small,
+          minimum: tooSmall ? def.exactLength.value : undefined,
+          maximum: tooBig ? def.exactLength.value : undefined,
+          type: "array",
+          inclusive: true,
+          exact: true,
+          message: def.exactLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.minLength !== null) {
+      if (ctx.data.length < def.minLength.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_small,
+          minimum: def.minLength.value,
+          type: "array",
+          inclusive: true,
+          exact: false,
+          message: def.minLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.maxLength !== null) {
+      if (ctx.data.length > def.maxLength.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_big,
+          maximum: def.maxLength.value,
+          type: "array",
+          inclusive: true,
+          exact: false,
+          message: def.maxLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (ctx.common.async) {
+      return Promise.all([...ctx.data].map((item, i) => {
+        return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+      })).then((result) => {
+        return ParseStatus.mergeArray(status, result);
+      });
+    }
+    const result = [...ctx.data].map((item, i) => {
+      return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+    });
+    return ParseStatus.mergeArray(status, result);
+  }
+  get element() {
+    return this._def.type;
+  }
+  min(minLength, message) {
+    return new ZodArray({
+      ...this._def,
+      minLength: { value: minLength, message: errorUtil.toString(message) }
+    });
+  }
+  max(maxLength, message) {
+    return new ZodArray({
+      ...this._def,
+      maxLength: { value: maxLength, message: errorUtil.toString(message) }
+    });
+  }
+  length(len, message) {
+    return new ZodArray({
+      ...this._def,
+      exactLength: { value: len, message: errorUtil.toString(message) }
+    });
+  }
+  nonempty(message) {
+    return this.min(1, message);
+  }
+}
+ZodArray.create = (schema, params) => {
+  return new ZodArray({
+    type: schema,
+    minLength: null,
+    maxLength: null,
+    exactLength: null,
+    typeName: ZodFirstPartyTypeKind.ZodArray,
+    ...processCreateParams(params)
+  });
+};
 function deepPartialify(schema) {
   if (schema instanceof ZodObject) {
     const newShape = {};
@@ -2678,6 +3941,452 @@ function deepPartialify(schema) {
     return ZodTuple.create(schema.items.map((item) => deepPartialify(item)));
   } else {
     return schema;
+  }
+}
+
+class ZodObject extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._cached = null;
+    this.nonstrict = this.passthrough;
+    this.augment = this.extend;
+  }
+  _getCached() {
+    if (this._cached !== null)
+      return this._cached;
+    const shape = this._def.shape();
+    const keys = util.objectKeys(shape);
+    this._cached = { shape, keys };
+    return this._cached;
+  }
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.object) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const { status, ctx } = this._processInputParams(input);
+    const { shape, keys: shapeKeys } = this._getCached();
+    const extraKeys = [];
+    if (!(this._def.catchall instanceof ZodNever && this._def.unknownKeys === "strip")) {
+      for (const key in ctx.data) {
+        if (!shapeKeys.includes(key)) {
+          extraKeys.push(key);
+        }
+      }
+    }
+    const pairs = [];
+    for (const key of shapeKeys) {
+      const keyValidator = shape[key];
+      const value = ctx.data[key];
+      pairs.push({
+        key: { status: "valid", value: key },
+        value: keyValidator._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
+        alwaysSet: key in ctx.data
+      });
+    }
+    if (this._def.catchall instanceof ZodNever) {
+      const unknownKeys = this._def.unknownKeys;
+      if (unknownKeys === "passthrough") {
+        for (const key of extraKeys) {
+          pairs.push({
+            key: { status: "valid", value: key },
+            value: { status: "valid", value: ctx.data[key] }
+          });
+        }
+      } else if (unknownKeys === "strict") {
+        if (extraKeys.length > 0) {
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.unrecognized_keys,
+            keys: extraKeys
+          });
+          status.dirty();
+        }
+      } else if (unknownKeys === "strip") {} else {
+        throw new Error(`Internal ZodObject error: invalid unknownKeys value.`);
+      }
+    } else {
+      const catchall = this._def.catchall;
+      for (const key of extraKeys) {
+        const value = ctx.data[key];
+        pairs.push({
+          key: { status: "valid", value: key },
+          value: catchall._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
+          alwaysSet: key in ctx.data
+        });
+      }
+    }
+    if (ctx.common.async) {
+      return Promise.resolve().then(async () => {
+        const syncPairs = [];
+        for (const pair of pairs) {
+          const key = await pair.key;
+          const value = await pair.value;
+          syncPairs.push({
+            key,
+            value,
+            alwaysSet: pair.alwaysSet
+          });
+        }
+        return syncPairs;
+      }).then((syncPairs) => {
+        return ParseStatus.mergeObjectSync(status, syncPairs);
+      });
+    } else {
+      return ParseStatus.mergeObjectSync(status, pairs);
+    }
+  }
+  get shape() {
+    return this._def.shape();
+  }
+  strict(message) {
+    errorUtil.errToObj;
+    return new ZodObject({
+      ...this._def,
+      unknownKeys: "strict",
+      ...message !== undefined ? {
+        errorMap: (issue, ctx) => {
+          const defaultError = this._def.errorMap?.(issue, ctx).message ?? ctx.defaultError;
+          if (issue.code === "unrecognized_keys")
+            return {
+              message: errorUtil.errToObj(message).message ?? defaultError
+            };
+          return {
+            message: defaultError
+          };
+        }
+      } : {}
+    });
+  }
+  strip() {
+    return new ZodObject({
+      ...this._def,
+      unknownKeys: "strip"
+    });
+  }
+  passthrough() {
+    return new ZodObject({
+      ...this._def,
+      unknownKeys: "passthrough"
+    });
+  }
+  extend(augmentation) {
+    return new ZodObject({
+      ...this._def,
+      shape: () => ({
+        ...this._def.shape(),
+        ...augmentation
+      })
+    });
+  }
+  merge(merging) {
+    const merged = new ZodObject({
+      unknownKeys: merging._def.unknownKeys,
+      catchall: merging._def.catchall,
+      shape: () => ({
+        ...this._def.shape(),
+        ...merging._def.shape()
+      }),
+      typeName: ZodFirstPartyTypeKind.ZodObject
+    });
+    return merged;
+  }
+  setKey(key, schema) {
+    return this.augment({ [key]: schema });
+  }
+  catchall(index) {
+    return new ZodObject({
+      ...this._def,
+      catchall: index
+    });
+  }
+  pick(mask) {
+    const shape = {};
+    for (const key of util.objectKeys(mask)) {
+      if (mask[key] && this.shape[key]) {
+        shape[key] = this.shape[key];
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => shape
+    });
+  }
+  omit(mask) {
+    const shape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      if (!mask[key]) {
+        shape[key] = this.shape[key];
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => shape
+    });
+  }
+  deepPartial() {
+    return deepPartialify(this);
+  }
+  partial(mask) {
+    const newShape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      const fieldSchema = this.shape[key];
+      if (mask && !mask[key]) {
+        newShape[key] = fieldSchema;
+      } else {
+        newShape[key] = fieldSchema.optional();
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => newShape
+    });
+  }
+  required(mask) {
+    const newShape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      if (mask && !mask[key]) {
+        newShape[key] = this.shape[key];
+      } else {
+        const fieldSchema = this.shape[key];
+        let newField = fieldSchema;
+        while (newField instanceof ZodOptional) {
+          newField = newField._def.innerType;
+        }
+        newShape[key] = newField;
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => newShape
+    });
+  }
+  keyof() {
+    return createZodEnum(util.objectKeys(this.shape));
+  }
+}
+ZodObject.create = (shape, params) => {
+  return new ZodObject({
+    shape: () => shape,
+    unknownKeys: "strip",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+ZodObject.strictCreate = (shape, params) => {
+  return new ZodObject({
+    shape: () => shape,
+    unknownKeys: "strict",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+ZodObject.lazycreate = (shape, params) => {
+  return new ZodObject({
+    shape,
+    unknownKeys: "strip",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodUnion extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const options = this._def.options;
+    function handleResults(results) {
+      for (const result of results) {
+        if (result.result.status === "valid") {
+          return result.result;
+        }
+      }
+      for (const result of results) {
+        if (result.result.status === "dirty") {
+          ctx.common.issues.push(...result.ctx.common.issues);
+          return result.result;
+        }
+      }
+      const unionErrors = results.map((result) => new ZodError(result.ctx.common.issues));
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union,
+        unionErrors
+      });
+      return INVALID;
+    }
+    if (ctx.common.async) {
+      return Promise.all(options.map(async (option) => {
+        const childCtx = {
+          ...ctx,
+          common: {
+            ...ctx.common,
+            issues: []
+          },
+          parent: null
+        };
+        return {
+          result: await option._parseAsync({
+            data: ctx.data,
+            path: ctx.path,
+            parent: childCtx
+          }),
+          ctx: childCtx
+        };
+      })).then(handleResults);
+    } else {
+      let dirty = undefined;
+      const issues = [];
+      for (const option of options) {
+        const childCtx = {
+          ...ctx,
+          common: {
+            ...ctx.common,
+            issues: []
+          },
+          parent: null
+        };
+        const result = option._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: childCtx
+        });
+        if (result.status === "valid") {
+          return result;
+        } else if (result.status === "dirty" && !dirty) {
+          dirty = { result, ctx: childCtx };
+        }
+        if (childCtx.common.issues.length) {
+          issues.push(childCtx.common.issues);
+        }
+      }
+      if (dirty) {
+        ctx.common.issues.push(...dirty.ctx.common.issues);
+        return dirty.result;
+      }
+      const unionErrors = issues.map((issues) => new ZodError(issues));
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union,
+        unionErrors
+      });
+      return INVALID;
+    }
+  }
+  get options() {
+    return this._def.options;
+  }
+}
+ZodUnion.create = (types, params) => {
+  return new ZodUnion({
+    options: types,
+    typeName: ZodFirstPartyTypeKind.ZodUnion,
+    ...processCreateParams(params)
+  });
+};
+var getDiscriminator = (type) => {
+  if (type instanceof ZodLazy) {
+    return getDiscriminator(type.schema);
+  } else if (type instanceof ZodEffects) {
+    return getDiscriminator(type.innerType());
+  } else if (type instanceof ZodLiteral) {
+    return [type.value];
+  } else if (type instanceof ZodEnum) {
+    return type.options;
+  } else if (type instanceof ZodNativeEnum) {
+    return util.objectValues(type.enum);
+  } else if (type instanceof ZodDefault) {
+    return getDiscriminator(type._def.innerType);
+  } else if (type instanceof ZodUndefined) {
+    return [undefined];
+  } else if (type instanceof ZodNull) {
+    return [null];
+  } else if (type instanceof ZodOptional) {
+    return [undefined, ...getDiscriminator(type.unwrap())];
+  } else if (type instanceof ZodNullable) {
+    return [null, ...getDiscriminator(type.unwrap())];
+  } else if (type instanceof ZodBranded) {
+    return getDiscriminator(type.unwrap());
+  } else if (type instanceof ZodReadonly) {
+    return getDiscriminator(type.unwrap());
+  } else if (type instanceof ZodCatch) {
+    return getDiscriminator(type._def.innerType);
+  } else {
+    return [];
+  }
+};
+
+class ZodDiscriminatedUnion extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.object) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const discriminator = this.discriminator;
+    const discriminatorValue = ctx.data[discriminator];
+    const option = this.optionsMap.get(discriminatorValue);
+    if (!option) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union_discriminator,
+        options: Array.from(this.optionsMap.keys()),
+        path: [discriminator]
+      });
+      return INVALID;
+    }
+    if (ctx.common.async) {
+      return option._parseAsync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+    } else {
+      return option._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+    }
+  }
+  get discriminator() {
+    return this._def.discriminator;
+  }
+  get options() {
+    return this._def.options;
+  }
+  get optionsMap() {
+    return this._def.optionsMap;
+  }
+  static create(discriminator, options, params) {
+    const optionsMap = new Map;
+    for (const type of options) {
+      const discriminatorValues = getDiscriminator(type.shape[discriminator]);
+      if (!discriminatorValues.length) {
+        throw new Error(`A discriminator value for key \`${discriminator}\` could not be extracted from all schema options`);
+      }
+      for (const value of discriminatorValues) {
+        if (optionsMap.has(value)) {
+          throw new Error(`Discriminator property ${String(discriminator)} has duplicate value ${String(value)}`);
+        }
+        optionsMap.set(value, type);
+      }
+    }
+    return new ZodDiscriminatedUnion({
+      typeName: ZodFirstPartyTypeKind.ZodDiscriminatedUnion,
+      discriminator,
+      options,
+      optionsMap,
+      ...processCreateParams(params)
+    });
   }
 }
 function mergeValues(a, b) {
@@ -2718,2027 +4427,214 @@ function mergeValues(a, b) {
     return { valid: false };
   }
 }
-function createZodEnum(values, params) {
-  return new ZodEnum({
-    values,
-    typeName: ZodFirstPartyTypeKind.ZodEnum,
-    ...processCreateParams(params)
-  });
-}
-var handleResult = (ctx, result) => {
-  if (isValid(result)) {
-    return { success: true, data: result.value };
-  } else {
-    if (!ctx.common.issues.length) {
-      throw new Error("Validation failed but no issues detected.");
-    }
-    return {
-      success: false,
-      get error() {
-        if (this._error)
-          return this._error;
-        const error = new ZodError(ctx.common.issues);
-        this._error = error;
-        return this._error;
+
+class ZodIntersection extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    const handleParsed = (parsedLeft, parsedRight) => {
+      if (isAborted(parsedLeft) || isAborted(parsedRight)) {
+        return INVALID;
       }
-    };
-  }
-}, cuidRegex, cuid2Regex, ulidRegex, uuidRegex, nanoidRegex, jwtRegex, durationRegex, emailRegex, _emojiRegex = `^(\\p{Extended_Pictographic}|\\p{Emoji_Component})+$`, emojiRegex, ipv4Regex, ipv4CidrRegex, ipv6Regex, ipv6CidrRegex, base64Regex, base64urlRegex, dateRegexSource = `((\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|(02)-(0[1-9]|1\\d|2[0-8])))`, dateRegex, ZodString, ZodNumber, ZodBigInt, ZodBoolean, ZodDate, ZodSymbol, ZodUndefined, ZodNull, ZodAny, ZodUnknown, ZodNever, ZodVoid, ZodArray, ZodObject, ZodUnion, getDiscriminator = (type) => {
-  if (type instanceof ZodLazy) {
-    return getDiscriminator(type.schema);
-  } else if (type instanceof ZodEffects) {
-    return getDiscriminator(type.innerType());
-  } else if (type instanceof ZodLiteral) {
-    return [type.value];
-  } else if (type instanceof ZodEnum) {
-    return type.options;
-  } else if (type instanceof ZodNativeEnum) {
-    return util.objectValues(type.enum);
-  } else if (type instanceof ZodDefault) {
-    return getDiscriminator(type._def.innerType);
-  } else if (type instanceof ZodUndefined) {
-    return [undefined];
-  } else if (type instanceof ZodNull) {
-    return [null];
-  } else if (type instanceof ZodOptional) {
-    return [undefined, ...getDiscriminator(type.unwrap())];
-  } else if (type instanceof ZodNullable) {
-    return [null, ...getDiscriminator(type.unwrap())];
-  } else if (type instanceof ZodBranded) {
-    return getDiscriminator(type.unwrap());
-  } else if (type instanceof ZodReadonly) {
-    return getDiscriminator(type.unwrap());
-  } else if (type instanceof ZodCatch) {
-    return getDiscriminator(type._def.innerType);
-  } else {
-    return [];
-  }
-}, ZodDiscriminatedUnion, ZodIntersection, ZodTuple, ZodRecord, ZodMap, ZodSet, ZodFunction, ZodLazy, ZodLiteral, ZodEnum, ZodNativeEnum, ZodPromise, ZodEffects, ZodOptional, ZodNullable, ZodDefault, ZodCatch, ZodNaN, BRAND, ZodBranded, ZodPipeline, ZodReadonly, late, ZodFirstPartyTypeKind, stringType, numberType, nanType, bigIntType, booleanType, dateType, symbolType, undefinedType, nullType, anyType, unknownType, neverType, voidType, arrayType, objectType, strictObjectType, unionType, discriminatedUnionType, intersectionType, tupleType, recordType, mapType, setType, functionType, lazyType, literalType, enumType, nativeEnumType, promiseType, effectsType, optionalType, nullableType, preprocessType, pipelineType;
-var init_types = __esm(() => {
-  init_ZodError();
-  init_errors();
-  init_errorUtil();
-  init_parseUtil();
-  init_util();
-  cuidRegex = /^c[^\s-]{8,}$/i;
-  cuid2Regex = /^[0-9a-z]+$/;
-  ulidRegex = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
-  uuidRegex = /^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$/i;
-  nanoidRegex = /^[a-z0-9_-]{21}$/i;
-  jwtRegex = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]*$/;
-  durationRegex = /^[-+]?P(?!$)(?:(?:[-+]?\d+Y)|(?:[-+]?\d+[.,]\d+Y$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:(?:[-+]?\d+W)|(?:[-+]?\d+[.,]\d+W$))?(?:(?:[-+]?\d+D)|(?:[-+]?\d+[.,]\d+D$))?(?:T(?=[\d+-])(?:(?:[-+]?\d+H)|(?:[-+]?\d+[.,]\d+H$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:[-+]?\d+(?:[.,]\d+)?S)?)??$/;
-  emailRegex = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
-  ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
-  ipv4CidrRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/(3[0-2]|[12]?[0-9])$/;
-  ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$/;
-  ipv6CidrRegex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
-  base64Regex = /^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$/;
-  base64urlRegex = /^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$/;
-  dateRegex = new RegExp(`^${dateRegexSource}$`);
-  ZodString = class ZodString extends ZodType {
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = String(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.string) {
-        const ctx = this._getOrReturnCtx(input);
+      const merged = mergeValues(parsedLeft.value, parsedRight.value);
+      if (!merged.valid) {
         addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.string,
-          received: ctx.parsedType
+          code: ZodIssueCode.invalid_intersection_types
         });
         return INVALID;
       }
-      const status = new ParseStatus;
-      let ctx = undefined;
-      for (const check of this._def.checks) {
-        if (check.kind === "min") {
-          if (input.data.length < check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              minimum: check.value,
-              type: "string",
-              inclusive: true,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          if (input.data.length > check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              maximum: check.value,
-              type: "string",
-              inclusive: true,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "length") {
-          const tooBig = input.data.length > check.value;
-          const tooSmall = input.data.length < check.value;
-          if (tooBig || tooSmall) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            if (tooBig) {
-              addIssueToContext(ctx, {
-                code: ZodIssueCode.too_big,
-                maximum: check.value,
-                type: "string",
-                inclusive: true,
-                exact: true,
-                message: check.message
-              });
-            } else if (tooSmall) {
-              addIssueToContext(ctx, {
-                code: ZodIssueCode.too_small,
-                minimum: check.value,
-                type: "string",
-                inclusive: true,
-                exact: true,
-                message: check.message
-              });
-            }
-            status.dirty();
-          }
-        } else if (check.kind === "email") {
-          if (!emailRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "email",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "emoji") {
-          if (!emojiRegex) {
-            emojiRegex = new RegExp(_emojiRegex, "u");
-          }
-          if (!emojiRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "emoji",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "uuid") {
-          if (!uuidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "uuid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "nanoid") {
-          if (!nanoidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "nanoid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "cuid") {
-          if (!cuidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "cuid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "cuid2") {
-          if (!cuid2Regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "cuid2",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "ulid") {
-          if (!ulidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "ulid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "url") {
-          try {
-            new URL(input.data);
-          } catch {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "url",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "regex") {
-          check.regex.lastIndex = 0;
-          const testResult = check.regex.test(input.data);
-          if (!testResult) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "regex",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "trim") {
-          input.data = input.data.trim();
-        } else if (check.kind === "includes") {
-          if (!input.data.includes(check.value, check.position)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: { includes: check.value, position: check.position },
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "toLowerCase") {
-          input.data = input.data.toLowerCase();
-        } else if (check.kind === "toUpperCase") {
-          input.data = input.data.toUpperCase();
-        } else if (check.kind === "startsWith") {
-          if (!input.data.startsWith(check.value)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: { startsWith: check.value },
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "endsWith") {
-          if (!input.data.endsWith(check.value)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: { endsWith: check.value },
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "datetime") {
-          const regex = datetimeRegex(check);
-          if (!regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: "datetime",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "date") {
-          const regex = dateRegex;
-          if (!regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: "date",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "time") {
-          const regex = timeRegex(check);
-          if (!regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: "time",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "duration") {
-          if (!durationRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "duration",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "ip") {
-          if (!isValidIP(input.data, check.version)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "ip",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "jwt") {
-          if (!isValidJWT(input.data, check.alg)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "jwt",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "cidr") {
-          if (!isValidCidr(input.data, check.version)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "cidr",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "base64") {
-          if (!base64Regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "base64",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "base64url") {
-          if (!base64urlRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "base64url",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return { status: status.value, value: input.data };
-    }
-    _regex(regex, validation, message) {
-      return this.refinement((data) => regex.test(data), {
-        validation,
-        code: ZodIssueCode.invalid_string,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    _addCheck(check) {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    email(message) {
-      return this._addCheck({ kind: "email", ...errorUtil.errToObj(message) });
-    }
-    url(message) {
-      return this._addCheck({ kind: "url", ...errorUtil.errToObj(message) });
-    }
-    emoji(message) {
-      return this._addCheck({ kind: "emoji", ...errorUtil.errToObj(message) });
-    }
-    uuid(message) {
-      return this._addCheck({ kind: "uuid", ...errorUtil.errToObj(message) });
-    }
-    nanoid(message) {
-      return this._addCheck({ kind: "nanoid", ...errorUtil.errToObj(message) });
-    }
-    cuid(message) {
-      return this._addCheck({ kind: "cuid", ...errorUtil.errToObj(message) });
-    }
-    cuid2(message) {
-      return this._addCheck({ kind: "cuid2", ...errorUtil.errToObj(message) });
-    }
-    ulid(message) {
-      return this._addCheck({ kind: "ulid", ...errorUtil.errToObj(message) });
-    }
-    base64(message) {
-      return this._addCheck({ kind: "base64", ...errorUtil.errToObj(message) });
-    }
-    base64url(message) {
-      return this._addCheck({
-        kind: "base64url",
-        ...errorUtil.errToObj(message)
-      });
-    }
-    jwt(options) {
-      return this._addCheck({ kind: "jwt", ...errorUtil.errToObj(options) });
-    }
-    ip(options) {
-      return this._addCheck({ kind: "ip", ...errorUtil.errToObj(options) });
-    }
-    cidr(options) {
-      return this._addCheck({ kind: "cidr", ...errorUtil.errToObj(options) });
-    }
-    datetime(options) {
-      if (typeof options === "string") {
-        return this._addCheck({
-          kind: "datetime",
-          precision: null,
-          offset: false,
-          local: false,
-          message: options
-        });
-      }
-      return this._addCheck({
-        kind: "datetime",
-        precision: typeof options?.precision === "undefined" ? null : options?.precision,
-        offset: options?.offset ?? false,
-        local: options?.local ?? false,
-        ...errorUtil.errToObj(options?.message)
-      });
-    }
-    date(message) {
-      return this._addCheck({ kind: "date", message });
-    }
-    time(options) {
-      if (typeof options === "string") {
-        return this._addCheck({
-          kind: "time",
-          precision: null,
-          message: options
-        });
-      }
-      return this._addCheck({
-        kind: "time",
-        precision: typeof options?.precision === "undefined" ? null : options?.precision,
-        ...errorUtil.errToObj(options?.message)
-      });
-    }
-    duration(message) {
-      return this._addCheck({ kind: "duration", ...errorUtil.errToObj(message) });
-    }
-    regex(regex, message) {
-      return this._addCheck({
-        kind: "regex",
-        regex,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    includes(value, options) {
-      return this._addCheck({
-        kind: "includes",
-        value,
-        position: options?.position,
-        ...errorUtil.errToObj(options?.message)
-      });
-    }
-    startsWith(value, message) {
-      return this._addCheck({
-        kind: "startsWith",
-        value,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    endsWith(value, message) {
-      return this._addCheck({
-        kind: "endsWith",
-        value,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    min(minLength, message) {
-      return this._addCheck({
-        kind: "min",
-        value: minLength,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    max(maxLength, message) {
-      return this._addCheck({
-        kind: "max",
-        value: maxLength,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    length(len, message) {
-      return this._addCheck({
-        kind: "length",
-        value: len,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    nonempty(message) {
-      return this.min(1, errorUtil.errToObj(message));
-    }
-    trim() {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, { kind: "trim" }]
-      });
-    }
-    toLowerCase() {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, { kind: "toLowerCase" }]
-      });
-    }
-    toUpperCase() {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, { kind: "toUpperCase" }]
-      });
-    }
-    get isDatetime() {
-      return !!this._def.checks.find((ch) => ch.kind === "datetime");
-    }
-    get isDate() {
-      return !!this._def.checks.find((ch) => ch.kind === "date");
-    }
-    get isTime() {
-      return !!this._def.checks.find((ch) => ch.kind === "time");
-    }
-    get isDuration() {
-      return !!this._def.checks.find((ch) => ch.kind === "duration");
-    }
-    get isEmail() {
-      return !!this._def.checks.find((ch) => ch.kind === "email");
-    }
-    get isURL() {
-      return !!this._def.checks.find((ch) => ch.kind === "url");
-    }
-    get isEmoji() {
-      return !!this._def.checks.find((ch) => ch.kind === "emoji");
-    }
-    get isUUID() {
-      return !!this._def.checks.find((ch) => ch.kind === "uuid");
-    }
-    get isNANOID() {
-      return !!this._def.checks.find((ch) => ch.kind === "nanoid");
-    }
-    get isCUID() {
-      return !!this._def.checks.find((ch) => ch.kind === "cuid");
-    }
-    get isCUID2() {
-      return !!this._def.checks.find((ch) => ch.kind === "cuid2");
-    }
-    get isULID() {
-      return !!this._def.checks.find((ch) => ch.kind === "ulid");
-    }
-    get isIP() {
-      return !!this._def.checks.find((ch) => ch.kind === "ip");
-    }
-    get isCIDR() {
-      return !!this._def.checks.find((ch) => ch.kind === "cidr");
-    }
-    get isBase64() {
-      return !!this._def.checks.find((ch) => ch.kind === "base64");
-    }
-    get isBase64url() {
-      return !!this._def.checks.find((ch) => ch.kind === "base64url");
-    }
-    get minLength() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min;
-    }
-    get maxLength() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max;
-    }
-  };
-  ZodString.create = (params) => {
-    return new ZodString({
-      checks: [],
-      typeName: ZodFirstPartyTypeKind.ZodString,
-      coerce: params?.coerce ?? false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNumber = class ZodNumber extends ZodType {
-    constructor() {
-      super(...arguments);
-      this.min = this.gte;
-      this.max = this.lte;
-      this.step = this.multipleOf;
-    }
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = Number(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.number) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.number,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      let ctx = undefined;
-      const status = new ParseStatus;
-      for (const check of this._def.checks) {
-        if (check.kind === "int") {
-          if (!util.isInteger(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_type,
-              expected: "integer",
-              received: "float",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "min") {
-          const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
-          if (tooSmall) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              minimum: check.value,
-              type: "number",
-              inclusive: check.inclusive,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
-          if (tooBig) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              maximum: check.value,
-              type: "number",
-              inclusive: check.inclusive,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "multipleOf") {
-          if (floatSafeRemainder(input.data, check.value) !== 0) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.not_multiple_of,
-              multipleOf: check.value,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "finite") {
-          if (!Number.isFinite(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.not_finite,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return { status: status.value, value: input.data };
-    }
-    gte(value, message) {
-      return this.setLimit("min", value, true, errorUtil.toString(message));
-    }
-    gt(value, message) {
-      return this.setLimit("min", value, false, errorUtil.toString(message));
-    }
-    lte(value, message) {
-      return this.setLimit("max", value, true, errorUtil.toString(message));
-    }
-    lt(value, message) {
-      return this.setLimit("max", value, false, errorUtil.toString(message));
-    }
-    setLimit(kind, value, inclusive, message) {
-      return new ZodNumber({
-        ...this._def,
-        checks: [
-          ...this._def.checks,
-          {
-            kind,
-            value,
-            inclusive,
-            message: errorUtil.toString(message)
-          }
-        ]
-      });
-    }
-    _addCheck(check) {
-      return new ZodNumber({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    int(message) {
-      return this._addCheck({
-        kind: "int",
-        message: errorUtil.toString(message)
-      });
-    }
-    positive(message) {
-      return this._addCheck({
-        kind: "min",
-        value: 0,
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    negative(message) {
-      return this._addCheck({
-        kind: "max",
-        value: 0,
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonpositive(message) {
-      return this._addCheck({
-        kind: "max",
-        value: 0,
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonnegative(message) {
-      return this._addCheck({
-        kind: "min",
-        value: 0,
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    multipleOf(value, message) {
-      return this._addCheck({
-        kind: "multipleOf",
-        value,
-        message: errorUtil.toString(message)
-      });
-    }
-    finite(message) {
-      return this._addCheck({
-        kind: "finite",
-        message: errorUtil.toString(message)
-      });
-    }
-    safe(message) {
-      return this._addCheck({
-        kind: "min",
-        inclusive: true,
-        value: Number.MIN_SAFE_INTEGER,
-        message: errorUtil.toString(message)
-      })._addCheck({
-        kind: "max",
-        inclusive: true,
-        value: Number.MAX_SAFE_INTEGER,
-        message: errorUtil.toString(message)
-      });
-    }
-    get minValue() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min;
-    }
-    get maxValue() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max;
-    }
-    get isInt() {
-      return !!this._def.checks.find((ch) => ch.kind === "int" || ch.kind === "multipleOf" && util.isInteger(ch.value));
-    }
-    get isFinite() {
-      let max = null;
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "finite" || ch.kind === "int" || ch.kind === "multipleOf") {
-          return true;
-        } else if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        } else if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return Number.isFinite(min) && Number.isFinite(max);
-    }
-  };
-  ZodNumber.create = (params) => {
-    return new ZodNumber({
-      checks: [],
-      typeName: ZodFirstPartyTypeKind.ZodNumber,
-      coerce: params?.coerce || false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodBigInt = class ZodBigInt extends ZodType {
-    constructor() {
-      super(...arguments);
-      this.min = this.gte;
-      this.max = this.lte;
-    }
-    _parse(input) {
-      if (this._def.coerce) {
-        try {
-          input.data = BigInt(input.data);
-        } catch {
-          return this._getInvalidInput(input);
-        }
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.bigint) {
-        return this._getInvalidInput(input);
-      }
-      let ctx = undefined;
-      const status = new ParseStatus;
-      for (const check of this._def.checks) {
-        if (check.kind === "min") {
-          const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
-          if (tooSmall) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              type: "bigint",
-              minimum: check.value,
-              inclusive: check.inclusive,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
-          if (tooBig) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              type: "bigint",
-              maximum: check.value,
-              inclusive: check.inclusive,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "multipleOf") {
-          if (input.data % check.value !== BigInt(0)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.not_multiple_of,
-              multipleOf: check.value,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return { status: status.value, value: input.data };
-    }
-    _getInvalidInput(input) {
-      const ctx = this._getOrReturnCtx(input);
-      addIssueToContext(ctx, {
-        code: ZodIssueCode.invalid_type,
-        expected: ZodParsedType.bigint,
-        received: ctx.parsedType
-      });
-      return INVALID;
-    }
-    gte(value, message) {
-      return this.setLimit("min", value, true, errorUtil.toString(message));
-    }
-    gt(value, message) {
-      return this.setLimit("min", value, false, errorUtil.toString(message));
-    }
-    lte(value, message) {
-      return this.setLimit("max", value, true, errorUtil.toString(message));
-    }
-    lt(value, message) {
-      return this.setLimit("max", value, false, errorUtil.toString(message));
-    }
-    setLimit(kind, value, inclusive, message) {
-      return new ZodBigInt({
-        ...this._def,
-        checks: [
-          ...this._def.checks,
-          {
-            kind,
-            value,
-            inclusive,
-            message: errorUtil.toString(message)
-          }
-        ]
-      });
-    }
-    _addCheck(check) {
-      return new ZodBigInt({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    positive(message) {
-      return this._addCheck({
-        kind: "min",
-        value: BigInt(0),
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    negative(message) {
-      return this._addCheck({
-        kind: "max",
-        value: BigInt(0),
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonpositive(message) {
-      return this._addCheck({
-        kind: "max",
-        value: BigInt(0),
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonnegative(message) {
-      return this._addCheck({
-        kind: "min",
-        value: BigInt(0),
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    multipleOf(value, message) {
-      return this._addCheck({
-        kind: "multipleOf",
-        value,
-        message: errorUtil.toString(message)
-      });
-    }
-    get minValue() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min;
-    }
-    get maxValue() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max;
-    }
-  };
-  ZodBigInt.create = (params) => {
-    return new ZodBigInt({
-      checks: [],
-      typeName: ZodFirstPartyTypeKind.ZodBigInt,
-      coerce: params?.coerce ?? false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodBoolean = class ZodBoolean extends ZodType {
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = Boolean(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.boolean) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.boolean,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodBoolean.create = (params) => {
-    return new ZodBoolean({
-      typeName: ZodFirstPartyTypeKind.ZodBoolean,
-      coerce: params?.coerce || false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodDate = class ZodDate extends ZodType {
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = new Date(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.date) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.date,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      if (Number.isNaN(input.data.getTime())) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_date
-        });
-        return INVALID;
-      }
-      const status = new ParseStatus;
-      let ctx = undefined;
-      for (const check of this._def.checks) {
-        if (check.kind === "min") {
-          if (input.data.getTime() < check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              message: check.message,
-              inclusive: true,
-              exact: false,
-              minimum: check.value,
-              type: "date"
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          if (input.data.getTime() > check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              message: check.message,
-              inclusive: true,
-              exact: false,
-              maximum: check.value,
-              type: "date"
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return {
-        status: status.value,
-        value: new Date(input.data.getTime())
-      };
-    }
-    _addCheck(check) {
-      return new ZodDate({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    min(minDate, message) {
-      return this._addCheck({
-        kind: "min",
-        value: minDate.getTime(),
-        message: errorUtil.toString(message)
-      });
-    }
-    max(maxDate, message) {
-      return this._addCheck({
-        kind: "max",
-        value: maxDate.getTime(),
-        message: errorUtil.toString(message)
-      });
-    }
-    get minDate() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min != null ? new Date(min) : null;
-    }
-    get maxDate() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max != null ? new Date(max) : null;
-    }
-  };
-  ZodDate.create = (params) => {
-    return new ZodDate({
-      checks: [],
-      coerce: params?.coerce || false,
-      typeName: ZodFirstPartyTypeKind.ZodDate,
-      ...processCreateParams(params)
-    });
-  };
-  ZodSymbol = class ZodSymbol extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.symbol) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.symbol,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodSymbol.create = (params) => {
-    return new ZodSymbol({
-      typeName: ZodFirstPartyTypeKind.ZodSymbol,
-      ...processCreateParams(params)
-    });
-  };
-  ZodUndefined = class ZodUndefined extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.undefined) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.undefined,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodUndefined.create = (params) => {
-    return new ZodUndefined({
-      typeName: ZodFirstPartyTypeKind.ZodUndefined,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNull = class ZodNull extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.null) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.null,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodNull.create = (params) => {
-    return new ZodNull({
-      typeName: ZodFirstPartyTypeKind.ZodNull,
-      ...processCreateParams(params)
-    });
-  };
-  ZodAny = class ZodAny extends ZodType {
-    constructor() {
-      super(...arguments);
-      this._any = true;
-    }
-    _parse(input) {
-      return OK(input.data);
-    }
-  };
-  ZodAny.create = (params) => {
-    return new ZodAny({
-      typeName: ZodFirstPartyTypeKind.ZodAny,
-      ...processCreateParams(params)
-    });
-  };
-  ZodUnknown = class ZodUnknown extends ZodType {
-    constructor() {
-      super(...arguments);
-      this._unknown = true;
-    }
-    _parse(input) {
-      return OK(input.data);
-    }
-  };
-  ZodUnknown.create = (params) => {
-    return new ZodUnknown({
-      typeName: ZodFirstPartyTypeKind.ZodUnknown,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNever = class ZodNever extends ZodType {
-    _parse(input) {
-      const ctx = this._getOrReturnCtx(input);
-      addIssueToContext(ctx, {
-        code: ZodIssueCode.invalid_type,
-        expected: ZodParsedType.never,
-        received: ctx.parsedType
-      });
-      return INVALID;
-    }
-  };
-  ZodNever.create = (params) => {
-    return new ZodNever({
-      typeName: ZodFirstPartyTypeKind.ZodNever,
-      ...processCreateParams(params)
-    });
-  };
-  ZodVoid = class ZodVoid extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.undefined) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.void,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodVoid.create = (params) => {
-    return new ZodVoid({
-      typeName: ZodFirstPartyTypeKind.ZodVoid,
-      ...processCreateParams(params)
-    });
-  };
-  ZodArray = class ZodArray extends ZodType {
-    _parse(input) {
-      const { ctx, status } = this._processInputParams(input);
-      const def = this._def;
-      if (ctx.parsedType !== ZodParsedType.array) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.array,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      if (def.exactLength !== null) {
-        const tooBig = ctx.data.length > def.exactLength.value;
-        const tooSmall = ctx.data.length < def.exactLength.value;
-        if (tooBig || tooSmall) {
-          addIssueToContext(ctx, {
-            code: tooBig ? ZodIssueCode.too_big : ZodIssueCode.too_small,
-            minimum: tooSmall ? def.exactLength.value : undefined,
-            maximum: tooBig ? def.exactLength.value : undefined,
-            type: "array",
-            inclusive: true,
-            exact: true,
-            message: def.exactLength.message
-          });
-          status.dirty();
-        }
-      }
-      if (def.minLength !== null) {
-        if (ctx.data.length < def.minLength.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_small,
-            minimum: def.minLength.value,
-            type: "array",
-            inclusive: true,
-            exact: false,
-            message: def.minLength.message
-          });
-          status.dirty();
-        }
-      }
-      if (def.maxLength !== null) {
-        if (ctx.data.length > def.maxLength.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_big,
-            maximum: def.maxLength.value,
-            type: "array",
-            inclusive: true,
-            exact: false,
-            message: def.maxLength.message
-          });
-          status.dirty();
-        }
-      }
-      if (ctx.common.async) {
-        return Promise.all([...ctx.data].map((item, i) => {
-          return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
-        })).then((result) => {
-          return ParseStatus.mergeArray(status, result);
-        });
-      }
-      const result = [...ctx.data].map((item, i) => {
-        return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
-      });
-      return ParseStatus.mergeArray(status, result);
-    }
-    get element() {
-      return this._def.type;
-    }
-    min(minLength, message) {
-      return new ZodArray({
-        ...this._def,
-        minLength: { value: minLength, message: errorUtil.toString(message) }
-      });
-    }
-    max(maxLength, message) {
-      return new ZodArray({
-        ...this._def,
-        maxLength: { value: maxLength, message: errorUtil.toString(message) }
-      });
-    }
-    length(len, message) {
-      return new ZodArray({
-        ...this._def,
-        exactLength: { value: len, message: errorUtil.toString(message) }
-      });
-    }
-    nonempty(message) {
-      return this.min(1, message);
-    }
-  };
-  ZodArray.create = (schema, params) => {
-    return new ZodArray({
-      type: schema,
-      minLength: null,
-      maxLength: null,
-      exactLength: null,
-      typeName: ZodFirstPartyTypeKind.ZodArray,
-      ...processCreateParams(params)
-    });
-  };
-  ZodObject = class ZodObject extends ZodType {
-    constructor() {
-      super(...arguments);
-      this._cached = null;
-      this.nonstrict = this.passthrough;
-      this.augment = this.extend;
-    }
-    _getCached() {
-      if (this._cached !== null)
-        return this._cached;
-      const shape = this._def.shape();
-      const keys = util.objectKeys(shape);
-      this._cached = { shape, keys };
-      return this._cached;
-    }
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.object) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.object,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const { status, ctx } = this._processInputParams(input);
-      const { shape, keys: shapeKeys } = this._getCached();
-      const extraKeys = [];
-      if (!(this._def.catchall instanceof ZodNever && this._def.unknownKeys === "strip")) {
-        for (const key in ctx.data) {
-          if (!shapeKeys.includes(key)) {
-            extraKeys.push(key);
-          }
-        }
-      }
-      const pairs = [];
-      for (const key of shapeKeys) {
-        const keyValidator = shape[key];
-        const value = ctx.data[key];
-        pairs.push({
-          key: { status: "valid", value: key },
-          value: keyValidator._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
-          alwaysSet: key in ctx.data
-        });
-      }
-      if (this._def.catchall instanceof ZodNever) {
-        const unknownKeys = this._def.unknownKeys;
-        if (unknownKeys === "passthrough") {
-          for (const key of extraKeys) {
-            pairs.push({
-              key: { status: "valid", value: key },
-              value: { status: "valid", value: ctx.data[key] }
-            });
-          }
-        } else if (unknownKeys === "strict") {
-          if (extraKeys.length > 0) {
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.unrecognized_keys,
-              keys: extraKeys
-            });
-            status.dirty();
-          }
-        } else if (unknownKeys === "strip") {} else {
-          throw new Error(`Internal ZodObject error: invalid unknownKeys value.`);
-        }
-      } else {
-        const catchall = this._def.catchall;
-        for (const key of extraKeys) {
-          const value = ctx.data[key];
-          pairs.push({
-            key: { status: "valid", value: key },
-            value: catchall._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
-            alwaysSet: key in ctx.data
-          });
-        }
-      }
-      if (ctx.common.async) {
-        return Promise.resolve().then(async () => {
-          const syncPairs = [];
-          for (const pair of pairs) {
-            const key = await pair.key;
-            const value = await pair.value;
-            syncPairs.push({
-              key,
-              value,
-              alwaysSet: pair.alwaysSet
-            });
-          }
-          return syncPairs;
-        }).then((syncPairs) => {
-          return ParseStatus.mergeObjectSync(status, syncPairs);
-        });
-      } else {
-        return ParseStatus.mergeObjectSync(status, pairs);
-      }
-    }
-    get shape() {
-      return this._def.shape();
-    }
-    strict(message) {
-      errorUtil.errToObj;
-      return new ZodObject({
-        ...this._def,
-        unknownKeys: "strict",
-        ...message !== undefined ? {
-          errorMap: (issue, ctx) => {
-            const defaultError = this._def.errorMap?.(issue, ctx).message ?? ctx.defaultError;
-            if (issue.code === "unrecognized_keys")
-              return {
-                message: errorUtil.errToObj(message).message ?? defaultError
-              };
-            return {
-              message: defaultError
-            };
-          }
-        } : {}
-      });
-    }
-    strip() {
-      return new ZodObject({
-        ...this._def,
-        unknownKeys: "strip"
-      });
-    }
-    passthrough() {
-      return new ZodObject({
-        ...this._def,
-        unknownKeys: "passthrough"
-      });
-    }
-    extend(augmentation) {
-      return new ZodObject({
-        ...this._def,
-        shape: () => ({
-          ...this._def.shape(),
-          ...augmentation
-        })
-      });
-    }
-    merge(merging) {
-      const merged = new ZodObject({
-        unknownKeys: merging._def.unknownKeys,
-        catchall: merging._def.catchall,
-        shape: () => ({
-          ...this._def.shape(),
-          ...merging._def.shape()
-        }),
-        typeName: ZodFirstPartyTypeKind.ZodObject
-      });
-      return merged;
-    }
-    setKey(key, schema) {
-      return this.augment({ [key]: schema });
-    }
-    catchall(index) {
-      return new ZodObject({
-        ...this._def,
-        catchall: index
-      });
-    }
-    pick(mask) {
-      const shape = {};
-      for (const key of util.objectKeys(mask)) {
-        if (mask[key] && this.shape[key]) {
-          shape[key] = this.shape[key];
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => shape
-      });
-    }
-    omit(mask) {
-      const shape = {};
-      for (const key of util.objectKeys(this.shape)) {
-        if (!mask[key]) {
-          shape[key] = this.shape[key];
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => shape
-      });
-    }
-    deepPartial() {
-      return deepPartialify(this);
-    }
-    partial(mask) {
-      const newShape = {};
-      for (const key of util.objectKeys(this.shape)) {
-        const fieldSchema = this.shape[key];
-        if (mask && !mask[key]) {
-          newShape[key] = fieldSchema;
-        } else {
-          newShape[key] = fieldSchema.optional();
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => newShape
-      });
-    }
-    required(mask) {
-      const newShape = {};
-      for (const key of util.objectKeys(this.shape)) {
-        if (mask && !mask[key]) {
-          newShape[key] = this.shape[key];
-        } else {
-          const fieldSchema = this.shape[key];
-          let newField = fieldSchema;
-          while (newField instanceof ZodOptional) {
-            newField = newField._def.innerType;
-          }
-          newShape[key] = newField;
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => newShape
-      });
-    }
-    keyof() {
-      return createZodEnum(util.objectKeys(this.shape));
-    }
-  };
-  ZodObject.create = (shape, params) => {
-    return new ZodObject({
-      shape: () => shape,
-      unknownKeys: "strip",
-      catchall: ZodNever.create(),
-      typeName: ZodFirstPartyTypeKind.ZodObject,
-      ...processCreateParams(params)
-    });
-  };
-  ZodObject.strictCreate = (shape, params) => {
-    return new ZodObject({
-      shape: () => shape,
-      unknownKeys: "strict",
-      catchall: ZodNever.create(),
-      typeName: ZodFirstPartyTypeKind.ZodObject,
-      ...processCreateParams(params)
-    });
-  };
-  ZodObject.lazycreate = (shape, params) => {
-    return new ZodObject({
-      shape,
-      unknownKeys: "strip",
-      catchall: ZodNever.create(),
-      typeName: ZodFirstPartyTypeKind.ZodObject,
-      ...processCreateParams(params)
-    });
-  };
-  ZodUnion = class ZodUnion extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const options = this._def.options;
-      function handleResults(results) {
-        for (const result of results) {
-          if (result.result.status === "valid") {
-            return result.result;
-          }
-        }
-        for (const result of results) {
-          if (result.result.status === "dirty") {
-            ctx.common.issues.push(...result.ctx.common.issues);
-            return result.result;
-          }
-        }
-        const unionErrors = results.map((result) => new ZodError(result.ctx.common.issues));
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_union,
-          unionErrors
-        });
-        return INVALID;
-      }
-      if (ctx.common.async) {
-        return Promise.all(options.map(async (option) => {
-          const childCtx = {
-            ...ctx,
-            common: {
-              ...ctx.common,
-              issues: []
-            },
-            parent: null
-          };
-          return {
-            result: await option._parseAsync({
-              data: ctx.data,
-              path: ctx.path,
-              parent: childCtx
-            }),
-            ctx: childCtx
-          };
-        })).then(handleResults);
-      } else {
-        let dirty = undefined;
-        const issues = [];
-        for (const option of options) {
-          const childCtx = {
-            ...ctx,
-            common: {
-              ...ctx.common,
-              issues: []
-            },
-            parent: null
-          };
-          const result = option._parseSync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: childCtx
-          });
-          if (result.status === "valid") {
-            return result;
-          } else if (result.status === "dirty" && !dirty) {
-            dirty = { result, ctx: childCtx };
-          }
-          if (childCtx.common.issues.length) {
-            issues.push(childCtx.common.issues);
-          }
-        }
-        if (dirty) {
-          ctx.common.issues.push(...dirty.ctx.common.issues);
-          return dirty.result;
-        }
-        const unionErrors = issues.map((issues) => new ZodError(issues));
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_union,
-          unionErrors
-        });
-        return INVALID;
-      }
-    }
-    get options() {
-      return this._def.options;
-    }
-  };
-  ZodUnion.create = (types, params) => {
-    return new ZodUnion({
-      options: types,
-      typeName: ZodFirstPartyTypeKind.ZodUnion,
-      ...processCreateParams(params)
-    });
-  };
-  ZodDiscriminatedUnion = class ZodDiscriminatedUnion extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.object) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.object,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const discriminator = this.discriminator;
-      const discriminatorValue = ctx.data[discriminator];
-      const option = this.optionsMap.get(discriminatorValue);
-      if (!option) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_union_discriminator,
-          options: Array.from(this.optionsMap.keys()),
-          path: [discriminator]
-        });
-        return INVALID;
-      }
-      if (ctx.common.async) {
-        return option._parseAsync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        });
-      } else {
-        return option._parseSync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        });
-      }
-    }
-    get discriminator() {
-      return this._def.discriminator;
-    }
-    get options() {
-      return this._def.options;
-    }
-    get optionsMap() {
-      return this._def.optionsMap;
-    }
-    static create(discriminator, options, params) {
-      const optionsMap = new Map;
-      for (const type of options) {
-        const discriminatorValues = getDiscriminator(type.shape[discriminator]);
-        if (!discriminatorValues.length) {
-          throw new Error(`A discriminator value for key \`${discriminator}\` could not be extracted from all schema options`);
-        }
-        for (const value of discriminatorValues) {
-          if (optionsMap.has(value)) {
-            throw new Error(`Discriminator property ${String(discriminator)} has duplicate value ${String(value)}`);
-          }
-          optionsMap.set(value, type);
-        }
-      }
-      return new ZodDiscriminatedUnion({
-        typeName: ZodFirstPartyTypeKind.ZodDiscriminatedUnion,
-        discriminator,
-        options,
-        optionsMap,
-        ...processCreateParams(params)
-      });
-    }
-  };
-  ZodIntersection = class ZodIntersection extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      const handleParsed = (parsedLeft, parsedRight) => {
-        if (isAborted(parsedLeft) || isAborted(parsedRight)) {
-          return INVALID;
-        }
-        const merged = mergeValues(parsedLeft.value, parsedRight.value);
-        if (!merged.valid) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.invalid_intersection_types
-          });
-          return INVALID;
-        }
-        if (isDirty(parsedLeft) || isDirty(parsedRight)) {
-          status.dirty();
-        }
-        return { status: status.value, value: merged.data };
-      };
-      if (ctx.common.async) {
-        return Promise.all([
-          this._def.left._parseAsync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          }),
-          this._def.right._parseAsync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          })
-        ]).then(([left, right]) => handleParsed(left, right));
-      } else {
-        return handleParsed(this._def.left._parseSync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        }), this._def.right._parseSync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        }));
-      }
-    }
-  };
-  ZodIntersection.create = (left, right, params) => {
-    return new ZodIntersection({
-      left,
-      right,
-      typeName: ZodFirstPartyTypeKind.ZodIntersection,
-      ...processCreateParams(params)
-    });
-  };
-  ZodTuple = class ZodTuple extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.array) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.array,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      if (ctx.data.length < this._def.items.length) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.too_small,
-          minimum: this._def.items.length,
-          inclusive: true,
-          exact: false,
-          type: "array"
-        });
-        return INVALID;
-      }
-      const rest = this._def.rest;
-      if (!rest && ctx.data.length > this._def.items.length) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.too_big,
-          maximum: this._def.items.length,
-          inclusive: true,
-          exact: false,
-          type: "array"
-        });
+      if (isDirty(parsedLeft) || isDirty(parsedRight)) {
         status.dirty();
       }
-      const items = [...ctx.data].map((item, itemIndex) => {
-        const schema = this._def.items[itemIndex] || this._def.rest;
-        if (!schema)
-          return null;
-        return schema._parse(new ParseInputLazyPath(ctx, item, ctx.path, itemIndex));
-      }).filter((x) => !!x);
-      if (ctx.common.async) {
-        return Promise.all(items).then((results) => {
-          return ParseStatus.mergeArray(status, results);
-        });
-      } else {
-        return ParseStatus.mergeArray(status, items);
-      }
+      return { status: status.value, value: merged.data };
+    };
+    if (ctx.common.async) {
+      return Promise.all([
+        this._def.left._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        }),
+        this._def.right._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        })
+      ]).then(([left, right]) => handleParsed(left, right));
+    } else {
+      return handleParsed(this._def.left._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      }), this._def.right._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      }));
     }
-    get items() {
-      return this._def.items;
-    }
-    rest(rest) {
-      return new ZodTuple({
-        ...this._def,
-        rest
+  }
+}
+ZodIntersection.create = (left, right, params) => {
+  return new ZodIntersection({
+    left,
+    right,
+    typeName: ZodFirstPartyTypeKind.ZodIntersection,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodTuple extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.array) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.array,
+        received: ctx.parsedType
       });
+      return INVALID;
     }
-  };
-  ZodTuple.create = (schemas, params) => {
-    if (!Array.isArray(schemas)) {
-      throw new Error("You must pass an array of schemas to z.tuple([ ... ])");
+    if (ctx.data.length < this._def.items.length) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.too_small,
+        minimum: this._def.items.length,
+        inclusive: true,
+        exact: false,
+        type: "array"
+      });
+      return INVALID;
     }
+    const rest = this._def.rest;
+    if (!rest && ctx.data.length > this._def.items.length) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.too_big,
+        maximum: this._def.items.length,
+        inclusive: true,
+        exact: false,
+        type: "array"
+      });
+      status.dirty();
+    }
+    const items = [...ctx.data].map((item, itemIndex) => {
+      const schema = this._def.items[itemIndex] || this._def.rest;
+      if (!schema)
+        return null;
+      return schema._parse(new ParseInputLazyPath(ctx, item, ctx.path, itemIndex));
+    }).filter((x) => !!x);
+    if (ctx.common.async) {
+      return Promise.all(items).then((results) => {
+        return ParseStatus.mergeArray(status, results);
+      });
+    } else {
+      return ParseStatus.mergeArray(status, items);
+    }
+  }
+  get items() {
+    return this._def.items;
+  }
+  rest(rest) {
     return new ZodTuple({
-      items: schemas,
-      typeName: ZodFirstPartyTypeKind.ZodTuple,
-      rest: null,
-      ...processCreateParams(params)
+      ...this._def,
+      rest
     });
-  };
-  ZodRecord = class ZodRecord extends ZodType {
-    get keySchema() {
-      return this._def.keyType;
+  }
+}
+ZodTuple.create = (schemas, params) => {
+  if (!Array.isArray(schemas)) {
+    throw new Error("You must pass an array of schemas to z.tuple([ ... ])");
+  }
+  return new ZodTuple({
+    items: schemas,
+    typeName: ZodFirstPartyTypeKind.ZodTuple,
+    rest: null,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodRecord extends ZodType {
+  get keySchema() {
+    return this._def.keyType;
+  }
+  get valueSchema() {
+    return this._def.valueType;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.object) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
     }
-    get valueSchema() {
-      return this._def.valueType;
+    const pairs = [];
+    const keyType = this._def.keyType;
+    const valueType = this._def.valueType;
+    for (const key in ctx.data) {
+      pairs.push({
+        key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, key)),
+        value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key], ctx.path, key)),
+        alwaysSet: key in ctx.data
+      });
     }
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.object) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.object,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const pairs = [];
-      const keyType = this._def.keyType;
-      const valueType = this._def.valueType;
-      for (const key in ctx.data) {
-        pairs.push({
-          key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, key)),
-          value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key], ctx.path, key)),
-          alwaysSet: key in ctx.data
-        });
-      }
-      if (ctx.common.async) {
-        return ParseStatus.mergeObjectAsync(status, pairs);
-      } else {
-        return ParseStatus.mergeObjectSync(status, pairs);
-      }
+    if (ctx.common.async) {
+      return ParseStatus.mergeObjectAsync(status, pairs);
+    } else {
+      return ParseStatus.mergeObjectSync(status, pairs);
     }
-    get element() {
-      return this._def.valueType;
-    }
-    static create(first, second, third) {
-      if (second instanceof ZodType) {
-        return new ZodRecord({
-          keyType: first,
-          valueType: second,
-          typeName: ZodFirstPartyTypeKind.ZodRecord,
-          ...processCreateParams(third)
-        });
-      }
+  }
+  get element() {
+    return this._def.valueType;
+  }
+  static create(first, second, third) {
+    if (second instanceof ZodType) {
       return new ZodRecord({
-        keyType: ZodString.create(),
-        valueType: first,
+        keyType: first,
+        valueType: second,
         typeName: ZodFirstPartyTypeKind.ZodRecord,
-        ...processCreateParams(second)
+        ...processCreateParams(third)
       });
     }
-  };
-  ZodMap = class ZodMap extends ZodType {
-    get keySchema() {
-      return this._def.keyType;
-    }
-    get valueSchema() {
-      return this._def.valueType;
-    }
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.map) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.map,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const keyType = this._def.keyType;
-      const valueType = this._def.valueType;
-      const pairs = [...ctx.data.entries()].map(([key, value], index) => {
-        return {
-          key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, [index, "key"])),
-          value: valueType._parse(new ParseInputLazyPath(ctx, value, ctx.path, [index, "value"]))
-        };
+    return new ZodRecord({
+      keyType: ZodString.create(),
+      valueType: first,
+      typeName: ZodFirstPartyTypeKind.ZodRecord,
+      ...processCreateParams(second)
+    });
+  }
+}
+
+class ZodMap extends ZodType {
+  get keySchema() {
+    return this._def.keyType;
+  }
+  get valueSchema() {
+    return this._def.valueType;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.map) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.map,
+        received: ctx.parsedType
       });
-      if (ctx.common.async) {
-        const finalMap = new Map;
-        return Promise.resolve().then(async () => {
-          for (const pair of pairs) {
-            const key = await pair.key;
-            const value = await pair.value;
-            if (key.status === "aborted" || value.status === "aborted") {
-              return INVALID;
-            }
-            if (key.status === "dirty" || value.status === "dirty") {
-              status.dirty();
-            }
-            finalMap.set(key.value, value.value);
-          }
-          return { status: status.value, value: finalMap };
-        });
-      } else {
-        const finalMap = new Map;
+      return INVALID;
+    }
+    const keyType = this._def.keyType;
+    const valueType = this._def.valueType;
+    const pairs = [...ctx.data.entries()].map(([key, value], index) => {
+      return {
+        key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, [index, "key"])),
+        value: valueType._parse(new ParseInputLazyPath(ctx, value, ctx.path, [index, "value"]))
+      };
+    });
+    if (ctx.common.async) {
+      const finalMap = new Map;
+      return Promise.resolve().then(async () => {
         for (const pair of pairs) {
-          const key = pair.key;
-          const value = pair.value;
+          const key = await pair.key;
+          const value = await pair.value;
           if (key.status === "aborted" || value.status === "aborted") {
             return INVALID;
           }
@@ -4748,428 +4644,442 @@ var init_types = __esm(() => {
           finalMap.set(key.value, value.value);
         }
         return { status: status.value, value: finalMap };
+      });
+    } else {
+      const finalMap = new Map;
+      for (const pair of pairs) {
+        const key = pair.key;
+        const value = pair.value;
+        if (key.status === "aborted" || value.status === "aborted") {
+          return INVALID;
+        }
+        if (key.status === "dirty" || value.status === "dirty") {
+          status.dirty();
+        }
+        finalMap.set(key.value, value.value);
       }
+      return { status: status.value, value: finalMap };
     }
-  };
-  ZodMap.create = (keyType, valueType, params) => {
-    return new ZodMap({
-      valueType,
-      keyType,
-      typeName: ZodFirstPartyTypeKind.ZodMap,
-      ...processCreateParams(params)
-    });
-  };
-  ZodSet = class ZodSet extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.set) {
+  }
+}
+ZodMap.create = (keyType, valueType, params) => {
+  return new ZodMap({
+    valueType,
+    keyType,
+    typeName: ZodFirstPartyTypeKind.ZodMap,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodSet extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.set) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.set,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const def = this._def;
+    if (def.minSize !== null) {
+      if (ctx.data.size < def.minSize.value) {
         addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.set,
-          received: ctx.parsedType
+          code: ZodIssueCode.too_small,
+          minimum: def.minSize.value,
+          type: "set",
+          inclusive: true,
+          exact: false,
+          message: def.minSize.message
         });
-        return INVALID;
+        status.dirty();
       }
-      const def = this._def;
-      if (def.minSize !== null) {
-        if (ctx.data.size < def.minSize.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_small,
-            minimum: def.minSize.value,
-            type: "set",
-            inclusive: true,
-            exact: false,
-            message: def.minSize.message
-          });
+    }
+    if (def.maxSize !== null) {
+      if (ctx.data.size > def.maxSize.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_big,
+          maximum: def.maxSize.value,
+          type: "set",
+          inclusive: true,
+          exact: false,
+          message: def.maxSize.message
+        });
+        status.dirty();
+      }
+    }
+    const valueType = this._def.valueType;
+    function finalizeSet(elements) {
+      const parsedSet = new Set;
+      for (const element of elements) {
+        if (element.status === "aborted")
+          return INVALID;
+        if (element.status === "dirty")
           status.dirty();
-        }
+        parsedSet.add(element.value);
       }
-      if (def.maxSize !== null) {
-        if (ctx.data.size > def.maxSize.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_big,
-            maximum: def.maxSize.value,
-            type: "set",
-            inclusive: true,
-            exact: false,
-            message: def.maxSize.message
-          });
-          status.dirty();
-        }
-      }
-      const valueType = this._def.valueType;
-      function finalizeSet(elements) {
-        const parsedSet = new Set;
-        for (const element of elements) {
-          if (element.status === "aborted")
-            return INVALID;
-          if (element.status === "dirty")
-            status.dirty();
-          parsedSet.add(element.value);
-        }
-        return { status: status.value, value: parsedSet };
-      }
-      const elements = [...ctx.data.values()].map((item, i) => valueType._parse(new ParseInputLazyPath(ctx, item, ctx.path, i)));
-      if (ctx.common.async) {
-        return Promise.all(elements).then((elements) => finalizeSet(elements));
-      } else {
-        return finalizeSet(elements);
-      }
+      return { status: status.value, value: parsedSet };
     }
-    min(minSize, message) {
-      return new ZodSet({
-        ...this._def,
-        minSize: { value: minSize, message: errorUtil.toString(message) }
-      });
+    const elements = [...ctx.data.values()].map((item, i) => valueType._parse(new ParseInputLazyPath(ctx, item, ctx.path, i)));
+    if (ctx.common.async) {
+      return Promise.all(elements).then((elements) => finalizeSet(elements));
+    } else {
+      return finalizeSet(elements);
     }
-    max(maxSize, message) {
-      return new ZodSet({
-        ...this._def,
-        maxSize: { value: maxSize, message: errorUtil.toString(message) }
-      });
-    }
-    size(size, message) {
-      return this.min(size, message).max(size, message);
-    }
-    nonempty(message) {
-      return this.min(1, message);
-    }
-  };
-  ZodSet.create = (valueType, params) => {
+  }
+  min(minSize, message) {
     return new ZodSet({
-      valueType,
-      minSize: null,
-      maxSize: null,
-      typeName: ZodFirstPartyTypeKind.ZodSet,
-      ...processCreateParams(params)
+      ...this._def,
+      minSize: { value: minSize, message: errorUtil.toString(message) }
     });
-  };
-  ZodFunction = class ZodFunction extends ZodType {
-    constructor() {
-      super(...arguments);
-      this.validate = this.implement;
-    }
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.function) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.function,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      function makeArgsIssue(args, error) {
-        return makeIssue({
-          data: args,
-          path: ctx.path,
-          errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
-          issueData: {
-            code: ZodIssueCode.invalid_arguments,
-            argumentsError: error
-          }
-        });
-      }
-      function makeReturnsIssue(returns, error) {
-        return makeIssue({
-          data: returns,
-          path: ctx.path,
-          errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
-          issueData: {
-            code: ZodIssueCode.invalid_return_type,
-            returnTypeError: error
-          }
-        });
-      }
-      const params = { errorMap: ctx.common.contextualErrorMap };
-      const fn = ctx.data;
-      if (this._def.returns instanceof ZodPromise) {
-        const me = this;
-        return OK(async function(...args) {
-          const error = new ZodError([]);
-          const parsedArgs = await me._def.args.parseAsync(args, params).catch((e) => {
-            error.addIssue(makeArgsIssue(args, e));
-            throw error;
-          });
-          const result = await Reflect.apply(fn, this, parsedArgs);
-          const parsedReturns = await me._def.returns._def.type.parseAsync(result, params).catch((e) => {
-            error.addIssue(makeReturnsIssue(result, e));
-            throw error;
-          });
-          return parsedReturns;
-        });
-      } else {
-        const me = this;
-        return OK(function(...args) {
-          const parsedArgs = me._def.args.safeParse(args, params);
-          if (!parsedArgs.success) {
-            throw new ZodError([makeArgsIssue(args, parsedArgs.error)]);
-          }
-          const result = Reflect.apply(fn, this, parsedArgs.data);
-          const parsedReturns = me._def.returns.safeParse(result, params);
-          if (!parsedReturns.success) {
-            throw new ZodError([makeReturnsIssue(result, parsedReturns.error)]);
-          }
-          return parsedReturns.data;
-        });
-      }
-    }
-    parameters() {
-      return this._def.args;
-    }
-    returnType() {
-      return this._def.returns;
-    }
-    args(...items) {
-      return new ZodFunction({
-        ...this._def,
-        args: ZodTuple.create(items).rest(ZodUnknown.create())
-      });
-    }
-    returns(returnType) {
-      return new ZodFunction({
-        ...this._def,
-        returns: returnType
-      });
-    }
-    implement(func) {
-      const validatedFunc = this.parse(func);
-      return validatedFunc;
-    }
-    strictImplement(func) {
-      const validatedFunc = this.parse(func);
-      return validatedFunc;
-    }
-    static create(args, returns, params) {
-      return new ZodFunction({
-        args: args ? args : ZodTuple.create([]).rest(ZodUnknown.create()),
-        returns: returns || ZodUnknown.create(),
-        typeName: ZodFirstPartyTypeKind.ZodFunction,
-        ...processCreateParams(params)
-      });
-    }
-  };
-  ZodLazy = class ZodLazy extends ZodType {
-    get schema() {
-      return this._def.getter();
-    }
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const lazySchema = this._def.getter();
-      return lazySchema._parse({ data: ctx.data, path: ctx.path, parent: ctx });
-    }
-  };
-  ZodLazy.create = (getter, params) => {
-    return new ZodLazy({
-      getter,
-      typeName: ZodFirstPartyTypeKind.ZodLazy,
-      ...processCreateParams(params)
+  }
+  max(maxSize, message) {
+    return new ZodSet({
+      ...this._def,
+      maxSize: { value: maxSize, message: errorUtil.toString(message) }
     });
-  };
-  ZodLiteral = class ZodLiteral extends ZodType {
-    _parse(input) {
-      if (input.data !== this._def.value) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          received: ctx.data,
-          code: ZodIssueCode.invalid_literal,
-          expected: this._def.value
-        });
-        return INVALID;
-      }
-      return { status: "valid", value: input.data };
-    }
-    get value() {
-      return this._def.value;
-    }
-  };
-  ZodLiteral.create = (value, params) => {
-    return new ZodLiteral({
-      value,
-      typeName: ZodFirstPartyTypeKind.ZodLiteral,
-      ...processCreateParams(params)
-    });
-  };
-  ZodEnum = class ZodEnum extends ZodType {
-    _parse(input) {
-      if (typeof input.data !== "string") {
-        const ctx = this._getOrReturnCtx(input);
-        const expectedValues = this._def.values;
-        addIssueToContext(ctx, {
-          expected: util.joinValues(expectedValues),
-          received: ctx.parsedType,
-          code: ZodIssueCode.invalid_type
-        });
-        return INVALID;
-      }
-      if (!this._cache) {
-        this._cache = new Set(this._def.values);
-      }
-      if (!this._cache.has(input.data)) {
-        const ctx = this._getOrReturnCtx(input);
-        const expectedValues = this._def.values;
-        addIssueToContext(ctx, {
-          received: ctx.data,
-          code: ZodIssueCode.invalid_enum_value,
-          options: expectedValues
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-    get options() {
-      return this._def.values;
-    }
-    get enum() {
-      const enumValues = {};
-      for (const val of this._def.values) {
-        enumValues[val] = val;
-      }
-      return enumValues;
-    }
-    get Values() {
-      const enumValues = {};
-      for (const val of this._def.values) {
-        enumValues[val] = val;
-      }
-      return enumValues;
-    }
-    get Enum() {
-      const enumValues = {};
-      for (const val of this._def.values) {
-        enumValues[val] = val;
-      }
-      return enumValues;
-    }
-    extract(values, newDef = this._def) {
-      return ZodEnum.create(values, {
-        ...this._def,
-        ...newDef
+  }
+  size(size, message) {
+    return this.min(size, message).max(size, message);
+  }
+  nonempty(message) {
+    return this.min(1, message);
+  }
+}
+ZodSet.create = (valueType, params) => {
+  return new ZodSet({
+    valueType,
+    minSize: null,
+    maxSize: null,
+    typeName: ZodFirstPartyTypeKind.ZodSet,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodFunction extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.validate = this.implement;
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.function) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.function,
+        received: ctx.parsedType
       });
+      return INVALID;
     }
-    exclude(values, newDef = this._def) {
-      return ZodEnum.create(this.options.filter((opt) => !values.includes(opt)), {
-        ...this._def,
-        ...newDef
-      });
-    }
-  };
-  ZodEnum.create = createZodEnum;
-  ZodNativeEnum = class ZodNativeEnum extends ZodType {
-    _parse(input) {
-      const nativeEnumValues = util.getValidEnumValues(this._def.values);
-      const ctx = this._getOrReturnCtx(input);
-      if (ctx.parsedType !== ZodParsedType.string && ctx.parsedType !== ZodParsedType.number) {
-        const expectedValues = util.objectValues(nativeEnumValues);
-        addIssueToContext(ctx, {
-          expected: util.joinValues(expectedValues),
-          received: ctx.parsedType,
-          code: ZodIssueCode.invalid_type
-        });
-        return INVALID;
-      }
-      if (!this._cache) {
-        this._cache = new Set(util.getValidEnumValues(this._def.values));
-      }
-      if (!this._cache.has(input.data)) {
-        const expectedValues = util.objectValues(nativeEnumValues);
-        addIssueToContext(ctx, {
-          received: ctx.data,
-          code: ZodIssueCode.invalid_enum_value,
-          options: expectedValues
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-    get enum() {
-      return this._def.values;
-    }
-  };
-  ZodNativeEnum.create = (values, params) => {
-    return new ZodNativeEnum({
-      values,
-      typeName: ZodFirstPartyTypeKind.ZodNativeEnum,
-      ...processCreateParams(params)
-    });
-  };
-  ZodPromise = class ZodPromise extends ZodType {
-    unwrap() {
-      return this._def.type;
-    }
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.promise && ctx.common.async === false) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.promise,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const promisified = ctx.parsedType === ZodParsedType.promise ? ctx.data : Promise.resolve(ctx.data);
-      return OK(promisified.then((data) => {
-        return this._def.type.parseAsync(data, {
-          path: ctx.path,
-          errorMap: ctx.common.contextualErrorMap
-        });
-      }));
-    }
-  };
-  ZodPromise.create = (schema, params) => {
-    return new ZodPromise({
-      type: schema,
-      typeName: ZodFirstPartyTypeKind.ZodPromise,
-      ...processCreateParams(params)
-    });
-  };
-  ZodEffects = class ZodEffects extends ZodType {
-    innerType() {
-      return this._def.schema;
-    }
-    sourceType() {
-      return this._def.schema._def.typeName === ZodFirstPartyTypeKind.ZodEffects ? this._def.schema.sourceType() : this._def.schema;
-    }
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      const effect = this._def.effect || null;
-      const checkCtx = {
-        addIssue: (arg) => {
-          addIssueToContext(ctx, arg);
-          if (arg.fatal) {
-            status.abort();
-          } else {
-            status.dirty();
-          }
-        },
-        get path() {
-          return ctx.path;
+    function makeArgsIssue(args, error) {
+      return makeIssue({
+        data: args,
+        path: ctx.path,
+        errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
+        issueData: {
+          code: ZodIssueCode.invalid_arguments,
+          argumentsError: error
         }
-      };
-      checkCtx.addIssue = checkCtx.addIssue.bind(checkCtx);
-      if (effect.type === "preprocess") {
-        const processed = effect.transform(ctx.data, checkCtx);
-        if (ctx.common.async) {
-          return Promise.resolve(processed).then(async (processed) => {
-            if (status.value === "aborted")
-              return INVALID;
-            const result = await this._def.schema._parseAsync({
-              data: processed,
-              path: ctx.path,
-              parent: ctx
-            });
-            if (result.status === "aborted")
-              return INVALID;
-            if (result.status === "dirty")
-              return DIRTY(result.value);
-            if (status.value === "dirty")
-              return DIRTY(result.value);
-            return result;
-          });
+      });
+    }
+    function makeReturnsIssue(returns, error) {
+      return makeIssue({
+        data: returns,
+        path: ctx.path,
+        errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
+        issueData: {
+          code: ZodIssueCode.invalid_return_type,
+          returnTypeError: error
+        }
+      });
+    }
+    const params = { errorMap: ctx.common.contextualErrorMap };
+    const fn = ctx.data;
+    if (this._def.returns instanceof ZodPromise) {
+      const me = this;
+      return OK(async function(...args) {
+        const error = new ZodError([]);
+        const parsedArgs = await me._def.args.parseAsync(args, params).catch((e) => {
+          error.addIssue(makeArgsIssue(args, e));
+          throw error;
+        });
+        const result = await Reflect.apply(fn, this, parsedArgs);
+        const parsedReturns = await me._def.returns._def.type.parseAsync(result, params).catch((e) => {
+          error.addIssue(makeReturnsIssue(result, e));
+          throw error;
+        });
+        return parsedReturns;
+      });
+    } else {
+      const me = this;
+      return OK(function(...args) {
+        const parsedArgs = me._def.args.safeParse(args, params);
+        if (!parsedArgs.success) {
+          throw new ZodError([makeArgsIssue(args, parsedArgs.error)]);
+        }
+        const result = Reflect.apply(fn, this, parsedArgs.data);
+        const parsedReturns = me._def.returns.safeParse(result, params);
+        if (!parsedReturns.success) {
+          throw new ZodError([makeReturnsIssue(result, parsedReturns.error)]);
+        }
+        return parsedReturns.data;
+      });
+    }
+  }
+  parameters() {
+    return this._def.args;
+  }
+  returnType() {
+    return this._def.returns;
+  }
+  args(...items) {
+    return new ZodFunction({
+      ...this._def,
+      args: ZodTuple.create(items).rest(ZodUnknown.create())
+    });
+  }
+  returns(returnType) {
+    return new ZodFunction({
+      ...this._def,
+      returns: returnType
+    });
+  }
+  implement(func) {
+    const validatedFunc = this.parse(func);
+    return validatedFunc;
+  }
+  strictImplement(func) {
+    const validatedFunc = this.parse(func);
+    return validatedFunc;
+  }
+  static create(args, returns, params) {
+    return new ZodFunction({
+      args: args ? args : ZodTuple.create([]).rest(ZodUnknown.create()),
+      returns: returns || ZodUnknown.create(),
+      typeName: ZodFirstPartyTypeKind.ZodFunction,
+      ...processCreateParams(params)
+    });
+  }
+}
+
+class ZodLazy extends ZodType {
+  get schema() {
+    return this._def.getter();
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const lazySchema = this._def.getter();
+    return lazySchema._parse({ data: ctx.data, path: ctx.path, parent: ctx });
+  }
+}
+ZodLazy.create = (getter, params) => {
+  return new ZodLazy({
+    getter,
+    typeName: ZodFirstPartyTypeKind.ZodLazy,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodLiteral extends ZodType {
+  _parse(input) {
+    if (input.data !== this._def.value) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_literal,
+        expected: this._def.value
+      });
+      return INVALID;
+    }
+    return { status: "valid", value: input.data };
+  }
+  get value() {
+    return this._def.value;
+  }
+}
+ZodLiteral.create = (value, params) => {
+  return new ZodLiteral({
+    value,
+    typeName: ZodFirstPartyTypeKind.ZodLiteral,
+    ...processCreateParams(params)
+  });
+};
+function createZodEnum(values, params) {
+  return new ZodEnum({
+    values,
+    typeName: ZodFirstPartyTypeKind.ZodEnum,
+    ...processCreateParams(params)
+  });
+}
+
+class ZodEnum extends ZodType {
+  _parse(input) {
+    if (typeof input.data !== "string") {
+      const ctx = this._getOrReturnCtx(input);
+      const expectedValues = this._def.values;
+      addIssueToContext(ctx, {
+        expected: util.joinValues(expectedValues),
+        received: ctx.parsedType,
+        code: ZodIssueCode.invalid_type
+      });
+      return INVALID;
+    }
+    if (!this._cache) {
+      this._cache = new Set(this._def.values);
+    }
+    if (!this._cache.has(input.data)) {
+      const ctx = this._getOrReturnCtx(input);
+      const expectedValues = this._def.values;
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_enum_value,
+        options: expectedValues
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+  get options() {
+    return this._def.values;
+  }
+  get enum() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  get Values() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  get Enum() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  extract(values, newDef = this._def) {
+    return ZodEnum.create(values, {
+      ...this._def,
+      ...newDef
+    });
+  }
+  exclude(values, newDef = this._def) {
+    return ZodEnum.create(this.options.filter((opt) => !values.includes(opt)), {
+      ...this._def,
+      ...newDef
+    });
+  }
+}
+ZodEnum.create = createZodEnum;
+
+class ZodNativeEnum extends ZodType {
+  _parse(input) {
+    const nativeEnumValues = util.getValidEnumValues(this._def.values);
+    const ctx = this._getOrReturnCtx(input);
+    if (ctx.parsedType !== ZodParsedType.string && ctx.parsedType !== ZodParsedType.number) {
+      const expectedValues = util.objectValues(nativeEnumValues);
+      addIssueToContext(ctx, {
+        expected: util.joinValues(expectedValues),
+        received: ctx.parsedType,
+        code: ZodIssueCode.invalid_type
+      });
+      return INVALID;
+    }
+    if (!this._cache) {
+      this._cache = new Set(util.getValidEnumValues(this._def.values));
+    }
+    if (!this._cache.has(input.data)) {
+      const expectedValues = util.objectValues(nativeEnumValues);
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_enum_value,
+        options: expectedValues
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+  get enum() {
+    return this._def.values;
+  }
+}
+ZodNativeEnum.create = (values, params) => {
+  return new ZodNativeEnum({
+    values,
+    typeName: ZodFirstPartyTypeKind.ZodNativeEnum,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodPromise extends ZodType {
+  unwrap() {
+    return this._def.type;
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.promise && ctx.common.async === false) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.promise,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const promisified = ctx.parsedType === ZodParsedType.promise ? ctx.data : Promise.resolve(ctx.data);
+    return OK(promisified.then((data) => {
+      return this._def.type.parseAsync(data, {
+        path: ctx.path,
+        errorMap: ctx.common.contextualErrorMap
+      });
+    }));
+  }
+}
+ZodPromise.create = (schema, params) => {
+  return new ZodPromise({
+    type: schema,
+    typeName: ZodFirstPartyTypeKind.ZodPromise,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodEffects extends ZodType {
+  innerType() {
+    return this._def.schema;
+  }
+  sourceType() {
+    return this._def.schema._def.typeName === ZodFirstPartyTypeKind.ZodEffects ? this._def.schema.sourceType() : this._def.schema;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    const effect = this._def.effect || null;
+    const checkCtx = {
+      addIssue: (arg) => {
+        addIssueToContext(ctx, arg);
+        if (arg.fatal) {
+          status.abort();
         } else {
+          status.dirty();
+        }
+      },
+      get path() {
+        return ctx.path;
+      }
+    };
+    checkCtx.addIssue = checkCtx.addIssue.bind(checkCtx);
+    if (effect.type === "preprocess") {
+      const processed = effect.transform(ctx.data, checkCtx);
+      if (ctx.common.async) {
+        return Promise.resolve(processed).then(async (processed) => {
           if (status.value === "aborted")
             return INVALID;
-          const result = this._def.schema._parseSync({
+          const result = await this._def.schema._parseAsync({
             data: processed,
             path: ctx.path,
             parent: ctx
@@ -5181,180 +5091,188 @@ var init_types = __esm(() => {
           if (status.value === "dirty")
             return DIRTY(result.value);
           return result;
-        }
+        });
+      } else {
+        if (status.value === "aborted")
+          return INVALID;
+        const result = this._def.schema._parseSync({
+          data: processed,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (result.status === "aborted")
+          return INVALID;
+        if (result.status === "dirty")
+          return DIRTY(result.value);
+        if (status.value === "dirty")
+          return DIRTY(result.value);
+        return result;
       }
-      if (effect.type === "refinement") {
-        const executeRefinement = (acc) => {
-          const result = effect.refinement(acc, checkCtx);
-          if (ctx.common.async) {
-            return Promise.resolve(result);
-          }
-          if (result instanceof Promise) {
-            throw new Error("Async refinement encountered during synchronous parse operation. Use .parseAsync instead.");
-          }
-          return acc;
-        };
-        if (ctx.common.async === false) {
-          const inner = this._def.schema._parseSync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          });
+    }
+    if (effect.type === "refinement") {
+      const executeRefinement = (acc) => {
+        const result = effect.refinement(acc, checkCtx);
+        if (ctx.common.async) {
+          return Promise.resolve(result);
+        }
+        if (result instanceof Promise) {
+          throw new Error("Async refinement encountered during synchronous parse operation. Use .parseAsync instead.");
+        }
+        return acc;
+      };
+      if (ctx.common.async === false) {
+        const inner = this._def.schema._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (inner.status === "aborted")
+          return INVALID;
+        if (inner.status === "dirty")
+          status.dirty();
+        executeRefinement(inner.value);
+        return { status: status.value, value: inner.value };
+      } else {
+        return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((inner) => {
           if (inner.status === "aborted")
             return INVALID;
           if (inner.status === "dirty")
             status.dirty();
-          executeRefinement(inner.value);
-          return { status: status.value, value: inner.value };
-        } else {
-          return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((inner) => {
-            if (inner.status === "aborted")
-              return INVALID;
-            if (inner.status === "dirty")
-              status.dirty();
-            return executeRefinement(inner.value).then(() => {
-              return { status: status.value, value: inner.value };
-            });
+          return executeRefinement(inner.value).then(() => {
+            return { status: status.value, value: inner.value };
           });
-        }
+        });
       }
-      if (effect.type === "transform") {
-        if (ctx.common.async === false) {
-          const base = this._def.schema._parseSync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          });
+    }
+    if (effect.type === "transform") {
+      if (ctx.common.async === false) {
+        const base = this._def.schema._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (!isValid(base))
+          return INVALID;
+        const result = effect.transform(base.value, checkCtx);
+        if (result instanceof Promise) {
+          throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
+        }
+        return { status: status.value, value: result };
+      } else {
+        return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((base) => {
           if (!isValid(base))
             return INVALID;
-          const result = effect.transform(base.value, checkCtx);
-          if (result instanceof Promise) {
-            throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
-          }
-          return { status: status.value, value: result };
-        } else {
-          return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((base) => {
-            if (!isValid(base))
-              return INVALID;
-            return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
-              status: status.value,
-              value: result
-            }));
-          });
-        }
-      }
-      util.assertNever(effect);
-    }
-  };
-  ZodEffects.create = (schema, effect, params) => {
-    return new ZodEffects({
-      schema,
-      typeName: ZodFirstPartyTypeKind.ZodEffects,
-      effect,
-      ...processCreateParams(params)
-    });
-  };
-  ZodEffects.createWithPreprocess = (preprocess, schema, params) => {
-    return new ZodEffects({
-      schema,
-      effect: { type: "preprocess", transform: preprocess },
-      typeName: ZodFirstPartyTypeKind.ZodEffects,
-      ...processCreateParams(params)
-    });
-  };
-  ZodOptional = class ZodOptional extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType === ZodParsedType.undefined) {
-        return OK(undefined);
-      }
-      return this._def.innerType._parse(input);
-    }
-    unwrap() {
-      return this._def.innerType;
-    }
-  };
-  ZodOptional.create = (type, params) => {
-    return new ZodOptional({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodOptional,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNullable = class ZodNullable extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType === ZodParsedType.null) {
-        return OK(null);
-      }
-      return this._def.innerType._parse(input);
-    }
-    unwrap() {
-      return this._def.innerType;
-    }
-  };
-  ZodNullable.create = (type, params) => {
-    return new ZodNullable({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodNullable,
-      ...processCreateParams(params)
-    });
-  };
-  ZodDefault = class ZodDefault extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      let data = ctx.data;
-      if (ctx.parsedType === ZodParsedType.undefined) {
-        data = this._def.defaultValue();
-      }
-      return this._def.innerType._parse({
-        data,
-        path: ctx.path,
-        parent: ctx
-      });
-    }
-    removeDefault() {
-      return this._def.innerType;
-    }
-  };
-  ZodDefault.create = (type, params) => {
-    return new ZodDefault({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodDefault,
-      defaultValue: typeof params.default === "function" ? params.default : () => params.default,
-      ...processCreateParams(params)
-    });
-  };
-  ZodCatch = class ZodCatch extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const newCtx = {
-        ...ctx,
-        common: {
-          ...ctx.common,
-          issues: []
-        }
-      };
-      const result = this._def.innerType._parse({
-        data: newCtx.data,
-        path: newCtx.path,
-        parent: {
-          ...newCtx
-        }
-      });
-      if (isAsync(result)) {
-        return result.then((result) => {
-          return {
-            status: "valid",
-            value: result.status === "valid" ? result.value : this._def.catchValue({
-              get error() {
-                return new ZodError(newCtx.common.issues);
-              },
-              input: newCtx.data
-            })
-          };
+          return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
+            status: status.value,
+            value: result
+          }));
         });
-      } else {
+      }
+    }
+    util.assertNever(effect);
+  }
+}
+ZodEffects.create = (schema, effect, params) => {
+  return new ZodEffects({
+    schema,
+    typeName: ZodFirstPartyTypeKind.ZodEffects,
+    effect,
+    ...processCreateParams(params)
+  });
+};
+ZodEffects.createWithPreprocess = (preprocess, schema, params) => {
+  return new ZodEffects({
+    schema,
+    effect: { type: "preprocess", transform: preprocess },
+    typeName: ZodFirstPartyTypeKind.ZodEffects,
+    ...processCreateParams(params)
+  });
+};
+class ZodOptional extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType === ZodParsedType.undefined) {
+      return OK(undefined);
+    }
+    return this._def.innerType._parse(input);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+}
+ZodOptional.create = (type, params) => {
+  return new ZodOptional({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodOptional,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNullable extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType === ZodParsedType.null) {
+      return OK(null);
+    }
+    return this._def.innerType._parse(input);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+}
+ZodNullable.create = (type, params) => {
+  return new ZodNullable({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodNullable,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodDefault extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    let data = ctx.data;
+    if (ctx.parsedType === ZodParsedType.undefined) {
+      data = this._def.defaultValue();
+    }
+    return this._def.innerType._parse({
+      data,
+      path: ctx.path,
+      parent: ctx
+    });
+  }
+  removeDefault() {
+    return this._def.innerType;
+  }
+}
+ZodDefault.create = (type, params) => {
+  return new ZodDefault({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodDefault,
+    defaultValue: typeof params.default === "function" ? params.default : () => params.default,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodCatch extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const newCtx = {
+      ...ctx,
+      common: {
+        ...ctx.common,
+        issues: []
+      }
+    };
+    const result = this._def.innerType._parse({
+      data: newCtx.data,
+      path: newCtx.path,
+      parent: {
+        ...newCtx
+      }
+    });
+    if (isAsync(result)) {
+      return result.then((result) => {
         return {
           status: "valid",
           value: result.status === "valid" ? result.value : this._def.catchValue({
@@ -5364,82 +5282,76 @@ var init_types = __esm(() => {
             input: newCtx.data
           })
         };
-      }
-    }
-    removeCatch() {
-      return this._def.innerType;
-    }
-  };
-  ZodCatch.create = (type, params) => {
-    return new ZodCatch({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodCatch,
-      catchValue: typeof params.catch === "function" ? params.catch : () => params.catch,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNaN = class ZodNaN extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.nan) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.nan,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return { status: "valid", value: input.data };
-    }
-  };
-  ZodNaN.create = (params) => {
-    return new ZodNaN({
-      typeName: ZodFirstPartyTypeKind.ZodNaN,
-      ...processCreateParams(params)
-    });
-  };
-  BRAND = Symbol("zod_brand");
-  ZodBranded = class ZodBranded extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const data = ctx.data;
-      return this._def.type._parse({
-        data,
-        path: ctx.path,
-        parent: ctx
       });
+    } else {
+      return {
+        status: "valid",
+        value: result.status === "valid" ? result.value : this._def.catchValue({
+          get error() {
+            return new ZodError(newCtx.common.issues);
+          },
+          input: newCtx.data
+        })
+      };
     }
-    unwrap() {
-      return this._def.type;
+  }
+  removeCatch() {
+    return this._def.innerType;
+  }
+}
+ZodCatch.create = (type, params) => {
+  return new ZodCatch({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodCatch,
+    catchValue: typeof params.catch === "function" ? params.catch : () => params.catch,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNaN extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.nan) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.nan,
+        received: ctx.parsedType
+      });
+      return INVALID;
     }
-  };
-  ZodPipeline = class ZodPipeline extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.common.async) {
-        const handleAsync = async () => {
-          const inResult = await this._def.in._parseAsync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          });
-          if (inResult.status === "aborted")
-            return INVALID;
-          if (inResult.status === "dirty") {
-            status.dirty();
-            return DIRTY(inResult.value);
-          } else {
-            return this._def.out._parseAsync({
-              data: inResult.value,
-              path: ctx.path,
-              parent: ctx
-            });
-          }
-        };
-        return handleAsync();
-      } else {
-        const inResult = this._def.in._parseSync({
+    return { status: "valid", value: input.data };
+  }
+}
+ZodNaN.create = (params) => {
+  return new ZodNaN({
+    typeName: ZodFirstPartyTypeKind.ZodNaN,
+    ...processCreateParams(params)
+  });
+};
+var BRAND = Symbol("zod_brand");
+
+class ZodBranded extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const data = ctx.data;
+    return this._def.type._parse({
+      data,
+      path: ctx.path,
+      parent: ctx
+    });
+  }
+  unwrap() {
+    return this._def.type;
+  }
+}
+
+class ZodPipeline extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.common.async) {
+      const handleAsync = async () => {
+        const inResult = await this._def.in._parseAsync({
           data: ctx.data,
           path: ctx.path,
           parent: ctx
@@ -5448,143 +5360,205 @@ var init_types = __esm(() => {
           return INVALID;
         if (inResult.status === "dirty") {
           status.dirty();
-          return {
-            status: "dirty",
-            value: inResult.value
-          };
+          return DIRTY(inResult.value);
         } else {
-          return this._def.out._parseSync({
+          return this._def.out._parseAsync({
             data: inResult.value,
             path: ctx.path,
             parent: ctx
           });
         }
+      };
+      return handleAsync();
+    } else {
+      const inResult = this._def.in._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+      if (inResult.status === "aborted")
+        return INVALID;
+      if (inResult.status === "dirty") {
+        status.dirty();
+        return {
+          status: "dirty",
+          value: inResult.value
+        };
+      } else {
+        return this._def.out._parseSync({
+          data: inResult.value,
+          path: ctx.path,
+          parent: ctx
+        });
       }
     }
-    static create(a, b) {
-      return new ZodPipeline({
-        in: a,
-        out: b,
-        typeName: ZodFirstPartyTypeKind.ZodPipeline
-      });
-    }
-  };
-  ZodReadonly = class ZodReadonly extends ZodType {
-    _parse(input) {
-      const result = this._def.innerType._parse(input);
-      const freeze = (data) => {
-        if (isValid(data)) {
-          data.value = Object.freeze(data.value);
-        }
-        return data;
-      };
-      return isAsync(result) ? result.then((data) => freeze(data)) : freeze(result);
-    }
-    unwrap() {
-      return this._def.innerType;
-    }
-  };
-  ZodReadonly.create = (type, params) => {
-    return new ZodReadonly({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodReadonly,
-      ...processCreateParams(params)
+  }
+  static create(a, b) {
+    return new ZodPipeline({
+      in: a,
+      out: b,
+      typeName: ZodFirstPartyTypeKind.ZodPipeline
     });
-  };
-  late = {
-    object: ZodObject.lazycreate
-  };
-  (function(ZodFirstPartyTypeKind) {
-    ZodFirstPartyTypeKind["ZodString"] = "ZodString";
-    ZodFirstPartyTypeKind["ZodNumber"] = "ZodNumber";
-    ZodFirstPartyTypeKind["ZodNaN"] = "ZodNaN";
-    ZodFirstPartyTypeKind["ZodBigInt"] = "ZodBigInt";
-    ZodFirstPartyTypeKind["ZodBoolean"] = "ZodBoolean";
-    ZodFirstPartyTypeKind["ZodDate"] = "ZodDate";
-    ZodFirstPartyTypeKind["ZodSymbol"] = "ZodSymbol";
-    ZodFirstPartyTypeKind["ZodUndefined"] = "ZodUndefined";
-    ZodFirstPartyTypeKind["ZodNull"] = "ZodNull";
-    ZodFirstPartyTypeKind["ZodAny"] = "ZodAny";
-    ZodFirstPartyTypeKind["ZodUnknown"] = "ZodUnknown";
-    ZodFirstPartyTypeKind["ZodNever"] = "ZodNever";
-    ZodFirstPartyTypeKind["ZodVoid"] = "ZodVoid";
-    ZodFirstPartyTypeKind["ZodArray"] = "ZodArray";
-    ZodFirstPartyTypeKind["ZodObject"] = "ZodObject";
-    ZodFirstPartyTypeKind["ZodUnion"] = "ZodUnion";
-    ZodFirstPartyTypeKind["ZodDiscriminatedUnion"] = "ZodDiscriminatedUnion";
-    ZodFirstPartyTypeKind["ZodIntersection"] = "ZodIntersection";
-    ZodFirstPartyTypeKind["ZodTuple"] = "ZodTuple";
-    ZodFirstPartyTypeKind["ZodRecord"] = "ZodRecord";
-    ZodFirstPartyTypeKind["ZodMap"] = "ZodMap";
-    ZodFirstPartyTypeKind["ZodSet"] = "ZodSet";
-    ZodFirstPartyTypeKind["ZodFunction"] = "ZodFunction";
-    ZodFirstPartyTypeKind["ZodLazy"] = "ZodLazy";
-    ZodFirstPartyTypeKind["ZodLiteral"] = "ZodLiteral";
-    ZodFirstPartyTypeKind["ZodEnum"] = "ZodEnum";
-    ZodFirstPartyTypeKind["ZodEffects"] = "ZodEffects";
-    ZodFirstPartyTypeKind["ZodNativeEnum"] = "ZodNativeEnum";
-    ZodFirstPartyTypeKind["ZodOptional"] = "ZodOptional";
-    ZodFirstPartyTypeKind["ZodNullable"] = "ZodNullable";
-    ZodFirstPartyTypeKind["ZodDefault"] = "ZodDefault";
-    ZodFirstPartyTypeKind["ZodCatch"] = "ZodCatch";
-    ZodFirstPartyTypeKind["ZodPromise"] = "ZodPromise";
-    ZodFirstPartyTypeKind["ZodBranded"] = "ZodBranded";
-    ZodFirstPartyTypeKind["ZodPipeline"] = "ZodPipeline";
-    ZodFirstPartyTypeKind["ZodReadonly"] = "ZodReadonly";
-  })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
-  stringType = ZodString.create;
-  numberType = ZodNumber.create;
-  nanType = ZodNaN.create;
-  bigIntType = ZodBigInt.create;
-  booleanType = ZodBoolean.create;
-  dateType = ZodDate.create;
-  symbolType = ZodSymbol.create;
-  undefinedType = ZodUndefined.create;
-  nullType = ZodNull.create;
-  anyType = ZodAny.create;
-  unknownType = ZodUnknown.create;
-  neverType = ZodNever.create;
-  voidType = ZodVoid.create;
-  arrayType = ZodArray.create;
-  objectType = ZodObject.create;
-  strictObjectType = ZodObject.strictCreate;
-  unionType = ZodUnion.create;
-  discriminatedUnionType = ZodDiscriminatedUnion.create;
-  intersectionType = ZodIntersection.create;
-  tupleType = ZodTuple.create;
-  recordType = ZodRecord.create;
-  mapType = ZodMap.create;
-  setType = ZodSet.create;
-  functionType = ZodFunction.create;
-  lazyType = ZodLazy.create;
-  literalType = ZodLiteral.create;
-  enumType = ZodEnum.create;
-  nativeEnumType = ZodNativeEnum.create;
-  promiseType = ZodPromise.create;
-  effectsType = ZodEffects.create;
-  optionalType = ZodOptional.create;
-  nullableType = ZodNullable.create;
-  preprocessType = ZodEffects.createWithPreprocess;
-  pipelineType = ZodPipeline.create;
-});
+  }
+}
 
-// node_modules/zod/v3/external.js
-var init_external = __esm(() => {
-  init_errors();
-  init_parseUtil();
-  init_typeAliases();
-  init_util();
-  init_types();
-  init_ZodError();
-});
-
-// node_modules/zod/index.js
-var init_zod = __esm(() => {
-  init_external();
-  init_external();
-});
-
+class ZodReadonly extends ZodType {
+  _parse(input) {
+    const result = this._def.innerType._parse(input);
+    const freeze = (data) => {
+      if (isValid(data)) {
+        data.value = Object.freeze(data.value);
+      }
+      return data;
+    };
+    return isAsync(result) ? result.then((data) => freeze(data)) : freeze(result);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+}
+ZodReadonly.create = (type, params) => {
+  return new ZodReadonly({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodReadonly,
+    ...processCreateParams(params)
+  });
+};
+var late = {
+  object: ZodObject.lazycreate
+};
+var ZodFirstPartyTypeKind;
+(function(ZodFirstPartyTypeKind) {
+  ZodFirstPartyTypeKind["ZodString"] = "ZodString";
+  ZodFirstPartyTypeKind["ZodNumber"] = "ZodNumber";
+  ZodFirstPartyTypeKind["ZodNaN"] = "ZodNaN";
+  ZodFirstPartyTypeKind["ZodBigInt"] = "ZodBigInt";
+  ZodFirstPartyTypeKind["ZodBoolean"] = "ZodBoolean";
+  ZodFirstPartyTypeKind["ZodDate"] = "ZodDate";
+  ZodFirstPartyTypeKind["ZodSymbol"] = "ZodSymbol";
+  ZodFirstPartyTypeKind["ZodUndefined"] = "ZodUndefined";
+  ZodFirstPartyTypeKind["ZodNull"] = "ZodNull";
+  ZodFirstPartyTypeKind["ZodAny"] = "ZodAny";
+  ZodFirstPartyTypeKind["ZodUnknown"] = "ZodUnknown";
+  ZodFirstPartyTypeKind["ZodNever"] = "ZodNever";
+  ZodFirstPartyTypeKind["ZodVoid"] = "ZodVoid";
+  ZodFirstPartyTypeKind["ZodArray"] = "ZodArray";
+  ZodFirstPartyTypeKind["ZodObject"] = "ZodObject";
+  ZodFirstPartyTypeKind["ZodUnion"] = "ZodUnion";
+  ZodFirstPartyTypeKind["ZodDiscriminatedUnion"] = "ZodDiscriminatedUnion";
+  ZodFirstPartyTypeKind["ZodIntersection"] = "ZodIntersection";
+  ZodFirstPartyTypeKind["ZodTuple"] = "ZodTuple";
+  ZodFirstPartyTypeKind["ZodRecord"] = "ZodRecord";
+  ZodFirstPartyTypeKind["ZodMap"] = "ZodMap";
+  ZodFirstPartyTypeKind["ZodSet"] = "ZodSet";
+  ZodFirstPartyTypeKind["ZodFunction"] = "ZodFunction";
+  ZodFirstPartyTypeKind["ZodLazy"] = "ZodLazy";
+  ZodFirstPartyTypeKind["ZodLiteral"] = "ZodLiteral";
+  ZodFirstPartyTypeKind["ZodEnum"] = "ZodEnum";
+  ZodFirstPartyTypeKind["ZodEffects"] = "ZodEffects";
+  ZodFirstPartyTypeKind["ZodNativeEnum"] = "ZodNativeEnum";
+  ZodFirstPartyTypeKind["ZodOptional"] = "ZodOptional";
+  ZodFirstPartyTypeKind["ZodNullable"] = "ZodNullable";
+  ZodFirstPartyTypeKind["ZodDefault"] = "ZodDefault";
+  ZodFirstPartyTypeKind["ZodCatch"] = "ZodCatch";
+  ZodFirstPartyTypeKind["ZodPromise"] = "ZodPromise";
+  ZodFirstPartyTypeKind["ZodBranded"] = "ZodBranded";
+  ZodFirstPartyTypeKind["ZodPipeline"] = "ZodPipeline";
+  ZodFirstPartyTypeKind["ZodReadonly"] = "ZodReadonly";
+})(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
+var stringType = ZodString.create;
+var numberType = ZodNumber.create;
+var nanType = ZodNaN.create;
+var bigIntType = ZodBigInt.create;
+var booleanType = ZodBoolean.create;
+var dateType = ZodDate.create;
+var symbolType = ZodSymbol.create;
+var undefinedType = ZodUndefined.create;
+var nullType = ZodNull.create;
+var anyType = ZodAny.create;
+var unknownType = ZodUnknown.create;
+var neverType = ZodNever.create;
+var voidType = ZodVoid.create;
+var arrayType = ZodArray.create;
+var objectType = ZodObject.create;
+var strictObjectType = ZodObject.strictCreate;
+var unionType = ZodUnion.create;
+var discriminatedUnionType = ZodDiscriminatedUnion.create;
+var intersectionType = ZodIntersection.create;
+var tupleType = ZodTuple.create;
+var recordType = ZodRecord.create;
+var mapType = ZodMap.create;
+var setType = ZodSet.create;
+var functionType = ZodFunction.create;
+var lazyType = ZodLazy.create;
+var literalType = ZodLiteral.create;
+var enumType = ZodEnum.create;
+var nativeEnumType = ZodNativeEnum.create;
+var promiseType = ZodPromise.create;
+var effectsType = ZodEffects.create;
+var optionalType = ZodOptional.create;
+var nullableType = ZodNullable.create;
+var preprocessType = ZodEffects.createWithPreprocess;
+var pipelineType = ZodPipeline.create;
 // src/core/cbs/catalog/schema.ts
+var stateReadKindSchema = enumType([
+  "none",
+  "localVars",
+  "globalVars",
+  "chatState",
+  "characterFields",
+  "time",
+  "rng",
+  "messages"
+]);
+var stateWriteKindSchema = enumType([
+  "none",
+  "localVars",
+  "globalVars",
+  "chatState",
+  "messages"
+]);
+var macroCategorySchema = enumType([
+  "identity",
+  "character_fields",
+  "chat_context",
+  "time",
+  "variables",
+  "math",
+  "logic",
+  "arrays",
+  "strings",
+  "random",
+  "tokenize",
+  "display",
+  "escape_markup",
+  "control_flow",
+  "metadata",
+  "flow_control",
+  "other"
+]);
+var lumiverseCollisionSchema = objectType({
+  name: stringType(),
+  compatible: booleanType(),
+  notes: stringType()
+});
+var macroCatalogEntrySchema = objectType({
+  name: stringType().min(1),
+  aliases: arrayType(stringType()),
+  category: macroCategorySchema,
+  argShape: stringType().min(1),
+  minArgs: numberType().int().min(0),
+  maxArgs: numberType().int().min(-1),
+  pure: booleanType(),
+  readsState: arrayType(stateReadKindSchema),
+  writesState: arrayType(stateWriteKindSchema),
+  lumiverseCollision: lumiverseCollisionSchema.nullable(),
+  risuFile: stringType(),
+  risuLine: numberType().int().min(1),
+  summary: stringType(),
+  notes: stringType()
+});
+var macroCatalogSchema = arrayType(macroCatalogEntrySchema);
 function isComplete(entry) {
   if (entry.argShape === "UNCERTAIN")
     return false;
@@ -5594,69 +5568,6 @@ function isComplete(entry) {
     return false;
   return true;
 }
-var stateReadKindSchema, stateWriteKindSchema, macroCategorySchema, lumiverseCollisionSchema, macroCatalogEntrySchema, macroCatalogSchema;
-var init_schema = __esm(() => {
-  init_zod();
-  stateReadKindSchema = enumType([
-    "none",
-    "localVars",
-    "globalVars",
-    "chatState",
-    "characterFields",
-    "time",
-    "rng",
-    "messages"
-  ]);
-  stateWriteKindSchema = enumType([
-    "none",
-    "localVars",
-    "globalVars",
-    "chatState",
-    "messages"
-  ]);
-  macroCategorySchema = enumType([
-    "identity",
-    "character_fields",
-    "chat_context",
-    "time",
-    "variables",
-    "math",
-    "logic",
-    "arrays",
-    "strings",
-    "random",
-    "tokenize",
-    "display",
-    "escape_markup",
-    "control_flow",
-    "metadata",
-    "flow_control",
-    "other"
-  ]);
-  lumiverseCollisionSchema = objectType({
-    name: stringType(),
-    compatible: booleanType(),
-    notes: stringType()
-  });
-  macroCatalogEntrySchema = objectType({
-    name: stringType().min(1),
-    aliases: arrayType(stringType()),
-    category: macroCategorySchema,
-    argShape: stringType().min(1),
-    minArgs: numberType().int().min(0),
-    maxArgs: numberType().int().min(-1),
-    pure: booleanType(),
-    readsState: arrayType(stateReadKindSchema),
-    writesState: arrayType(stateWriteKindSchema),
-    lumiverseCollision: lumiverseCollisionSchema.nullable(),
-    risuFile: stringType(),
-    risuLine: numberType().int().min(1),
-    summary: stringType(),
-    notes: stringType()
-  });
-  macroCatalogSchema = arrayType(macroCatalogEntrySchema);
-});
-
 // src/core/cbs/catalog/loader.ts
 class CatalogIndex {
   entriesByCanonical = new Map;
@@ -5720,3490 +5631,3469 @@ function stripBlockMarker(name) {
 function parseCatalog(raw) {
   return macroCatalogSchema.parse(raw);
 }
-var init_loader = __esm(() => {
-  init_schema();
-});
-
-// src/core/cbs/catalog/index.ts
-var init_catalog = __esm(() => {
-  init_schema();
-  init_loader();
-});
-// src/core/cbs/runtime/index.ts
-var init_runtime = () => {};
-
-// src/core/cbs/index.ts
-var init_cbs = __esm(() => {
-  init_catalog();
-  init_runtime();
-});
-
 // src/core/cbs/catalog/risu-macros.json
-var risu_macros_default;
-var init_risu_macros = __esm(() => {
-  risu_macros_default = [
-    {
-      name: "#each",
-      aliases: [
-        ":each"
-      ],
-      category: "control_flow",
-      argShape: "[::keep ]ARRAY as VAR + body",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1388,
-      summary: "Iterates over a JSON or \xA7-delimited array, substituting {{slot::VAR}} inside the body per iteration.",
-      notes: "Known deviation: inner macros are not re-evaluated per iteration; remaining {{\u2026}} in output appear literal."
-    },
-    {
-      name: "#code",
-      aliases: [
-        "#normalize"
-      ],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1486,
-      summary: "Normalizes a code body: trims, strips newlines and tabs, processes backslash escape sequences (\\n, \\r, \\t, \\uXXXX, \\x, etc).",
-      notes: "Often used to inline machine-generated JSON into a prompt."
-    },
-    {
-      name: "#ignore",
-      aliases: [],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1517,
-      summary: "Discards the block body and returns empty string. Inner macros are not evaluated.",
-      notes: "Typical use: disabling a section of a card without deleting it."
-    },
-    {
-      name: "#escape",
-      aliases: [],
-      category: "control_flow",
-      argShape: "[::keep] + body",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1514,
-      summary: "Replaces { } ( ) in the body with Private Use Area chars so they don't parse as macro/function syntax.",
-      notes: "Body is trimmed unless mode=keep. Inner macros are not evaluated (opaque block)."
-    },
-    {
-      name: "#if",
-      aliases: [],
-      category: "control_flow",
-      argShape: "cond + body",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1138,
-      summary: 'Conditional block. Returns body if condition is truthy ("true" or "1"), else empty (or {{:else}} branch if present).',
-      notes: "DEPRECATED. Use #when instead. Risu short-circuits body evaluation for the untaken branch; Lumiverse does not."
-    },
-    {
-      name: "#if_pure",
-      aliases: [],
-      category: "control_flow",
-      argShape: "cond + body",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1143,
-      summary: "Conditional block variant that preserves interior whitespace. DEPRECATED; use #when::keep::cond instead.",
-      notes: "DEPRECATED."
-    },
-    {
-      name: "#pure",
-      aliases: [],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1420,
-      summary: "Returns the block body as literal text without evaluating inner CBS macros.",
-      notes: "Body is trimmed. Inner macros are preserved verbatim (opaque block)."
-    },
-    {
-      name: "#puredisplay",
-      aliases: [
-        "pure_display",
-        "pure-display"
-      ],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1722,
-      summary: "Returns the trimmed block body with {{ and }} backslash-escaped so downstream parsers leave them alone.",
-      notes: "Like #pure, but additionally escapes brace pairs to prevent any further macro parsing."
-    },
-    {
-      name: "#when",
-      aliases: [],
-      category: "control_flow",
-      argShape: "[op::]cond[::op::cond::\u2026] + body",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "localVars",
-        "globalVars"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1150,
-      summary: "Conditional block with operator chain. Supports and/or/is/isnot/not/var/vis/visnot/toggle/tis/tisnot/>/</>=/<= plus whitespace modes keep and legacy.",
-      notes: "Known deviation: body eager-evaluates in Lumiverse regardless of condition; side effects in the untaken branch still fire."
-    },
-    {
-      name: "//",
-      aliases: [],
-      category: "other",
-      argShape: "TEXT",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2257,
-      summary: "Inline comment \u2014 always returns ''.",
-      notes: ""
-    },
-    {
-      name: ":else",
-      aliases: [],
-      category: "other",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2442,
-      summary: "Else statement for CBS. Must be used inside {{#when}}. if {{#when}} is multiline",
-      notes: ""
-    },
-    {
-      name: "?",
-      aliases: [],
-      category: "other",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2264,
-      summary: "Runs math operations on numbers. Supports +, -, *, /, %, ^ (exponentiation), % (",
-      notes: ""
-    },
-    {
-      name: "__",
-      aliases: [],
-      category: "other",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2271,
-      summary: "**INTERNAL FUNCTION - DO NOT USE**",
-      notes: ""
-    },
-    {
+var risu_macros_default = [
+  {
+    name: "#each",
+    aliases: [
+      ":each"
+    ],
+    category: "control_flow",
+    argShape: "[::keep ]ARRAY as VAR + body",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1388,
+    summary: "Iterates over a JSON or \xA7-delimited array, substituting {{slot::VAR}} inside the body per iteration.",
+    notes: "Known deviation: inner macros are not re-evaluated per iteration; remaining {{\u2026}} in output appear literal."
+  },
+  {
+    name: "#code",
+    aliases: [
+      "#normalize"
+    ],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1486,
+    summary: "Normalizes a code body: trims, strips newlines and tabs, processes backslash escape sequences (\\n, \\r, \\t, \\uXXXX, \\x, etc).",
+    notes: "Often used to inline machine-generated JSON into a prompt."
+  },
+  {
+    name: "#ignore",
+    aliases: [],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1517,
+    summary: "Discards the block body and returns empty string. Inner macros are not evaluated.",
+    notes: "Typical use: disabling a section of a card without deleting it."
+  },
+  {
+    name: "#escape",
+    aliases: [],
+    category: "control_flow",
+    argShape: "[::keep] + body",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1514,
+    summary: "Replaces { } ( ) in the body with Private Use Area chars so they don't parse as macro/function syntax.",
+    notes: "Body is trimmed unless mode=keep. Inner macros are not evaluated (opaque block)."
+  },
+  {
+    name: "#if",
+    aliases: [],
+    category: "control_flow",
+    argShape: "cond + body",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1138,
+    summary: 'Conditional block. Returns body if condition is truthy ("true" or "1"), else empty (or {{:else}} branch if present).',
+    notes: "DEPRECATED. Use #when instead. Risu short-circuits body evaluation for the untaken branch; Lumiverse does not."
+  },
+  {
+    name: "#if_pure",
+    aliases: [],
+    category: "control_flow",
+    argShape: "cond + body",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1143,
+    summary: "Conditional block variant that preserves interior whitespace. DEPRECATED; use #when::keep::cond instead.",
+    notes: "DEPRECATED."
+  },
+  {
+    name: "#pure",
+    aliases: [],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1420,
+    summary: "Returns the block body as literal text without evaluating inner CBS macros.",
+    notes: "Body is trimmed. Inner macros are preserved verbatim (opaque block)."
+  },
+  {
+    name: "#puredisplay",
+    aliases: [
+      "pure_display",
+      "pure-display"
+    ],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1722,
+    summary: "Returns the trimmed block body with {{ and }} backslash-escaped so downstream parsers leave them alone.",
+    notes: "Like #pure, but additionally escapes brace pairs to prevent any further macro parsing."
+  },
+  {
+    name: "#when",
+    aliases: [],
+    category: "control_flow",
+    argShape: "[op::]cond[::op::cond::\u2026] + body",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "localVars",
+      "globalVars"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1150,
+    summary: "Conditional block with operator chain. Supports and/or/is/isnot/not/var/vis/visnot/toggle/tis/tisnot/>/</>=/<= plus whitespace modes keep and legacy.",
+    notes: "Known deviation: body eager-evaluates in Lumiverse regardless of condition; side effects in the untaken branch still fire."
+  },
+  {
+    name: "//",
+    aliases: [],
+    category: "other",
+    argShape: "TEXT",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2257,
+    summary: "Inline comment \u2014 always returns ''.",
+    notes: ""
+  },
+  {
+    name: ":else",
+    aliases: [],
+    category: "other",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2442,
+    summary: "Else statement for CBS. Must be used inside {{#when}}. if {{#when}} is multiline",
+    notes: ""
+  },
+  {
+    name: "?",
+    aliases: [],
+    category: "other",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2264,
+    summary: "Runs math operations on numbers. Supports +, -, *, /, %, ^ (exponentiation), % (",
+    notes: ""
+  },
+  {
+    name: "__",
+    aliases: [],
+    category: "other",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2271,
+    summary: "**INTERNAL FUNCTION - DO NOT USE**",
+    notes: ""
+  },
+  {
+    name: "abs",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "abs",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "abs",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1128,
-      summary: "Returns the absolute value of a number.",
+      compatible: false,
       notes: ""
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1128,
+    summary: "Returns the absolute value of a number.",
+    notes: ""
+  },
+  {
+    name: "addvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::DELTA",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: {
       name: "addvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::DELTA",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: {
-        name: "addvar",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 810,
-      summary: "Adds DELTA to the current numeric value of NAME.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "all",
-      aliases: [],
-      category: "other",
-      argShape: "ARR or F1::F2::\u2026",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1667,
-      summary: "Returns '1' iff every value is the literal '1'. Accepts a JSON array or multiple args.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 810,
+    summary: "Adds DELTA to the current numeric value of NAME.",
+    notes: ""
+  },
+  {
+    name: "all",
+    aliases: [],
+    category: "other",
+    argShape: "ARR or F1::F2::\u2026",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1667,
+    summary: "Returns '1' iff every value is the literal '1'. Accepts a JSON array or multiple args.",
+    notes: ""
+  },
+  {
+    name: "and",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "and",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "and",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 943,
-      summary: "Boolean AND: returns '1' iff both args are the literal '1'.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "any",
-      aliases: [],
-      category: "other",
-      argShape: "ARR or F1::F2::\u2026",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1680,
-      summary: "Returns '1' if any value is the literal '1'.",
-      notes: ""
-    },
-    {
-      name: "arrayassert",
-      aliases: [
-        "arrayassert"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::INDEX::VALUE",
-      minArgs: 3,
-      maxArgs: 3,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1280,
-      summary: "Sets arr[INDEX]=VALUE only if INDEX is out of bounds (extends the array).",
-      notes: ""
-    },
-    {
-      name: "arrayelement",
-      aliases: [
-        "arrayelement"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::INDEX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1178,
-      summary: "Returns arr[INDEX] (JSON-stringified if object). 'null' if OOB.",
-      notes: ""
-    },
-    {
-      name: "arraylength",
-      aliases: [
-        "arraylength"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1065,
-      summary: "Length of a JSON array.",
-      notes: ""
-    },
-    {
-      name: "arraypop",
-      aliases: [
-        "arraypop"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1247,
-      summary: "Removes and discards the last element.",
-      notes: ""
-    },
-    {
-      name: "arraypush",
-      aliases: [
-        "arraypush"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::ELEM",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1258,
-      summary: "Appends an element to the array.",
-      notes: ""
-    },
-    {
-      name: "arrayshift",
-      aliases: [
-        "arrayshift"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1236,
-      summary: "Removes and discards the first element; returns the modified JSON array.",
-      notes: ""
-    },
-    {
-      name: "arraysplice",
-      aliases: [
-        "arraysplice"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::START::DELETE_COUNT::NEW_ELEM",
-      minArgs: 4,
-      maxArgs: 4,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1269,
-      summary: "Risu-style splice: (arr, start, deleteCount, newElement).",
-      notes: ""
-    },
-    {
-      name: "asset",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2282,
-      summary: "doc_only \u2014 stripped at prompt stage; rendered as character asset element at display.",
-      notes: "Shim returns '' at prompt stage. Display-time HTML injection belongs to a Lumiverse renderer extension."
-    },
-    {
-      name: "assetlist",
-      aliases: [],
-      category: "display",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1340,
-      summary: "JSON array of additional asset names. '' for group characters.",
-      notes: ""
-    },
-    {
-      name: "audio",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2296,
-      summary: "doc_only \u2014 audio asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "authornote",
-      aliases: [
-        "author_note"
-      ],
-      category: "logic",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 393,
-      summary: "Returns the author's note for the current chat.",
-      notes: ""
-    },
-    {
-      name: "average",
-      aliases: [],
-      category: "other",
-      argShape: "ARR or N1::N2::\u2026",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1741,
-      summary: "Arithmetic mean. Returns NaN on empty input.",
-      notes: ""
-    },
-    {
-      name: "axmodel",
-      aliases: [],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 660,
-      summary: "Returns the id of the auxiliary model.",
-      notes: ""
-    },
-    {
-      name: "bg",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2303,
-      summary: "doc_only \u2014 background image NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "bgm",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2310,
-      summary: "doc_only \u2014 background music NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "bkspc",
-      aliases: [],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [
-        "chatState"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2179,
-      summary: "Risu rewinds the generated buffer by one word. No buffer in risu-compat \u2014 shim '' (deviation).",
-      notes: ""
-    },
-    {
-      name: "blank",
-      aliases: [
-        "none"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 435,
-      summary: "Returns an empty string.",
-      notes: ""
-    },
-    {
-      name: "bo",
-      aliases: [
-        "ddecbo",
-        "doubledisplayescapedcurlybracketopen"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1415,
-      summary: "Displays as {{ (two PUA sentinels).",
-      notes: ""
-    },
-    {
-      name: "br",
-      aliases: [
-        "newline"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 641,
-      summary: "Returns a literal newline character.",
-      notes: ""
-    },
-    {
-      name: "button",
-      aliases: [],
-      category: "other",
-      argShape: "LABEL::TRIGGER",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 869,
-      summary: 'HTML button with risu-trigger="TRIGGER" that fires the named manual trigger when clicked.',
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 943,
+    summary: "Boolean AND: returns '1' iff both args are the literal '1'.",
+    notes: ""
+  },
+  {
+    name: "any",
+    aliases: [],
+    category: "other",
+    argShape: "ARR or F1::F2::\u2026",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1680,
+    summary: "Returns '1' if any value is the literal '1'.",
+    notes: ""
+  },
+  {
+    name: "arrayassert",
+    aliases: [
+      "arrayassert"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::INDEX::VALUE",
+    minArgs: 3,
+    maxArgs: 3,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1280,
+    summary: "Sets arr[INDEX]=VALUE only if INDEX is out of bounds (extends the array).",
+    notes: ""
+  },
+  {
+    name: "arrayelement",
+    aliases: [
+      "arrayelement"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::INDEX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1178,
+    summary: "Returns arr[INDEX] (JSON-stringified if object). 'null' if OOB.",
+    notes: ""
+  },
+  {
+    name: "arraylength",
+    aliases: [
+      "arraylength"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1065,
+    summary: "Length of a JSON array.",
+    notes: ""
+  },
+  {
+    name: "arraypop",
+    aliases: [
+      "arraypop"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1247,
+    summary: "Removes and discards the last element.",
+    notes: ""
+  },
+  {
+    name: "arraypush",
+    aliases: [
+      "arraypush"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::ELEM",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1258,
+    summary: "Appends an element to the array.",
+    notes: ""
+  },
+  {
+    name: "arrayshift",
+    aliases: [
+      "arrayshift"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1236,
+    summary: "Removes and discards the first element; returns the modified JSON array.",
+    notes: ""
+  },
+  {
+    name: "arraysplice",
+    aliases: [
+      "arraysplice"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::START::DELETE_COUNT::NEW_ELEM",
+    minArgs: 4,
+    maxArgs: 4,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1269,
+    summary: "Risu-style splice: (arr, start, deleteCount, newElement).",
+    notes: ""
+  },
+  {
+    name: "asset",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2282,
+    summary: "doc_only \u2014 stripped at prompt stage; rendered as character asset element at display.",
+    notes: "Shim returns '' at prompt stage. Display-time HTML injection belongs to a Lumiverse renderer extension."
+  },
+  {
+    name: "assetlist",
+    aliases: [],
+    category: "display",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1340,
+    summary: "JSON array of additional asset names. '' for group characters.",
+    notes: ""
+  },
+  {
+    name: "audio",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2296,
+    summary: "doc_only \u2014 audio asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "authornote",
+    aliases: [
+      "author_note"
+    ],
+    category: "logic",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 393,
+    summary: "Returns the author's note for the current chat.",
+    notes: ""
+  },
+  {
+    name: "average",
+    aliases: [],
+    category: "other",
+    argShape: "ARR or N1::N2::\u2026",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1741,
+    summary: "Arithmetic mean. Returns NaN on empty input.",
+    notes: ""
+  },
+  {
+    name: "axmodel",
+    aliases: [],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 660,
+    summary: "Returns the id of the auxiliary model.",
+    notes: ""
+  },
+  {
+    name: "bg",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2303,
+    summary: "doc_only \u2014 background image NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "bgm",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2310,
+    summary: "doc_only \u2014 background music NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "bkspc",
+    aliases: [],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [
+      "chatState"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2179,
+    summary: "Risu rewinds the generated buffer by one word. No buffer in risu-compat \u2014 shim '' (deviation).",
+    notes: ""
+  },
+  {
+    name: "blank",
+    aliases: [
+      "none"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 435,
+    summary: "Returns an empty string.",
+    notes: ""
+  },
+  {
+    name: "bo",
+    aliases: [
+      "ddecbo",
+      "doubledisplayescapedcurlybracketopen"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1415,
+    summary: "Displays as {{ (two PUA sentinels).",
+    notes: ""
+  },
+  {
+    name: "br",
+    aliases: [
+      "newline"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 641,
+    summary: "Returns a literal newline character.",
+    notes: ""
+  },
+  {
+    name: "button",
+    aliases: [],
+    category: "other",
+    argShape: "LABEL::TRIGGER",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 869,
+    summary: 'HTML button with risu-trigger="TRIGGER" that fires the named manual trigger when clicked.',
+    notes: ""
+  },
+  {
+    name: "calc",
+    aliases: [],
+    category: "math",
+    argShape: "EXPR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars",
+      "globalVars"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "calc",
-      aliases: [],
-      category: "math",
-      argShape: "EXPR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars",
-        "globalVars"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "calc",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 801,
-      summary: "Evaluates a math expression. Supports +, -, *, /, ^, %, and comparisons. $var reads a local chat var; @var reads a global chat var.",
+      compatible: false,
       notes: ""
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 801,
+    summary: "Evaluates a math expression. Supports +, -, *, /, ^, %, and comparisons. $var reads a local chat var; @var reads a global chat var.",
+    notes: ""
+  },
+  {
+    name: "capitalize",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "capitalize",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "capitalize",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1092,
-      summary: "Uppercases only the first character of STR.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "cbr",
-      aliases: [
-        "cnl",
-        "cnewline"
-      ],
-      category: "other",
-      argShape: "[N]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1386,
-      summary: "Emits literal '\\n' (backslash+n) without args. With N, repeats the raw macro payload, preserving its spelling.",
-      notes: "Risu uses String.repeat with counts below 1 clamped to 1; nonnumeric counts produce empty output."
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1092,
+    summary: "Uppercases only the first character of STR.",
+    notes: ""
+  },
+  {
+    name: "cbr",
+    aliases: [
+      "cnl",
+      "cnewline"
+    ],
+    category: "other",
+    argShape: "[N]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1386,
+    summary: "Emits literal '\\n' (backslash+n) without args. With N, repeats the raw macro payload, preserving its spelling.",
+    notes: "Risu uses String.repeat with counts below 1 clamped to 1; nonnumeric counts produce empty output."
+  },
+  {
+    name: "ceil",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "ceil",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "ceil",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1119,
-      summary: "Rounds toward positive infinity (ceil).",
+      compatible: false,
       notes: ""
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1119,
+    summary: "Rounds toward positive infinity (ceil).",
+    notes: ""
+  },
+  {
+    name: "char",
+    aliases: [
+      "bot"
+    ],
+    category: "character_fields",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "char",
-      aliases: [
-        "bot"
-      ],
-      category: "character_fields",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "char",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 146,
-      summary: "Returns the name or nickname of the current character/bot. In consistent charact",
+      compatible: true,
       notes: ""
     },
-    {
-      name: "chardisplayasset",
-      aliases: [],
-      category: "character_fields",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1487,
-      summary: "JSON array of display assets filtered by prebuiltAssetExclude. Empty when prebuiltAssetCommand is off.",
-      notes: ""
-    },
-    {
-      name: "charhistory",
-      aliases: [
-        "charmessages",
-        "char_history"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 354,
-      summary: "JSON array of all assistant/character messages. role normalized to Risu's 'char'.",
-      notes: ""
-    },
-    {
-      name: "chatindex",
-      aliases: [
-        "chat_index"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 415,
-      summary: "Index of the current message being processed. Empty string outside a message context.",
-      notes: ""
-    },
-    {
-      name: "codeblock",
-      aliases: [],
-      category: "other",
-      argShape: "[LANG::]CODE",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2159,
-      summary: "Emits <pre><code>...</code></pre> or a highlight-ready placeholder when LANG is provided.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 146,
+    summary: "Returns the name or nickname of the current character/bot. In consistent charact",
+    notes: ""
+  },
+  {
+    name: "chardisplayasset",
+    aliases: [],
+    category: "character_fields",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1487,
+    summary: "JSON array of display assets filtered by prebuiltAssetExclude. Empty when prebuiltAssetCommand is off.",
+    notes: ""
+  },
+  {
+    name: "charhistory",
+    aliases: [
+      "charmessages",
+      "char_history"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 354,
+    summary: "JSON array of all assistant/character messages. role normalized to Risu's 'char'.",
+    notes: ""
+  },
+  {
+    name: "chatindex",
+    aliases: [
+      "chat_index"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 415,
+    summary: "Index of the current message being processed. Empty string outside a message context.",
+    notes: ""
+  },
+  {
+    name: "codeblock",
+    aliases: [],
+    category: "other",
+    argShape: "[LANG::]CODE",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2159,
+    summary: "Emits <pre><code>...</code></pre> or a highlight-ready placeholder when LANG is provided.",
+    notes: ""
+  },
+  {
+    name: "comment",
+    aliases: [],
+    category: "other",
+    argShape: "TEXT",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "comment",
-      aliases: [],
-      category: "other",
-      argShape: "TEXT",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "comment",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2129,
-      summary: "Emits '' in model prompt; renders as a <div> on display. Our runtime never hits display mode, so always returns ''.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "contains",
-      aliases: [],
-      category: "other",
-      argShape: "STR::NEEDLE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1001,
-      summary: "Returns '1' if STR contains NEEDLE anywhere.",
-      notes: ""
-    },
-    {
-      name: "crypt",
-      aliases: [
-        "crypto",
-        "caesar",
-        "encrypt",
-        "decrypt"
-      ],
-      category: "other",
-      argShape: "STR[::SHIFT]",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1973,
-      summary: "Caesar-style Unicode shift cipher. Default SHIFT = 32768 (self-inverting over 16-bit code points).",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2129,
+    summary: "Emits '' in model prompt; renders as a <div> on display. Our runtime never hits display mode, so always returns ''.",
+    notes: ""
+  },
+  {
+    name: "contains",
+    aliases: [],
+    category: "other",
+    argShape: "STR::NEEDLE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1001,
+    summary: "Returns '1' if STR contains NEEDLE anywhere.",
+    notes: ""
+  },
+  {
+    name: "crypt",
+    aliases: [
+      "crypto",
+      "caesar",
+      "encrypt",
+      "decrypt"
+    ],
+    category: "other",
+    argShape: "STR[::SHIFT]",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1973,
+    summary: "Caesar-style Unicode shift cipher. Default SHIFT = 32768 (self-inverting over 16-bit code points).",
+    notes: ""
+  },
+  {
+    name: "date",
+    aliases: [
+      "datetimeformat"
+    ],
+    category: "time",
+    argShape: "[FMT[::UNIX_MS]]",
+    minArgs: 0,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "date",
-      aliases: [
-        "datetimeformat"
-      ],
-      category: "time",
-      argShape: "[FMT[::UNIX_MS]]",
-      minArgs: 0,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "date",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1563,
-      summary: "No args \u2192 YYYY-M-D. First arg = format string. Second arg = unix ms.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "decbo",
-      aliases: [
-        "displayescapedcurlybracketopen"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1397,
-      summary: "Displays as { without re-parsing (PUA sentinel \\uE9B8).",
-      notes: ""
-    },
-    {
-      name: "declare",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2249,
-      summary: "Sets a __declared_NAME__ marker in the optional parser caller variable map.",
-      notes: "Current callers do not supply that map. Risu retains the literal macro when the map is absent; this parser leaves it unhandled."
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1563,
+    summary: "No args \u2192 YYYY-M-D. First arg = format string. Second arg = unix ms.",
+    notes: ""
+  },
+  {
+    name: "decbo",
+    aliases: [
+      "displayescapedcurlybracketopen"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1397,
+    summary: "Displays as { without re-parsing (PUA sentinel \\uE9B8).",
+    notes: ""
+  },
+  {
+    name: "declare",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2249,
+    summary: "Sets a __declared_NAME__ marker in the optional parser caller variable map.",
+    notes: "Current callers do not supply that map. Risu retains the literal macro when the map is absent; this parser leaves it unhandled."
+  },
+  {
+    name: "description",
+    aliases: [
+      "chardesc"
+    ],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "description",
-      aliases: [
-        "chardesc"
-      ],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "description",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 252,
-      summary: "Returns the description field of the current character. The text is processed th",
-      notes: ""
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
     },
-    {
-      name: "dice",
-      aliases: [],
-      category: "random",
-      argShape: "NdS",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1826,
-      summary: "Dice roll via NdS notation. Both numbers required \u2014 returns NaN otherwise.",
-      notes: ""
-    },
-    {
-      name: "dictelement",
-      aliases: [
-        "dictelement",
-        "objectelement"
-      ],
-      category: "arrays",
-      argShape: "JSON_OBJ::KEY",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1188,
-      summary: "Returns dict[KEY] or 'null' if missing.",
-      notes: ""
-    },
-    {
-      name: "displayescapedanglebracketclose",
-      aliases: [
-        "deabc",
-        ">"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1460,
-      summary: "Displays as > (PUA \\uE9BD).",
-      notes: ""
-    },
-    {
-      name: "displayescapedanglebracketopen",
-      aliases: [
-        "deabo",
-        "<"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1451,
-      summary: "Displays as < (PUA \\uE9BC).",
-      notes: ""
-    },
-    {
-      name: "displayescapedbracketclose",
-      aliases: [
-        "debc",
-        ")"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1442,
-      summary: "Displays as ) (PUA \\uE9BB).",
-      notes: ""
-    },
-    {
-      name: "displayescapedbracketopen",
-      aliases: [
-        "debo",
-        "("
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1433,
-      summary: "Displays as ( (PUA \\uE9BA).",
-      notes: ""
-    },
-    {
-      name: "displayescapedcolon",
-      aliases: [
-        "dec",
-        ":"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1469,
-      summary: "Displays as : without being parsed as a CBS separator (PUA \\uE9BE).",
-      notes: ""
-    },
-    {
-      name: "displayescapedsemicolon",
-      aliases: [
-        ";"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1478,
-      summary: "Displays as ; (PUA \\uE9BF).",
-      notes: ""
-    },
-    {
-      name: "element",
-      aliases: [
-        "ele"
-      ],
-      category: "arrays",
-      argShape: "JSON::KEY1[::KEY2\u2026]",
-      minArgs: 2,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1211,
-      summary: "Walks a JSON structure by successive keys/indices; returns 'null' if any step fails.",
-      notes: ""
-    },
-    {
-      name: "emotion",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2289,
-      summary: "doc_only \u2014 emotion image NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "emotionlist",
-      aliases: [],
-      category: "display",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1324,
-      summary: "JSON array of emotion image names for the current character.",
-      notes: ""
-    },
-    {
-      name: "endswith",
-      aliases: [],
-      category: "other",
-      argShape: "STR::SUFFIX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 992,
-      summary: "Returns '1' if STR ends with SUFFIX.",
-      notes: ""
-    },
-    {
-      name: "equal",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 889,
-      summary: "Returns '1' if A === B (string compare), else '0'.",
-      notes: ""
-    },
-    {
-      name: "erase",
-      aliases: [],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [
-        "chatState"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2211,
-      summary: "Risu rewinds the generated buffer by one sentence. Shim '' (deviation).",
-      notes: ""
-    },
-    {
-      name: "exampledialogue",
-      aliases: [
-        "examplemessage",
-        "example_dialogue"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 283,
-      summary: "Returns the example dialogue/message field of the current character.",
-      notes: ""
-    },
-    {
-      name: "file",
-      aliases: [],
-      category: "other",
-      argShape: "NAME::BASE64",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 970,
-      summary: "Decodes base64 file content to UTF-8 for inclusion in the model prompt. (Risu's display mode returns an HTML div; renderer-only \u2014 not ported.)",
-      notes: ""
-    },
-    {
-      name: "filter",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR::MODE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1639,
-      summary: "Filters a JSON array. MODE = 'all' (unique + non-empty), 'nonempty', or 'unique'.",
-      notes: ""
-    },
-    {
-      name: "firstmsgindex",
-      aliases: [
-        "firstmessageindex",
-        "first_msg_index"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 424,
-      summary: "Index of the selected first-message/alternate-greeting. Always '0' in our model.",
-      notes: ""
-    },
-    {
-      name: "fixnum",
-      aliases: [
-        "fixnum",
-        "fixnumber"
-      ],
-      category: "other",
-      argShape: "N::DIGITS",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1758,
-      summary: "Rounds N to DIGITS decimal places (via toFixed).",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 252,
+    summary: "Returns the description field of the current character. The text is processed th",
+    notes: ""
+  },
+  {
+    name: "dice",
+    aliases: [],
+    category: "random",
+    argShape: "NdS",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1826,
+    summary: "Dice roll via NdS notation. Both numbers required \u2014 returns NaN otherwise.",
+    notes: ""
+  },
+  {
+    name: "dictelement",
+    aliases: [
+      "dictelement",
+      "objectelement"
+    ],
+    category: "arrays",
+    argShape: "JSON_OBJ::KEY",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1188,
+    summary: "Returns dict[KEY] or 'null' if missing.",
+    notes: ""
+  },
+  {
+    name: "displayescapedanglebracketclose",
+    aliases: [
+      "deabc",
+      ">"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1460,
+    summary: "Displays as > (PUA \\uE9BD).",
+    notes: ""
+  },
+  {
+    name: "displayescapedanglebracketopen",
+    aliases: [
+      "deabo",
+      "<"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1451,
+    summary: "Displays as < (PUA \\uE9BC).",
+    notes: ""
+  },
+  {
+    name: "displayescapedbracketclose",
+    aliases: [
+      "debc",
+      ")"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1442,
+    summary: "Displays as ) (PUA \\uE9BB).",
+    notes: ""
+  },
+  {
+    name: "displayescapedbracketopen",
+    aliases: [
+      "debo",
+      "("
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1433,
+    summary: "Displays as ( (PUA \\uE9BA).",
+    notes: ""
+  },
+  {
+    name: "displayescapedcolon",
+    aliases: [
+      "dec",
+      ":"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1469,
+    summary: "Displays as : without being parsed as a CBS separator (PUA \\uE9BE).",
+    notes: ""
+  },
+  {
+    name: "displayescapedsemicolon",
+    aliases: [
+      ";"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1478,
+    summary: "Displays as ; (PUA \\uE9BF).",
+    notes: ""
+  },
+  {
+    name: "element",
+    aliases: [
+      "ele"
+    ],
+    category: "arrays",
+    argShape: "JSON::KEY1[::KEY2\u2026]",
+    minArgs: 2,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1211,
+    summary: "Walks a JSON structure by successive keys/indices; returns 'null' if any step fails.",
+    notes: ""
+  },
+  {
+    name: "emotion",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2289,
+    summary: "doc_only \u2014 emotion image NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "emotionlist",
+    aliases: [],
+    category: "display",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1324,
+    summary: "JSON array of emotion image names for the current character.",
+    notes: ""
+  },
+  {
+    name: "endswith",
+    aliases: [],
+    category: "other",
+    argShape: "STR::SUFFIX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 992,
+    summary: "Returns '1' if STR ends with SUFFIX.",
+    notes: ""
+  },
+  {
+    name: "equal",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 889,
+    summary: "Returns '1' if A === B (string compare), else '0'.",
+    notes: ""
+  },
+  {
+    name: "erase",
+    aliases: [],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [
+      "chatState"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2211,
+    summary: "Risu rewinds the generated buffer by one sentence. Shim '' (deviation).",
+    notes: ""
+  },
+  {
+    name: "exampledialogue",
+    aliases: [
+      "examplemessage",
+      "example_dialogue"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 283,
+    summary: "Returns the example dialogue/message field of the current character.",
+    notes: ""
+  },
+  {
+    name: "file",
+    aliases: [],
+    category: "other",
+    argShape: "NAME::BASE64",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 970,
+    summary: "Decodes base64 file content to UTF-8 for inclusion in the model prompt. (Risu's display mode returns an HTML div; renderer-only \u2014 not ported.)",
+    notes: ""
+  },
+  {
+    name: "filter",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR::MODE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1639,
+    summary: "Filters a JSON array. MODE = 'all' (unique + non-empty), 'nonempty', or 'unique'.",
+    notes: ""
+  },
+  {
+    name: "firstmsgindex",
+    aliases: [
+      "firstmessageindex",
+      "first_msg_index"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 424,
+    summary: "Index of the selected first-message/alternate-greeting. Always '0' in our model.",
+    notes: ""
+  },
+  {
+    name: "fixnum",
+    aliases: [
+      "fixnum",
+      "fixnumber"
+    ],
+    category: "other",
+    argShape: "N::DIGITS",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1758,
+    summary: "Rounds N to DIGITS decimal places (via toFixed).",
+    notes: ""
+  },
+  {
+    name: "floor",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "floor",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "floor",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1110,
-      summary: "Rounds toward negative infinity (floor).",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "fromhex",
-      aliases: [],
-      category: "escape_markup",
-      argShape: "HEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1845,
-      summary: "Converts a hex string to its decimal representation.",
-      notes: ""
-    },
-    {
-      name: "getglobalvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "globalVars"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 860,
-      summary: "Reads a global (cross-chat) variable.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1110,
+    summary: "Rounds toward negative infinity (floor).",
+    notes: ""
+  },
+  {
+    name: "fromhex",
+    aliases: [],
+    category: "escape_markup",
+    argShape: "HEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1845,
+    summary: "Converts a hex string to its decimal representation.",
+    notes: ""
+  },
+  {
+    name: "getglobalvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "globalVars"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 860,
+    summary: "Reads a global (cross-chat) variable.",
+    notes: ""
+  },
+  {
+    name: "getvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "getvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "getvar",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 792,
-      summary: "Reads a chat-scoped variable. Empty string if unset.",
+      compatible: true,
       notes: ""
     },
-    {
-      name: "globalnote",
-      aliases: [
-        "globalnote",
-        "systemnote",
-        "ujb"
-      ],
-      category: "logic",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 383,
-      summary: "Returns the global note / system note / ujb appended to prompts.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 792,
+    summary: "Reads a chat-scoped variable. Empty string if unset.",
+    notes: ""
+  },
+  {
+    name: "globalnote",
+    aliases: [
+      "globalnote",
+      "systemnote",
+      "ujb"
+    ],
+    category: "logic",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 383,
+    summary: "Returns the global note / system note / ujb appended to prompts.",
+    notes: ""
+  },
+  {
+    name: "greater",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "greater",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "greater",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 907,
-      summary: "Returns '1' if Number(A) > Number(B).",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "greaterequal",
-      aliases: [
-        "greater_equal"
-      ],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 925,
-      summary: "Returns '1' if Number(A) >= Number(B).",
-      notes: ""
-    },
-    {
-      name: "hash",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1803,
-      summary: "Deterministic 7-digit hash of the input string.",
-      notes: ""
-    },
-    {
-      name: "hiddenkey",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2111,
-      summary: "Activates lorebook entries by keyword but emits nothing \u2014 returns the empty string.",
-      notes: ""
-    },
-    {
-      name: "history",
-      aliases: [
-        "messages"
-      ],
-      category: "chat_context",
-      argShape: "[role]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "messages",
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1511,
-      summary: "No args \u2192 full JSON history with first-greeting prepended. Arg 'role' \u2192 array of 'role: data' strings.",
-      notes: ""
-    },
-    {
-      name: "idleduration",
-      aliases: [
-        "idle_duration"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 604,
-      summary: "HH:MM:SS since the last message.",
-      notes: ""
-    },
-    {
-      name: "image",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2331,
-      summary: "doc_only \u2014 image asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "img",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2338,
-      summary: "doc_only \u2014 unstyled image asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "inlay",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2352,
-      summary: "doc_only \u2014 unstyled inlay NAME (not sent to model). Stripped at prompt.",
-      notes: ""
-    },
-    {
-      name: "inlayed",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2359,
-      summary: "doc_only \u2014 styled inlay NAME (not sent to model). Stripped at prompt.",
-      notes: ""
-    },
-    {
-      name: "inlayeddata",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2366,
-      summary: "doc_only \u2014 styled inlay NAME (included in model request). Stripped at prompt in risu-compat.",
-      notes: "Risu's implementation DOES include this in the model prompt. Our shim drops it; enable only when a display-adapter is wired."
-    },
-    {
-      name: "iserror",
-      aliases: [],
-      category: "logic",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1937,
-      summary: "Returns '1' if STR begins with 'error:' (case-insensitive).",
-      notes: ""
-    },
-    {
-      name: "isfirstmsg",
-      aliases: [
-        "isfirstmsg",
-        "isfirstmessage"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 690,
-      summary: "Returns 1 if the current context is the first greeting message, 0 otherwise.",
-      notes: ""
-    },
-    {
-      name: "isodate",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 536,
-      summary: "Returns the current UTC date in YYYY-M-D format (unpadded).",
-      notes: ""
-    },
-    {
-      name: "isotime",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 526,
-      summary: "Returns the current UTC time in H:M:S format.",
-      notes: ""
-    },
-    {
-      name: "jb",
-      aliases: [
-        "jailbreak"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 373,
-      summary: "Returns the jailbreak prompt text.",
-      notes: ""
-    },
-    {
-      name: "jbtoggled",
-      aliases: [],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 702,
-      summary: "'1' iff the global jailbreak toggle is on.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 907,
+    summary: "Returns '1' if Number(A) > Number(B).",
+    notes: ""
+  },
+  {
+    name: "greaterequal",
+    aliases: [
+      "greater_equal"
+    ],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 925,
+    summary: "Returns '1' if Number(A) >= Number(B).",
+    notes: ""
+  },
+  {
+    name: "hash",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1803,
+    summary: "Deterministic 7-digit hash of the input string.",
+    notes: ""
+  },
+  {
+    name: "hiddenkey",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2111,
+    summary: "Activates lorebook entries by keyword but emits nothing \u2014 returns the empty string.",
+    notes: ""
+  },
+  {
+    name: "history",
+    aliases: [
+      "messages"
+    ],
+    category: "chat_context",
+    argShape: "[role]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "messages",
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1511,
+    summary: "No args \u2192 full JSON history with first-greeting prepended. Arg 'role' \u2192 array of 'role: data' strings.",
+    notes: ""
+  },
+  {
+    name: "idleduration",
+    aliases: [
+      "idle_duration"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 604,
+    summary: "HH:MM:SS since the last message.",
+    notes: ""
+  },
+  {
+    name: "image",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2331,
+    summary: "doc_only \u2014 image asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "img",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2338,
+    summary: "doc_only \u2014 unstyled image asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "inlay",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2352,
+    summary: "doc_only \u2014 unstyled inlay NAME (not sent to model). Stripped at prompt.",
+    notes: ""
+  },
+  {
+    name: "inlayed",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2359,
+    summary: "doc_only \u2014 styled inlay NAME (not sent to model). Stripped at prompt.",
+    notes: ""
+  },
+  {
+    name: "inlayeddata",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2366,
+    summary: "doc_only \u2014 styled inlay NAME (included in model request). Stripped at prompt in risu-compat.",
+    notes: "Risu's implementation DOES include this in the model prompt. Our shim drops it; enable only when a display-adapter is wired."
+  },
+  {
+    name: "iserror",
+    aliases: [],
+    category: "logic",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1937,
+    summary: "Returns '1' if STR begins with 'error:' (case-insensitive).",
+    notes: ""
+  },
+  {
+    name: "isfirstmsg",
+    aliases: [
+      "isfirstmsg",
+      "isfirstmessage"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 690,
+    summary: "Returns 1 if the current context is the first greeting message, 0 otherwise.",
+    notes: ""
+  },
+  {
+    name: "isodate",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 536,
+    summary: "Returns the current UTC date in YYYY-M-D format (unpadded).",
+    notes: ""
+  },
+  {
+    name: "isotime",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 526,
+    summary: "Returns the current UTC time in H:M:S format.",
+    notes: ""
+  },
+  {
+    name: "jb",
+    aliases: [
+      "jailbreak"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 373,
+    summary: "Returns the jailbreak prompt text.",
+    notes: ""
+  },
+  {
+    name: "jbtoggled",
+    aliases: [],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 702,
+    summary: "'1' iff the global jailbreak toggle is on.",
+    notes: ""
+  },
+  {
+    name: "join",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR::DELIM",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "join",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR::DELIM",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "join",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1028,
-      summary: "Joins a JSON array with DELIM.",
+      compatible: false,
       notes: ""
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1028,
+    summary: "Joins a JSON array with DELIM.",
+    notes: ""
+  },
+  {
+    name: "lastmessage",
+    aliases: [],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "lastmessage",
-      aliases: [],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "lastmessage",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 722,
-      summary: "Content of the most recent message in the chat (any role). '' if empty.",
+      compatible: false,
       notes: ""
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 722,
+    summary: "Content of the most recent message in the chat (any role). '' if empty.",
+    notes: ""
+  },
+  {
+    name: "lastmessageid",
+    aliases: [
+      "lastmessageindex"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "lastmessageid",
-      aliases: [
-        "lastmessageindex"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "lastmessageid",
-        compatible: false,
-        notes: "Risu: chat.message[].length - 1 (greeting excluded) \u2192 -1 on greeting-only. Lumi: messages.length - 1 (greeting included as msg 0) \u2192 0 on greeting-only. Card-level literal comparisons like {{equal::lastmessageid::-1}} require the compatibility evaluator's Risu-frame handler."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 737,
-      summary: "Index of the last message (count-1) or '' if empty.",
-      notes: ""
+      compatible: false,
+      notes: "Risu: chat.message[].length - 1 (greeting excluded) \u2192 -1 on greeting-only. Lumi: messages.length - 1 (greeting included as msg 0) \u2192 0 on greeting-only. Card-level literal comparisons like {{equal::lastmessageid::-1}} require the compatibility evaluator's Risu-frame handler."
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 737,
+    summary: "Index of the last message (count-1) or '' if empty.",
+    notes: ""
+  },
+  {
+    name: "length",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "length",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "length",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1055,
-      summary: "Returns the character length of STR.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "less",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 916,
-      summary: "Returns '1' if Number(A) < Number(B).",
-      notes: ""
-    },
-    {
-      name: "lessequal",
-      aliases: [
-        "less_equal"
-      ],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 934,
-      summary: "Returns '1' if Number(A) <= Number(B).",
-      notes: ""
-    },
-    {
-      name: "lorebook",
-      aliases: [
-        "worldinfo"
-      ],
-      category: "logic",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 317,
-      summary: "JSON array of all active lorebook entries (character + chat + module lore).",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1055,
+    summary: "Returns the character length of STR.",
+    notes: ""
+  },
+  {
+    name: "less",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 916,
+    summary: "Returns '1' if Number(A) < Number(B).",
+    notes: ""
+  },
+  {
+    name: "lessequal",
+    aliases: [
+      "less_equal"
+    ],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 934,
+    summary: "Returns '1' if Number(A) <= Number(B).",
+    notes: ""
+  },
+  {
+    name: "lorebook",
+    aliases: [
+      "worldinfo"
+    ],
+    category: "logic",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 317,
+    summary: "JSON array of all active lorebook entries (character + chat + module lore).",
+    notes: ""
+  },
+  {
+    name: "lower",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "lower",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "lower",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1074,
-      summary: "Locale-aware lowercase.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "mainprompt",
-      aliases: [
-        "systemprompt",
-        "main_prompt"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 308,
-      summary: "Returns the system/main prompt for the current character.",
-      notes: ""
-    },
-    {
-      name: "makearray",
-      aliases: [
-        "array",
-        "a",
-        "makearray"
-      ],
-      category: "arrays",
-      argShape: "E1::E2::\u2026",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1294,
-      summary: "Creates a JSON array from the given arguments.",
-      notes: ""
-    },
-    {
-      name: "makedict",
-      aliases: [
-        "dict",
-        "d",
-        "makedict",
-        "makeobject",
-        "object",
-        "o"
-      ],
-      category: "other",
-      argShape: "K1=V1[::K2=V2\u2026]",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1303,
-      summary: "Creates a JSON object from key=value arguments, splitting each at its first equals sign.",
-      notes: "Arguments without an equals sign are ignored; later duplicate keys replace earlier values."
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1074,
+    summary: "Locale-aware lowercase.",
+    notes: ""
+  },
+  {
+    name: "mainprompt",
+    aliases: [
+      "systemprompt",
+      "main_prompt"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 308,
+    summary: "Returns the system/main prompt for the current character.",
+    notes: ""
+  },
+  {
+    name: "makearray",
+    aliases: [
+      "array",
+      "a",
+      "makearray"
+    ],
+    category: "arrays",
+    argShape: "E1::E2::\u2026",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1294,
+    summary: "Creates a JSON array from the given arguments.",
+    notes: ""
+  },
+  {
+    name: "makedict",
+    aliases: [
+      "dict",
+      "d",
+      "makedict",
+      "makeobject",
+      "object",
+      "o"
+    ],
+    category: "other",
+    argShape: "K1=V1[::K2=V2\u2026]",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1303,
+    summary: "Creates a JSON object from key=value arguments, splitting each at its first equals sign.",
+    notes: "Arguments without an equals sign are ignored; later duplicate keys replace earlier values."
+  },
+  {
+    name: "max",
+    aliases: [],
+    category: "math",
+    argShape: "ARR or N1::N2::\u2026",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "max",
-      aliases: [],
-      category: "math",
-      argShape: "ARR or N1::N2::\u2026",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "max",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1709,
-      summary: "Largest numeric value. Accepts a JSON array or multiple args.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "maxcontext",
-      aliases: [],
-      category: "math",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 712,
-      summary: "Max context token limit for the active model, as a decimal string.",
-      notes: ""
-    },
-    {
-      name: "messagedate",
-      aliases: [
-        "message_date"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 469,
-      summary: "Local date the current message was sent.",
-      notes: ""
-    },
-    {
-      name: "messageidleduration",
-      aliases: [
-        "message_idle_duration"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 547,
-      summary: "HH:MM:SS between the current and previous user message.",
-      notes: ""
-    },
-    {
-      name: "messagetime",
-      aliases: [
-        "message_time"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 445,
-      summary: "Local time the current message was sent.",
-      notes: ""
-    },
-    {
-      name: "messageunixtimearray",
-      aliases: [
-        "message_unixtime_array"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 492,
-      summary: "JSON array of all message unix timestamps.",
-      notes: ""
-    },
-    {
-      name: "metadata",
-      aliases: [],
-      category: "other",
-      argShape: "KEY",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1863,
-      summary: "Host metadata. Supported: imateapot, mobile/local/node, risutype, modelname/modelshortname/modelinternalid, version, majorversion/majorver/major, maxcontext, language/locale/lang, browserlanguage/browserlocale/browserlang. Unsupported (still error): modelformat, modelprovider, modeltokenizer.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1709,
+    summary: "Largest numeric value. Accepts a JSON array or multiple args.",
+    notes: ""
+  },
+  {
+    name: "maxcontext",
+    aliases: [],
+    category: "math",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 712,
+    summary: "Max context token limit for the active model, as a decimal string.",
+    notes: ""
+  },
+  {
+    name: "messagedate",
+    aliases: [
+      "message_date"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 469,
+    summary: "Local date the current message was sent.",
+    notes: ""
+  },
+  {
+    name: "messageidleduration",
+    aliases: [
+      "message_idle_duration"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 547,
+    summary: "HH:MM:SS between the current and previous user message.",
+    notes: ""
+  },
+  {
+    name: "messagetime",
+    aliases: [
+      "message_time"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 445,
+    summary: "Local time the current message was sent.",
+    notes: ""
+  },
+  {
+    name: "messageunixtimearray",
+    aliases: [
+      "message_unixtime_array"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 492,
+    summary: "JSON array of all message unix timestamps.",
+    notes: ""
+  },
+  {
+    name: "metadata",
+    aliases: [],
+    category: "other",
+    argShape: "KEY",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1863,
+    summary: "Host metadata. Supported: imateapot, mobile/local/node, risutype, modelname/modelshortname/modelinternalid, version, majorversion/majorver/major, maxcontext, language/locale/lang, browserlanguage/browserlocale/browserlang. Unsupported (still error): modelformat, modelprovider, modeltokenizer.",
+    notes: ""
+  },
+  {
+    name: "min",
+    aliases: [],
+    category: "math",
+    argShape: "ARR or N1::N2::\u2026",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "min",
-      aliases: [],
-      category: "math",
-      argShape: "ARR or N1::N2::\u2026",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "min",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1693,
-      summary: "Smallest numeric value. Accepts a JSON array or multiple args; non-numeric values treated as 0.",
+      compatible: false,
       notes: ""
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1693,
+    summary: "Smallest numeric value. Accepts a JSON array or multiple args; non-numeric values treated as 0.",
+    notes: ""
+  },
+  {
+    name: "model",
+    aliases: [],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "model",
-      aliases: [],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "model",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 650,
-      summary: "Returns the id of the currently selected AI model.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "moduleassetlist",
-      aliases: [
-        "module_assetlist"
-      ],
-      category: "display",
-      argShape: "NAMESPACE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1622,
-      summary: "JSON array of module asset names for NAMESPACE. Empty without module state.",
-      notes: ""
-    },
-    {
-      name: "moduleenabled",
-      aliases: [
-        "module_enabled"
-      ],
-      category: "other",
-      argShape: "NAMESPACE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1607,
-      summary: "Returns '1' if module NAMESPACE is loaded, else '0'. Our ctx has no module state \u2014 always '0'.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 650,
+    summary: "Returns the id of the currently selected AI model.",
+    notes: ""
+  },
+  {
+    name: "moduleassetlist",
+    aliases: [
+      "module_assetlist"
+    ],
+    category: "display",
+    argShape: "NAMESPACE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1622,
+    summary: "JSON array of module asset names for NAMESPACE. Empty without module state.",
+    notes: ""
+  },
+  {
+    name: "moduleenabled",
+    aliases: [
+      "module_enabled"
+    ],
+    category: "other",
+    argShape: "NAMESPACE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1607,
+    summary: "Returns '1' if module NAMESPACE is loaded, else '0'. Our ctx has no module state \u2014 always '0'.",
+    notes: ""
+  },
+  {
+    name: "not",
+    aliases: [],
+    category: "logic",
+    argShape: "A",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "not",
-      aliases: [],
-      category: "logic",
-      argShape: "A",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "not",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 961,
-      summary: "Boolean NOT: '1' \u2192 '0'; any other value \u2192 '1'.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "notequal",
-      aliases: [
-        "not_equal"
-      ],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 898,
-      summary: "Returns '1' if A !== B, else '0'.",
-      notes: ""
-    },
-    {
-      name: "objectassert",
-      aliases: [
-        "dictassert",
-        "object_assert"
-      ],
-      category: "other",
-      argShape: "JSON_OBJ::KEY::VALUE",
-      minArgs: 3,
-      maxArgs: 3,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1198,
-      summary: "Sets obj[KEY]=VALUE only if KEY is missing/falsy.",
-      notes: ""
-    },
-    {
-      name: "or",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 952,
-      summary: "Boolean OR: returns '1' if either arg is '1'.",
-      notes: ""
-    },
-    {
-      name: "path",
-      aliases: [
-        "raw"
-      ],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2345,
-      summary: "doc_only \u2014 asset URL lookup. Shim returns ''.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 961,
+    summary: "Boolean NOT: '1' \u2192 '0'; any other value \u2192 '1'.",
+    notes: ""
+  },
+  {
+    name: "notequal",
+    aliases: [
+      "not_equal"
+    ],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 898,
+    summary: "Returns '1' if A !== B, else '0'.",
+    notes: ""
+  },
+  {
+    name: "objectassert",
+    aliases: [
+      "dictassert",
+      "object_assert"
+    ],
+    category: "other",
+    argShape: "JSON_OBJ::KEY::VALUE",
+    minArgs: 3,
+    maxArgs: 3,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1198,
+    summary: "Sets obj[KEY]=VALUE only if KEY is missing/falsy.",
+    notes: ""
+  },
+  {
+    name: "or",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 952,
+    summary: "Boolean OR: returns '1' if either arg is '1'.",
+    notes: ""
+  },
+  {
+    name: "path",
+    aliases: [
+      "raw"
+    ],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2345,
+    summary: "doc_only \u2014 asset URL lookup. Shim returns ''.",
+    notes: ""
+  },
+  {
+    name: "persona",
+    aliases: [
+      "userpersona"
+    ],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "persona",
-      aliases: [
-        "userpersona"
-      ],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "persona",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 298,
-      summary: "Returns the user persona prompt text. The text is processed through the chat par",
-      notes: ""
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 298,
+    summary: "Returns the user persona prompt text. The text is processed through the chat par",
+    notes: ""
+  },
+  {
+    name: "personality",
+    aliases: [
+      "charpersona"
+    ],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "personality",
-      aliases: [
-        "charpersona"
-      ],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "personality",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 237,
-      summary: "Returns the personality field of the current character. The text is processed th",
-      notes: ""
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
     },
-    {
-      name: "pick",
-      aliases: [],
-      category: "random",
-      argShape: "[ARR or E1::E2::\u2026]",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "rng",
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2033,
-      summary: "Hash-deterministic pick seeded by message count + character name. Same inputs at same chat position return the same element.",
-      notes: ""
-    },
-    {
-      name: "position",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2497,
-      summary: "doc_only \u2014 @@position decorator marker. Shim returns ''.",
-      notes: ""
-    },
-    {
-      name: "pow",
-      aliases: [],
-      category: "math",
-      argShape: "BASE::EXP",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1169,
-      summary: "Returns BASE raised to EXP (Math.pow).",
-      notes: ""
-    },
-    {
-      name: "prefillsupported",
-      aliases: [
-        "prefill_supported",
-        "prefill"
-      ],
-      category: "logic",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1356,
-      summary: "'1' if the active model id starts with 'claude', else '0'.",
-      notes: ""
-    },
-    {
-      name: "previouscharchat",
-      aliases: [
-        "previouscharchat",
-        "lastcharmessage"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 194,
-      summary: "Last assistant message prior to currentMessageIndex; first-greeting fallback.",
-      notes: ""
-    },
-    {
-      name: "previouschatlog",
-      aliases: [
-        "previous_chat_log"
-      ],
-      category: "chat_context",
-      argShape: "INDEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1146,
-      summary: "Returns message[INDEX].content or 'Out of range' if invalid.",
-      notes: ""
-    },
-    {
-      name: "previoususerchat",
-      aliases: [
-        "previoususerchat",
-        "lastusermessage"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 213,
-      summary: "Last user message prior to currentMessageIndex. '' if currentMessageIndex=null.",
-      notes: ""
-    },
-    {
-      name: "randint",
-      aliases: [],
-      category: "logic",
-      argShape: "MIN::MAX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1812,
-      summary: "Uniform random integer in [MIN, MAX] inclusive.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 237,
+    summary: "Returns the personality field of the current character. The text is processed th",
+    notes: ""
+  },
+  {
+    name: "pick",
+    aliases: [],
+    category: "random",
+    argShape: "[ARR or E1::E2::\u2026]",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "rng",
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2033,
+    summary: "Hash-deterministic pick seeded by message count + character name. Same inputs at same chat position return the same element.",
+    notes: ""
+  },
+  {
+    name: "position",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2497,
+    summary: "doc_only \u2014 @@position decorator marker. Shim returns ''.",
+    notes: ""
+  },
+  {
+    name: "pow",
+    aliases: [],
+    category: "math",
+    argShape: "BASE::EXP",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1169,
+    summary: "Returns BASE raised to EXP (Math.pow).",
+    notes: ""
+  },
+  {
+    name: "prefillsupported",
+    aliases: [
+      "prefill_supported",
+      "prefill"
+    ],
+    category: "logic",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1356,
+    summary: "'1' if the active model id starts with 'claude', else '0'.",
+    notes: ""
+  },
+  {
+    name: "previouscharchat",
+    aliases: [
+      "previouscharchat",
+      "lastcharmessage"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 194,
+    summary: "Last assistant message prior to currentMessageIndex; first-greeting fallback.",
+    notes: ""
+  },
+  {
+    name: "previouschatlog",
+    aliases: [
+      "previous_chat_log"
+    ],
+    category: "chat_context",
+    argShape: "INDEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1146,
+    summary: "Returns message[INDEX].content or 'Out of range' if invalid.",
+    notes: ""
+  },
+  {
+    name: "previoususerchat",
+    aliases: [
+      "previoususerchat",
+      "lastusermessage"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 213,
+    summary: "Last user message prior to currentMessageIndex. '' if currentMessageIndex=null.",
+    notes: ""
+  },
+  {
+    name: "randint",
+    aliases: [],
+    category: "logic",
+    argShape: "MIN::MAX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1812,
+    summary: "Uniform random integer in [MIN, MAX] inclusive.",
+    notes: ""
+  },
+  {
+    name: "random",
+    aliases: [],
+    category: "logic",
+    argShape: "[ARR or E1::E2::\u2026]",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "random",
-      aliases: [],
-      category: "logic",
-      argShape: "[ARR or E1::E2::\u2026]",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "random",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2024,
-      summary: "No args \u2192 random [0,1). One array arg \u2192 picks a random element. Multiple args \u2192 picks one.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "range",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1544,
-      summary: "Creates a range. [N] \u2192 [0..N-1]. [A,B] \u2192 [A..B-1]. [A,B,S] \u2192 step S.",
-      notes: ""
-    },
-    {
-      name: "remaind",
-      aliases: [],
-      category: "other",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1137,
-      summary: "Returns A mod B (JavaScript % operator).",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2024,
+    summary: "No args \u2192 random [0,1). One array arg \u2192 picks a random element. Multiple args \u2192 picks one.",
+    notes: ""
+  },
+  {
+    name: "range",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1544,
+    summary: "Creates a range. [N] \u2192 [0..N-1]. [A,B] \u2192 [A..B-1]. [A,B,S] \u2192 step S.",
+    notes: ""
+  },
+  {
+    name: "remaind",
+    aliases: [],
+    category: "other",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1137,
+    summary: "Returns A mod B (JavaScript % operator).",
+    notes: ""
+  },
+  {
+    name: "replace",
+    aliases: [],
+    category: "strings",
+    argShape: "STR::NEEDLE::REPL",
+    minArgs: 3,
+    maxArgs: 3,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "replace",
-      aliases: [],
-      category: "strings",
-      argShape: "STR::NEEDLE::REPL",
-      minArgs: 3,
-      maxArgs: 3,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "replace",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1010,
-      summary: "Replaces all occurrences of NEEDLE in STR with REPL (case-sensitive, global).",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "return",
-      aliases: [],
-      category: "flow_control",
-      argShape: "VALUE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 778,
-      summary: "Risu sets __force_return__ to halt parsing and returns VALUE. Our port emits VALUE in place; known deviation.",
-      notes: ""
-    },
-    {
-      name: "reverse",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2120,
-      summary: "Reverses a string (code-point safe via spread/join).",
-      notes: ""
-    },
-    {
-      name: "risu",
-      aliases: [],
-      category: "other",
-      argShape: "[SIZE]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 878,
-      summary: "Embeds the RisuAI logo <img> at SIZE px (default 45).",
-      notes: ""
-    },
-    {
-      name: "role",
-      aliases: [],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 670,
-      summary: "Returns the role of the current message (user, char, system), or literal null when unknown.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1010,
+    summary: "Replaces all occurrences of NEEDLE in STR with REPL (case-sensitive, global).",
+    notes: ""
+  },
+  {
+    name: "return",
+    aliases: [],
+    category: "flow_control",
+    argShape: "VALUE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 778,
+    summary: "Risu sets __force_return__ to halt parsing and returns VALUE. Our port emits VALUE in place; known deviation.",
+    notes: ""
+  },
+  {
+    name: "reverse",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2120,
+    summary: "Reverses a string (code-point safe via spread/join).",
+    notes: ""
+  },
+  {
+    name: "risu",
+    aliases: [],
+    category: "other",
+    argShape: "[SIZE]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 878,
+    summary: "Embeds the RisuAI logo <img> at SIZE px (default 45).",
+    notes: ""
+  },
+  {
+    name: "role",
+    aliases: [],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 670,
+    summary: "Returns the role of the current message (user, char, system), or literal null when unknown.",
+    notes: ""
+  },
+  {
+    name: "roll",
+    aliases: [],
+    category: "random",
+    argShape: "[NdS|S]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "roll",
-      aliases: [],
-      category: "random",
-      argShape: "[NdS|S]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "roll",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2047,
-      summary: "Dice roll. 'XdY' syntax; default 1d6 when no arg. Returns NaN on invalid notation.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "rollp",
-      aliases: [
-        "rollpick"
-      ],
-      category: "random",
-      argShape: "[NdS|S]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "rng",
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2076,
-      summary: "Hash-deterministic dice roll. Same chat position returns the same outcome.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2047,
+    summary: "Dice roll. 'XdY' syntax; default 1d6 when no arg. Returns NaN on invalid notation.",
+    notes: ""
+  },
+  {
+    name: "rollp",
+    aliases: [
+      "rollpick"
+    ],
+    category: "random",
+    argShape: "[NdS|S]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "rng",
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2076,
+    summary: "Hash-deterministic dice roll. Same chat position returns the same outcome.",
+    notes: ""
+  },
+  {
+    name: "round",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "round",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "round",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1101,
-      summary: "Rounds a decimal number to the nearest integer (half-up).",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "ruby",
-      aliases: [
-        "furigana"
-      ],
-      category: "other",
-      argShape: "BASE::READING",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2150,
-      summary: "Emits <ruby>...<rt>...</rt></ruby> furigana HTML.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1101,
+    summary: "Rounds a decimal number to the nearest integer (half-up).",
+    notes: ""
+  },
+  {
+    name: "ruby",
+    aliases: [
+      "furigana"
+    ],
+    category: "other",
+    argShape: "BASE::READING",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2150,
+    summary: "Emits <ruby>...<rt>...</rt></ruby> furigana HTML.",
+    notes: ""
+  },
+  {
+    name: "scenario",
+    aliases: [],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "scenario",
-      aliases: [],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "scenario",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 267,
-      summary: "Returns the scenario field of the current character. The text is processed throu",
-      notes: ""
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
     },
-    {
-      name: "screenheight",
-      aliases: [
-        "screen_height"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1375,
-      summary: "Window height in pixels. No host introspection \u2014 always '0'.",
-      notes: ""
-    },
-    {
-      name: "screenwidth",
-      aliases: [
-        "screen_width"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1366,
-      summary: "Window width in pixels. No host introspection in risu-compat \u2014 always '0' (known deviation).",
-      notes: ""
-    },
-    {
-      name: "setdefaultvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 842,
-      summary: "Sets NAME=VALUE only if NAME is currently unset or empty.",
-      notes: ""
-    },
-    {
-      name: "settempvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 765,
-      summary: "Sets a per-evaluation temporary variable.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 267,
+    summary: "Returns the scenario field of the current character. The text is processed throu",
+    notes: ""
+  },
+  {
+    name: "screenheight",
+    aliases: [
+      "screen_height"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1375,
+    summary: "Window height in pixels. No host introspection \u2014 always '0'.",
+    notes: ""
+  },
+  {
+    name: "screenwidth",
+    aliases: [
+      "screen_width"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1366,
+    summary: "Window width in pixels. No host introspection in risu-compat \u2014 always '0' (known deviation).",
+    notes: ""
+  },
+  {
+    name: "setdefaultvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 842,
+    summary: "Sets NAME=VALUE only if NAME is currently unset or empty.",
+    notes: ""
+  },
+  {
+    name: "settempvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 765,
+    summary: "Sets a per-evaluation temporary variable.",
+    notes: ""
+  },
+  {
+    name: "setvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: {
       name: "setvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: {
-        name: "setvar",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 826,
-      summary: "Sets a chat-scoped variable.",
+      compatible: true,
       notes: ""
     },
-    {
-      name: "slot",
-      aliases: [],
-      category: "other",
-      argShape: "VAR",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2490,
-      summary: "Iteration/func slot reference. Resolved inside each/call block handlers via string substitution.",
-      notes: ""
-    },
-    {
-      name: "source",
-      aliases: [],
-      category: "other",
-      argShape: "user|char",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2373,
-      summary: "doc_only \u2014 avatar URL for 'user' or 'char'. Shim returns ''.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 826,
+    summary: "Sets a chat-scoped variable.",
+    notes: ""
+  },
+  {
+    name: "slot",
+    aliases: [],
+    category: "other",
+    argShape: "VAR",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2490,
+    summary: "Iteration/func slot reference. Resolved inside each/call block handlers via string substitution.",
+    notes: ""
+  },
+  {
+    name: "source",
+    aliases: [],
+    category: "other",
+    argShape: "user|char",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2373,
+    summary: "doc_only \u2014 avatar URL for 'user' or 'char'. Shim returns ''.",
+    notes: ""
+  },
+  {
+    name: "split",
+    aliases: [],
+    category: "other",
+    argShape: "STR::DELIM",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "split",
-      aliases: [],
-      category: "other",
-      argShape: "STR::DELIM",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "split",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1019,
-      summary: "Splits STR by DELIM; returns a JSON array.",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "spread",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1037,
-      summary: "Joins a JSON array with '::' (CBS argument separator).",
-      notes: ""
-    },
-    {
-      name: "startswith",
-      aliases: [],
-      category: "other",
-      argShape: "STR::PREFIX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 983,
-      summary: "Returns '1' if STR starts with PREFIX (case-sensitive).",
-      notes: ""
-    },
-    {
-      name: "sum",
-      aliases: [],
-      category: "math",
-      argShape: "ARR or N1::N2::\u2026",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1725,
-      summary: "Sum of numeric values. Accepts a JSON array or multiple args.",
-      notes: ""
-    },
-    {
-      name: "tempvar",
-      aliases: [
-        "gettempvar"
-      ],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 753,
-      summary: "Reads a per-evaluation temporary variable.",
-      notes: "Risu stores temp vars in a `vars` dict that lives for a single parser pass. Our context implements them as the 'temp' scope of ctx.vars."
-    },
-    {
-      name: "tex",
-      aliases: [
-        "latex",
-        "katex"
-      ],
-      category: "other",
-      argShape: "EXPR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2141,
-      summary: "Wraps EXPR in $$...$$ for KaTeX rendering.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1019,
+    summary: "Splits STR by DELIM; returns a JSON array.",
+    notes: ""
+  },
+  {
+    name: "spread",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1037,
+    summary: "Joins a JSON array with '::' (CBS argument separator).",
+    notes: ""
+  },
+  {
+    name: "startswith",
+    aliases: [],
+    category: "other",
+    argShape: "STR::PREFIX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 983,
+    summary: "Returns '1' if STR starts with PREFIX (case-sensitive).",
+    notes: ""
+  },
+  {
+    name: "sum",
+    aliases: [],
+    category: "math",
+    argShape: "ARR or N1::N2::\u2026",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1725,
+    summary: "Sum of numeric values. Accepts a JSON array or multiple args.",
+    notes: ""
+  },
+  {
+    name: "tempvar",
+    aliases: [
+      "gettempvar"
+    ],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 753,
+    summary: "Reads a per-evaluation temporary variable.",
+    notes: "Risu stores temp vars in a `vars` dict that lives for a single parser pass. Our context implements them as the 'temp' scope of ctx.vars."
+  },
+  {
+    name: "tex",
+    aliases: [
+      "latex",
+      "katex"
+    ],
+    category: "other",
+    argShape: "EXPR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2141,
+    summary: "Wraps EXPR in $$...$$ for KaTeX rendering.",
+    notes: ""
+  },
+  {
+    name: "time",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "time",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "time",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 516,
-      summary: "Returns the current local time in H:M:S format (unpadded).",
+      compatible: false,
       notes: ""
     },
-    {
-      name: "tohex",
-      aliases: [],
-      category: "escape_markup",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1854,
-      summary: "Converts a decimal number to a hex string.",
-      notes: ""
-    },
-    {
-      name: "tonumber",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1158,
-      summary: "Extracts digits and decimal points from a string (drops everything else).",
-      notes: ""
-    },
-    {
-      name: "trigger_id",
-      aliases: [
-        "triggerid"
-      ],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 184,
-      summary: "Returns the ID value from the risu-id attribute of the clicked element that trig",
-      notes: ""
-    },
-    {
-      name: "trim",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1046,
-      summary: "Removes leading and trailing whitespace.",
-      notes: ""
-    },
-    {
-      name: "u",
-      aliases: [
-        "unicodedecodefromhex"
-      ],
-      category: "other",
-      argShape: "HEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1785,
-      summary: "Returns the character for a hex Unicode code point.",
-      notes: ""
-    },
-    {
-      name: "ue",
-      aliases: [
-        "unicodeencodefromhex"
-      ],
-      category: "other",
-      argShape: "HEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1794,
-      summary: "Alias of {{u}}.",
-      notes: ""
-    },
-    {
-      name: "unicodedecode",
-      aliases: [
-        "unicode_decode"
-      ],
-      category: "escape_markup",
-      argShape: "CODE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1776,
-      summary: "Converts a decimal Unicode code point to its character.",
-      notes: ""
-    },
-    {
-      name: "unicodeencode",
-      aliases: [
-        "unicode_encode"
-      ],
-      category: "escape_markup",
-      argShape: "STR[::INDEX]",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1767,
-      summary: "Returns the Unicode code point of STR[INDEX] (default 0) as decimal.",
-      notes: ""
-    },
-    {
-      name: "unixtime",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 506,
-      summary: "Returns the current unix timestamp in seconds.",
-      notes: ""
-    },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 516,
+    summary: "Returns the current local time in H:M:S format (unpadded).",
+    notes: ""
+  },
+  {
+    name: "tohex",
+    aliases: [],
+    category: "escape_markup",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1854,
+    summary: "Converts a decimal number to a hex string.",
+    notes: ""
+  },
+  {
+    name: "tonumber",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1158,
+    summary: "Extracts digits and decimal points from a string (drops everything else).",
+    notes: ""
+  },
+  {
+    name: "trigger_id",
+    aliases: [
+      "triggerid"
+    ],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 184,
+    summary: "Returns the ID value from the risu-id attribute of the clicked element that trig",
+    notes: ""
+  },
+  {
+    name: "trim",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1046,
+    summary: "Removes leading and trailing whitespace.",
+    notes: ""
+  },
+  {
+    name: "u",
+    aliases: [
+      "unicodedecodefromhex"
+    ],
+    category: "other",
+    argShape: "HEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1785,
+    summary: "Returns the character for a hex Unicode code point.",
+    notes: ""
+  },
+  {
+    name: "ue",
+    aliases: [
+      "unicodeencodefromhex"
+    ],
+    category: "other",
+    argShape: "HEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1794,
+    summary: "Alias of {{u}}.",
+    notes: ""
+  },
+  {
+    name: "unicodedecode",
+    aliases: [
+      "unicode_decode"
+    ],
+    category: "escape_markup",
+    argShape: "CODE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1776,
+    summary: "Converts a decimal Unicode code point to its character.",
+    notes: ""
+  },
+  {
+    name: "unicodeencode",
+    aliases: [
+      "unicode_encode"
+    ],
+    category: "escape_markup",
+    argShape: "STR[::INDEX]",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1767,
+    summary: "Returns the Unicode code point of STR[INDEX] (default 0) as decimal.",
+    notes: ""
+  },
+  {
+    name: "unixtime",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 506,
+    summary: "Returns the current unix timestamp in seconds.",
+    notes: ""
+  },
+  {
+    name: "upper",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "upper",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "upper",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1083,
-      summary: "Locale-aware uppercase.",
+      compatible: false,
       notes: ""
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1083,
+    summary: "Locale-aware uppercase.",
+    notes: ""
+  },
+  {
+    name: "user",
+    aliases: [],
+    category: "identity",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
       name: "user",
-      aliases: [],
-      category: "identity",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "user",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 172,
-      summary: "Returns the current user\\",
+      compatible: true,
       notes: ""
     },
-    {
-      name: "userhistory",
-      aliases: [
-        "usermessages",
-        "user_history"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 336,
-      summary: "JSON array of all user messages with role='user'.",
-      notes: ""
-    },
-    {
-      name: "video",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2317,
-      summary: "doc_only \u2014 video asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "video-img",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2324,
-      summary: "doc_only \u2014 video rendered as image. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "xor",
-      aliases: [
-        "xorencrypt",
-        "xorencode",
-        "xore"
-      ],
-      category: "logic",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1947,
-      summary: "XOR-encrypts STR with 0xFF and base64-encodes the result.",
-      notes: ""
-    },
-    {
-      name: "xordecrypt",
-      aliases: [
-        "xordecode",
-        "xord"
-      ],
-      category: "logic",
-      argShape: "B64",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1960,
-      summary: "Inverse of {{xor}} \u2014 decodes base64 + XOR with 0xFF.",
-      notes: ""
-    },
-    {
-      name: "#func",
-      aliases: [
-        "#function"
-      ],
-      category: "control_flow",
-      argShape: "funcName arg0 arg1 ... + body",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "chatState"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1400,
-      summary: "Defines a named function. The body is stored and invoked later via {{call::funcName::\u2026}}.",
-      notes: "Deviation: function table is Lumiscript-session scoped, not per-evaluation pass like Risu."
-    },
-    {
-      name: "call",
-      aliases: [],
-      category: "flow_control",
-      argShape: "funcName::arg0::arg1::\u2026",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1737,
-      summary: "Invokes a function previously defined by #func. Arguments are passed as additional :: tokens; referenced inside the function body as {{arg::0}}, {{arg::1}}, etc.",
-      notes: "Known deviation: inner macros in the function body are not re-evaluated after substitution."
-    },
-    {
-      name: "legacy",
-      aliases: [],
-      category: "control_flow",
-      argShape: `{#if cond
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 172,
+    summary: "Returns the current user\\",
+    notes: ""
+  },
+  {
+    name: "userhistory",
+    aliases: [
+      "usermessages",
+      "user_history"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 336,
+    summary: "JSON array of all user messages with role='user'.",
+    notes: ""
+  },
+  {
+    name: "video",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2317,
+    summary: "doc_only \u2014 video asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "video-img",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2324,
+    summary: "doc_only \u2014 video rendered as image. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "xor",
+    aliases: [
+      "xorencrypt",
+      "xorencode",
+      "xore"
+    ],
+    category: "logic",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1947,
+    summary: "XOR-encrypts STR with 0xFF and base64-encodes the result.",
+    notes: ""
+  },
+  {
+    name: "xordecrypt",
+    aliases: [
+      "xordecode",
+      "xord"
+    ],
+    category: "logic",
+    argShape: "B64",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1960,
+    summary: "Inverse of {{xor}} \u2014 decodes base64 + XOR with 0xFF.",
+    notes: ""
+  },
+  {
+    name: "#func",
+    aliases: [
+      "#function"
+    ],
+    category: "control_flow",
+    argShape: "funcName arg0 arg1 ... + body",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "chatState"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1400,
+    summary: "Defines a named function. The body is stored and invoked later via {{call::funcName::\u2026}}.",
+    notes: "Deviation: function table is Lumiscript-session scoped, not per-evaluation pass like Risu."
+  },
+  {
+    name: "call",
+    aliases: [],
+    category: "flow_control",
+    argShape: "funcName::arg0::arg1::\u2026",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1737,
+    summary: "Invokes a function previously defined by #func. Arguments are passed as additional :: tokens; referenced inside the function body as {{arg::0}}, {{arg::1}}, etc.",
+    notes: "Known deviation: inner macros in the function body are not re-evaluated after substitution."
+  },
+  {
+    name: "legacy",
+    aliases: [],
+    category: "control_flow",
+    argShape: `{#if cond
 content#} expression`,
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1082,
-      summary: `Legacy {#if cond
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1082,
+    summary: `Legacy {#if cond
 content#} form. Returns trimmed content if cond is not the empty string, 0, or -1.`,
-      notes: "Deprecated Risu form; preserved for compatibility."
-    },
-    {
-      name: "deletevar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/process/triggers.ts",
-      risuLine: 1,
-      summary: "Deletes a chat-scoped variable. Exposed via Risu's editCharVar trigger op \u2014 shim in risu-compat.",
-      notes: "Not a cbs.ts registerFunction; exists as a trigger effect in Risu. Added so triggers that compile into {{deletevar::X}} macro calls survive the discipline gate."
-    },
-    {
-      name: "flushvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/process/triggers.ts",
-      risuLine: 1,
-      summary: "Alias of deletevar. Name matches older Risu trigger-compiler output.",
-      notes: "Synthetic alias; see deletevar."
-    },
-    {
+    notes: "Deprecated Risu form; preserved for compatibility."
+  },
+  {
+    name: "deletevar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/process/triggers.ts",
+    risuLine: 1,
+    summary: "Deletes a chat-scoped variable. Exposed via Risu's editCharVar trigger op \u2014 shim in risu-compat.",
+    notes: "Not a cbs.ts registerFunction; exists as a trigger effect in Risu. Added so triggers that compile into {{deletevar::X}} macro calls survive the discipline gate."
+  },
+  {
+    name: "flushvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/process/triggers.ts",
+    risuLine: 1,
+    summary: "Alias of deletevar. Name matches older Risu trigger-compiler output.",
+    notes: "Synthetic alias; see deletevar."
+  },
+  {
+    name: "getchatvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [],
+    lumiverseCollision: {
       name: "getchatvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "getchatvar",
-        compatible: false,
-        notes: "Lumiverse getchatvar uses a distinct chat scope; Risu only has one chat scope so our shim aliases to local."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 792,
-      summary: "Reads a chat-scoped variable. Aliased to getvar in Risu's single-chat-scope model.",
-      notes: "Synthetic; Risu has no separate chat-scope. Provided for parity with Lumiverse's getchatvar."
+      compatible: false,
+      notes: "Lumiverse getchatvar uses a distinct chat scope; Risu only has one chat scope so our shim aliases to local."
     },
-    {
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 792,
+    summary: "Reads a chat-scoped variable. Aliased to getvar in Risu's single-chat-scope model.",
+    notes: "Synthetic; Risu has no separate chat-scope. Provided for parity with Lumiverse's getchatvar."
+  },
+  {
+    name: "setchatvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: {
       name: "setchatvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: {
-        name: "setchatvar",
-        compatible: false,
-        notes: "See getchatvar."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 826,
-      summary: "Sets a chat-scoped variable. Aliased to setvar.",
-      notes: "Synthetic; see getchatvar."
+      compatible: false,
+      notes: "See getchatvar."
     },
-    {
-      name: "bc",
-      aliases: [
-        "ddecbc",
-        "doubledisplayescapedcurlybracketclose"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1424,
-      summary: "Displays as }} without being re-parsed (two PUA sentinels).",
-      notes: ""
-    },
-    {
-      name: "decbc",
-      aliases: [
-        "displayescapedcurlybracketclose"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1406,
-      summary: "Displays as } without being re-parsed (PUA \\uE9B9).",
-      notes: ""
-    },
-    {
-      name: "messagecount",
-      aliases: [],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1,
-      summary: "Total number of messages in the chat as a string. Frequently synthesized in CBS templates.",
-      notes: "Not registered in Risu's cbs.ts as a named function; many cards use it via script."
-    }
-  ];
-});
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 826,
+    summary: "Sets a chat-scoped variable. Aliased to setvar.",
+    notes: "Synthetic; see getchatvar."
+  },
+  {
+    name: "bc",
+    aliases: [
+      "ddecbc",
+      "doubledisplayescapedcurlybracketclose"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1424,
+    summary: "Displays as }} without being re-parsed (two PUA sentinels).",
+    notes: ""
+  },
+  {
+    name: "decbc",
+    aliases: [
+      "displayescapedcurlybracketclose"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1406,
+    summary: "Displays as } without being re-parsed (PUA \\uE9B9).",
+    notes: ""
+  },
+  {
+    name: "messagecount",
+    aliases: [],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1,
+    summary: "Total number of messages in the chat as a string. Frequently synthesized in CBS templates.",
+    notes: "Not registered in Risu's cbs.ts as a named function; many cards use it via script."
+  }
+];
 
 // src/interpreter/evaluator/builtins.ts
 function registerBuiltins(register) {
@@ -9227,6 +9117,8 @@ function registerBuiltins(register) {
 }
 
 // src/interpreter/evaluator/dispatch.ts
+var table = new Map;
+var initialised = false;
 function strip(name) {
   return normalizeMacroName(name);
 }
@@ -9270,15 +9162,9 @@ function lookup(name) {
     init();
   return table.get(strip(name)) ?? null;
 }
-var table, initialised = false;
-var init_dispatch = __esm(() => {
-  init_risu_compat();
-  init_cbs();
-  init_risu_macros();
-  table = new Map;
-});
 
 // src/interpreter/evaluator/scanner.ts
+var CALL_STACK_LIMIT = 20;
 function splitMacroArgs(payload) {
   const colon = payload.indexOf(":");
   let parts;
@@ -9540,24 +9426,6 @@ function evaluate(template, ctx, opts = {}) {
   }
   return nested[0] + result;
 }
-var CALL_STACK_LIMIT = 20;
-var init_scanner = __esm(() => {
-  init_dispatch();
-  init_cbs();
-});
-
-// src/state/toggle-preferences.ts
-var chains = new Map;
-
-// src/state/preset-toggle-values.ts
-var snapshots = new Map;
-var definitionDefaults = new Map;
-
-// src/state/local-toggles.ts
-var chats = new Map;
-
-// src/interpreter/evaluator/pipeline.ts
-init_scanner();
 
 // src/interpreter/current-trigger-id.ts
 var currentTriggerId = null;
@@ -9935,7 +9803,6 @@ function freshParserContext(base) {
       return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0)
       return text;
-    init_scanner();
     const nested = out.visualize === true ? { ...out, visualize: false } : out;
     return evaluate(text, nested, out.callStack !== undefined ? { callStack: out.callStack } : {});
   };
@@ -9978,7 +9845,7 @@ function runPipeline(input, opts) {
   return evaluate(input.template, ctx);
 }
 
-// src/display/regex-apply.ts
+// src/core/regex/regex-apply.ts
 function compileRegex(pattern, flags) {
   try {
     return new RegExp(pattern, flags);
@@ -10019,7 +9886,7 @@ function applyTrimStrings(result, trims) {
   return out;
 }
 
-// src/display/regex-core.ts
+// src/core/regex/regex-core.ts
 var LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
 function hasCbsSyntax(s) {
   return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
@@ -10254,14 +10121,6 @@ var buffersByChat = new Map;
 var byCharacter = new Map;
 var chatToCharacter = new Map;
 
-// src/payload/codec.ts
-var SUPPORTED_HOST_FEATURES = new Set([
-  "alertSelect"
-]);
-var DEGRADED_HOST_FEATURES = new Set([
-  "utilityBot",
-  "displayTriggerSemantics"
-]);
 // src/interpreter/runtime/local-lore.ts
 var selections = new WeakMap;
 

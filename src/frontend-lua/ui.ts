@@ -1,6 +1,6 @@
 import type { SpindleFrontendContext, SpindleModalHandle } from 'lumiverse-spindle-types';
 import type { HostApi } from '../interpreter/host.js';
-import { FrontendLuaUnavailableError } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 
 type AlertMode = 'alert' | 'input' | 'select' | 'confirm';
 interface AlertWaiter { mode: AlertMode; resolve(value: string | null): void; reject(error: unknown): void }

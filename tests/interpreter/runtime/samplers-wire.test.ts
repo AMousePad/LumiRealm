@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { samplersToWire } from '../../src/util/samplers-wire.js';
-import type { AuxSamplerOverrides } from '../../src/state/settings-store.js';
+import { samplersToWire } from '../../../src/interpreter/runtime/samplers-wire.js';
+import type { AuxSamplerOverrides } from '../../../src/state/settings-store.js';
 
 const ALL_NULL: AuxSamplerOverrides = {
   temperature: null, maxTokens: null, contextSize: null,

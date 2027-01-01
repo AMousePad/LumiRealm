@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { buildAssetIndexes } from "../../src/payload/import.js";
+import { buildAssetIndexes } from "../../src/payload/asset-index.js";
 import type { RisuPayload } from "../../src/core/payload/types.js";
 
 // Tests for the name-keyed asset index the backend assembles after the

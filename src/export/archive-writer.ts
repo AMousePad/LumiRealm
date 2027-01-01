@@ -1,4 +1,4 @@
-import { extractPngTextChunks } from '../realm/import-formats/png-chunks.js';
+import { extractPngTextChunks } from '../core/import-formats/png-chunks.js';
 
 type ImageType = 'JPEG' | 'PNG' | 'GIF' | 'BMP' | 'AVIF' | 'WEBP' | 'Unknown';
 

@@ -1,5 +1,5 @@
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { RisuBinding } from '../interpreter/runtime.js';
+import type { RisuBinding } from '../interpreter/runtime/types.js';
 import type { FrontendLuaOperation } from '../frontend-lua/protocol.js';
 import { invalidateMacroInterceptorForChat } from './macro-interceptor-cache.js';
 

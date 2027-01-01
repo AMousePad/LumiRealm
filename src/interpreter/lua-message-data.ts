@@ -1,7 +1,7 @@
-import type { HostMessage } from '../interpreter/host.js';
-import { toStr } from './coerce.js';
-import { fnv1a } from './fnv1a.js';
-import { lumiRoleToRisu } from './role-coerce.js';
+import type { HostMessage } from './host.js';
+import { toStr } from '../util/coerce.js';
+import { fnv1a } from '../util/fnv1a.js';
+import { lumiRoleToRisu } from '../util/role-coerce.js';
 
 type LuaMessageData = NonNullable<HostMessage['luaData']>;
 type LuaMessageOptions = { createdAt?: number; luaData?: LuaMessageData };

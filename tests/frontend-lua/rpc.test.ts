@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { createFrontendLuaRpc } from '../../src/frontend-lua/rpc';
-import { FrontendLuaExecutionError, FrontendLuaUnavailableError, type FrontendLuaCall } from '../../src/frontend-lua/protocol';
+import { FrontendLuaExecutionError, type FrontendLuaCall } from '../../src/frontend-lua/protocol';
+import { FrontendLuaUnavailableError } from '../../src/core/errors';
 
 const input = { sessionId: 'tab-a', chatId: 'chat', characterId: 'character', operation: { kind: 'button' as const, value: 'toggle' } };
 

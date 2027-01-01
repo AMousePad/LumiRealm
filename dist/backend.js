@@ -11,66 +11,28 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// src/payload/codec.ts
-function preValidateRequires(requires) {
-  const missing = [];
-  const degraded = [];
-  for (const feature of requires.hostFeatures) {
-    if (SUPPORTED_HOST_FEATURES.has(feature))
-      continue;
-    if (DEGRADED_HOST_FEATURES.has(feature)) {
-      degraded.push(feature);
-      continue;
+// src/core/errors.ts
+var TranslationError, RisuCompatUnsupportedError, FrontendLuaUnavailableError;
+var init_errors = __esm(() => {
+  TranslationError = class TranslationError extends Error {
+    kind;
+    breadcrumb;
+    cause;
+    constructor(kind, message, opts = {}) {
+      super(message);
+      this.name = "TranslationError";
+      this.kind = kind;
+      this.breadcrumb = opts.breadcrumb ?? [];
+      if (opts.cause !== undefined)
+        this.cause = opts.cause;
     }
-    missing.push(feature);
-  }
-  return { ok: missing.length === 0, missing, degraded };
-}
-function buildLumirealmData(payload, extensionVersion, regexScripts = [], assetIndex = {}, emotionIndex = {}, importedAt = Date.now(), userOverrides = {}, source, translatorSchemaVersion) {
-  return {
-    schema_version: 1,
-    imported_at: importedAt,
-    extension_version: extensionVersion,
-    translator_version: payload.translator_version,
-    ...translatorSchemaVersion !== undefined ? { translator_schema_version: translatorSchemaVersion } : {},
-    ...source ? { source } : {},
-    payload: {
-      triggers: payload.triggers,
-      lua_scripts: payload.lua_scripts,
-      at_actions: payload.at_actions,
-      additional_assets: payload.additional_assets,
-      emotion_images: payload.emotion_images,
-      background_html: payload.background_html,
-      ...typeof payload.background_html_source === "string" ? { background_html_source: payload.background_html_source } : {},
-      utility_bot: payload.utility_bot,
-      scriptstate_defaults: payload.scriptstate_defaults,
-      requires: payload.requires,
-      ...payload.untranslated ? { untranslated: payload.untranslated } : {}
-    },
-    asset_index: assetIndex,
-    emotion_index: emotionIndex,
-    regex_scripts: regexScripts,
-    user_overrides: userOverrides
+    at(...segments) {
+      return new TranslationError(this.kind, this.message, {
+        breadcrumb: [...segments, ...this.breadcrumb],
+        cause: this.cause
+      });
+    }
   };
-}
-function isLumirealmData(value) {
-  if (value === null || typeof value !== "object")
-    return false;
-  const v = value;
-  return v.schema_version === 1;
-}
-function makeLowLevelAccessConsentMessage(characterName) {
-  return `"${characterName}" requests low-level access. With this granted the card may:
-
-` + `  \u2022 Make additional LLM API calls (uses your tokens / billing)
-` + `  \u2022 Run helper / classifier prompts in the background
-` + `  \u2022 Trigger image generation (if your provider supports it)
-` + `  \u2022 Inspect message similarity / embeddings
-
-` + `Only grant access for cards from sources you trust.`;
-}
-var RisuCompatUnsupportedError, RisuCompatVersionError, RisuConsentDeclinedError, RisuConsentRequiredError, SUPPORTED_HOST_FEATURES, DEGRADED_HOST_FEATURES;
-var init_codec = __esm(() => {
   RisuCompatUnsupportedError = class RisuCompatUnsupportedError extends Error {
     feature;
     reason;
@@ -81,42 +43,12 @@ var init_codec = __esm(() => {
       this.reason = reason;
     }
   };
-  RisuCompatVersionError = class RisuCompatVersionError extends Error {
-    missing;
-    extensionVersion;
-    name = "RisuCompatVersionError";
-    constructor(missing, extensionVersion) {
-      super(`risu-compat v${extensionVersion} is missing required capabilities: ${missing.join(", ")}. Please update the extension.`);
-      this.missing = missing;
-      this.extensionVersion = extensionVersion;
+  FrontendLuaUnavailableError = class FrontendLuaUnavailableError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "FrontendLuaUnavailableError";
     }
   };
-  RisuConsentDeclinedError = class RisuConsentDeclinedError extends Error {
-    characterName;
-    name = "RisuConsentDeclinedError";
-    constructor(characterName) {
-      super(`risu-compat: import of "${characterName}" cancelled \u2014 low-level access consent declined.`);
-      this.characterName = characterName;
-    }
-  };
-  RisuConsentRequiredError = class RisuConsentRequiredError extends Error {
-    name = "RisuConsentRequiredError";
-    constructor(characterName) {
-      super(`Low-level access consent is required for "${characterName}". Open this card to review and grant access.`);
-    }
-  };
-  SUPPORTED_HOST_FEATURES = new Set([
-    "alertSelect"
-  ]);
-  DEGRADED_HOST_FEATURES = new Set([
-    "utilityBot",
-    "displayTriggerSemantics"
-  ]);
-});
-
-// src/interpreter/host.ts
-var init_host = __esm(() => {
-  init_codec();
 });
 
 // src/interpreter/runtime/local-lore.ts
@@ -134,7 +66,7 @@ function upsertLocalLore(entries, entry) {
 }
 var LOCAL_LORE_KEY = "lumirealm_local_lore", selections;
 var init_local_lore = __esm(() => {
-  init_host();
+  init_errors();
   selections = new WeakMap;
 });
 
@@ -330,7 +262,7 @@ var init_store = __esm(() => {
   DEFAULT_LABEL = /^[\w .:/-]{1,80}$/;
 });
 
-// src/util/safe-log.ts
+// src/log/safe-log.ts
 function getSpindle() {
   try {
     return globalThis.spindle;
@@ -524,7 +456,7 @@ async function writeLocalLore(host, chatId, userId, apply) {
 var cached;
 var init_local_lore2 = __esm(() => {
   init_local_lore();
-  init_host();
+  init_errors();
   init_macro_interceptor_cache();
   cached = new Map;
 });
@@ -684,7 +616,7 @@ function normalizeRoleToLumi(r) {
   return null;
 }
 
-// src/util/lua-message-data.ts
+// src/interpreter/lua-message-data.ts
 function luaOwnMetadata(options) {
   if (options?.createdAt === undefined && !options?.luaData)
     return {};
@@ -780,7 +712,7 @@ var init_api = __esm(() => {
   };
 });
 
-// src/realm/import-formats/png-chunks.ts
+// src/core/import-formats/png-chunks.ts
 function isPngBytes(bytes) {
   if (bytes.length < PNG_SIGNATURE.length)
     return false;
@@ -927,7 +859,7 @@ var init_base64 = __esm(() => {
   DECODE[95] = 63;
 });
 
-// src/realm/import-formats/crc32.ts
+// src/core/import-formats/crc32.ts
 function getTable() {
   if (CRC_TABLE)
     return CRC_TABLE;
@@ -956,7 +888,7 @@ function crc32Concat(parts) {
 }
 var CRC_TABLE = null;
 
-// src/realm/import-formats/zip-writer.ts
+// src/core/import-formats/zip-writer.ts
 function writeU16(view, offset, value) {
   view.setUint16(offset, value & 65535, true);
 }
@@ -1052,7 +984,7 @@ var init_zip_writer = __esm(() => {
   SIG_EOCD = [80, 75, 5, 6];
 });
 
-// src/realm/import-formats/png-card.ts
+// src/core/import-formats/png-card.ts
 function base64Decode(str) {
   return base64ToBytes(str);
 }
@@ -1142,7 +1074,7 @@ var init_png_card = __esm(() => {
   init_zip_writer();
 });
 
-// src/realm/import-formats/json-card.ts
+// src/core/import-formats/json-card.ts
 function looksLikeJson(bytes) {
   for (let i = 0;i < Math.min(bytes.length, 64); i++) {
     const c = bytes[i] ?? 0;
@@ -1230,7 +1162,7 @@ var init_json_card = __esm(() => {
   init_zip_writer();
 });
 
-// src/realm/import-formats/index.ts
+// src/core/import-formats/index.ts
 function startsWith(bytes, sig) {
   if (bytes.length < sig.length)
     return false;
@@ -1325,30 +1257,6 @@ var init_import_formats = __esm(() => {
   init_json_card();
   ZIP_SIG = [80, 75, 3, 4];
   JPEG_SIG = [255, 216, 255];
-});
-
-// src/core/errors.ts
-var TranslationError;
-var init_errors = __esm(() => {
-  TranslationError = class TranslationError extends Error {
-    kind;
-    breadcrumb;
-    cause;
-    constructor(kind, message, opts = {}) {
-      super(message);
-      this.name = "TranslationError";
-      this.kind = kind;
-      this.breadcrumb = opts.breadcrumb ?? [];
-      if (opts.cause !== undefined)
-        this.cause = opts.cause;
-    }
-    at(...segments) {
-      return new TranslationError(this.kind, this.message, {
-        breadcrumb: [...segments, ...this.breadcrumb],
-        cause: this.cause
-      });
-    }
-  };
 });
 
 // src/core/rpack/rpack-map-data.ts
@@ -1561,7 +1469,7 @@ function encodeRisum(input, opts = {}) {
   return out;
 }
 var RISUM_MAGIC = 111, RISUM_VERSION = 0, RISUM_MARK_ASSET = 1, RISUM_MARK_END = 0, DEFAULT_MAX_PAYLOAD_BYTES, DEFAULT_MAX_ASSET_BYTES, DEFAULT_MAX_ASSET_COUNT = 262144;
-var init_codec2 = __esm(() => {
+var init_codec = __esm(() => {
   init_rpack();
   init_errors();
   DEFAULT_MAX_PAYLOAD_BYTES = 1 * 1024 * 1024 * 1024;
@@ -2018,7 +1926,7 @@ function readCharxEntries(files, opts = {}) {
 var DEFAULT_MAX_ASSET_BYTES2, DEFAULT_MAX_TOTAL_BYTES, DEFAULT_MAX_ENTRY_COUNT = 1e5;
 var init_reader = __esm(() => {
   init_errors();
-  init_codec2();
+  init_codec();
   init_polyglot();
   init_zip();
   init_polyglot();
@@ -2026,7 +1934,7 @@ var init_reader = __esm(() => {
   DEFAULT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 });
 
-// src/core/charx/staged-reader.ts
+// src/payload/staged-reader.ts
 function rangeReader(host, source, size, userId) {
   let cached;
   return async (offset, length) => {
@@ -3742,7 +3650,7 @@ var init_iframe_policy = __esm(() => {
   ALLOWED_QUERY_PARAMS = new Set([...BOOL_PARAMS, ...NUMBER_PARAMS, ...TOKEN_PARAMS]);
 });
 
-// src/bghtml/rewriter.ts
+// src/core/mappers/html-classes.ts
 function shouldSkipCssClassName(name) {
   return name.startsWith(CLASS_PREFIX);
 }
@@ -4101,7 +4009,7 @@ function rewriteSelectorList(list, opts) {
   return splitSelectorList(list).map((s) => rewriteSelector(s, opts)).join(",");
 }
 var CLASS_PREFIX = "x-risu-", HTML_ENTITY_NORMALIZE_RE, STYLE_BLOCK_TAGGED_RE, DEFAULT_OPTS, NESTING_AT_RULES, DECLARATION_AT_RULES, KEYFRAMES_AT_RULES;
-var init_rewriter = __esm(() => {
+var init_html_classes = __esm(() => {
   HTML_ENTITY_NORMALIZE_RE = /&(nbsp|amp|lt|gt|quot|apos|copy|reg|trade)(?![\w;])/g;
   STYLE_BLOCK_TAGGED_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)/gi;
   DEFAULT_OPTS = {
@@ -4417,7 +4325,7 @@ var AT_ACTION_PREFIXES, ALLOWED_FLAG_LETTERS = "dgimsuvy", TRANSFORMED_FLAG = "l
 var init_regex = __esm(() => {
   init_sanitizer_doc_shape();
   init_iframe_policy();
-  init_rewriter();
+  init_html_classes();
   AT_ACTION_PREFIXES = [
     "@@emo",
     "@@inject",
@@ -11815,6 +11723,99 @@ var init_translate = __esm(() => {
   init_svg_rasterize();
 });
 
+// src/payload/codec.ts
+function preValidateRequires(requires) {
+  const missing = [];
+  const degraded = [];
+  for (const feature of requires.hostFeatures) {
+    if (SUPPORTED_HOST_FEATURES.has(feature))
+      continue;
+    if (DEGRADED_HOST_FEATURES.has(feature)) {
+      degraded.push(feature);
+      continue;
+    }
+    missing.push(feature);
+  }
+  return { ok: missing.length === 0, missing, degraded };
+}
+function buildLumirealmData(payload, extensionVersion, regexScripts = [], assetIndex = {}, emotionIndex = {}, importedAt = Date.now(), userOverrides = {}, source, translatorSchemaVersion) {
+  return {
+    schema_version: 1,
+    imported_at: importedAt,
+    extension_version: extensionVersion,
+    translator_version: payload.translator_version,
+    ...translatorSchemaVersion !== undefined ? { translator_schema_version: translatorSchemaVersion } : {},
+    ...source ? { source } : {},
+    payload: {
+      triggers: payload.triggers,
+      lua_scripts: payload.lua_scripts,
+      at_actions: payload.at_actions,
+      additional_assets: payload.additional_assets,
+      emotion_images: payload.emotion_images,
+      background_html: payload.background_html,
+      ...typeof payload.background_html_source === "string" ? { background_html_source: payload.background_html_source } : {},
+      utility_bot: payload.utility_bot,
+      scriptstate_defaults: payload.scriptstate_defaults,
+      requires: payload.requires,
+      ...payload.untranslated ? { untranslated: payload.untranslated } : {}
+    },
+    asset_index: assetIndex,
+    emotion_index: emotionIndex,
+    regex_scripts: regexScripts,
+    user_overrides: userOverrides
+  };
+}
+function isLumirealmData(value) {
+  if (value === null || typeof value !== "object")
+    return false;
+  const v = value;
+  return v.schema_version === 1;
+}
+function makeLowLevelAccessConsentMessage(characterName) {
+  return `"${characterName}" requests low-level access. With this granted the card may:
+
+` + `  \u2022 Make additional LLM API calls (uses your tokens / billing)
+` + `  \u2022 Run helper / classifier prompts in the background
+` + `  \u2022 Trigger image generation (if your provider supports it)
+` + `  \u2022 Inspect message similarity / embeddings
+
+` + `Only grant access for cards from sources you trust.`;
+}
+var RisuCompatVersionError, RisuConsentDeclinedError, RisuConsentRequiredError, SUPPORTED_HOST_FEATURES, DEGRADED_HOST_FEATURES;
+var init_codec2 = __esm(() => {
+  RisuCompatVersionError = class RisuCompatVersionError extends Error {
+    missing;
+    extensionVersion;
+    name = "RisuCompatVersionError";
+    constructor(missing, extensionVersion) {
+      super(`risu-compat v${extensionVersion} is missing required capabilities: ${missing.join(", ")}. Please update the extension.`);
+      this.missing = missing;
+      this.extensionVersion = extensionVersion;
+    }
+  };
+  RisuConsentDeclinedError = class RisuConsentDeclinedError extends Error {
+    characterName;
+    name = "RisuConsentDeclinedError";
+    constructor(characterName) {
+      super(`risu-compat: import of "${characterName}" cancelled \u2014 low-level access consent declined.`);
+      this.characterName = characterName;
+    }
+  };
+  RisuConsentRequiredError = class RisuConsentRequiredError extends Error {
+    name = "RisuConsentRequiredError";
+    constructor(characterName) {
+      super(`Low-level access consent is required for "${characterName}". Open this card to review and grant access.`);
+    }
+  };
+  SUPPORTED_HOST_FEATURES = new Set([
+    "alertSelect"
+  ]);
+  DEGRADED_HOST_FEATURES = new Set([
+    "utilityBot",
+    "displayTriggerSemantics"
+  ]);
+});
+
 // src/core/mappers/island-merge.ts
 function stripLegacyIslandWrappers(replaceString) {
   let out = replaceString;
@@ -11974,122 +11975,39 @@ var init_embedded_sources = __esm(() => {
     "folder"
   ];
 });
-// src/core/pipeline/index.ts
-var init_pipeline = __esm(() => {
-  init_translate();
-});
 
-// src/payload/sidecar-restore.ts
-function readCharacterSidecar(sidecar) {
-  if (!sidecar || sidecar.kind !== "character" || !sidecar.character)
-    return null;
-  const env = sidecar.character.envelope;
-  if (!env || typeof env !== "object" || Array.isArray(env))
-    return null;
-  const e = env;
-  const applied = [];
-  const rawOverrides = e["user_overrides"];
-  const userOverrides = {};
-  if (rawOverrides && typeof rawOverrides === "object" && !Array.isArray(rawOverrides)) {
-    for (const [k, v] of Object.entries(rawOverrides)) {
-      if (NON_PORTABLE_OVERRIDE_KEYS.includes(k))
-        continue;
-      userOverrides[k] = v;
-      applied.push(`user_overrides.${k}`);
-    }
-  }
-  const payload = e["payload"];
-  let backgroundHtmlSource;
-  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
-    const bhs = payload["background_html_source"];
-    if (typeof bhs === "string" && bhs.length > 0) {
-      backgroundHtmlSource = bhs;
-      applied.push("payload.background_html_source");
-    }
-  }
-  const translations = e["translations"];
-  if (translations && typeof translations === "object")
-    applied.push("translations");
-  return {
-    userOverrides,
-    ...backgroundHtmlSource !== undefined ? { backgroundHtmlSource } : {},
-    ...translations !== undefined ? { translations } : {},
-    applied
-  };
-}
-function mergeSidecarOverrides(base, overlay) {
-  if (!overlay)
-    return;
-  for (const [k, v] of Object.entries(overlay.userOverrides)) {
-    if (v === undefined)
+// src/payload/asset-index.ts
+function buildAssetIndexes(payload, uploads, ccdefaultImageId) {
+  const assetIndex = {};
+  const emotionIndex = {};
+  let mappedCount = 0;
+  const resolveImageId = (path) => path === CCDEFAULT_PATH_MARKER ? ccdefaultImageId ?? undefined : uploads[path];
+  for (const a of payload.additional_assets ?? []) {
+    const imageId = resolveImageId(a.path);
+    if (!imageId)
       continue;
-    base[k] = v;
-  }
-}
-var NON_PORTABLE_OVERRIDE_KEYS;
-var init_sidecar_restore = __esm(() => {
-  NON_PORTABLE_OVERRIDE_KEYS = [
-    "attached_module_ids",
-    "attached_module_world_books",
-    "attached_module_regex_script_ids"
-  ];
-});
-
-// src/core/payload/types.ts
-var LUMIREALM_EXT_KEY = "lumirealm";
-
-// src/state/image-journal-store.ts
-function createImageJournal(directory, idKey) {
-  const path = (id) => `${directory}/${id}.json`;
-  const scope = (userId) => userId !== undefined ? { userId } : {};
-  async function read(storage, userId, id) {
-    const value = await storage.getJson(path(id), { fallback: null, ...scope(userId) });
-    if (!value || typeof value !== "object")
-      return null;
-    const file = value;
-    return file.schema_version === 1 && typeof file[idKey] === "string" && Array.isArray(file.imageIds) && (file.status === "active" || file.status === "pending_delete") ? file : null;
-  }
-  return {
-    read,
-    async append(storage, userId, id, newIds) {
-      const cleanIds = newIds.filter((id) => typeof id === "string" && id.length > 0);
-      if (cleanIds.length === 0)
-        return;
-      const existing = await read(storage, userId, id);
-      if (existing?.status === "pending_delete")
-        return;
-      const current = existing?.imageIds ?? [];
-      const imageIds = Array.from(new Set([...current, ...cleanIds]));
-      if (existing && imageIds.length === current.length)
-        return;
-      await storage.setJson(path(id), { schema_version: 1, [idKey]: id, imageIds, status: "active", updated_at: Date.now() }, scope(userId));
-    },
-    async clear(storage, userId, id) {
-      try {
-        await storage.delete(path(id), userId);
-      } catch {}
-    },
-    async list(storage, userId) {
-      let names;
-      try {
-        names = await storage.list(directory, userId);
-      } catch {
-        return [];
-      }
-      return names.filter((name) => name.endsWith(".json")).map((name) => name.replace(/\.json$/i, ""));
+    const key = a.name;
+    let bucket = assetIndex[key];
+    if (!bucket) {
+      bucket = a.ext ? { imageIds: [], ext: a.ext } : { imageIds: [] };
+      assetIndex[key] = bucket;
     }
-  };
+    if (bucket.ext === a.ext) {
+      bucket.imageIds.push(imageId);
+      mappedCount++;
+    }
+  }
+  for (const a of payload.emotion_images ?? []) {
+    const imageId = resolveImageId(a.path);
+    if (!imageId)
+      continue;
+    const key = a.name;
+    emotionIndex[key] = a.ext ? { imageIds: [imageId], ext: a.ext } : { imageIds: [imageId] };
+    mappedCount++;
+  }
+  return { assetIndex, emotionIndex, mappedCount };
 }
-
-// src/state/image-journal.ts
-var journal, readImageJournalFile, appendImageIdsToJournal, clearImageJournal, listImageJournalCharacterIds;
-var init_image_journal = __esm(() => {
-  journal = createImageJournal("lumirealm/image_journal", "characterId");
-  readImageJournalFile = journal.read;
-  appendImageIdsToJournal = journal.append;
-  clearImageJournal = journal.clear;
-  listImageJournalCharacterIds = journal.list;
-});
+var CCDEFAULT_PATH_MARKER = "ccdefault:";
 
 // src/payload/character-regex-projection.ts
 function hasMacroSyntax(pattern) {
@@ -12152,611 +12070,6 @@ function projectCharacterRegexScripts(rows, characterId, characterName) {
   }).row);
 }
 var INVALID_SOURCE_REGEX_KEY = "_lr_invalid_source_regex", NEVER_MATCH_PATTERN = "(?!)", SAFE_FLAGS = "g";
-
-// src/payload/import.ts
-function guessMimeType(path) {
-  const dot = path.lastIndexOf(".");
-  if (dot < 0)
-    return "application/octet-stream";
-  return MIME_BY_EXT[path.slice(dot + 1).toLowerCase()] ?? "application/octet-stream";
-}
-function sniffImageMime(bytes) {
-  if (bytes.byteLength < 12)
-    return null;
-  const b = bytes;
-  if (b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71) {
-    return { ext: "png", mime: "image/png" };
-  }
-  if (b[0] === 255 && b[1] === 216 && b[2] === 255) {
-    return { ext: "jpg", mime: "image/jpeg" };
-  }
-  if (b[0] === 71 && b[1] === 73 && b[2] === 70 && b[3] === 56) {
-    return { ext: "gif", mime: "image/gif" };
-  }
-  if (b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70 && b[8] === 87 && b[9] === 69 && b[10] === 66 && b[11] === 80) {
-    return { ext: "webp", mime: "image/webp" };
-  }
-  if (b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70 && b[8] === 87 && b[9] === 65 && b[10] === 86 && b[11] === 69) {
-    return { ext: "wav", mime: "audio/wav" };
-  }
-  if (b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70 && b[8] === 65 && b[9] === 86 && b[10] === 73 && b[11] === 32) {
-    return { ext: "avi", mime: "video/x-msvideo" };
-  }
-  if (b[0] === 66 && b[1] === 77) {
-    return { ext: "bmp", mime: "image/bmp" };
-  }
-  if (b[0] === 102 && b[1] === 76 && b[2] === 97 && b[3] === 67) {
-    return { ext: "flac", mime: "audio/flac" };
-  }
-  if (b[0] === 255 && b[1] === 10) {
-    return { ext: "jxl", mime: "image/jxl" };
-  }
-  if (b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 12 && b[4] === 74 && b[5] === 88 && b[6] === 76 && b[7] === 32) {
-    return { ext: "jxl", mime: "image/jxl" };
-  }
-  if (b[0] === 73 && b[1] === 68 && b[2] === 51) {
-    return { ext: "mp3", mime: "audio/mpeg" };
-  }
-  if (b[0] === 255 && (b[1] === 251 || b[1] === 243 || b[1] === 242)) {
-    return { ext: "mp3", mime: "audio/mpeg" };
-  }
-  if (b[0] === 255 && (b[1] === 241 || b[1] === 249)) {
-    return { ext: "aac", mime: "audio/aac" };
-  }
-  if (b[0] === 70 && b[1] === 76 && b[2] === 86 && b[3] === 1) {
-    return { ext: "flv", mime: "video/x-flv" };
-  }
-  if (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) {
-    return { ext: "ico", mime: "image/x-icon" };
-  }
-  if (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 186) {
-    return { ext: "mpeg", mime: "video/mpeg" };
-  }
-  if (b.byteLength > 188 && b[0] === 71 && b[188] === 71) {
-    return { ext: "ts", mime: "video/mp2t" };
-  }
-  if (b[0] === 79 && b[1] === 103 && b[2] === 103 && b[3] === 83) {
-    const head = latin1(b, 0, Math.min(b.byteLength, 64));
-    if (head.includes("theora"))
-      return { ext: "ogv", mime: "video/ogg" };
-    if (head.includes("OpusHead"))
-      return { ext: "opus", mime: "audio/opus" };
-    return { ext: "ogg", mime: "audio/ogg" };
-  }
-  if (b[4] === 102 && b[5] === 116 && b[6] === 121 && b[7] === 112) {
-    const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
-    switch (brand) {
-      case "avif":
-      case "avis":
-        return { ext: "avif", mime: "image/avif" };
-      case "heic":
-      case "heix":
-      case "hevc":
-      case "hevx":
-      case "mif1":
-      case "msf1":
-        return { ext: "heic", mime: "image/heic" };
-      case "qt  ":
-        return { ext: "mov", mime: "video/quicktime" };
-      case "M4A ":
-        return { ext: "m4a", mime: "audio/mp4" };
-      case "M4V ":
-        return { ext: "m4v", mime: "video/x-m4v" };
-      default:
-        if (brand.startsWith("3g"))
-          return { ext: "3gp", mime: "video/3gpp" };
-        return { ext: "mp4", mime: "video/mp4" };
-    }
-  }
-  if (b[0] === 26 && b[1] === 69 && b[2] === 223 && b[3] === 163) {
-    const head = latin1(b, 4, Math.min(b.byteLength, 4096));
-    if (head.includes("matroska"))
-      return { ext: "mkv", mime: "video/x-matroska" };
-    const hasVideo = head.includes("V_");
-    if (!hasVideo && /A_(OPUS|VORBIS)/.test(head)) {
-      return { ext: "weba", mime: "audio/webm" };
-    }
-    return { ext: "webm", mime: "video/webm" };
-  }
-  return null;
-}
-function latin1(b, from, to) {
-  let out = "";
-  for (let i = from;i < to; i++)
-    out += String.fromCharCode(b[i]);
-  return out;
-}
-function pickAvatar(assets) {
-  const isImage = (p) => /\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(p);
-  for (const [path, data] of assets) {
-    if (/^assets\/icon\/main\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(path))
-      return { path, data };
-  }
-  for (const [path, data] of assets) {
-    if (/\/icon\//i.test(path) && isImage(path))
-      return { path, data };
-  }
-  for (const [path, data] of assets) {
-    if (isImage(path))
-      return { path, data };
-  }
-  return null;
-}
-async function importCard(args) {
-  const progress = args.onProgress ?? (() => {});
-  const tImport = Date.now();
-  logInfo(`start file=${args.fileName} userId=${args.userId ?? "<none>"}`);
-  progress("decoding", `Decoding ${args.fileName}\u2026`, 0.05);
-  progress("translating", "Translating Risu card\u2026", 0.15);
-  const tTranslate = Date.now();
-  const charxBundle = args.prepared?.bundle ?? readCharx(args.bytes);
-  const bundle = translateFromCharxBundle(charxBundle, {
-    sourceId: args.sourceId ?? `file:${args.fileName}`,
-    mode: "full"
-  });
-  const assets = new Map(args.prepared?.assets);
-  for (const [path, bytes] of bundle.assets)
-    assets.set(path, bytes);
-  const readAsset = (asset) => asset instanceof Uint8Array ? Promise.resolve(asset) : asset.read();
-  logInfo(`(2) translate: done in ${Date.now() - tTranslate}ms \u2014 char="${bundle.character.name}" ` + `lore=${bundle.worldBookEntries.length} regex=${bundle.regexScripts.length} ` + `assets=${assets.size} payload.triggers=${bundle.risuPayload?.triggers.length ?? 0} ` + `payload.lua=${bundle.risuPayload?.lua_scripts.length ?? 0}`);
-  if (bundle.decoratorStats.decorators_seen > 0) {
-    logInfo(`(2.1) lorebook decorators: ` + `entries_with_decorators=${bundle.decoratorStats.entries_with_decorators}/${bundle.worldBookEntries.length} ` + `seen=${bundle.decoratorStats.decorators_seen} ` + `mapped=${bundle.decoratorStats.mapped} ` + `stashed=${bundle.decoratorStats.stashed} ` + `dropped=${bundle.decoratorStats.dropped}`);
-  }
-  const issues = bundle.manifest.issues;
-  if (issues.length > 0) {
-    logWarn(`(2) translate produced ${issues.length} issue(s):`);
-    for (const iss of issues) {
-      logWarn(`    - ${iss.path}: ${iss.message}`);
-    }
-  }
-  if (!bundle.risuPayload) {
-    logError(`translator produced no risuPayload`);
-    throw new Error("risu-compat: translator produced no risuPayload");
-  }
-  progress("translating", "Validating compatibility\u2026", 0.22);
-  logInfo(`(3) preValidate requires=${JSON.stringify(bundle.risuPayload.requires)}`);
-  const check = preValidateRequires(bundle.risuPayload.requires);
-  const warnings = [];
-  if (!check.ok) {
-    logError(`(3) requires missing=[${check.missing.join(", ")}] \u2014 throwing RisuCompatVersionError`);
-    throw new RisuCompatVersionError(check.missing, args.extensionVersion);
-  }
-  if (check.degraded.length > 0) {
-    logWarn(`(3) degraded=[${check.degraded.join(", ")}]`);
-    warnings.push(`Card uses degraded features: ${check.degraded.join(", ")}.`);
-  }
-  const svgTemplatedStripped = bundle.manifest.untranslated.svg_templated_stripped ?? 0;
-  const svgDangerousStripped = bundle.manifest.untranslated.svg_dangerous_stripped ?? 0;
-  if (svgTemplatedStripped > 0) {
-    logWarn(`(3) svg_templated_stripped=${svgTemplatedStripped}`);
-    warnings.push(`${svgTemplatedStripped} dynamic SVG icon(s) on this card use template captures or macros and won't render \u2014 ` + `the rest were rasterized to PNG. Visual gap on these icons only.`);
-  }
-  if (svgDangerousStripped > 0) {
-    logWarn(`(3) svg_dangerous_stripped=${svgDangerousStripped}`);
-    warnings.push(`${svgDangerousStripped} SVG(s) with external references or scripts were skipped for safety.`);
-  }
-  const userOverrides = {};
-  if (bundle.risuPayload.requires.lowLevelAccess === true) {
-    logInfo(`(3.5) requires.lowLevelAccess=true \u2014 prompting user consent`);
-    const consentMessage = makeLowLevelAccessConsentMessage(bundle.character.name);
-    let confirmed = false;
-    if (args.spindle.requestConsent) {
-      try {
-        const res = await args.spindle.requestConsent({
-          title: `Risu card "${bundle.character.name}" requests low-level access`,
-          message: consentMessage,
-          confirmLabel: "Grant access",
-          cancelLabel: "Decline"
-        });
-        confirmed = !!res?.confirmed;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logError(`(3.5) consent prompt threw: ${msg}`);
-        confirmed = false;
-      }
-    } else {
-      logWarn(`(3.5) requestConsent callback missing \u2014 refusing low-level access`);
-      confirmed = false;
-    }
-    if (!confirmed) {
-      logInfo(`(3.5) consent declined for "${bundle.character.name}" \u2014 aborting import`);
-      progress("error", `Import cancelled: low-level access declined`, null);
-      throw new RisuConsentDeclinedError(bundle.character.name);
-    }
-    userOverrides.low_level_access_granted = true;
-    userOverrides.consent_acknowledged_at = Date.now();
-    logInfo(`(3.5) consent granted; flag set on user_overrides`);
-  }
-  let worldBookId = null;
-  if (bundle.worldBookEntries.length > 0) {
-    progress("creating_character", `Creating world book with ${bundle.worldBookEntries.length} entries\u2026`, 0.3);
-    const tBook = Date.now();
-    try {
-      const wbName = bundle.worldBook?.name ?? `${bundle.character.name} \u2014 lore`;
-      logInfo(`(4a) create world_book name="${wbName}" for ${bundle.worldBookEntries.length} entries`);
-      const book = await args.spindle.world_books.create({
-        name: wbName,
-        metadata: {
-          source: "character",
-          auto_managed_by_character: true
-        }
-      }, args.userId);
-      worldBookId = book.id;
-      logInfo(`(4a) world_book created id=${worldBookId} in ${Date.now() - tBook}ms`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logError(`(4a) world_book create failed: ${msg}`);
-      warnings.push(`Failed to create world book: ${msg}. Lorebook entries skipped.`);
-    }
-  } else {
-    logInfo(`(4a) world_books: no entries`);
-  }
-  progress("creating_character", `Creating character "${bundle.character.name}"\u2026`, 0.4);
-  const tChar = Date.now();
-  const characterInput = {
-    name: bundle.character.name,
-    description: bundle.character.description,
-    personality: bundle.character.personality,
-    scenario: bundle.character.scenario,
-    first_mes: bundle.character.first_mes,
-    mes_example: bundle.character.mes_example,
-    creator: bundle.character.creator,
-    creator_notes: bundle.character.creator_notes,
-    system_prompt: bundle.character.system_prompt,
-    post_history_instructions: bundle.character.post_history_instructions,
-    tags: [...bundle.character.tags],
-    alternate_greetings: [...bundle.character.alternate_greetings]
-  };
-  if (worldBookId)
-    characterInput.world_book_ids = [worldBookId];
-  logInfo(`(4b) spindle.characters.create name="${bundle.character.name}" tags=${bundle.character.tags.length} alts=${bundle.character.alternate_greetings.length} worldBookId=${worldBookId ?? "<none>"}`);
-  const created = await args.spindle.characters.create(characterInput, args.userId);
-  const characterId = created.id;
-  logInfo(`(4b) spindle.characters.create -> id=${characterId} in ${Date.now() - tChar}ms`);
-  if (worldBookId) {
-    try {
-      await args.spindle.world_books.update(worldBookId, {
-        metadata: {
-          source: "character",
-          source_character_id: characterId,
-          auto_managed_by_character: true
-        }
-      }, args.userId);
-      logInfo(`(4c) world_book metadata patched with source_character_id=${characterId}`);
-    } catch (err) {
-      logWarn(`(4c) world_book metadata patch failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  let avatarImageId = null;
-  const preferred = pickPreferredAvatar(charxBundle.card, assets);
-  const avatar = preferred ? { path: preferred.filename, data: preferred.data, filename: preferred.filename, mime: preferred.mime } : (() => {
-    const picked = pickAvatar(assets);
-    return picked ? { path: picked.path, data: picked.data, filename: picked.path.split("/").pop() ?? "avatar.png", mime: guessMimeType(picked.path) } : null;
-  })();
-  if (avatar) {
-    const tAvatar = Date.now();
-    try {
-      const data = await readAsset(avatar.data);
-      logInfo(`(5a) setAvatar source=${preferred ? "preferred" : "asset-scan"} path=${avatar.path} bytes=${avatar.data.byteLength} mime=${avatar.mime}`);
-      const avatarResult = await args.spindle.characters.setAvatar(characterId, {
-        data,
-        filename: avatar.filename,
-        mime_type: avatar.mime
-      }, args.userId);
-      if (typeof avatarResult.image_id === "string" && avatarResult.image_id.length > 0) {
-        avatarImageId = avatarResult.image_id;
-      }
-      logInfo(`(5a) setAvatar done in ${Date.now() - tAvatar}ms image_id=${avatarImageId ?? "<none>"}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logWarn(`(5a) setAvatar failed: ${msg}`);
-      warnings.push(`Failed to set character avatar: ${msg}`);
-    }
-  } else {
-    logInfo(`(5a) setAvatar: no avatar candidate (no preferred avatar, no image in assets)`);
-  }
-  progress("uploading_assets", "Uploading assets\u2026", 0.55);
-  const tAssets = Date.now();
-  const pathToImageId = {};
-  const imageIds = [];
-  const journalBuffer = [];
-  let journalChain = Promise.resolve();
-  const flushJournal = () => {
-    if (journalBuffer.length === 0)
-      return;
-    const ids = journalBuffer.splice(0);
-    journalChain = journalChain.then(async () => {
-      try {
-        await appendImageIdsToJournal(args.userStorage, args.userId, characterId, ids);
-      } catch (err) {
-        journalBuffer.unshift(...ids);
-        logWarn(`image-journal flush failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    });
-  };
-  if (avatarImageId) {
-    imageIds.push(avatarImageId);
-    journalBuffer.push(avatarImageId);
-    flushJournal();
-  }
-  const assetEntries = [...assets];
-  const totalAssetCount = assetEntries.length;
-  let totalAssetBytes = 0;
-  for (const [, data] of assetEntries)
-    totalAssetBytes += data.byteLength;
-  const PROGRESS_BASE = 0.55;
-  const PROGRESS_END = 0.9;
-  let processed = 0;
-  let assetUploadFailures = 0;
-  const uploadMany = args.spindle.images.uploadMany.bind(args.spindle.images);
-  if (totalAssetCount > 0) {
-    logInfo(`(5b) uploading ${totalAssetCount} assets totalBytes=${totalAssetBytes} ` + `via spindle.images.uploadMany (batched, skipThumbnails=${args.skipAssetThumbnails === true})`);
-    const BATCH_MAX_ITEMS = 64;
-    const BATCH_MAX_BYTES = 16 * 1024 * 1024;
-    let i = 0;
-    while (i < totalAssetCount) {
-      const batchItems = [];
-      const batchPaths = [];
-      let batchBytes = 0;
-      while (i < totalAssetCount && batchItems.length < BATCH_MAX_ITEMS) {
-        const entry = assetEntries[i];
-        if (!entry) {
-          i += 1;
-          continue;
-        }
-        const [path, asset] = entry;
-        if (batchItems.length > 0 && batchBytes + asset.byteLength > BATCH_MAX_BYTES)
-          break;
-        const data = await readAsset(asset);
-        batchItems.push({
-          data,
-          mime_type: guessMimeType(path),
-          filename: path.split("/").pop() ?? "asset.bin",
-          owner_character_id: characterId,
-          ...args.skipAssetThumbnails === true ? { skip_thumbnail_processing: true } : {}
-        });
-        batchPaths.push(path);
-        batchBytes += data.byteLength;
-        i += 1;
-      }
-      let results = [];
-      try {
-        results = await uploadMany(batchItems, args.userId !== undefined ? { userId: args.userId } : {});
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logWarn(`(5b) uploadMany batch failed (${batchItems.length} items): ${msg}`);
-        results = batchItems.map(() => ({ error: msg }));
-      }
-      for (let k = 0;k < results.length; k++) {
-        const r = results[k];
-        const path = batchPaths[k];
-        if (typeof r.id === "string" && r.id.length > 0) {
-          pathToImageId[path] = r.id;
-          imageIds.push(r.id);
-          journalBuffer.push(r.id);
-        } else {
-          assetUploadFailures += 1;
-          logWarn(`(5b) upload failed path=${path}: ${r.error ?? "unknown error"}`);
-        }
-      }
-      processed += batchItems.length;
-      flushJournal();
-      const frac = PROGRESS_BASE + (PROGRESS_END - PROGRESS_BASE) * (processed / totalAssetCount);
-      progress("uploading_assets", `Uploading assets (${processed}/${totalAssetCount})\u2026`, frac);
-    }
-  }
-  flushJournal();
-  await journalChain;
-  if (assetUploadFailures > 0) {
-    warnings.push(`${assetUploadFailures} of ${totalAssetCount} asset upload(s) failed; ` + `the card will work but may render fallback art.`);
-  }
-  logInfo(`(5b) uploaded ${totalAssetCount - assetUploadFailures}/${totalAssetCount} assets ` + `failed=${assetUploadFailures} elapsed=${Date.now() - tAssets}ms`);
-  const builtIndexes = buildAssetIndexes({
-    additional_assets: bundle.risuPayload.additional_assets,
-    emotion_images: bundle.risuPayload.emotion_images
-  }, pathToImageId, avatarImageId);
-  const assetIndex = builtIndexes.assetIndex;
-  const emotionIndex = builtIndexes.emotionIndex;
-  if (worldBookId) {
-    progress("uploading_assets", `Uploading ${bundle.worldBookEntries.length} world-info entries\u2026`, 0.6);
-    const tEntries = Date.now();
-    const entries = bundle.worldBookEntries;
-    let failed = 0;
-    for (let i = 0;i < entries.length; i++) {
-      const entry = entries[i];
-      try {
-        const entryInput = {
-          key: entry.key,
-          keysecondary: entry.keysecondary,
-          content: entry.content,
-          comment: entry.comment,
-          position: entry.position,
-          depth: entry.depth,
-          order_value: entry.order_value,
-          selective: entry.selective,
-          constant: entry.constant,
-          disabled: entry.disabled,
-          group_name: entry.group_name,
-          group_override: entry.group_override,
-          group_weight: entry.group_weight,
-          probability: entry.probability,
-          exclude_greeting: entry.exclude_greeting,
-          case_sensitive: entry.case_sensitive,
-          match_whole_words: entry.match_whole_words,
-          use_regex: entry.use_regex,
-          prevent_recursion: entry.prevent_recursion,
-          exclude_recursion: entry.exclude_recursion,
-          delay_until_recursion: entry.delay_until_recursion,
-          priority: entry.priority,
-          sticky: entry.sticky,
-          cooldown: entry.cooldown,
-          delay: entry.delay,
-          selective_logic: entry.selective_logic,
-          use_probability: entry.use_probability,
-          vectorized: entry.vectorized,
-          ...entry.role !== null ? { role: entry.role } : {},
-          ...entry.scan_depth !== null ? { scan_depth: entry.scan_depth } : {},
-          ...entry.automation_id !== null ? { automation_id: entry.automation_id } : {},
-          ...entry.extensions ? { extensions: entry.extensions } : {}
-        };
-        await args.spindle.world_books.entries.create(worldBookId, entryInput, args.userId);
-      } catch (err) {
-        failed += 1;
-        const emsg = err instanceof Error ? err.message : String(err);
-        logWarn(`(6) entry "${entry.comment}" failed: ${emsg}`);
-        warnings.push(`Failed to create world info entry "${entry.comment}": ${emsg}`);
-      }
-      if (i % 10 === 0 || i === entries.length - 1) {
-        progress("uploading_assets", `Uploading world-info entries (${i + 1}/${entries.length})\u2026`, 0.55 + 0.35 * ((i + 1) / entries.length));
-      }
-    }
-    logInfo(`(6) entries done ok=${entries.length - failed} failed=${failed} elapsed=${Date.now() - tEntries}ms`);
-  }
-  const allRows = projectCharacterRegexScripts(bundle.regexScripts, characterId, bundle.character.name);
-  const pendingRegexScripts = allRows.map((row) => ({
-    ...row,
-    metadata: { ...row.metadata }
-  }));
-  const partitionedOut = allRows.length - pendingRegexScripts.length;
-  logInfo(`(8) pendingRegexScripts: total=${allRows.length} pushedToLumi=${pendingRegexScripts.length} ` + `extensionManaged=${partitionedOut}`);
-  progress("saving_payload", "Saving lumirealm payload\u2026", 0.92);
-  const tSave = Date.now();
-  const storedRegexScripts = allRows.map((r) => ({
-    name: r.name,
-    script_id: r.script_id,
-    find_regex: r.find_regex,
-    replace_string: r.replace_string,
-    flags: r.flags,
-    placement: r.placement,
-    scope: r.scope,
-    scope_id: r.scope_id,
-    target: r.target,
-    min_depth: r.min_depth,
-    max_depth: r.max_depth,
-    trim_strings: r.trim_strings,
-    run_on_edit: r.run_on_edit,
-    substitute_macros: r.substitute_macros,
-    disabled: r.disabled,
-    sort_order: r.sort_order,
-    description: r.description,
-    folder: r.folder,
-    metadata: r.metadata
-  }));
-  const storedSource = {
-    schema_version: 1,
-    captured_at: Date.now(),
-    card: charxBundle.card,
-    module: charxBundle.moduleEnvelope?.module ?? null,
-    path_to_image_id: { ...pathToImageId }
-  };
-  const sidecarOverlay = readCharacterSidecar(charxBundle.sidecar);
-  if (sidecarOverlay) {
-    mergeSidecarOverrides(userOverrides, sidecarOverlay);
-    logInfo(`(9) lumirealm sidecar applied: ${sidecarOverlay.applied.length} field(s) ` + `[${sidecarOverlay.applied.slice(0, 8).join(", ")}]`);
-  }
-  const basePayload = sidecarOverlay?.backgroundHtmlSource !== undefined ? { ...bundle.risuPayload, background_html_source: sidecarOverlay.backgroundHtmlSource } : bundle.risuPayload;
-  const lumirealmData = buildLumirealmData(basePayload, args.extensionVersion, storedRegexScripts, assetIndex, emotionIndex, Date.now(), userOverrides, storedSource, CURRENT_CHARACTER_SCHEMA_VERSION);
-  const withTranslations = sidecarOverlay?.translations !== undefined ? { ...lumirealmData, translations: sidecarOverlay.translations } : lumirealmData;
-  try {
-    await args.spindle.characters.update(characterId, { extensions: { [LUMIREALM_EXT_KEY]: { ...withTranslations, display_owner: true } } }, args.userId);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logError(`(9) characters.update extensions write failed: ${msg}`);
-    throw err;
-  }
-  logInfo(`(9) writeLumirealm done in ${Date.now() - tSave}ms regex_scripts=${storedRegexScripts.length}`);
-  progress("saving_payload", `Saved ${bundle.character.name}`, 1);
-  logInfo(`done file=${args.fileName} characterId=${characterId} total=${Date.now() - tImport}ms warnings=${warnings.length}`);
-  return {
-    characterId,
-    characterName: bundle.character.name,
-    lumirealm: withTranslations,
-    imageIds,
-    pendingRegexScripts,
-    warnings,
-    createdWorldBookIds: worldBookId ? [worldBookId] : [],
-    pendingSvgRasters: bundle.pendingSvgRasters
-  };
-}
-function buildAssetIndexes(payload, uploads, ccdefaultImageId) {
-  const assetIndex = {};
-  const emotionIndex = {};
-  let mappedCount = 0;
-  const resolveImageId = (path) => path === CCDEFAULT_PATH_MARKER ? ccdefaultImageId ?? undefined : uploads[path];
-  for (const a of payload.additional_assets ?? []) {
-    const imageId = resolveImageId(a.path);
-    if (!imageId)
-      continue;
-    const key = a.name;
-    let bucket = assetIndex[key];
-    if (!bucket) {
-      bucket = a.ext ? { imageIds: [], ext: a.ext } : { imageIds: [] };
-      assetIndex[key] = bucket;
-    }
-    if (bucket.ext === a.ext) {
-      bucket.imageIds.push(imageId);
-      mappedCount++;
-    }
-  }
-  for (const a of payload.emotion_images ?? []) {
-    const imageId = resolveImageId(a.path);
-    if (!imageId)
-      continue;
-    const key = a.name;
-    emotionIndex[key] = a.ext ? { imageIds: [imageId], ext: a.ext } : { imageIds: [imageId] };
-    mappedCount++;
-  }
-  return { assetIndex, emotionIndex, mappedCount };
-}
-var logger, logInfo = (msg) => logger.info(msg), logWarn = (msg) => logger.warn(msg), logError = (msg) => logger.error(msg), MIME_BY_EXT, CCDEFAULT_PATH_MARKER = "ccdefault:";
-var init_import = __esm(() => {
-  init_codec();
-  init_pipeline();
-  init_reader();
-  init_translate();
-  init_character2();
-  init_codec();
-  init_sidecar_restore();
-  init_image_journal();
-  init_safe_log();
-  logger = makeSafeLogger("import");
-  MIME_BY_EXT = {
-    png: "image/png",
-    jpg: "image/jpeg",
-    jpeg: "image/jpeg",
-    gif: "image/gif",
-    webp: "image/webp",
-    avif: "image/avif",
-    jxl: "image/jxl",
-    heic: "image/heic",
-    heif: "image/heif",
-    bmp: "image/bmp",
-    apng: "image/apng",
-    ico: "image/x-icon",
-    mp4: "video/mp4",
-    webm: "video/webm",
-    mov: "video/quicktime",
-    m4v: "video/x-m4v",
-    m4p: "video/mp4",
-    ogv: "video/ogg",
-    mkv: "video/x-matroska",
-    avi: "video/x-msvideo",
-    "3gp": "video/3gpp",
-    mpeg: "video/mpeg",
-    mpg: "video/mpeg",
-    ts: "video/mp2t",
-    flv: "video/x-flv",
-    mp3: "audio/mpeg",
-    ogg: "audio/ogg",
-    oga: "audio/ogg",
-    wav: "audio/wav",
-    m4a: "audio/mp4",
-    aac: "audio/aac",
-    flac: "audio/flac",
-    opus: "audio/opus",
-    weba: "audio/webm"
-  };
-});
 
 // src/migrations/character.ts
 async function applyV5AssetIndexRebuild(args, deps) {
@@ -13376,15 +12689,14 @@ function stampEnvelope(envelope, extensionVersion, version) {
 var CHARACTER_MIGRATIONS, CURRENT_CHARACTER_SCHEMA_VERSION;
 var init_character2 = __esm(() => {
   init_translate();
-  init_codec();
+  init_codec2();
   init_background_html();
-  init_rewriter();
+  init_html_classes();
   init_regex();
   init_island_merge();
   init_regex_unicode();
   init_lore_priority();
   init_embedded_sources();
-  init_import();
   init_lorebook_hash();
   CHARACTER_MIGRATIONS = [
     {
@@ -14428,7 +13740,7 @@ async function migrateModuleIfNeeded(env, deps) {
 }
 var MODULE_MIGRATIONS, CURRENT_MODULE_SCHEMA_VERSION;
 var init_module2 = __esm(() => {
-  init_rewriter();
+  init_html_classes();
   init_regex();
   init_world_book_ops();
   init_module_artifact_project();
@@ -14542,6 +13854,9 @@ var init_module2 = __esm(() => {
   ];
   CURRENT_MODULE_SCHEMA_VERSION = MODULE_MIGRATIONS.length > 0 ? Math.max(...MODULE_MIGRATIONS.map((m) => m.version)) : 4;
 });
+
+// src/core/payload/types.ts
+var LUMIREALM_EXT_KEY = "lumirealm";
 
 // src/core/onboarding.ts
 function records(value) {
@@ -14676,11 +13991,11 @@ async function readLumirealm(api, characterId, userId) {
   try {
     character = await api.get(characterId, userId);
   } catch (err) {
-    logError2(`readLumirealm: get(${characterId}) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
+    logError(`readLumirealm: get(${characterId}) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
     return null;
   }
   if (!character) {
-    logInfo2(`readLumirealm: character not found id=${characterId}`);
+    logInfo(`readLumirealm: character not found id=${characterId}`);
     return null;
   }
   const ext = character.extensions ?? {};
@@ -14688,7 +14003,7 @@ async function readLumirealm(api, characterId, userId) {
   const data = isLumirealmData(rawLumi) ? rawLumi : null;
   const risuai = ext["risuai"] && typeof ext["risuai"] === "object" ? ext["risuai"] : {};
   if (!data) {
-    logInfo2(`readLumirealm: not a lumirealm character id=${characterId} ` + `lumirealm_key=${rawLumi === null ? "null" : typeof rawLumi} ` + `elapsed=${Date.now() - t0}ms`);
+    logInfo(`readLumirealm: not a lumirealm character id=${characterId} ` + `lumirealm_key=${rawLumi === null ? "null" : typeof rawLumi} ` + `elapsed=${Date.now() - t0}ms`);
     return { character, data: null, risuai };
   }
   const tv = data.translator_version;
@@ -14696,7 +14011,7 @@ async function readLumirealm(api, characterId, userId) {
   const regexCount = data.regex_scripts?.length;
   const assetIdx = data.asset_index;
   const assetCount = assetIdx && typeof assetIdx === "object" ? Object.keys(assetIdx).length : "?";
-  logInfo2(`readLumirealm: hit id=${characterId} translator=${typeof tv === "string" ? tv : "?"} ` + `triggers=${typeof triggerCount === "number" ? triggerCount : "?"} ` + `regex=${typeof regexCount === "number" ? regexCount : "?"} ` + `assets=${assetCount} elapsed=${Date.now() - t0}ms`);
+  logInfo(`readLumirealm: hit id=${characterId} translator=${typeof tv === "string" ? tv : "?"} ` + `triggers=${typeof triggerCount === "number" ? triggerCount : "?"} ` + `regex=${typeof regexCount === "number" ? regexCount : "?"} ` + `assets=${assetCount} elapsed=${Date.now() - t0}ms`);
   return { character, data, risuai };
 }
 async function writeLumirealm(api, characterId, data, userId) {
@@ -14704,16 +14019,16 @@ async function writeLumirealm(api, characterId, data, userId) {
   expectCharacterEdit(characterId);
   try {
     await api.update(characterId, { extensions: { [LUMIREALM_EXT_KEY]: { ...data, display_owner: true } } }, userId);
-    logInfo2(`writeLumirealm: ok id=${characterId} schema=${data.schema_version} ` + `regex=${data.regex_scripts.length} assets=${Object.keys(data.asset_index).length} ` + `elapsed=${Date.now() - t0}ms`);
+    logInfo(`writeLumirealm: ok id=${characterId} schema=${data.schema_version} ` + `regex=${data.regex_scripts.length} assets=${Object.keys(data.asset_index).length} ` + `elapsed=${Date.now() - t0}ms`);
   } catch (err) {
-    logError2(`writeLumirealm: update(${characterId}) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
+    logError(`writeLumirealm: update(${characterId}) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
     throw err;
   }
 }
 async function updateLumirealm(api, characterId, userId, mutator) {
   const fetched = await readLumirealm(api, characterId, userId);
   if (!fetched || !fetched.data) {
-    logWarn2(`updateLumirealm: skipping \u2014 not a lumirealm character id=${characterId}`);
+    logWarn(`updateLumirealm: skipping \u2014 not a lumirealm character id=${characterId}`);
     return null;
   }
   const next = mutator(fetched.data);
@@ -14724,10 +14039,10 @@ async function clearLumirealm(api, characterId, userId) {
   expectCharacterEdit(characterId);
   try {
     await api.update(characterId, { extensions: { [LUMIREALM_EXT_KEY]: null } }, userId);
-    logInfo2(`clearLumirealm: soft-removed id=${characterId}`);
+    logInfo(`clearLumirealm: soft-removed id=${characterId}`);
     return true;
   } catch (err) {
-    logError2(`clearLumirealm: update(${characterId}) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
+    logError(`clearLumirealm: update(${characterId}) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
     return false;
   }
 }
@@ -14744,7 +14059,7 @@ async function listLumirealmCharacters(api, userId, opts) {
     try {
       page = await api.list({ limit, offset, ...userId === undefined ? {} : { userId } });
     } catch (err) {
-      logError2(`listLumirealmCharacters: list({ limit:${limit}, offset:${offset} }) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
+      logError(`listLumirealmCharacters: list({ limit:${limit}, offset:${offset} }) threw \u2014 ${err instanceof Error ? err.message : String(err)}`);
       break;
     }
     for (const character of page.data) {
@@ -14760,7 +14075,7 @@ async function listLumirealmCharacters(api, userId, opts) {
       break;
     offset += limit;
     if (pages >= 50) {
-      logWarn2(`listLumirealmCharacters: paginate cap hit at offset=${offset} \u2014 bailing`);
+      logWarn(`listLumirealmCharacters: paginate cap hit at offset=${offset} \u2014 bailing`);
       break;
     }
   }
@@ -14990,13 +14305,66 @@ function buildDetachModulesPatch(current, moduleIds) {
     attached_module_regex_script_ids: Object.keys(rx).length > 0 ? rx : null
   };
 }
-var logger2, logInfo2 = (msg) => logger2.info(msg), logDebug = (msg) => logger2.debug(msg), logWarn2 = (msg) => logger2.warn(msg), logError2 = (msg) => logger2.error(msg), SYNTHETIC_RISU_SPEC_VERSION = "";
+var logger, logInfo = (msg) => logger.info(msg), logDebug = (msg) => logger.debug(msg), logWarn = (msg) => logger.warn(msg), logError = (msg) => logger.error(msg), SYNTHETIC_RISU_SPEC_VERSION = "";
 var init_lumirealm_character = __esm(() => {
-  init_codec();
+  init_codec2();
   init_risu_payload();
   init_own_character_edit();
   init_safe_log();
-  logger2 = makeSafeLogger("lumirealm:character");
+  logger = makeSafeLogger("lumirealm:character");
+});
+
+// src/state/image-journal-store.ts
+function createImageJournal(directory, idKey) {
+  const path = (id) => `${directory}/${id}.json`;
+  const scope = (userId) => userId !== undefined ? { userId } : {};
+  async function read(storage, userId, id) {
+    const value = await storage.getJson(path(id), { fallback: null, ...scope(userId) });
+    if (!value || typeof value !== "object")
+      return null;
+    const file = value;
+    return file.schema_version === 1 && typeof file[idKey] === "string" && Array.isArray(file.imageIds) && (file.status === "active" || file.status === "pending_delete") ? file : null;
+  }
+  return {
+    read,
+    async append(storage, userId, id, newIds) {
+      const cleanIds = newIds.filter((id) => typeof id === "string" && id.length > 0);
+      if (cleanIds.length === 0)
+        return;
+      const existing = await read(storage, userId, id);
+      if (existing?.status === "pending_delete")
+        return;
+      const current = existing?.imageIds ?? [];
+      const imageIds = Array.from(new Set([...current, ...cleanIds]));
+      if (existing && imageIds.length === current.length)
+        return;
+      await storage.setJson(path(id), { schema_version: 1, [idKey]: id, imageIds, status: "active", updated_at: Date.now() }, scope(userId));
+    },
+    async clear(storage, userId, id) {
+      try {
+        await storage.delete(path(id), userId);
+      } catch {}
+    },
+    async list(storage, userId) {
+      let names;
+      try {
+        names = await storage.list(directory, userId);
+      } catch {
+        return [];
+      }
+      return names.filter((name) => name.endsWith(".json")).map((name) => name.replace(/\.json$/i, ""));
+    }
+  };
+}
+
+// src/state/image-journal.ts
+var journal, readImageJournalFile, appendImageIdsToJournal, clearImageJournal, listImageJournalCharacterIds;
+var init_image_journal = __esm(() => {
+  journal = createImageJournal("lumirealm/image_journal", "characterId");
+  readImageJournalFile = journal.read;
+  appendImageIdsToJournal = journal.append;
+  clearImageJournal = journal.clear;
+  listImageJournalCharacterIds = journal.list;
 });
 
 // src/state/module-image-journal.ts
@@ -15182,62 +14550,6 @@ var init_vars = __esm(() => {
   init_defaults_cache();
   init_safe_log();
   _log = makeSafeLogger("runtime.setVar");
-});
-
-// src/interpreter/current-trigger-id.ts
-var currentTriggerId = null, getCurrentTriggerId = () => currentTriggerId;
-
-// spindle.json
-var spindle_default;
-var init_spindle = __esm(() => {
-  spindle_default = {
-    version: "0.12.11",
-    name: "LumiRealm",
-    identifier: "lumirealm",
-    author: "amousepad",
-    github: "https://github.com/AMousePad/LumiRealm",
-    homepage: "https://github.com/AMousePad/LumiRealm",
-    description: "Bringing RisuRealm into Lumiverse",
-    permissions: [
-      "generation",
-      "interceptor",
-      "tools",
-      "cors_proxy",
-      "context_handler",
-      "ephemeral_storage",
-      "chat_mutation",
-      "event_tracking",
-      "ui_panels",
-      "app_manipulation",
-      "oauth",
-      "characters",
-      "chats",
-      "world_books",
-      "regex_scripts",
-      "regex_scripts_unrestricted",
-      "databanks",
-      "personas",
-      "presets",
-      "push_notification",
-      "image_gen",
-      "images",
-      "generation_parameters",
-      "macro_interceptor",
-      "web_search"
-    ],
-    requested_capabilities: [
-      "base64_decode",
-      "dynamic_code_execution"
-    ],
-    interceptorTimeoutMs: 60000,
-    entry_backend: "dist/backend.js",
-    entry_frontend: "dist/frontend.js",
-    minimum_lumiverse_version: "1.3.0",
-    lumirealm: {
-      risu_app_version: "2026.6.215",
-      risu_language: "en-US"
-    }
-  };
 });
 
 // src/interpreter/evaluator/scoped.ts
@@ -20900,6 +20212,62 @@ var init_scanner = __esm(() => {
   init_cbs();
 });
 
+// src/interpreter/current-trigger-id.ts
+var currentTriggerId = null, getCurrentTriggerId = () => currentTriggerId;
+
+// spindle.json
+var spindle_default;
+var init_spindle = __esm(() => {
+  spindle_default = {
+    version: "0.12.11",
+    name: "LumiRealm",
+    identifier: "lumirealm",
+    author: "amousepad",
+    github: "https://github.com/AMousePad/LumiRealm",
+    homepage: "https://github.com/AMousePad/LumiRealm",
+    description: "Bringing RisuRealm into Lumiverse",
+    permissions: [
+      "generation",
+      "interceptor",
+      "tools",
+      "cors_proxy",
+      "context_handler",
+      "ephemeral_storage",
+      "chat_mutation",
+      "event_tracking",
+      "ui_panels",
+      "app_manipulation",
+      "oauth",
+      "characters",
+      "chats",
+      "world_books",
+      "regex_scripts",
+      "regex_scripts_unrestricted",
+      "databanks",
+      "personas",
+      "presets",
+      "push_notification",
+      "image_gen",
+      "images",
+      "generation_parameters",
+      "macro_interceptor",
+      "web_search"
+    ],
+    requested_capabilities: [
+      "base64_decode",
+      "dynamic_code_execution"
+    ],
+    interceptorTimeoutMs: 60000,
+    entry_backend: "dist/backend.js",
+    entry_frontend: "dist/frontend.js",
+    minimum_lumiverse_version: "1.3.0",
+    lumirealm: {
+      risu_app_version: "2026.6.215",
+      risu_language: "en-US"
+    }
+  };
+});
+
 // src/interpreter/evaluator/context.ts
 function makeFunctionRegistry() {
   const table = new Map;
@@ -21220,7 +20588,6 @@ function freshParserContext(base) {
       return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0)
       return text;
-    init_scanner();
     const nested = out.visualize === true ? { ...out, visualize: false } : out;
     return evaluate(text, nested, out.callStack !== undefined ? { callStack: out.callStack } : {});
   };
@@ -21228,6 +20595,7 @@ function freshParserContext(base) {
 }
 var RISU_APP_VERSION, RISU_LANGUAGE, spindleGlobal, varOverlays, MAX_OVERLAYS = 100, MSG_DEP_KEY = "__msg__";
 var init_context = __esm(() => {
+  init_scanner();
   init_spindle();
   RISU_APP_VERSION = spindle_default.lumirealm.risu_app_version;
   RISU_LANGUAGE = spindle_default.lumirealm.risu_language;
@@ -21375,7 +20743,7 @@ var init_control_flow = __esm(() => {
 });
 // src/interpreter/runtime/unsupported.ts
 var init_unsupported = __esm(() => {
-  init_host();
+  init_errors();
 });
 
 // src/interpreter/runtime/chat.ts
@@ -21466,6 +20834,128 @@ function sortLorebookEntriesBySourceOrder(entries) {
 var init_lorebook3 = __esm(() => {
   init_unsupported();
 });
+
+// src/interpreter/runtime/dispatch-context.ts
+var dispatchAls;
+var init_dispatch_context = __esm(() => {
+  init_als_compat();
+  dispatchAls = createAls();
+});
+
+// src/state/recent-flush-cache.ts
+function rememberRecentFlush(chatId, vars) {
+  if (cache2.has(chatId))
+    cache2.delete(chatId);
+  cache2.set(chatId, { ...vars });
+  if (cache2.size > MAX_CHATS) {
+    const oldest = cache2.keys().next().value;
+    if (oldest !== undefined)
+      cache2.delete(oldest);
+  }
+}
+function getRecentFlush(chatId) {
+  const entry = cache2.get(chatId);
+  if (!entry)
+    return null;
+  cache2.delete(chatId);
+  cache2.set(chatId, entry);
+  return entry;
+}
+function invalidateRecentFlush(chatId) {
+  cache2.delete(chatId);
+}
+var MAX_CHATS = 100, cache2;
+var init_recent_flush_cache = __esm(() => {
+  cache2 = new Map;
+});
+
+// src/state/chat-metadata-queue.ts
+function runChatMetadataExclusive(chatId, fn) {
+  const prev = chains2.get(chatId) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(() => {
+    return;
+  }, () => {
+    return;
+  });
+  chains2.set(chatId, tail);
+  tail.then(() => {
+    if (chains2.get(chatId) === tail)
+      chains2.delete(chatId);
+  });
+  return run;
+}
+var chains2;
+var init_chat_metadata_queue = __esm(() => {
+  chains2 = new Map;
+});
+
+// src/interpreter/runtime/chat-state.ts
+async function loadVars(api, chatId) {
+  if (chatId) {
+    const cached = getRecentFlush(chatId);
+    if (cached)
+      return { ...cached };
+  }
+  try {
+    const raw = await api.chat.getMetadata(VAR_STORE_KEY);
+    if (!raw || typeof raw !== "object")
+      return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (v !== undefined)
+        out["$" + k] = v === null ? null : toStr(v);
+    }
+    return out;
+  } catch (cause) {
+    throw new VariablePersistenceError("read", VAR_STORE_KEY, cause);
+  }
+}
+async function saveVars(api, vars, chatId) {
+  const write = async () => {
+    const bare = {};
+    for (const [k, v] of Object.entries(vars)) {
+      bare[k.startsWith("$") ? k.slice(1) : k] = v;
+    }
+    await api.chat.setMetadata(VAR_STORE_KEY, bare);
+    if (chatId)
+      rememberRecentFlush(chatId, vars);
+  };
+  try {
+    if (chatId)
+      await runChatMetadataExclusive(chatId, write);
+    else
+      await write();
+  } catch (cause) {
+    throw new VariablePersistenceError("write", VAR_STORE_KEY, cause);
+  }
+}
+var VAR_STORE_KEY = "chat_variables", VariablePersistenceError;
+var init_chat_state = __esm(() => {
+  init_recent_flush_cache();
+  init_chat_metadata_queue();
+  VariablePersistenceError = class VariablePersistenceError extends Error {
+    constructor(operation, key, cause) {
+      super(`Could not ${operation} ${key}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+      this.name = "VariablePersistenceError";
+    }
+  };
+});
+
+// src/interpreter/runtime/invocation.ts
+var init_invocation = __esm(() => {
+  init_lua_message_data();
+  init_chat_state();
+  init_local_lore();
+});
+
+// src/interpreter/runtime/calc.ts
+var init_calc = __esm(() => {
+  init_risu_helpers();
+});
+
+// src/interpreter/runtime/compare.ts
+var init_compare = () => {};
 
 // src/interpreter/runtime/display-state.ts
 var init_display_state = () => {};
@@ -21796,7 +21286,7 @@ var init_settings_store = __esm(() => {
   };
 });
 
-// src/util/samplers-wire.ts
+// src/interpreter/runtime/samplers-wire.ts
 function allowedSamplerKeysForProvider(provider) {
   const p = (provider ?? "").toLowerCase();
   if (p === "anthropic" || p === "google" || p === "google-vertex" || p === "vertex") {
@@ -21845,132 +21335,10 @@ var init_samplers_wire = __esm(() => {
   ]);
 });
 
-// src/interpreter/runtime/dispatch-context.ts
-var dispatchAls;
-var init_dispatch_context = __esm(() => {
-  init_als_compat();
-  dispatchAls = createAls();
-});
-
-// src/state/recent-flush-cache.ts
-function rememberRecentFlush(chatId, vars) {
-  if (cache2.has(chatId))
-    cache2.delete(chatId);
-  cache2.set(chatId, { ...vars });
-  if (cache2.size > MAX_CHATS) {
-    const oldest = cache2.keys().next().value;
-    if (oldest !== undefined)
-      cache2.delete(oldest);
-  }
-}
-function getRecentFlush(chatId) {
-  const entry = cache2.get(chatId);
-  if (!entry)
-    return null;
-  cache2.delete(chatId);
-  cache2.set(chatId, entry);
-  return entry;
-}
-function invalidateRecentFlush(chatId) {
-  cache2.delete(chatId);
-}
-var MAX_CHATS = 100, cache2;
-var init_recent_flush_cache = __esm(() => {
-  cache2 = new Map;
-});
-
-// src/state/chat-metadata-queue.ts
-function runChatMetadataExclusive(chatId, fn) {
-  const prev = chains2.get(chatId) ?? Promise.resolve();
-  const run = prev.then(fn, fn);
-  const tail = run.then(() => {
-    return;
-  }, () => {
-    return;
-  });
-  chains2.set(chatId, tail);
-  tail.then(() => {
-    if (chains2.get(chatId) === tail)
-      chains2.delete(chatId);
-  });
-  return run;
-}
-var chains2;
-var init_chat_metadata_queue = __esm(() => {
-  chains2 = new Map;
-});
-
-// src/interpreter/runtime/chat-state.ts
-async function loadVars(api, chatId) {
-  if (chatId) {
-    const cached = getRecentFlush(chatId);
-    if (cached)
-      return { ...cached };
-  }
-  try {
-    const raw = await api.chat.getMetadata(VAR_STORE_KEY);
-    if (!raw || typeof raw !== "object")
-      return {};
-    const out = {};
-    for (const [k, v] of Object.entries(raw)) {
-      if (v !== undefined)
-        out["$" + k] = v === null ? null : toStr(v);
-    }
-    return out;
-  } catch (cause) {
-    throw new VariablePersistenceError("read", VAR_STORE_KEY, cause);
-  }
-}
-async function saveVars(api, vars, chatId) {
-  const write = async () => {
-    const bare = {};
-    for (const [k, v] of Object.entries(vars)) {
-      bare[k.startsWith("$") ? k.slice(1) : k] = v;
-    }
-    await api.chat.setMetadata(VAR_STORE_KEY, bare);
-    if (chatId)
-      rememberRecentFlush(chatId, vars);
-  };
-  try {
-    if (chatId)
-      await runChatMetadataExclusive(chatId, write);
-    else
-      await write();
-  } catch (cause) {
-    throw new VariablePersistenceError("write", VAR_STORE_KEY, cause);
-  }
-}
-var VAR_STORE_KEY = "chat_variables", VariablePersistenceError;
-var init_chat_state = __esm(() => {
-  init_recent_flush_cache();
-  init_chat_metadata_queue();
-  VariablePersistenceError = class VariablePersistenceError extends Error {
-    constructor(operation, key, cause) {
-      super(`Could not ${operation} ${key}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
-      this.name = "VariablePersistenceError";
-    }
-  };
-});
-
-// src/interpreter/runtime/invocation.ts
-var init_invocation = __esm(() => {
-  init_lua_message_data();
-  init_chat_state();
-  init_local_lore();
-});
-
-// src/interpreter/runtime/calc.ts
-var init_calc = __esm(() => {
-  init_risu_helpers();
-});
-
-// src/interpreter/runtime/compare.ts
-var init_compare = () => {};
-
 // src/interpreter/runtime.ts
 var _logStateChanged, _logMake, _logTriggercode, _logRunLua, _logAlert, _logSetChat, _logSetFullChat, _logAddChat, _logLLMMain, _logAxLLMMain, _logFlush, _logLuaPrint, _logImageGen;
 var init_runtime2 = __esm(() => {
-  init_host();
+  init_errors();
   init_sha256();
   init_vars();
   init_template();
@@ -21981,14 +21349,6 @@ var init_runtime2 = __esm(() => {
   init_chat();
   init_character_note();
   init_lorebook3();
-  init_display_state();
-  init_request();
-  init_llm();
-  init_strings_regex();
-  init_lua_message_data();
-  init_safe_log();
-  init_samplers_wire();
-  init_dispatch_context();
   init_dispatch_context();
   init_chat_state();
   init_invocation();
@@ -21996,6 +21356,13 @@ var init_runtime2 = __esm(() => {
   init_compare();
   init_unsupported();
   init_local_lore();
+  init_display_state();
+  init_request();
+  init_llm();
+  init_strings_regex();
+  init_lua_message_data();
+  init_safe_log();
+  init_samplers_wire();
   _logStateChanged = makeSafeLogger("runtime.stateChanged");
   _logMake = makeSafeLogger("runtime.makeRisuTriggerRuntime");
   _logTriggercode = makeSafeLogger("runtime.triggercode");
@@ -22009,23 +21376,6 @@ var init_runtime2 = __esm(() => {
   _logFlush = makeSafeLogger("runtime.flush");
   _logLuaPrint = makeSafeLogger("runtime.lua");
   _logImageGen = makeSafeLogger("runtime.imageGen");
-});
-
-// src/frontend-lua/protocol.ts
-var FrontendLuaUnavailableError, FrontendLuaExecutionError;
-var init_protocol2 = __esm(() => {
-  FrontendLuaUnavailableError = class FrontendLuaUnavailableError extends Error {
-    constructor(message) {
-      super(message);
-      this.name = "FrontendLuaUnavailableError";
-    }
-  };
-  FrontendLuaExecutionError = class FrontendLuaExecutionError extends Error {
-    constructor(message) {
-      super(message);
-      this.name = "FrontendLuaExecutionError";
-    }
-  };
 });
 
 // src/interpreter/dispatcher.ts
@@ -22048,7 +21398,7 @@ function prepareTriggerSources(rawTriggers, characterId) {
 var init_dispatcher = __esm(() => {
   init_triggers();
   init_runtime2();
-  init_protocol2();
+  init_errors();
   init_safe_log();
   init_trigger_interpreter();
   init_als();
@@ -25518,7 +24868,7 @@ function safeFileStem(name, fallback) {
 }
 var INDICATOR_DESC = "@@indicator character_desc", INDICATOR_FIRST_MESSAGE = "@@indicator character_first_message", INDICATOR_GLOBAL_NOTE;
 var init_module_archive = __esm(() => {
-  init_codec2();
+  init_codec();
   init_asset_paths();
   INDICATOR_GLOBAL_NOTE = /^@@indicator (?:replace_global_note|phi)/;
 });
@@ -26200,7 +25550,7 @@ function resolveSourceLore(input) {
 }
 var IMPORTER_ADDED_EXTENSION_KEYS;
 var init_character_archive = __esm(() => {
-  init_codec2();
+  init_codec();
   init_asset_paths();
   init_module_archive();
   init_lore_back_projection();
@@ -26520,7 +25870,7 @@ function createImportHandlers(deps) {
   };
 }
 var getCardsInFlight;
-var init_import2 = __esm(() => {
+var init_import = __esm(() => {
   getCardsInFlight = new Set;
 });
 
@@ -27279,7 +26629,7 @@ function runPipeline(input, opts) {
   });
   return evaluate(input.template, ctx);
 }
-var init_pipeline2 = __esm(() => {
+var init_pipeline = __esm(() => {
   init_scanner();
   init_context();
 });
@@ -27358,7 +26708,7 @@ var init_strip_setvar = __esm(() => {
   SETVAR_FAMILY = new Set(["setvar", "addvar", "setdefaultvar"].map(normalizeMacroName));
 });
 
-// src/display/regex-apply.ts
+// src/core/regex/regex-apply.ts
 function isRisuRegexScript(script) {
   const source = script.metadata?.["_risu"];
   return source !== null && typeof source === "object" && !Array.isArray(source);
@@ -27374,7 +26724,7 @@ function risuRuleFields(script) {
   };
 }
 
-// src/display/regex-core.ts
+// src/core/regex/regex-core.ts
 function hasCbsSyntax(s) {
   return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
 }
@@ -28118,7 +27468,7 @@ function createCharacterLoreEntry(host, characterId, userId, entry) {
 }
 var creating;
 var init_character_lorebook = __esm(() => {
-  init_host();
+  init_errors();
   creating = new Map;
 });
 
@@ -28620,7 +27970,7 @@ ${instruction}` }
 }
 var log5;
 var init_spindle_host = __esm(() => {
-  init_host();
+  init_errors();
   init_toggle_preferences();
   init_character_lorebook();
   init_local_lore2();
@@ -29404,7 +28754,7 @@ var init_prompt_regex_apply = __esm(() => {
   init_toggle_preferences();
   init_preset_toggle_values();
   init_local_toggles();
-  init_pipeline2();
+  init_pipeline();
   init_regex_core();
   init_asset_cache();
   init_screen_dims_cache();
@@ -30673,7 +30023,7 @@ function createLumiInterceptors(deps) {
 }
 var SLOW_INTERCEPTOR_WARN_MS = 8000;
 var init_lumi_hooks = __esm(() => {
-  init_pipeline2();
+  init_pipeline();
   init_strip_setvar();
   init_at_actions_runtime();
   init_perf();
@@ -31435,7 +30785,7 @@ var init_readonly_resolver = __esm(() => {
   init_local_lore();
   init_preset_toggle_values();
   init_local_toggles();
-  init_pipeline2();
+  init_pipeline();
   init_regex_core();
   init_context();
   init_scanner();
@@ -31589,6 +30939,17 @@ var init_trigger_dispatch = __esm(() => {
   init_macro_interceptor_cache();
 });
 
+// src/frontend-lua/protocol.ts
+var FrontendLuaExecutionError;
+var init_protocol2 = __esm(() => {
+  FrontendLuaExecutionError = class FrontendLuaExecutionError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "FrontendLuaExecutionError";
+    }
+  };
+});
+
 // src/frontend-lua/rpc.ts
 function createFrontendLuaRpc(send) {
   const pending = new Map;
@@ -31661,6 +31022,7 @@ function createFrontendLuaRpc(send) {
 }
 var init_rpc = __esm(() => {
   init_protocol2();
+  init_errors();
 });
 
 // src/frontend-lua/state-contract.ts
@@ -31883,7 +31245,7 @@ function createFrontendLuaBackend(host, bootstrap, onConfigFailure) {
 }
 var init_backend3 = __esm(() => {
   init_rpc();
-  init_protocol2();
+  init_errors();
   init_spindle_host();
   init_toggle_preferences();
   init_preset_toggle_values();
@@ -32132,7 +31494,7 @@ function createRepairOrchestrator(deps) {
   return { applyRepair };
 }
 var init_repair_orchestrator = __esm(() => {
-  init_codec();
+  init_codec2();
 });
 
 // src/state/character-retranslate.ts
@@ -32201,8 +31563,7 @@ async function retranslateCharacterFromCurrentSource(args, deps) {
 var init_character_retranslate = __esm(() => {
   init_translate();
   init_character2();
-  init_codec();
-  init_import();
+  init_codec2();
 });
 
 // src/state/character-regex-install.ts
@@ -32768,7 +32129,7 @@ function createMigrationsRunner(deps) {
   return { runCharacterMigration, runModuleMigration };
 }
 var init_runner = __esm(() => {
-  init_codec();
+  init_codec2();
   init_character2();
   init_module2();
   init_module_artifact_project();
@@ -34526,6 +33887,647 @@ function makeCaptureUserId(deps) {
   return { captureUserId, markFrontendReady };
 }
 var MASS_MIGRATION_DEFER_MS = 3000;
+// src/core/pipeline/index.ts
+var init_pipeline2 = __esm(() => {
+  init_translate();
+});
+
+// src/payload/image-mime.ts
+function guessMimeType(path) {
+  const dot = path.lastIndexOf(".");
+  if (dot < 0)
+    return "application/octet-stream";
+  return MIME_BY_EXT[path.slice(dot + 1).toLowerCase()] ?? "application/octet-stream";
+}
+function sniffImageMime(bytes) {
+  if (bytes.byteLength < 12)
+    return null;
+  const b = bytes;
+  if (b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71) {
+    return { ext: "png", mime: "image/png" };
+  }
+  if (b[0] === 255 && b[1] === 216 && b[2] === 255) {
+    return { ext: "jpg", mime: "image/jpeg" };
+  }
+  if (b[0] === 71 && b[1] === 73 && b[2] === 70 && b[3] === 56) {
+    return { ext: "gif", mime: "image/gif" };
+  }
+  if (b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70 && b[8] === 87 && b[9] === 69 && b[10] === 66 && b[11] === 80) {
+    return { ext: "webp", mime: "image/webp" };
+  }
+  if (b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70 && b[8] === 87 && b[9] === 65 && b[10] === 86 && b[11] === 69) {
+    return { ext: "wav", mime: "audio/wav" };
+  }
+  if (b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70 && b[8] === 65 && b[9] === 86 && b[10] === 73 && b[11] === 32) {
+    return { ext: "avi", mime: "video/x-msvideo" };
+  }
+  if (b[0] === 66 && b[1] === 77) {
+    return { ext: "bmp", mime: "image/bmp" };
+  }
+  if (b[0] === 102 && b[1] === 76 && b[2] === 97 && b[3] === 67) {
+    return { ext: "flac", mime: "audio/flac" };
+  }
+  if (b[0] === 255 && b[1] === 10) {
+    return { ext: "jxl", mime: "image/jxl" };
+  }
+  if (b[0] === 0 && b[1] === 0 && b[2] === 0 && b[3] === 12 && b[4] === 74 && b[5] === 88 && b[6] === 76 && b[7] === 32) {
+    return { ext: "jxl", mime: "image/jxl" };
+  }
+  if (b[0] === 73 && b[1] === 68 && b[2] === 51) {
+    return { ext: "mp3", mime: "audio/mpeg" };
+  }
+  if (b[0] === 255 && (b[1] === 251 || b[1] === 243 || b[1] === 242)) {
+    return { ext: "mp3", mime: "audio/mpeg" };
+  }
+  if (b[0] === 255 && (b[1] === 241 || b[1] === 249)) {
+    return { ext: "aac", mime: "audio/aac" };
+  }
+  if (b[0] === 70 && b[1] === 76 && b[2] === 86 && b[3] === 1) {
+    return { ext: "flv", mime: "video/x-flv" };
+  }
+  if (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) {
+    return { ext: "ico", mime: "image/x-icon" };
+  }
+  if (b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 186) {
+    return { ext: "mpeg", mime: "video/mpeg" };
+  }
+  if (b.byteLength > 188 && b[0] === 71 && b[188] === 71) {
+    return { ext: "ts", mime: "video/mp2t" };
+  }
+  if (b[0] === 79 && b[1] === 103 && b[2] === 103 && b[3] === 83) {
+    const head = latin1(b, 0, Math.min(b.byteLength, 64));
+    if (head.includes("theora"))
+      return { ext: "ogv", mime: "video/ogg" };
+    if (head.includes("OpusHead"))
+      return { ext: "opus", mime: "audio/opus" };
+    return { ext: "ogg", mime: "audio/ogg" };
+  }
+  if (b[4] === 102 && b[5] === 116 && b[6] === 121 && b[7] === 112) {
+    const brand = String.fromCharCode(b[8], b[9], b[10], b[11]);
+    switch (brand) {
+      case "avif":
+      case "avis":
+        return { ext: "avif", mime: "image/avif" };
+      case "heic":
+      case "heix":
+      case "hevc":
+      case "hevx":
+      case "mif1":
+      case "msf1":
+        return { ext: "heic", mime: "image/heic" };
+      case "qt  ":
+        return { ext: "mov", mime: "video/quicktime" };
+      case "M4A ":
+        return { ext: "m4a", mime: "audio/mp4" };
+      case "M4V ":
+        return { ext: "m4v", mime: "video/x-m4v" };
+      default:
+        if (brand.startsWith("3g"))
+          return { ext: "3gp", mime: "video/3gpp" };
+        return { ext: "mp4", mime: "video/mp4" };
+    }
+  }
+  if (b[0] === 26 && b[1] === 69 && b[2] === 223 && b[3] === 163) {
+    const head = latin1(b, 4, Math.min(b.byteLength, 4096));
+    if (head.includes("matroska"))
+      return { ext: "mkv", mime: "video/x-matroska" };
+    const hasVideo = head.includes("V_");
+    if (!hasVideo && /A_(OPUS|VORBIS)/.test(head)) {
+      return { ext: "weba", mime: "audio/webm" };
+    }
+    return { ext: "webm", mime: "video/webm" };
+  }
+  return null;
+}
+function latin1(b, from, to) {
+  let out = "";
+  for (let i = from;i < to; i++)
+    out += String.fromCharCode(b[i]);
+  return out;
+}
+var MIME_BY_EXT;
+var init_image_mime = __esm(() => {
+  MIME_BY_EXT = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    avif: "image/avif",
+    jxl: "image/jxl",
+    heic: "image/heic",
+    heif: "image/heif",
+    bmp: "image/bmp",
+    apng: "image/apng",
+    ico: "image/x-icon",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mov: "video/quicktime",
+    m4v: "video/x-m4v",
+    m4p: "video/mp4",
+    ogv: "video/ogg",
+    mkv: "video/x-matroska",
+    avi: "video/x-msvideo",
+    "3gp": "video/3gpp",
+    mpeg: "video/mpeg",
+    mpg: "video/mpeg",
+    ts: "video/mp2t",
+    flv: "video/x-flv",
+    mp3: "audio/mpeg",
+    ogg: "audio/ogg",
+    oga: "audio/ogg",
+    wav: "audio/wav",
+    m4a: "audio/mp4",
+    aac: "audio/aac",
+    flac: "audio/flac",
+    opus: "audio/opus",
+    weba: "audio/webm"
+  };
+});
+
+// src/payload/sidecar-restore.ts
+function readCharacterSidecar(sidecar) {
+  if (!sidecar || sidecar.kind !== "character" || !sidecar.character)
+    return null;
+  const env = sidecar.character.envelope;
+  if (!env || typeof env !== "object" || Array.isArray(env))
+    return null;
+  const e = env;
+  const applied = [];
+  const rawOverrides = e["user_overrides"];
+  const userOverrides = {};
+  if (rawOverrides && typeof rawOverrides === "object" && !Array.isArray(rawOverrides)) {
+    for (const [k, v] of Object.entries(rawOverrides)) {
+      if (NON_PORTABLE_OVERRIDE_KEYS.includes(k))
+        continue;
+      userOverrides[k] = v;
+      applied.push(`user_overrides.${k}`);
+    }
+  }
+  const payload = e["payload"];
+  let backgroundHtmlSource;
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    const bhs = payload["background_html_source"];
+    if (typeof bhs === "string" && bhs.length > 0) {
+      backgroundHtmlSource = bhs;
+      applied.push("payload.background_html_source");
+    }
+  }
+  const translations = e["translations"];
+  if (translations && typeof translations === "object")
+    applied.push("translations");
+  return {
+    userOverrides,
+    ...backgroundHtmlSource !== undefined ? { backgroundHtmlSource } : {},
+    ...translations !== undefined ? { translations } : {},
+    applied
+  };
+}
+function mergeSidecarOverrides(base, overlay) {
+  if (!overlay)
+    return;
+  for (const [k, v] of Object.entries(overlay.userOverrides)) {
+    if (v === undefined)
+      continue;
+    base[k] = v;
+  }
+}
+var NON_PORTABLE_OVERRIDE_KEYS;
+var init_sidecar_restore = __esm(() => {
+  NON_PORTABLE_OVERRIDE_KEYS = [
+    "attached_module_ids",
+    "attached_module_world_books",
+    "attached_module_regex_script_ids"
+  ];
+});
+
+// src/payload/import.ts
+function pickAvatar(assets) {
+  const isImage = (p) => /\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(p);
+  for (const [path, data] of assets) {
+    if (/^assets\/icon\/main\.(png|jpe?g|webp|gif|avif|jxl|heic|heif|bmp)$/i.test(path))
+      return { path, data };
+  }
+  for (const [path, data] of assets) {
+    if (/\/icon\//i.test(path) && isImage(path))
+      return { path, data };
+  }
+  for (const [path, data] of assets) {
+    if (isImage(path))
+      return { path, data };
+  }
+  return null;
+}
+async function importCard(args) {
+  const progress = args.onProgress ?? (() => {});
+  const tImport = Date.now();
+  logInfo2(`start file=${args.fileName} userId=${args.userId ?? "<none>"}`);
+  progress("decoding", `Decoding ${args.fileName}\u2026`, 0.05);
+  progress("translating", "Translating Risu card\u2026", 0.15);
+  const tTranslate = Date.now();
+  const charxBundle = args.prepared?.bundle ?? readCharx(args.bytes);
+  const bundle = translateFromCharxBundle(charxBundle, {
+    sourceId: args.sourceId ?? `file:${args.fileName}`,
+    mode: "full"
+  });
+  const assets = new Map(args.prepared?.assets);
+  for (const [path, bytes] of bundle.assets)
+    assets.set(path, bytes);
+  const readAsset = (asset) => asset instanceof Uint8Array ? Promise.resolve(asset) : asset.read();
+  logInfo2(`(2) translate: done in ${Date.now() - tTranslate}ms \u2014 char="${bundle.character.name}" ` + `lore=${bundle.worldBookEntries.length} regex=${bundle.regexScripts.length} ` + `assets=${assets.size} payload.triggers=${bundle.risuPayload?.triggers.length ?? 0} ` + `payload.lua=${bundle.risuPayload?.lua_scripts.length ?? 0}`);
+  if (bundle.decoratorStats.decorators_seen > 0) {
+    logInfo2(`(2.1) lorebook decorators: ` + `entries_with_decorators=${bundle.decoratorStats.entries_with_decorators}/${bundle.worldBookEntries.length} ` + `seen=${bundle.decoratorStats.decorators_seen} ` + `mapped=${bundle.decoratorStats.mapped} ` + `stashed=${bundle.decoratorStats.stashed} ` + `dropped=${bundle.decoratorStats.dropped}`);
+  }
+  const issues = bundle.manifest.issues;
+  if (issues.length > 0) {
+    logWarn2(`(2) translate produced ${issues.length} issue(s):`);
+    for (const iss of issues) {
+      logWarn2(`    - ${iss.path}: ${iss.message}`);
+    }
+  }
+  if (!bundle.risuPayload) {
+    logError2(`translator produced no risuPayload`);
+    throw new Error("risu-compat: translator produced no risuPayload");
+  }
+  progress("translating", "Validating compatibility\u2026", 0.22);
+  logInfo2(`(3) preValidate requires=${JSON.stringify(bundle.risuPayload.requires)}`);
+  const check = preValidateRequires(bundle.risuPayload.requires);
+  const warnings = [];
+  if (!check.ok) {
+    logError2(`(3) requires missing=[${check.missing.join(", ")}] \u2014 throwing RisuCompatVersionError`);
+    throw new RisuCompatVersionError(check.missing, args.extensionVersion);
+  }
+  if (check.degraded.length > 0) {
+    logWarn2(`(3) degraded=[${check.degraded.join(", ")}]`);
+    warnings.push(`Card uses degraded features: ${check.degraded.join(", ")}.`);
+  }
+  const svgTemplatedStripped = bundle.manifest.untranslated.svg_templated_stripped ?? 0;
+  const svgDangerousStripped = bundle.manifest.untranslated.svg_dangerous_stripped ?? 0;
+  if (svgTemplatedStripped > 0) {
+    logWarn2(`(3) svg_templated_stripped=${svgTemplatedStripped}`);
+    warnings.push(`${svgTemplatedStripped} dynamic SVG icon(s) on this card use template captures or macros and won't render \u2014 ` + `the rest were rasterized to PNG. Visual gap on these icons only.`);
+  }
+  if (svgDangerousStripped > 0) {
+    logWarn2(`(3) svg_dangerous_stripped=${svgDangerousStripped}`);
+    warnings.push(`${svgDangerousStripped} SVG(s) with external references or scripts were skipped for safety.`);
+  }
+  const userOverrides = {};
+  if (bundle.risuPayload.requires.lowLevelAccess === true) {
+    logInfo2(`(3.5) requires.lowLevelAccess=true \u2014 prompting user consent`);
+    const consentMessage = makeLowLevelAccessConsentMessage(bundle.character.name);
+    let confirmed = false;
+    if (args.spindle.requestConsent) {
+      try {
+        const res = await args.spindle.requestConsent({
+          title: `Risu card "${bundle.character.name}" requests low-level access`,
+          message: consentMessage,
+          confirmLabel: "Grant access",
+          cancelLabel: "Decline"
+        });
+        confirmed = !!res?.confirmed;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logError2(`(3.5) consent prompt threw: ${msg}`);
+        confirmed = false;
+      }
+    } else {
+      logWarn2(`(3.5) requestConsent callback missing \u2014 refusing low-level access`);
+      confirmed = false;
+    }
+    if (!confirmed) {
+      logInfo2(`(3.5) consent declined for "${bundle.character.name}" \u2014 aborting import`);
+      progress("error", `Import cancelled: low-level access declined`, null);
+      throw new RisuConsentDeclinedError(bundle.character.name);
+    }
+    userOverrides.low_level_access_granted = true;
+    userOverrides.consent_acknowledged_at = Date.now();
+    logInfo2(`(3.5) consent granted; flag set on user_overrides`);
+  }
+  let worldBookId = null;
+  if (bundle.worldBookEntries.length > 0) {
+    progress("creating_character", `Creating world book with ${bundle.worldBookEntries.length} entries\u2026`, 0.3);
+    const tBook = Date.now();
+    try {
+      const wbName = bundle.worldBook?.name ?? `${bundle.character.name} \u2014 lore`;
+      logInfo2(`(4a) create world_book name="${wbName}" for ${bundle.worldBookEntries.length} entries`);
+      const book = await args.spindle.world_books.create({
+        name: wbName,
+        metadata: {
+          source: "character",
+          auto_managed_by_character: true
+        }
+      }, args.userId);
+      worldBookId = book.id;
+      logInfo2(`(4a) world_book created id=${worldBookId} in ${Date.now() - tBook}ms`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logError2(`(4a) world_book create failed: ${msg}`);
+      warnings.push(`Failed to create world book: ${msg}. Lorebook entries skipped.`);
+    }
+  } else {
+    logInfo2(`(4a) world_books: no entries`);
+  }
+  progress("creating_character", `Creating character "${bundle.character.name}"\u2026`, 0.4);
+  const tChar = Date.now();
+  const characterInput = {
+    name: bundle.character.name,
+    description: bundle.character.description,
+    personality: bundle.character.personality,
+    scenario: bundle.character.scenario,
+    first_mes: bundle.character.first_mes,
+    mes_example: bundle.character.mes_example,
+    creator: bundle.character.creator,
+    creator_notes: bundle.character.creator_notes,
+    system_prompt: bundle.character.system_prompt,
+    post_history_instructions: bundle.character.post_history_instructions,
+    tags: [...bundle.character.tags],
+    alternate_greetings: [...bundle.character.alternate_greetings]
+  };
+  if (worldBookId)
+    characterInput.world_book_ids = [worldBookId];
+  logInfo2(`(4b) spindle.characters.create name="${bundle.character.name}" tags=${bundle.character.tags.length} alts=${bundle.character.alternate_greetings.length} worldBookId=${worldBookId ?? "<none>"}`);
+  const created = await args.spindle.characters.create(characterInput, args.userId);
+  const characterId = created.id;
+  logInfo2(`(4b) spindle.characters.create -> id=${characterId} in ${Date.now() - tChar}ms`);
+  if (worldBookId) {
+    try {
+      await args.spindle.world_books.update(worldBookId, {
+        metadata: {
+          source: "character",
+          source_character_id: characterId,
+          auto_managed_by_character: true
+        }
+      }, args.userId);
+      logInfo2(`(4c) world_book metadata patched with source_character_id=${characterId}`);
+    } catch (err) {
+      logWarn2(`(4c) world_book metadata patch failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  let avatarImageId = null;
+  const preferred = pickPreferredAvatar(charxBundle.card, assets);
+  const avatar = preferred ? { path: preferred.filename, data: preferred.data, filename: preferred.filename, mime: preferred.mime } : (() => {
+    const picked = pickAvatar(assets);
+    return picked ? { path: picked.path, data: picked.data, filename: picked.path.split("/").pop() ?? "avatar.png", mime: guessMimeType(picked.path) } : null;
+  })();
+  if (avatar) {
+    const tAvatar = Date.now();
+    try {
+      const data = await readAsset(avatar.data);
+      logInfo2(`(5a) setAvatar source=${preferred ? "preferred" : "asset-scan"} path=${avatar.path} bytes=${avatar.data.byteLength} mime=${avatar.mime}`);
+      const avatarResult = await args.spindle.characters.setAvatar(characterId, {
+        data,
+        filename: avatar.filename,
+        mime_type: avatar.mime
+      }, args.userId);
+      if (typeof avatarResult.image_id === "string" && avatarResult.image_id.length > 0) {
+        avatarImageId = avatarResult.image_id;
+      }
+      logInfo2(`(5a) setAvatar done in ${Date.now() - tAvatar}ms image_id=${avatarImageId ?? "<none>"}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logWarn2(`(5a) setAvatar failed: ${msg}`);
+      warnings.push(`Failed to set character avatar: ${msg}`);
+    }
+  } else {
+    logInfo2(`(5a) setAvatar: no avatar candidate (no preferred avatar, no image in assets)`);
+  }
+  progress("uploading_assets", "Uploading assets\u2026", 0.55);
+  const tAssets = Date.now();
+  const pathToImageId = {};
+  const imageIds = [];
+  const journalBuffer = [];
+  let journalChain = Promise.resolve();
+  const flushJournal = () => {
+    if (journalBuffer.length === 0)
+      return;
+    const ids = journalBuffer.splice(0);
+    journalChain = journalChain.then(async () => {
+      try {
+        await appendImageIdsToJournal(args.userStorage, args.userId, characterId, ids);
+      } catch (err) {
+        journalBuffer.unshift(...ids);
+        logWarn2(`image-journal flush failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+  };
+  if (avatarImageId) {
+    imageIds.push(avatarImageId);
+    journalBuffer.push(avatarImageId);
+    flushJournal();
+  }
+  const assetEntries = [...assets];
+  const totalAssetCount = assetEntries.length;
+  let totalAssetBytes = 0;
+  for (const [, data] of assetEntries)
+    totalAssetBytes += data.byteLength;
+  const PROGRESS_BASE = 0.55;
+  const PROGRESS_END = 0.9;
+  let processed = 0;
+  let assetUploadFailures = 0;
+  const uploadMany = args.spindle.images.uploadMany.bind(args.spindle.images);
+  if (totalAssetCount > 0) {
+    logInfo2(`(5b) uploading ${totalAssetCount} assets totalBytes=${totalAssetBytes} ` + `via spindle.images.uploadMany (batched, skipThumbnails=${args.skipAssetThumbnails === true})`);
+    const BATCH_MAX_ITEMS = 64;
+    const BATCH_MAX_BYTES = 16 * 1024 * 1024;
+    let i = 0;
+    while (i < totalAssetCount) {
+      const batchItems = [];
+      const batchPaths = [];
+      let batchBytes = 0;
+      while (i < totalAssetCount && batchItems.length < BATCH_MAX_ITEMS) {
+        const entry = assetEntries[i];
+        if (!entry) {
+          i += 1;
+          continue;
+        }
+        const [path, asset] = entry;
+        if (batchItems.length > 0 && batchBytes + asset.byteLength > BATCH_MAX_BYTES)
+          break;
+        const data = await readAsset(asset);
+        batchItems.push({
+          data,
+          mime_type: guessMimeType(path),
+          filename: path.split("/").pop() ?? "asset.bin",
+          owner_character_id: characterId,
+          ...args.skipAssetThumbnails === true ? { skip_thumbnail_processing: true } : {}
+        });
+        batchPaths.push(path);
+        batchBytes += data.byteLength;
+        i += 1;
+      }
+      let results = [];
+      try {
+        results = await uploadMany(batchItems, args.userId !== undefined ? { userId: args.userId } : {});
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logWarn2(`(5b) uploadMany batch failed (${batchItems.length} items): ${msg}`);
+        results = batchItems.map(() => ({ error: msg }));
+      }
+      for (let k = 0;k < results.length; k++) {
+        const r = results[k];
+        const path = batchPaths[k];
+        if (typeof r.id === "string" && r.id.length > 0) {
+          pathToImageId[path] = r.id;
+          imageIds.push(r.id);
+          journalBuffer.push(r.id);
+        } else {
+          assetUploadFailures += 1;
+          logWarn2(`(5b) upload failed path=${path}: ${r.error ?? "unknown error"}`);
+        }
+      }
+      processed += batchItems.length;
+      flushJournal();
+      const frac = PROGRESS_BASE + (PROGRESS_END - PROGRESS_BASE) * (processed / totalAssetCount);
+      progress("uploading_assets", `Uploading assets (${processed}/${totalAssetCount})\u2026`, frac);
+    }
+  }
+  flushJournal();
+  await journalChain;
+  if (assetUploadFailures > 0) {
+    warnings.push(`${assetUploadFailures} of ${totalAssetCount} asset upload(s) failed; ` + `the card will work but may render fallback art.`);
+  }
+  logInfo2(`(5b) uploaded ${totalAssetCount - assetUploadFailures}/${totalAssetCount} assets ` + `failed=${assetUploadFailures} elapsed=${Date.now() - tAssets}ms`);
+  const builtIndexes = buildAssetIndexes({
+    additional_assets: bundle.risuPayload.additional_assets,
+    emotion_images: bundle.risuPayload.emotion_images
+  }, pathToImageId, avatarImageId);
+  const assetIndex = builtIndexes.assetIndex;
+  const emotionIndex = builtIndexes.emotionIndex;
+  if (worldBookId) {
+    progress("uploading_assets", `Uploading ${bundle.worldBookEntries.length} world-info entries\u2026`, 0.6);
+    const tEntries = Date.now();
+    const entries = bundle.worldBookEntries;
+    let failed = 0;
+    for (let i = 0;i < entries.length; i++) {
+      const entry = entries[i];
+      try {
+        const entryInput = {
+          key: entry.key,
+          keysecondary: entry.keysecondary,
+          content: entry.content,
+          comment: entry.comment,
+          position: entry.position,
+          depth: entry.depth,
+          order_value: entry.order_value,
+          selective: entry.selective,
+          constant: entry.constant,
+          disabled: entry.disabled,
+          group_name: entry.group_name,
+          group_override: entry.group_override,
+          group_weight: entry.group_weight,
+          probability: entry.probability,
+          exclude_greeting: entry.exclude_greeting,
+          case_sensitive: entry.case_sensitive,
+          match_whole_words: entry.match_whole_words,
+          use_regex: entry.use_regex,
+          prevent_recursion: entry.prevent_recursion,
+          exclude_recursion: entry.exclude_recursion,
+          delay_until_recursion: entry.delay_until_recursion,
+          priority: entry.priority,
+          sticky: entry.sticky,
+          cooldown: entry.cooldown,
+          delay: entry.delay,
+          selective_logic: entry.selective_logic,
+          use_probability: entry.use_probability,
+          vectorized: entry.vectorized,
+          ...entry.role !== null ? { role: entry.role } : {},
+          ...entry.scan_depth !== null ? { scan_depth: entry.scan_depth } : {},
+          ...entry.automation_id !== null ? { automation_id: entry.automation_id } : {},
+          ...entry.extensions ? { extensions: entry.extensions } : {}
+        };
+        await args.spindle.world_books.entries.create(worldBookId, entryInput, args.userId);
+      } catch (err) {
+        failed += 1;
+        const emsg = err instanceof Error ? err.message : String(err);
+        logWarn2(`(6) entry "${entry.comment}" failed: ${emsg}`);
+        warnings.push(`Failed to create world info entry "${entry.comment}": ${emsg}`);
+      }
+      if (i % 10 === 0 || i === entries.length - 1) {
+        progress("uploading_assets", `Uploading world-info entries (${i + 1}/${entries.length})\u2026`, 0.55 + 0.35 * ((i + 1) / entries.length));
+      }
+    }
+    logInfo2(`(6) entries done ok=${entries.length - failed} failed=${failed} elapsed=${Date.now() - tEntries}ms`);
+  }
+  const allRows = projectCharacterRegexScripts(bundle.regexScripts, characterId, bundle.character.name);
+  const pendingRegexScripts = allRows.map((row) => ({
+    ...row,
+    metadata: { ...row.metadata }
+  }));
+  const partitionedOut = allRows.length - pendingRegexScripts.length;
+  logInfo2(`(8) pendingRegexScripts: total=${allRows.length} pushedToLumi=${pendingRegexScripts.length} ` + `extensionManaged=${partitionedOut}`);
+  progress("saving_payload", "Saving lumirealm payload\u2026", 0.92);
+  const tSave = Date.now();
+  const storedRegexScripts = allRows.map((r) => ({
+    name: r.name,
+    script_id: r.script_id,
+    find_regex: r.find_regex,
+    replace_string: r.replace_string,
+    flags: r.flags,
+    placement: r.placement,
+    scope: r.scope,
+    scope_id: r.scope_id,
+    target: r.target,
+    min_depth: r.min_depth,
+    max_depth: r.max_depth,
+    trim_strings: r.trim_strings,
+    run_on_edit: r.run_on_edit,
+    substitute_macros: r.substitute_macros,
+    disabled: r.disabled,
+    sort_order: r.sort_order,
+    description: r.description,
+    folder: r.folder,
+    metadata: r.metadata
+  }));
+  const storedSource = {
+    schema_version: 1,
+    captured_at: Date.now(),
+    card: charxBundle.card,
+    module: charxBundle.moduleEnvelope?.module ?? null,
+    path_to_image_id: { ...pathToImageId }
+  };
+  const sidecarOverlay = readCharacterSidecar(charxBundle.sidecar);
+  if (sidecarOverlay) {
+    mergeSidecarOverrides(userOverrides, sidecarOverlay);
+    logInfo2(`(9) lumirealm sidecar applied: ${sidecarOverlay.applied.length} field(s) ` + `[${sidecarOverlay.applied.slice(0, 8).join(", ")}]`);
+  }
+  const basePayload = sidecarOverlay?.backgroundHtmlSource !== undefined ? { ...bundle.risuPayload, background_html_source: sidecarOverlay.backgroundHtmlSource } : bundle.risuPayload;
+  const lumirealmData = buildLumirealmData(basePayload, args.extensionVersion, storedRegexScripts, assetIndex, emotionIndex, Date.now(), userOverrides, storedSource, CURRENT_CHARACTER_SCHEMA_VERSION);
+  const withTranslations = sidecarOverlay?.translations !== undefined ? { ...lumirealmData, translations: sidecarOverlay.translations } : lumirealmData;
+  try {
+    await args.spindle.characters.update(characterId, { extensions: { [LUMIREALM_EXT_KEY]: { ...withTranslations, display_owner: true } } }, args.userId);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logError2(`(9) characters.update extensions write failed: ${msg}`);
+    throw err;
+  }
+  logInfo2(`(9) writeLumirealm done in ${Date.now() - tSave}ms regex_scripts=${storedRegexScripts.length}`);
+  progress("saving_payload", `Saved ${bundle.character.name}`, 1);
+  logInfo2(`done file=${args.fileName} characterId=${characterId} total=${Date.now() - tImport}ms warnings=${warnings.length}`);
+  return {
+    characterId,
+    characterName: bundle.character.name,
+    lumirealm: withTranslations,
+    imageIds,
+    pendingRegexScripts,
+    warnings,
+    createdWorldBookIds: worldBookId ? [worldBookId] : [],
+    pendingSvgRasters: bundle.pendingSvgRasters
+  };
+}
+var logger2, logInfo2 = (msg) => logger2.info(msg), logWarn2 = (msg) => logger2.warn(msg), logError2 = (msg) => logger2.error(msg);
+var init_import2 = __esm(() => {
+  init_codec2();
+  init_pipeline2();
+  init_reader();
+  init_translate();
+  init_character2();
+  init_codec2();
+  init_image_mime();
+  init_sidecar_restore();
+  init_image_journal();
+  init_safe_log();
+  logger2 = makeSafeLogger("import");
+});
 
 // src/boot/import-card.ts
 function createImportCardOrchestrator(deps) {
@@ -34706,8 +34708,8 @@ function createImportCardOrchestrator(deps) {
   };
 }
 var init_import_card = __esm(() => {
-  init_import();
-  init_codec();
+  init_import2();
+  init_codec2();
 });
 
 // src/state/asset-index-mutate.ts
@@ -36020,7 +36022,7 @@ var init_charx = __esm(() => {
 
 // src/core/risum/index.ts
 var init_risum = __esm(() => {
-  init_codec2();
+  init_codec();
 });
 
 // src/core/risum/upload-reader.ts
@@ -36197,7 +36199,7 @@ async function openRisumUpload(readChunk) {
 var init_upload_reader = __esm(() => {
   init_errors();
   init_rpack();
-  init_codec2();
+  init_codec();
 });
 
 // src/bridge-permissions.ts
@@ -37210,7 +37212,7 @@ var init_backend4 = __esm(() => {
   init_backend2();
   init_character2();
   init_module2();
-  init_codec();
+  init_codec2();
   init_lumirealm_character();
   init_image_journal();
   init_module_image_journal();
@@ -37244,7 +37246,7 @@ var init_backend4 = __esm(() => {
   init_module3();
   init_export();
   init_staged_archive();
-  init_import2();
+  init_import();
   init_orphan();
   init_repair();
   init_lifecycle();
@@ -37288,7 +37290,7 @@ var init_backend4 = __esm(() => {
   init_risum();
   init_upload_reader();
   init_module();
-  init_import();
+  init_image_mime();
   init_modules_store();
   init_lumiagent_phoneline();
   init_bridge_permissions();

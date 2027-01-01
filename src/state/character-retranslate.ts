@@ -7,7 +7,7 @@ import {
   RisuCompatVersionError,
   RisuConsentRequiredError,
 } from '../payload/codec.js';
-import { buildAssetIndexes } from '../payload/import.js';
+import { buildAssetIndexes } from '../payload/asset-index.js';
 import { projectCharacterRegexScripts } from '../payload/character-regex-projection.js';
 import type { LumirealmCharacterData, StoredRegexScript } from '../core/payload/types.js';
 

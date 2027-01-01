@@ -5,10 +5,11 @@ import {
   makeRisuTriggerRuntime,
 } from './runtime.js';
 import type { ExecuteOpts } from './lua-engine.js';
-import { FrontendLuaUnavailableError } from '../frontend-lua/protocol.js';
-import type { HostApi, DispatchData, ScriptNS, TriggerRuntimeOpts } from './host.js';
-import type { RisuBinding } from './runtime.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
+import type { HostApi } from './host.js';
+import type { DispatchData, ScriptNS, TriggerRuntimeOpts } from './runtime/types.js';
+import type { RisuBinding } from './runtime/types.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 import { interpretTrigger, type InterpConsole } from './trigger-interpreter.js';
 import { withTriggerDepth } from './runtime/als.js';
 import { createTriggerLocalState, type TriggerLocalState } from './runtime/vars.js';

@@ -5,7 +5,7 @@ import regexRunner, {
   type RegexRunnerReply,
 } from "../../src/regex-runner.js";
 import { applyPromptRegexToArray } from "../../src/interceptors/prompt-regex-apply.js";
-import type { RegexCoreScript } from "../../src/display/regex-core.js";
+import type { RegexCoreScript } from "../../src/core/regex/regex-core.js";
 import type { LlmMessage } from "../../src/adapters/spindle-extras.js";
 import type { PrebuiltPipelineInput } from "../../src/interceptors/prompt-regex-apply.js";
 

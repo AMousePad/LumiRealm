@@ -1,9 +1,9 @@
 import type { SpindleAPI, SpindleFileSource } from 'lumiverse-spindle-types';
-import { readCharx, readCharxEntries, isZipArchive, findJpegZipBoundary, type CharxBundle } from './reader.js';
-import { convertToCharx } from '../../realm/import-formats/index.js';
-import { readStagedBytes } from '../../host-services/files.js';
-import { largeZipIndex } from './zip.js';
-import { TranslationError } from '../errors.js';
+import { readCharx, readCharxEntries, isZipArchive, findJpegZipBoundary, type CharxBundle } from '../core/charx/reader.js';
+import { convertToCharx } from '../core/import-formats/index.js';
+import { readStagedBytes } from '../host-services/files.js';
+import { largeZipIndex } from '../core/charx/zip.js';
+import { TranslationError } from '../core/errors.js';
 
 export interface DeferredAsset {
   readonly byteLength: number;

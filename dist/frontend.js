@@ -61,9544 +61,6 @@ var __esm = (fn, res, err) => () => {
   return res;
 };
 
-// src/interpreter/evaluator/scoped.ts
-function isTruthy(s) {
-  return s === "true" || s === "1";
-}
-function trimLines(p1) {
-  return p1.split(`
-`).map((v) => v.trimStart()).join(`
-`).trim();
-}
-function risuEscape(text) {
-  return text.replace(/[{}()]/g, (f) => {
-    switch (f) {
-      case "{":
-        return "";
-      case "}":
-        return "";
-      case "(":
-        return "";
-      case ")":
-        return "";
-      default:
-        return f;
-    }
-  });
-}
-function blockStartMatcher(input, ctx) {
-  const p1 = input;
-  if (p1.startsWith("#if") || p1.startsWith("#if_pure ")) {
-    const statement = p1.split(" ", 2);
-    const state = statement[1];
-    if (state === "true" || state === "1") {
-      return { type: p1.startsWith("#if_pure") ? "ifpure" : "parse" };
-    }
-    return { type: "ignore" };
-  }
-  if (p1.startsWith("#when")) {
-    if (p1.startsWith("#when ")) {
-      const statement = p1.split(" ", 2);
-      const state = statement[1];
-      return { type: state === "true" || state === "1" ? "newif" : "newif-falsy" };
-    } else if (p1.startsWith("#when::")) {
-      const statement = p1.split("::").slice(1);
-      if (statement.length === 1) {
-        const state = statement[0];
-        return { type: state === "true" || state === "1" ? "newif" : "newif-falsy" };
-      }
-      let mode = "normal";
-      while (statement.length > 1) {
-        const condition = statement.pop();
-        const operator = statement.pop();
-        switch (operator) {
-          case "not":
-            statement.push(isTruthy(condition) ? "0" : "1");
-            break;
-          case "keep":
-            mode = "keep";
-            statement.push(condition);
-            break;
-          case "legacy":
-            mode = "legacy";
-            statement.push(condition);
-            break;
-          case "and": {
-            const c2 = statement.pop();
-            statement.push(isTruthy(condition) && isTruthy(c2) ? "1" : "0");
-            break;
-          }
-          case "or": {
-            const c2 = statement.pop();
-            statement.push(isTruthy(condition) || isTruthy(c2) ? "1" : "0");
-            break;
-          }
-          case "is": {
-            const c2 = statement.pop();
-            statement.push(condition === c2 ? "1" : "0");
-            break;
-          }
-          case "isnot": {
-            const c2 = statement.pop();
-            statement.push(condition !== c2 ? "1" : "0");
-            break;
-          }
-          case "var": {
-            const v = ctx.vars.get("local", condition);
-            statement.push(isTruthy(v) ? "1" : "0");
-            break;
-          }
-          case "toggle": {
-            const v = ctx.vars.get("global", "toggle_" + condition);
-            statement.push(isTruthy(v) ? "1" : "0");
-            break;
-          }
-          case "vis": {
-            const name = statement.pop();
-            statement.push(ctx.vars.get("local", name) === condition ? "1" : "0");
-            break;
-          }
-          case "visnot": {
-            const name = statement.pop();
-            statement.push(ctx.vars.get("local", name) !== condition ? "1" : "0");
-            break;
-          }
-          case "tis": {
-            const name = statement.pop();
-            statement.push(ctx.vars.get("global", "toggle_" + name) === condition ? "1" : "0");
-            break;
-          }
-          case "tisnot": {
-            const name = statement.pop();
-            statement.push(ctx.vars.get("global", "toggle_" + name) !== condition ? "1" : "0");
-            break;
-          }
-          case ">": {
-            const c2 = statement.pop();
-            statement.push(parseFloat(c2) > parseFloat(condition) ? "1" : "0");
-            break;
-          }
-          case "<": {
-            const c2 = statement.pop();
-            statement.push(parseFloat(c2) < parseFloat(condition) ? "1" : "0");
-            break;
-          }
-          case ">=": {
-            const c2 = statement.pop();
-            statement.push(parseFloat(c2) >= parseFloat(condition) ? "1" : "0");
-            break;
-          }
-          case "<=": {
-            const c2 = statement.pop();
-            statement.push(parseFloat(c2) <= parseFloat(condition) ? "1" : "0");
-            break;
-          }
-          default:
-            statement.push(isTruthy(condition) ? "1" : "0");
-        }
-      }
-      const finalCondition = statement[0];
-      if (isTruthy(finalCondition)) {
-        if (mode === "keep")
-          return { type: "newif", type2: "keep" };
-        if (mode === "legacy")
-          return { type: "parse" };
-        return { type: "newif" };
-      }
-      if (mode === "keep")
-        return { type: "newif-falsy", type2: "keep" };
-      if (mode === "legacy")
-        return { type: "ignore" };
-      return { type: "newif-falsy" };
-    }
-    return { type: "newif-falsy" };
-  }
-  if (p1 === "#pure")
-    return { type: "pure" };
-  if (p1 === "#pure_display" || p1 === "#puredisplay")
-    return { type: "pure-display" };
-  if (p1 === "#code")
-    return { type: "normalize" };
-  if (p1.startsWith("#escape")) {
-    const t2 = p1.substring(7).trim();
-    const mode = t2 === "::keep" ? "keep" : undefined;
-    return { type: "escape", ...mode ? { mode } : {} };
-  }
-  if (p1.startsWith("#each")) {
-    let t2 = p1.substring(5).trim();
-    let mode;
-    if (t2.startsWith("::keep ")) {
-      mode = "keep";
-      t2 = t2.substring(7).trim();
-    }
-    if (t2.startsWith("as ")) {
-      t2 = t2.substring(3).trim();
-    }
-    return { type: "each", type2: t2, ...mode ? { mode } : {} };
-  }
-  if (p1.startsWith("#func")) {
-    const statement = p1.split(" ");
-    if (statement.length > 1) {
-      return { type: "function", funcArg: statement.slice(1) };
-    }
-  }
-  return { type: "nothing" };
-}
-function blockEndMatcher(p1, type) {
-  const p1Trimmed = p1.trim();
-  switch (type.type) {
-    case "pure":
-    case "pure-display":
-    case "function":
-      return p1Trimmed;
-    case "parse":
-      return trimLines(p1Trimmed);
-    case "each":
-      if (type.mode === "keep")
-        return p1;
-      return trimLines(p1Trimmed);
-    case "ifpure":
-      return p1;
-    case "newif":
-    case "newif-falsy": {
-      const findElse = (s) => {
-        const index = s.indexOf("{{:else}}");
-        return { index, len: index === -1 ? 0 : 9 };
-      };
-      const isElseLine = (v) => {
-        return v.trim() === "{{:else}}";
-      };
-      const lines = p1.split(`
-`);
-      if (lines.length === 1) {
-        const hit = findElse(p1);
-        if (hit.index !== -1) {
-          if (type.type === "newif")
-            return p1.substring(0, hit.index);
-          if (type.type === "newif-falsy")
-            return p1.substring(hit.index + hit.len);
-        } else {
-          if (type.type === "newif")
-            return p1;
-          if (type.type === "newif-falsy")
-            return "";
-        }
-      }
-      const elseLine = lines.findIndex(isElseLine);
-      if (elseLine !== -1 && type.type === "newif") {
-        lines.splice(elseLine);
-      }
-      if (elseLine !== -1 && type.type === "newif-falsy") {
-        lines.splice(0, elseLine + 1);
-      }
-      if (elseLine === -1 && type.type === "newif-falsy")
-        return "";
-      if (type.type2 !== "keep") {
-        while (lines.length > 0 && lines[0].trim() === "")
-          lines.shift();
-        while (lines.length > 0 && lines[lines.length - 1].trim() === "")
-          lines.pop();
-      }
-      return lines.join(`
-`);
-    }
-    case "normalize":
-      return p1Trimmed.replaceAll(`
-`, "").replaceAll("\t", "").replaceAll(/\\u([0-9A-Fa-f]{4})/g, (_m, p) => String.fromCharCode(parseInt(p, 16))).replaceAll(/\\(.)/g, (_m, p) => {
-        switch (p) {
-          case "n":
-            return `
-`;
-          case "r":
-            return "\r";
-          case "t":
-            return "\t";
-          case "b":
-            return "\b";
-          case "f":
-            return "\f";
-          case "v":
-            return "\v";
-          case "a":
-            return "\x07";
-          case "x":
-            return "\x00";
-          default:
-            return p;
-        }
-      });
-    case "escape":
-      return risuEscape(type.mode === "keep" ? p1 : p1Trimmed);
-    default:
-      return "";
-  }
-}
-
-// src/interpreter/evaluator/legacy.ts
-function legacyBlockMatcher(p1) {
-  const bn = p1.indexOf(`
-`);
-  if (bn === -1)
-    return null;
-  const logic = p1.substring(0, bn);
-  const content = p1.substring(bn + 1);
-  const statement = logic.split(" ", 2);
-  if (statement[0] === "if") {
-    if (["", "0", "-1"].includes(statement[1] ?? ""))
-      return "";
-    return content.trim();
-  }
-  return null;
-}
-
-// src/interpreter/evaluator/parse-array.ts
-function parseArray(p1) {
-  try {
-    const arr = JSON.parse(p1);
-    if (Array.isArray(arr))
-      return arr;
-    return p1.split("§");
-  } catch {
-    return p1.split("§");
-  }
-}
-
-// src/risu-compat/registry.ts
-class HandlerRegistry {
-  byName = new Map;
-  register(reg) {
-    if (this.byName.has(reg.name)) {
-      throw new Error(`risu-compat: duplicate handler registration for "${reg.name}". ` + `Each macro may be registered by exactly one module.`);
-    }
-    this.byName.set(reg.name, reg);
-  }
-  get(name) {
-    return this.byName.get(name) ?? null;
-  }
-  entries() {
-    return Array.from(this.byName.values());
-  }
-  size() {
-    return this.byName.size;
-  }
-}
-var registry;
-var init_registry = __esm(() => {
-  registry = new HandlerRegistry;
-});
-
-// src/risu-compat/handlers/trigger-id.ts
-var triggerIdHandler = (ctx) => {
-  return ctx.triggerId ?? "null";
-};
-var init_trigger_id = __esm(() => {
-  init_registry();
-  registry.register({
-    name: "trigger_id",
-    handler: triggerIdHandler,
-    description: 'Returns the ID from the risu-id attribute of the last clicked trigger element, or the literal string "null".',
-    category: "Risu / Identity",
-    scoped: false
-  });
-});
-
-// src/util/role-coerce.ts
-function risuRoleToLumi(r) {
-  return r === "user" ? "user" : "assistant";
-}
-function lumiRoleToRisu(r) {
-  return r === "user" ? "user" : "char";
-}
-function normalizeRoleToLumi(r) {
-  if (r === "user" || r === "assistant" || r === "system")
-    return r;
-  if (r === "char" || r === "bot")
-    return "assistant";
-  if (r === "sys")
-    return "system";
-  return null;
-}
-
-// src/risu-compat/risu-helpers.ts
-function parseArray2(s) {
-  try {
-    const arr = JSON.parse(s);
-    if (Array.isArray(arr))
-      return arr;
-  } catch {}
-  return s.split("§");
-}
-function parseDict(s) {
-  try {
-    return JSON.parse(s);
-  } catch {}
-  return {};
-}
-function makeArray(arr) {
-  return JSON.stringify(arr.map((v) => {
-    if (typeof v === "string")
-      return v.replaceAll("::", "\\u003A\\u003A");
-    return v;
-  }));
-}
-function sfc32(a, b, c, d) {
-  return function() {
-    a |= 0;
-    b |= 0;
-    c |= 0;
-    d |= 0;
-    const t = (a + b | 0) + d | 0;
-    d = d + 1 | 0;
-    a = b ^ b >>> 9;
-    b = c + (c << 3) | 0;
-    c = c << 21 | c >>> 11;
-    c = c + t | 0;
-    return (t >>> 0) / 4294967296;
-  };
-}
-function pickHashRand(cid, word) {
-  let hashAddress = 5515;
-  const rand = (w) => {
-    for (let counter = 0;counter < w.length; counter++) {
-      hashAddress = (hashAddress << 5) + hashAddress + w.charCodeAt(counter);
-    }
-    return hashAddress;
-  };
-  const randF = sfc32(rand(word), rand(word), rand(word), rand(word));
-  const v = cid % 1000;
-  for (let i = 0;i < v; i++)
-    randF();
-  return randF();
-}
-function dateTimeFormat(main, time = 0, now = Date.now) {
-  const date = new Date(time === 0 ? now() : time);
-  if (!main)
-    return "";
-  if (main.startsWith(":"))
-    main = main.substring(1);
-  if (main.length > 300)
-    return "";
-  if (!Number.isFinite(date.getTime()))
-    throw new RangeError("Invalid time value");
-  return main.replace(/YYYY/g, date.getFullYear().toString()).replace(/YY/g, date.getFullYear().toString().substring(2)).replace(/MMMM/g, main.includes("MMMM") ? new Intl.DateTimeFormat("en", { month: "long" }).format(date) : "").replace(/MMM/g, main.includes("MMM") ? new Intl.DateTimeFormat("en", { month: "short" }).format(date) : "").replace(/MM/g, (date.getMonth() + 1).toString().padStart(2, "0")).replace(/DDDD/g, Math.floor((date.getTime() - new Date(date.getFullYear(), 0, 0).getTime()) / (1000 * 60 * 60 * 24)).toString()).replace(/DD/g, date.getDate().toString().padStart(2, "0")).replace(/dddd/g, main.includes("dddd") ? new Intl.DateTimeFormat("en", { weekday: "long" }).format(date) : "").replace(/ddd/g, main.includes("ddd") ? new Intl.DateTimeFormat("en", { weekday: "short" }).format(date) : "").replace(/HH/g, date.getHours().toString().padStart(2, "0")).replace(/hh/g, (date.getHours() % 12 || 12).toString().padStart(2, "0")).replace(/mm/g, date.getMinutes().toString().padStart(2, "0")).replace(/ss/g, date.getSeconds().toString().padStart(2, "0")).replace(/X/g, Math.floor(date.getTime() / 1000).toString()).replace(/x/g, date.getTime().toString()).replace(/A/g, date.getHours() >= 12 ? "PM" : "AM");
-}
-function formatDateTimeArgs(args, now) {
-  const time = args[1] ? Number(args[1]) / 1000 : 0;
-  return dateTimeFormat(args[0] ?? "", Number.isNaN(time) ? 0 : time, now);
-}
-function calcString(text, readLocal, readGlobal) {
-  const depthText = [""];
-  for (let i = 0;i < text.length; i++) {
-    if (text[i] === "(") {
-      depthText.push("");
-    } else if (text[i] === ")" && depthText.length > 1) {
-      const inner = depthText.pop();
-      const result = executeRPN(inner, readLocal, readGlobal);
-      depthText[depthText.length - 1] += result;
-    } else {
-      depthText[depthText.length - 1] += text[i];
-    }
-  }
-  return executeRPN(depthText.join(""), readLocal, readGlobal);
-}
-function executeRPN(text, readLocal, readGlobal) {
-  const substituted = text.replace(/\$([a-zA-Z0-9_]+)/g, (_, p1) => {
-    const v = readLocal(p1);
-    const parsed = parseFloat(v);
-    return isNaN(parsed) ? "0" : parsed.toString();
-  }).replace(/@([a-zA-Z0-9_]+)/g, (_, p1) => {
-    const v = readGlobal(p1);
-    const parsed = parseFloat(v);
-    return isNaN(parsed) ? "0" : parsed.toString();
-  }).replace(/&&/g, "&").replace(/\|\|/g, "|").replace(/<=/g, "≤").replace(/>=/g, "≥").replace(/==/g, "=").replace(/!=/g, "≠").replace(/null/gi, "0");
-  const rpn = toRPN(substituted);
-  return calculateRPN(rpn);
-}
-function toRPN(expression) {
-  expression = expression.replace(/\s+/g, "");
-  const expr2 = [];
-  let lastToken = "";
-  for (let i = 0;i < expression.length; i++) {
-    const char = expression[i];
-    if (char === "-" && (i === 0 || OPERATOR_CHARS.has(expression[i - 1]) || expression[i - 1] === "(")) {
-      lastToken += char;
-    } else if (OPERATOR_CHARS.has(char)) {
-      expr2.push(lastToken !== "" ? lastToken : "0");
-      lastToken = "";
-      expr2.push(char);
-    } else {
-      lastToken += char;
-    }
-  }
-  expr2.push(lastToken !== "" ? lastToken : "0");
-  let outputQueue = "";
-  const operatorStack = [];
-  for (const token of expr2) {
-    if (parseFloat(token) || token === "0") {
-      outputQueue += token + " ";
-    } else if (OPERATOR_CHARS.has(token)) {
-      while (operatorStack.length > 0) {
-        const top = operatorStack[operatorStack.length - 1];
-        const op = OPERATORS[token];
-        const topOp = OPERATORS[top];
-        const drain = op.associativity === "Left" ? op.precedence <= topOp.precedence : op.precedence < topOp.precedence;
-        if (!drain)
-          break;
-        outputQueue += operatorStack.pop() + " ";
-      }
-      operatorStack.push(token);
-    }
-  }
-  while (operatorStack.length > 0)
-    outputQueue += operatorStack.pop() + " ";
-  return outputQueue.trim();
-}
-function calculateRPN(expression) {
-  const stack = [];
-  for (const token of expression.split(" ")) {
-    if (parseFloat(token) || token === "0") {
-      stack.push(parseFloat(token));
-    } else {
-      const b = stack.pop();
-      const a = stack.pop();
-      switch (token) {
-        case "+":
-          stack.push(a + b);
-          break;
-        case "-":
-          stack.push(a - b);
-          break;
-        case "*":
-          stack.push(a * b);
-          break;
-        case "/":
-          stack.push(a / b);
-          break;
-        case "^":
-          stack.push(a ** b);
-          break;
-        case "%":
-          stack.push(a % b);
-          break;
-        case "<":
-          stack.push(a < b ? 1 : 0);
-          break;
-        case ">":
-          stack.push(a > b ? 1 : 0);
-          break;
-        case "|":
-          stack.push(a || b);
-          break;
-        case "&":
-          stack.push(a && b);
-          break;
-        case "≤":
-          stack.push(a <= b ? 1 : 0);
-          break;
-        case "≥":
-          stack.push(a >= b ? 1 : 0);
-          break;
-        case "=":
-          stack.push(a === b ? 1 : 0);
-          break;
-        case "≠":
-          stack.push(a !== b ? 1 : 0);
-          break;
-        case "!":
-          stack.push(b ? 0 : 1);
-          break;
-      }
-    }
-  }
-  return stack.length === 0 ? 0 : stack.pop();
-}
-var OPERATORS, OPERATOR_CHARS;
-var init_risu_helpers = __esm(() => {
-  OPERATORS = {
-    "+": { precedence: 2, associativity: "Left" },
-    "-": { precedence: 2, associativity: "Left" },
-    "*": { precedence: 3, associativity: "Left" },
-    "/": { precedence: 3, associativity: "Left" },
-    "^": { precedence: 4, associativity: "Left" },
-    "%": { precedence: 3, associativity: "Left" },
-    "<": { precedence: 1, associativity: "Left" },
-    ">": { precedence: 1, associativity: "Left" },
-    "|": { precedence: 1, associativity: "Left" },
-    "&": { precedence: 1, associativity: "Left" },
-    "≤": { precedence: 1, associativity: "Left" },
-    "≥": { precedence: 1, associativity: "Left" },
-    "=": { precedence: 1, associativity: "Left" },
-    "≠": { precedence: 1, associativity: "Left" },
-    "!": { precedence: 5, associativity: "Right" }
-  };
-  OPERATOR_CHARS = new Set(Object.keys(OPERATORS));
-});
-
-// src/risu-compat/handlers/context-reads.ts
-function register(name, handler, description) {
-  registry.register({
-    name,
-    handler,
-    description,
-    category: "Risu / Context",
-    scoped: false
-  });
-}
-function recurse(ctx, field) {
-  return ctx.evaluate ? ctx.evaluate(field) : field;
-}
-function formatDuration(ms) {
-  let seconds = Math.floor(ms / 1000);
-  let minutes = Math.floor(seconds / 60);
-  let hours = Math.floor(minutes / 60);
-  seconds = seconds % 60;
-  minutes = minutes % 60;
-  return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
-}
-function makeArray2(arr) {
-  return JSON.stringify(arr.map((v) => {
-    if (typeof v === "string")
-      return v.replaceAll("::", "\\u003A\\u003A");
-    return v;
-  }));
-}
-var init_context_reads = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register("description", (ctx) => recurse(ctx, ctx.character.description), "Returns the character description, recursively parsed.");
-  register("personality", (ctx) => recurse(ctx, ctx.character.personality), "Returns the character personality field, recursively parsed.");
-  register("scenario", (ctx) => recurse(ctx, ctx.character.scenario), "Returns the character scenario field, recursively parsed.");
-  register("persona", (ctx) => recurse(ctx, ctx.identity.personaText), "Returns the user persona prompt, recursively parsed.");
-  register("exampledialogue", (ctx) => recurse(ctx, ctx.character.exampleDialogue), "Returns the character's example dialogue field, recursively parsed.");
-  register("mainprompt", (ctx) => recurse(ctx, ctx.character.mainPrompt), "Returns the system/main prompt configured for the current character, recursively parsed.");
-  register("jb", (ctx) => recurse(ctx, ctx.character.jailbreakPrompt), "Returns the jailbreak prompt text, recursively parsed.");
-  register("globalnote", (ctx) => recurse(ctx, ctx.character.globalNote), "Returns the global note (system note / ujb), recursively parsed.");
-  register("authornote", (ctx) => recurse(ctx, ctx.character.authorsNote), "Returns the author's note for the current chat, recursively parsed.");
-  register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
-  register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
-  register("role", (ctx) => {
-    if (ctx.role !== null)
-      return lumiRoleToRisu(ctx.role);
-    if (ctx.cbsContext)
-      return "null";
-    if (ctx.promptRegexLiteralVars)
-      return "null";
-    if (ctx.isFirstMessage)
-      return "char";
-    return "null";
-  }, "Returns the role of the current message ('user', 'char'/'assistant', 'system').");
-  register("isfirstmsg", (ctx) => {
-    if (ctx.cbsContext)
-      return "0";
-    if (ctx.promptRegexLiteralVars)
-      return "0";
-    if (ctx.currentMessageIndex !== null && ctx.currentMessageIndex !== undefined) {
-      return ctx.currentMessageIndex === -1 ? "1" : "0";
-    }
-    return ctx.isFirstMessage ? "1" : "0";
-  }, "Returns '1' if the current context is the first (greeting) message, '0' otherwise.");
-  register("unixtime", (ctx) => Math.floor(ctx.clock.now() / 1000).toString(), "Returns the current unix timestamp in seconds.");
-  register("time", (ctx, args) => {
-    if (args.length > 0)
-      return formatDateTimeArgs(args, () => ctx.clock.now());
-    const d = new Date(ctx.clock.now());
-    return `${d.getHours()}:${d.getMinutes()}:${d.getSeconds()}`;
-  }, "Returns the current local time in H:M:S format (unpadded, matching Risu).");
-  register("isotime", (ctx) => {
-    const d = new Date(ctx.clock.now());
-    return `${d.getUTCHours()}:${d.getUTCMinutes()}:${d.getUTCSeconds()}`;
-  }, "Returns the current UTC time in H:M:S format.");
-  register("isodate", (ctx) => {
-    const d = new Date(ctx.clock.now());
-    return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
-  }, "Returns the current UTC date in YYYY-M-D format (month/day not zero-padded, matching Risu).");
-  register("messagetime", (ctx) => {
-    if (ctx.currentMessageIndex === null)
-      return "[Cannot get time]";
-    const msgs = ctx.messages.all();
-    const msg = msgs[ctx.currentMessageIndex];
-    if (!msg)
-      return "[Cannot get time]";
-    if (!msg.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    return new Date(msg.createdAt).toLocaleTimeString();
-  }, "Returns the local time the current message was sent.");
-  register("messagedate", (ctx) => {
-    if (ctx.currentMessageIndex === null)
-      return "[Cannot get time]";
-    const msgs = ctx.messages.all();
-    const msg = msgs[ctx.currentMessageIndex];
-    if (!msg)
-      return "[Cannot get time]";
-    if (!msg.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    return new Date(msg.createdAt).toLocaleDateString();
-  }, "Returns the local date the current message was sent.");
-  register("messageunixtimearray", (ctx) => {
-    const arr = ctx.messages.all().map((m) => String(m.createdAt ?? 0));
-    return makeArray2(arr);
-  }, "Returns a JSON-encoded array of all message unix timestamps (milliseconds).");
-  register("idleduration", (ctx) => {
-    const msgs = ctx.messages.all();
-    if (msgs.length === 0)
-      return "00:00:00";
-    const last = msgs[msgs.length - 1];
-    if (!last.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    return formatDuration(ctx.clock.now() - last.createdAt);
-  }, "Returns HH:MM:SS since the most recent message.");
-  register("messageidleduration", (ctx) => {
-    if (ctx.currentMessageIndex === null)
-      return "[Cannot get time]";
-    const msgs = ctx.messages.all();
-    let pointer = ctx.currentMessageIndex;
-    let message;
-    let previous;
-    let stage = "findLast";
-    while (pointer >= 0) {
-      const m = msgs[pointer];
-      if (m && m.role === "user") {
-        if (stage === "findLast") {
-          message = m;
-          stage = "findSecondLast";
-        } else {
-          previous = m;
-          break;
-        }
-      }
-      pointer--;
-    }
-    if (!message)
-      return "[No user message found]";
-    if (!previous)
-      return "[No previous user message found]";
-    if (!message.createdAt)
-      return "[Cannot get time, message was sent in older version]";
-    if (!previous.createdAt)
-      return "[Cannot get time, previous message was sent in older version]";
-    return formatDuration(message.createdAt - previous.createdAt);
-  }, "Returns HH:MM:SS between the current and the previous user message.");
-  register("br", () => `
-`, "Returns a literal newline character.");
-  register("blank", () => "", "Returns an empty string.");
-});
-
-// src/risu-compat/handlers/math.ts
-function register2(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Math", scoped: false });
-}
-var aggSource = (args) => args.length > 1 ? args : parseArray2(args[0]), toNum = (s) => {
-  const n = Number(s);
-  return isNaN(n) ? 0 : n;
-};
-var init_math = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register2("round", (_c, a) => Math.round(Number(a[0])).toString(), "Rounds to nearest integer (half-up).");
-  register2("floor", (_c, a) => Math.floor(Number(a[0])).toString(), "Floors (rounds toward negative infinity).");
-  register2("ceil", (_c, a) => Math.ceil(Number(a[0])).toString(), "Ceils (rounds toward positive infinity).");
-  register2("abs", (_c, a) => Math.abs(Number(a[0])).toString(), "Absolute value.");
-  register2("remaind", (_c, a) => (Number(a[0]) % Number(a[1])).toString(), "Returns (a % b) as string.");
-  register2("pow", (_c, a) => Math.pow(Number(a[0]), Number(a[1])).toString(), "Returns a^b.");
-  register2("min", (_c, a) => Math.min(...aggSource(a).map(toNum)).toString(), "Minimum of the given values (non-numeric treated as 0).");
-  register2("max", (_c, a) => Math.max(...aggSource(a).map(toNum)).toString(), "Maximum of the given values.");
-  register2("sum", (_c, a) => aggSource(a).map(toNum).reduce((x, y) => x + y, 0).toString(), "Sum of the given values.");
-  register2("average", (_c, a) => {
-    const src = aggSource(a);
-    if (src.length === 0)
-      return "NaN";
-    return (src.map(toNum).reduce((x, y) => x + y, 0) / src.length).toString();
-  }, "Arithmetic mean of the given values.");
-  register2("tonumber", (_c, a) => {
-    const s = a[0];
-    let out = "";
-    for (const ch of s) {
-      if (!isNaN(Number(ch)) || ch === ".")
-        out += ch;
-    }
-    return out;
-  }, "Extracts digits (and decimal points) from the input string.");
-  register2("fixnum", (_c, a) => Number(a[0]).toFixed(Number(a[1])).toString(), "Rounds to N decimal places via toFixed.");
-  register2("calc", (ctx, a) => {
-    const expr = a[0];
-    const n = calcString(expr, (name) => ctx.vars.get("local", name), (name) => ctx.vars.get("global", name));
-    return n.toString();
-  }, "Evaluates a mathematical expression. Supports + - * / ^ % and comparison operators; $x reads local var, @x reads global var.");
-});
-
-// src/risu-compat/handlers/logic.ts
-function register3(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Logic", scoped: false });
-}
-var bag = (a) => a.length > 1 ? a : parseArray2(a[0]);
-var init_logic = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register3("equal", (_c, a) => a[0] === a[1] ? "1" : "0", "Returns '1' if args[0] === args[1] (string compare), else '0'.");
-  register3("notequal", (_c, a) => a[0] !== a[1] ? "1" : "0", "Returns '1' if args[0] !== args[1], else '0'.");
-  register3("greater", (_c, a) => Number(a[0]) > Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) > Number(args[1]).");
-  register3("less", (_c, a) => Number(a[0]) < Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) < Number(args[1]).");
-  register3("greaterequal", (_c, a) => Number(a[0]) >= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) >= Number(args[1]).");
-  register3("lessequal", (_c, a) => Number(a[0]) <= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) <= Number(args[1]).");
-  register3("and", (_c, a) => a[0] === "1" && a[1] === "1" ? "1" : "0", "Boolean AND: returns '1' if both args are the literal string '1'.");
-  register3("or", (_c, a) => a[0] === "1" || a[1] === "1" ? "1" : "0", "Boolean OR: returns '1' if either arg is '1'.");
-  register3("not", (_c, a) => a[0] === "1" ? "0" : "1", "Boolean NOT of a '1'/'0' value.");
-  register3("all", (_c, a) => bag(a).every((f) => f === "1") ? "1" : "0", "Returns '1' if every value is the literal string '1'.");
-  register3("any", (_c, a) => bag(a).some((f) => f === "1") ? "1" : "0", "Returns '1' if any value is '1'.");
-  register3("startswith", (_c, a) => a[0].startsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] starts with args[1].");
-  register3("endswith", (_c, a) => a[0].endsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] ends with args[1].");
-  register3("contains", (_c, a) => a[0].includes(a[1]) ? "1" : "0", "Returns '1' if args[0] contains args[1] anywhere.");
-  register3("iserror", (_c, a) => a[0].toLocaleLowerCase().startsWith("error:") ? "1" : "0", "Returns '1' if the argument begins with 'error:' (case-insensitive).");
-});
-
-// src/risu-compat/handlers/strings.ts
-function register4(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Strings", scoped: false });
-}
-var init_strings = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register4("replace", (_c, a) => a[0].replaceAll(a[1], a[2]), "Replaces all occurrences of needle with replacement.");
-  register4("split", (_c, a) => makeArray(a[0].split(a[1])), "Splits a string on the delimiter and returns a JSON array.");
-  register4("join", (_c, a) => parseArray2(a[0]).join(a[1]), "Joins a JSON array using the given separator.");
-  register4("spread", (_c, a) => parseArray2(a[0]).join("::"), "Joins a JSON array using :: as the separator.");
-  register4("trim", (_c, a) => a[0].trim(), "Strips leading/trailing whitespace.");
-  register4("length", (_c, a) => a[0].length.toString(), "Returns the character length of a string.");
-  register4("lower", (_c, a) => a[0].toLocaleLowerCase(), "Lowercases using locale-aware conversion.");
-  register4("upper", (_c, a) => a[0].toLocaleUpperCase(), "Uppercases using locale-aware conversion.");
-  register4("capitalize", (_c, a) => {
-    const s = a[0];
-    return s.charAt(0).toUpperCase() + s.slice(1);
-  }, "Uppercases only the first character.");
-  register4("reverse", (_c, a) => [...a[0] ?? ""].reverse().join(""), "Reverses a string (code-point safe via iterator).");
-});
-
-// src/risu-compat/handlers/arrays.ts
-function register5(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Arrays", scoped: false });
-}
-var init_arrays = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register5("arraylength", (_c, a) => parseArray2(a[0]).length.toString(), "Returns the length of a JSON array.");
-  register5("arrayshift", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.shift();
-    return makeArray(arr);
-  }, "Removes and discards the first element.");
-  register5("arraypop", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.pop();
-    return makeArray(arr);
-  }, "Removes and discards the last element.");
-  register5("arraypush", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.push(a[1]);
-    return makeArray(arr);
-  }, "Appends a new element.");
-  register5("arraysplice", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    arr.splice(Number(a[1]), Number(a[2]), a[3]);
-    return makeArray(arr);
-  }, "Risu-style splice: (array, start, deleteCount, newElement).");
-  register5("arrayassert", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    const idx = Number(a[1]);
-    if (idx >= arr.length)
-      arr[idx] = a[2];
-    return makeArray(arr);
-  }, "Sets arr[idx] = value if idx is out of bounds; else leaves array unchanged.");
-  register5("arrayelement", (_c, a) => {
-    const el = parseArray2(a[0]).at(Number(a[1])) ?? "null";
-    return typeof el === "object" ? JSON.stringify(el) : String(el);
-  }, "Returns the element at index (JSON-stringifies if object). 'null' if OOB.");
-  register5("dictelement", (_c, a) => {
-    const el = parseDict(a[0])[a[1]] ?? "null";
-    return typeof el === "object" ? JSON.stringify(el) : String(el);
-  }, "Returns dict[key] or 'null'.");
-  register5("objectassert", (_c, a) => {
-    const d = parseDict(a[0]);
-    if (!d[a[1]])
-      d[a[1]] = a[2];
-    return JSON.stringify(d);
-  }, "Sets obj[key] = value if missing or falsy; returns JSON.");
-  register5("element", (_c, a) => {
-    try {
-      let current = a[0] ?? "";
-      for (const step of a.slice(1)) {
-        const parsed = JSON.parse(current);
-        if (parsed === null || typeof parsed !== "object" && !Array.isArray(parsed))
-          return "null";
-        current = parsed[step];
-        if (!current)
-          return "null";
-      }
-      return String(current);
-    } catch {
-      return "null";
-    }
-  }, "Walks a JSON structure by successive keys/indices. Returns 'null' if any step fails.");
-  register5("makearray", (_c, a) => makeArray(a), "Creates a JSON array from the given arguments.");
-  register5("makedict", (_c, a) => {
-    const d = {};
-    for (const pair of a) {
-      const separator = pair.indexOf("=");
-      if (separator === -1)
-        continue;
-      d[pair.slice(0, separator)] = pair.slice(separator + 1);
-    }
-    return JSON.stringify(d);
-  }, "Creates a JSON object from key=value arguments.");
-  register5("range", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    const start = arr.length > 1 ? Number(arr[0]) : 0;
-    const end = arr.length > 1 ? Number(arr[1]) : Number(arr[0]);
-    const step = arr.length > 2 ? Number(arr[2]) : 1;
-    const out = [];
-    if (step !== 0) {
-      for (let i = start;i < end; i += step)
-        out.push(i.toString());
-    }
-    return makeArray(out);
-  }, "Creates a range. [n] → [0,1,…,n-1]. [a,b] → [a,…,b-1]. [a,b,s] → step s.");
-  register5("filter", (_c, a) => {
-    const arr = parseArray2(a[0]);
-    const mode = ["all", "nonempty", "unique"].indexOf(a[1] ?? "all");
-    const filterType = mode === -1 ? 0 : mode;
-    return makeArray(arr.filter((f, i) => {
-      switch (filterType) {
-        case 0:
-          return f !== "" && i === arr.indexOf(f);
-        case 1:
-          return f !== "";
-        case 2:
-          return i === arr.indexOf(f);
-        default:
-          return true;
-      }
-    }));
-  }, "Filters an array. mode='all' (unique + nonempty), 'nonempty', or 'unique'.");
-});
-
-// src/risu-compat/handlers/random.ts
-function register6(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Random", scoped: false });
-}
-function randomPickImpl(args, rand) {
-  if (args.length === 0)
-    return rand.toString();
-  let arr;
-  if (args.length === 1) {
-    const s = args[0] ?? "";
-    if (s.startsWith("[") && s.endsWith("]")) {
-      arr = parseArray2(s);
-    } else {
-      arr = s.replace(/\\,/g, "§X").split(/:|,/);
-    }
-  } else {
-    arr = [...args];
-  }
-  const idx = Math.floor(rand * arr.length);
-  const el = arr[idx];
-  return typeof el === "string" ? el.replace(/\u00A7X/g, ",") : JSON.stringify(el) ?? "";
-}
-var init_random = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register6("random", (ctx, a) => randomPickImpl(a, ctx.rng.random()), "Random element picker. No args → returns a random [0,1) number. One arg → picks from a JSON array or a comma/colon-delimited string. Multiple args → random one.");
-  register6("pick", (ctx, a) => {
-    const rand = pickHashRand(ctx.messages.count(), ctx.character.chaId + ctx.chatId);
-    return randomPickImpl(a, rand);
-  }, "Hash-deterministic pick. Same inputs at the same chat position return the same element.");
-  register6("roll", (ctx, a) => {
-    if (a.length === 0)
-      return "1";
-    const notation = (a[0] ?? "").split("d");
-    let num = 1;
-    let sides = 6;
-    if (notation.length === 2) {
-      num = Number(notation[0] || 1);
-      sides = Number(notation[1] || 6);
-    } else if (notation.length === 1) {
-      sides = Number(notation[0]);
-    }
-    if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
-      return "NaN";
-    let total = 0;
-    for (let i = 0;i < num; i++)
-      total += Math.floor(ctx.rng.random() * sides) + 1;
-    return total.toString();
-  }, "Dice roll. XdY syntax (default 1d6). Sum of N uniform rolls.");
-  register6("rollp", (ctx, a) => {
-    if (a.length === 0)
-      return "1";
-    const notation = (a[0] ?? "").split("d");
-    let num = 1;
-    let sides = 6;
-    if (notation.length === 2) {
-      num = Number(notation[0] || 1);
-      sides = Number(notation[1] || 6);
-    } else if (notation.length === 1) {
-      sides = Number(notation[0]);
-    }
-    if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
-      return "NaN";
-    let total = 0;
-    for (let i = 0;i < num; i++) {
-      const cid = ctx.messages.count() + i * 15;
-      total += Math.floor(pickHashRand(cid, ctx.character.chaId + ctx.chatId) * sides) + 1;
-    }
-    return total.toString();
-  }, "Hash-deterministic dice roll. Same chat position returns the same outcome.");
-  register6("dice", (ctx, a) => {
-    const notation = (a[0] ?? "").split("d");
-    const num = Number(notation[0]);
-    const sides = Number(notation[1]);
-    if (isNaN(num) || isNaN(sides))
-      return "NaN";
-    let total = 0;
-    for (let i = 0;i < num; i++)
-      total += Math.floor(ctx.rng.random() * sides) + 1;
-    return total.toString();
-  }, "Dice roll via NdS notation. No defaults — both numbers required.");
-  register6("randint", (ctx, a) => {
-    const min = Number(a[0]);
-    const max = Number(a[1]);
-    if (isNaN(min) || isNaN(max))
-      return "NaN";
-    return (Math.floor(ctx.rng.random() * (max - min + 1)) + min).toString();
-  }, "Uniform random integer in [min, max] (inclusive).");
-  register6("hash", (_c, a) => {
-    const v = pickHashRand(0, a[0] ?? "");
-    return (v * 1e7 + 1).toFixed(0).padStart(7, "0");
-  }, "Returns a deterministic 7-digit hash of the input string.");
-});
-
-// src/risu-compat/handlers/variables.ts
-function register7(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Variables", scoped: false });
-}
-function setvarMode(ctx) {
-  if (ctx.rmVar)
-    return "hide";
-  if (ctx.runVar)
-    return "run";
-  return "literal";
-}
-function leaveVarLiteral(ctx) {
-  return !ctx.commit || ctx.promptRegexLiteralVars === true;
-}
-var init_variables = __esm(() => {
-  init_registry();
-  register7("getvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a local chat variable. Empty string if unset.");
-  register7("setvar", (ctx, a, raw) => {
-    const mode = setvarMode(ctx);
-    if (mode === "hide")
-      return "";
-    if (mode === "literal")
-      return `{{${raw}}}`;
-    ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
-    return "";
-  }, "Sets a local chat variable.");
-  register7("addvar", (ctx, a, raw) => {
-    const mode = setvarMode(ctx);
-    if (mode === "hide")
-      return "";
-    if (mode === "literal")
-      return `{{${raw}}}`;
-    ctx.vars.add("local", a[0] ?? "", Number(a[1]));
-    return "";
-  }, "Adds delta to a local chat variable (coerces current value to number).");
-  register7("setdefaultvar", (ctx, a, raw) => {
-    const mode = setvarMode(ctx);
-    if (mode === "hide")
-      return "";
-    if (mode === "literal")
-      return `{{${raw}}}`;
-    const name = a[0] ?? "";
-    const current = ctx.vars.get("local", name);
-    if (!current || current === "null") {
-      ctx.vars.set("local", name, a[1] ?? "");
-    }
-    return "";
-  }, "Sets a local chat variable only if its current value is the empty string (Risu falsy check).");
-  register7("getglobalvar", (ctx, a) => ctx.vars.get("global", a[0] ?? ""), "Reads a global chat variable.");
-  register7("tempvar", (ctx, a) => ctx.tempVars[String(a[0])] ?? "", "Reads a temporary variable (per-evaluation scope).");
-  register7("settempvar", (ctx, a) => {
-    ctx.tempVars[String(a[0])] = a[1];
-    return "";
-  }, "Sets a temporary variable.");
-  register7("deletevar", (ctx, a) => {
-    if (leaveVarLiteral(ctx))
-      return `{{deletevar::${a[0] ?? ""}}}`;
-    ctx.vars.delete("local", a[0] ?? "");
-    return "";
-  }, "Deletes a local chat variable.");
-  register7("flushvar", (ctx, a) => {
-    if (leaveVarLiteral(ctx))
-      return `{{flushvar::${a[0] ?? ""}}}`;
-    ctx.vars.delete("local", a[0] ?? "");
-    return "";
-  }, "Alias of deletevar.");
-  register7("getchatvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a chat-scoped variable (aliased to local in Risu).");
-  register7("setchatvar", (ctx, a) => {
-    if (leaveVarLiteral(ctx))
-      return `{{setchatvar::${a[0] ?? ""}::${a[1] ?? ""}}}`;
-    ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
-    return "";
-  }, "Sets a chat-scoped variable.");
-  register7("return", (ctx, a) => {
-    ctx.tempVars.__return__ = a[0];
-    ctx.tempVars.__force_return__ = "1";
-    return "";
-  }, "Halts further macro resolution, returns the given value as the entire parser output (Risu parity).");
-});
-
-// src/util/base64.ts
-function base64ToBytes(input) {
-  const sextets = [];
-  for (let i = 0;i < input.length; i++) {
-    const v = DECODE[input.charCodeAt(i)] ?? -1;
-    if (v >= 0)
-      sextets.push(v);
-  }
-  const out = new Uint8Array(sextets.length * 6 >> 3);
-  let bitBuf = 0;
-  let bitCount = 0;
-  let o = 0;
-  for (const s of sextets) {
-    bitBuf = bitBuf << 6 | s;
-    bitCount += 6;
-    if (bitCount >= 8) {
-      bitCount -= 8;
-      out[o++] = bitBuf >> bitCount & 255;
-    }
-  }
-  return out;
-}
-function base64ToUtf8(input) {
-  return new TextDecoder().decode(base64ToBytes(input));
-}
-function bytesToBase64(bytes) {
-  let out = "";
-  let i = 0;
-  for (;i + 2 < bytes.length; i += 3) {
-    const n = bytes[i] << 16 | bytes[i + 1] << 8 | bytes[i + 2];
-    out += B64_ALPHABET[n >> 18 & 63] + B64_ALPHABET[n >> 12 & 63] + B64_ALPHABET[n >> 6 & 63] + B64_ALPHABET[n & 63];
-  }
-  const rem = bytes.length - i;
-  if (rem === 1) {
-    const n = bytes[i] << 16;
-    out += B64_ALPHABET[n >> 18 & 63] + B64_ALPHABET[n >> 12 & 63] + "==";
-  } else if (rem === 2) {
-    const n = bytes[i] << 16 | bytes[i + 1] << 8;
-    out += B64_ALPHABET[n >> 18 & 63] + B64_ALPHABET[n >> 12 & 63] + B64_ALPHABET[n >> 6 & 63] + "=";
-  }
-  return out;
-}
-var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", DECODE;
-var init_base64 = __esm(() => {
-  DECODE = new Int16Array(256).fill(-1);
-  for (let i = 0;i < B64_ALPHABET.length; i++) {
-    DECODE[B64_ALPHABET.charCodeAt(i)] = i;
-  }
-  DECODE[45] = 62;
-  DECODE[95] = 63;
-});
-
-// src/risu-compat/handlers/misc.ts
-function register8(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Misc", scoped: false });
-}
-function escapeButtonLabel(s) {
-  return s.replace(BARE_AMP_RE, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-var BARE_AMP_RE;
-var init_misc = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  init_base64();
-  register8("u", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Returns the character for a hex codepoint.");
-  register8("ue", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Alias for {{u}}.");
-  register8("unicodeencode", (_c, a) => a[0].charCodeAt(a[1] ? Number(a[1]) : 0).toString(), "Returns the Unicode code point of a character at the given index (default 0).");
-  register8("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0] ?? "0")), "Converts a Unicode code point back to a character.");
-  register8("fromhex", (_c, a) => Number.parseInt(a[0], 16).toString(), "Converts a hex string to decimal.");
-  register8("tohex", (_c, a) => Number.parseInt(a[0]).toString(16), "Converts a decimal number to hex.");
-  register8("xor", (_c, a) => {
-    const bytes = new TextEncoder().encode(a[0] ?? "");
-    for (let i = 0;i < bytes.length; i++)
-      bytes[i] ^= 255;
-    return bytesToBase64(bytes);
-  }, "XOR-encrypts a string with 0xFF and base64-encodes.");
-  register8("xordecrypt", (_c, a) => {
-    const bytes = base64ToBytes(a[0] ?? "");
-    for (let i = 0;i < bytes.length; i++)
-      bytes[i] ^= 255;
-    return new TextDecoder().decode(bytes);
-  }, "Decrypts an XOR-encrypted base64 string.");
-  register8("crypt", (_c, a) => {
-    let shift = a[1] ? Number(a[1]) : 32768;
-    if (isNaN(shift))
-      shift = 32768;
-    const input = a[0];
-    let result = "";
-    for (let i = 0;i < input.length; i++) {
-      const code = input.charCodeAt(i);
-      if (code > 65535) {
-        result += input[i];
-        continue;
-      }
-      let shifted = code + shift;
-      if (shifted > 65535)
-        shifted -= 65536;
-      result += String.fromCharCode(shifted);
-    }
-    return result;
-  }, "Caesar-style Unicode shift cipher (default shift 32768 which self-inverts).");
-  register8("date", (ctx, a) => {
-    if (a.length === 0) {
-      const d = new Date(ctx.clock.now());
-      return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-    }
-    return formatDateTimeArgs(a, () => ctx.clock.now());
-  }, "Formats a date. No args → YYYY-M-D. First arg is format, optional second arg is unix ms.");
-  register8("datetimeformat", (ctx, a) => {
-    if (a.length === 0) {
-      const d = new Date(ctx.clock.now());
-      return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-    }
-    return formatDateTimeArgs(a, () => ctx.clock.now());
-  }, "Alias of {{date::fmt}}.");
-  register8("hiddenkey", () => "", "A key that activates lorebook entries without being sent to the model.");
-  register8("comment", (ctx, a) => {
-    const visualize = ctx.visualize ?? !(ctx.commit || ctx.cbsContext);
-    if (!visualize)
-      return "";
-    return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
-  }, "Comment macro. Shown only when the parser caller enables visualization.");
-  registry.register({
-    name: "//",
-    handler: () => "",
-    description: "Inline comment. Returns empty string.",
-    category: "Risu / Misc",
-    scoped: false
-  });
-  register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
-  register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
-  register8("codeblock", (_c, a) => {
-    const code = (a[a.length - 1] ?? "").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    if (a.length > 1)
-      return `<pre-hljs-placeholder lang="${a[0]}">${code}</pre-hljs-placeholder>`;
-    return `<pre><code>${code}</code></pre>`;
-  }, "Code-block HTML wrapper. One arg → plain. Two args → highlighted, first is lang.");
-  register8("risu", (_c, a) => {
-    const size = a[0] || "45";
-    return `<img src="/logo2.png" style="height:${size}px;width:${size}px" />`;
-  }, "Embeds the RisuAI logo image.");
-  BARE_AMP_RE = /&(?!#x[0-9a-fA-F]+;|#[0-9]+;|[a-zA-Z][a-zA-Z0-9]*;)/g;
-  register8("button", (_c, a) => {
-    const label = escapeButtonLabel(a[0] ?? "");
-    const trigger = (a[1] ?? "").replace(/"/g, "&quot;");
-    return `<button class="button-default x-risu-button-default" risu-trigger="${trigger}">${label}</button>`;
-  }, "HTML button that fires the named risu-trigger when clicked.");
-  register8("screenwidth", (ctx) => String(ctx.screenWidth ?? 0), "Viewport width in pixels. Read from the frontend-reported value; 0 before the first report.");
-  register8("screenheight", (ctx) => String(ctx.screenHeight ?? 0), "Viewport height in pixels. Read from the frontend-reported value; 0 before the first report.");
-  register8("moduleenabled", (ctx, a) => {
-    const ns = a[0] ?? "";
-    if (ns.length === 0)
-      return "0";
-    const map = ctx.modulesByNamespace;
-    if (map && map[ns])
-      return "1";
-    return "0";
-  }, "Returns 1 if a module with the specified namespace is attached, 0 otherwise.");
-  register8("moduleassetlist", (ctx, a) => {
-    const ns = a[0] ?? "";
-    if (ns.length === 0)
-      return "";
-    const map = ctx.modulesByNamespace;
-    if (!map)
-      return "";
-    const list = map[ns];
-    if (!list || list.length === 0)
-      return "";
-    return makeArray(list);
-  }, "Returns a JSON array of asset names for the specified module namespace. Returns empty string if namespace not found.");
-  register8("metadata", (ctx, a) => {
-    const key = a[0].toLocaleLowerCase();
-    switch (key) {
-      case "imateapot":
-        return "\uD83E\uDED6";
-      case "mobile":
-      case "local":
-      case "node":
-        return "0";
-      case "risutype":
-        return "web";
-      case "modelname":
-      case "modelshortname":
-      case "modelinternalid":
-        return ctx.aiModel || "";
-      case "version":
-        return ctx.appVersion;
-      case "majorversion":
-      case "majorver":
-      case "major":
-        return ctx.appVersion.split(".")[0] ?? "";
-      case "maxcontext":
-        return ctx.maxContext.toString();
-      case "language":
-      case "locale":
-      case "lang":
-      case "browserlanguage":
-      case "browserlocale":
-      case "browserlang":
-        return ctx.language;
-      default:
-        return `Error: ${a[0]} is not a valid metadata key.`;
-    }
-  }, "Returns host metadata. Subset implemented — model fields read from ctx.aiModel; platform fields default to non-native; language and browserlanguage collapse to one value.");
-  register8("chatindex", (ctx) => {
-    const idx = ctx.currentMessageIndex;
-    return idx === null ? "" : idx.toString();
-  }, "Index of the current message being processed. Risu cbs() default returns -1.");
-  register8("firstmsgindex", (ctx) => {
-    const idx = ctx.character.selectedAlternateGreetingIndex;
-    return String(typeof idx === "number" ? idx : -1);
-  }, "Returns chat.fmIndex (selected alternate greeting index). -1 = default firstMessage.");
-});
-
-// src/risu-compat/handlers/chat-context.ts
-function register9(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Chat", scoped: false });
-}
-function selectedGreeting(ctx) {
-  const character = ctx.character;
-  if (character.selectedGreeting !== undefined)
-    return character.selectedGreeting;
-  return character.selectedAlternateGreetingIndex === -1 ? character.firstMessage : character.alternateGreetings[character.selectedAlternateGreetingIndex] ?? character.firstMessage;
-}
-function risuRole(r) {
-  return r === "assistant" ? "char" : r;
-}
-function toSerializableMsg(m) {
-  const out = {
-    role: risuRole(m.role),
-    data: m.content,
-    time: m.createdAt
-  };
-  if (m.speaker)
-    out.speaker = m.speaker;
-  return out;
-}
-function evalMsg(ctx, m) {
-  const data = ctx.evaluate ? ctx.evaluate(m.content) : m.content;
-  const out = {
-    role: risuRole(m.role),
-    data,
-    time: m.createdAt
-  };
-  if (m.speaker)
-    out.speaker = m.speaker;
-  return out;
-}
-var init_chat_context = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  register9("lorebook", (ctx) => {
-    return makeArray(ctx.lorebook.map((e) => JSON.stringify(e)));
-  }, "Returns all active lorebook entries as a JSON array (character + chat + module lore concatenated).");
-  register9("userhistory", (ctx) => {
-    const filtered = ctx.messages.all().filter((m) => m.role === "user").map((m) => JSON.stringify(evalMsg(ctx, m)));
-    return makeArray(filtered);
-  }, "Returns all user messages as a JSON array, each .data recursively parsed.");
-  register9("charhistory", (ctx) => {
-    const filtered = ctx.messages.all().filter((m) => m.role === "assistant").map((m) => JSON.stringify(evalMsg(ctx, m)));
-    return makeArray(filtered);
-  }, "Returns all character (assistant) messages as a JSON array, each .data recursively parsed.");
-  register9("history", (ctx, a) => {
-    const msgs = ctx.messages.all();
-    if (a.length === 0) {
-      const fm = selectedGreeting(ctx);
-      const head = [{
-        role: "char",
-        data: ctx.evaluate ? ctx.evaluate(fm) : fm
-      }];
-      return makeArray([
-        ...head,
-        ...msgs.map((m) => ({
-          ...toSerializableMsg(m),
-          data: ctx.evaluate ? ctx.evaluate(m.content) : m.content
-        }))
-      ].map((v) => JSON.stringify(v)));
-    }
-    const withRole = a.includes("role");
-    return makeArray(msgs.map((m) => withRole ? `${risuRole(m.role)}: ${m.content}` : m.content));
-  }, "No args → full JSON history with first-greeting at index 0. With 'role' arg → array of 'role: data' strings.");
-  register9("previouschatlog", (ctx, a) => {
-    const idx = Number(a[0]);
-    const msgs = ctx.messages.all();
-    return msgs[idx]?.content ?? "Out of range";
-  }, "Returns message[N].content, or 'Out of range' if index invalid.");
-  register9("previouscharchat", (ctx) => {
-    const msgs = ctx.messages.all();
-    const start = ctx.cbsContext || ctx.currentMessageIndex === -1 ? msgs.length - 1 : ctx.currentMessageIndex !== null ? ctx.currentMessageIndex - 1 : msgs.length - 1;
-    for (let i = start;i >= 0; i--) {
-      const m = msgs[i];
-      if (m.role === "assistant")
-        return m.content;
-    }
-    return selectedGreeting(ctx);
-  }, "Last character message before the current index; index -1 or no index searches from chat-end.");
-  register9("previoususerchat", (ctx) => {
-    if (ctx.cbsContext || ctx.currentMessageIndex === -1)
-      return "";
-    if (ctx.currentMessageIndex === null)
-      return "";
-    const msgs = ctx.messages.all();
-    for (let i = ctx.currentMessageIndex - 1;i >= 0; i--) {
-      const m = msgs[i];
-      if (m.role === "user")
-        return m.content;
-    }
-    return selectedGreeting(ctx);
-  }, "Last user message before the current index; index -1 or no index returns empty.");
-  register9("lastmessage", (ctx) => {
-    const last = ctx.messages.last();
-    return last?.content ?? "";
-  }, "Content of the most recent message, regardless of role.");
-  register9("lastmessageid", (ctx) => {
-    const n = ctx.messages.count();
-    return Math.max(-1, n - 1).toString();
-  }, "Index of the last message in Risu's greeting-excluded frame. Returns -1 when no messages (matches Risu cbs.ts (n-1).toString()).");
-  register9("jbtoggled", (ctx) => ctx.jailbreakToggle ? "1" : "0", "Returns '1' when the global jailbreak toggle is on.");
-  register9("maxcontext", (ctx) => ctx.maxContext.toString(), "Returns the configured max-context length as a string.");
-  register9("messagecount", (ctx) => ctx.messages.count().toString(), "Returns the total number of messages in the chat.");
-});
-
-// src/risu-compat/handlers/display.ts
-function register10(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Display", scoped: false });
-}
-var init_display = __esm(() => {
-  init_registry();
-  register10("decbo", () => "", "Displays as { without being re-lexed by the parser (PUA sentinel).");
-  register10("decbc", () => "", "Displays as } without being re-lexed.");
-  register10("bo", () => "", "Displays as {{ without being re-lexed.");
-  register10("bc", () => "", "Displays as }} without being re-lexed.");
-  register10("displayescapedbracketopen", () => "", "Displays as ( (PUA sentinel).");
-  register10("displayescapedbracketclose", () => "", "Displays as ).");
-  register10("displayescapedanglebracketopen", () => "", "Displays as < (PUA sentinel).");
-  register10("displayescapedanglebracketclose", () => "", "Displays as >.");
-  register10("displayescapedcolon", () => "", "Displays as : without being parsed as a CBS separator.");
-  register10("displayescapedsemicolon", () => "", "Displays as ;.");
-  register10("cbr", (_c, a, raw) => {
-    if (a.length === 0)
-      return "\\n";
-    const n = Math.max(1, Number(a[0] ?? "1"));
-    return raw.repeat(n);
-  }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
-  register10("position", (ctx, args, raw) => {
-    if (ctx.cbsContext) {
-      const source = raw || `position::${args.join("::")}`;
-      return `{{${source}}}`;
-    }
-    const name = args[0];
-    if (typeof name !== "string" || name.length === 0)
-      return "";
-    const map = ctx.positionPt;
-    if (!map)
-      return "";
-    return map[name] ?? "";
-  }, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
-  register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
-  register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
-});
-
-// src/risu-compat/handlers/metadata.ts
-function register11(name, handler, description) {
-  registry.register({ name, handler, description, category: "Risu / Metadata", scoped: false });
-}
-var init_metadata = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  init_base64();
-  register11("emotionlist", (ctx) => {
-    return makeArray(ctx.character.emotionImages.map((e) => e.name));
-  }, "JSON array of emotion image names for the current character.");
-  register11("assetlist", (ctx) => {
-    if (ctx.character.type === "group")
-      return "";
-    return makeArray(ctx.character.additionalAssets.map((a) => a.name));
-  }, "JSON array of additional asset names. '' for group characters.");
-  register11("prefillsupported", (ctx) => {
-    if (!ctx.aiModel.startsWith("claude"))
-      return "0";
-    const version = /^claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(ctx.aiModel);
-    const major = Number(version?.[1] ?? 0);
-    return major > 4 || major === 4 && Number(version?.[2] ?? 0) >= 6 ? "0" : "1";
-  }, "'1' if the current AI model is a Claude model that accepts a prefilled reply.");
-  register11("file", (ctx, a) => {
-    const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
-    if (visualize)
-      return `<br><div class="x-risu-risu-file">${a[0] ?? ""}</div><br>`;
-    const content = a[1] ?? "";
-    try {
-      return base64ToUtf8(content);
-    } catch {
-      return "";
-    }
-  }, "Shows the filename when visualization is enabled; otherwise decodes base64 content to UTF-8.");
-  register11("chardisplayasset", (ctx) => {
-    if (!ctx.character.prebuiltAssetCommand)
-      return makeArray([]);
-    const excludes = ctx.character.prebuiltAssetExclude;
-    const list = ctx.character.additionalAssets.filter((a) => !excludes.includes(a.src)).map((a) => a.name);
-    return makeArray(list);
-  }, "JSON array of character display assets, minus the excluded set. Empty array if prebuiltAssetCommand is off.");
-});
-
-// src/risu-compat/handlers/assets.ts
-function register12(name, handler, description) {
-  registry.register({
-    name,
-    description,
-    category: "Risu / Assets",
-    scoped: false,
-    handler: (ctx, args, raw) => ctx.cbsContext ? `{{${raw}}}` : handler(ctx, args, raw)
-  });
-}
-function trimAssetKey(s) {
-  let out = s;
-  for (const e of TRIMMER_EXTS) {
-    if (out.endsWith("." + e)) {
-      out = out.substring(0, out.length - e.length - 1);
-      break;
-    }
-  }
-  return out.trim().replace(/[_ \-.]/g, "");
-}
-function getDistance(a, b) {
-  const h = a.length + 1;
-  const w = b.length + 1;
-  const d = new Int16Array(h * w);
-  for (let i = 0;i < h; i++)
-    d[i * w] = i;
-  for (let j = 0;j < w; j++)
-    d[j] = j;
-  for (let i = 1;i < h; i++) {
-    for (let j = 1;j < w; j++) {
-      d[i * w + j] = Math.min(d[(i - 1) * w + (j - 1)] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1), d[(i - 1) * w + j] + 1, d[i * w + (j - 1)] + 1);
-    }
-  }
-  return d[h * w - 1];
-}
-function findAsset(ctx, list, name, legacyMediaFindings) {
-  const norm = name.toLowerCase();
-  let matches = null;
-  for (const a of list) {
-    if (a.name.toLowerCase() === norm) {
-      if (matches === null)
-        matches = [a];
-      else
-        matches.push(a);
-    }
-  }
-  if (matches !== null) {
-    if (matches.length === 1)
-      return matches[0];
-    const chatID = ctx.currentMessageIndex ?? -1;
-    const seedWord = (ctx.character.chaId || "global") + String(chatID);
-    const cx = pickHashRand(chatID, seedWord);
-    const selIndex = Math.floor(cx * matches.length);
-    return matches[selIndex] ?? matches[0];
-  }
-  if (legacyMediaFindings)
-    return null;
-  const trimmedName = trimAssetKey(norm);
-  if (trimmedName.length === 0)
-    return null;
-  let closest = null;
-  let closestDist = Number.MAX_SAFE_INTEGER;
-  for (const a of list) {
-    const key = trimAssetKey(a.name.toLowerCase());
-    const dist = getDistance(trimmedName, key);
-    if (dist < closestDist) {
-      closest = a;
-      closestDist = dist;
-      if (dist === 0)
-        break;
-    }
-  }
-  if (closestDist > ASSET_MAX_DIFFERENCE)
-    return null;
-  return closest;
-}
-function imgTag(src) {
-  return `<img src="${src}" alt="${src}" style="${ASSET_WIDTH_STYLE} "/>`;
-}
-function videoTag(src, opts) {
-  const controls = opts.controls ? "controls " : "";
-  const muted = opts.muted ? "muted " : "";
-  return `<video ${controls}${muted}autoplay loop><source src="${src}" type="video/mp4"></video>
-`;
-}
-var ASSET_WIDTH_STYLE = "", VIDEO_EXTENSIONS, TRIMMER_EXTS, ASSET_MAX_DIFFERENCE = 4;
-var init_assets = __esm(() => {
-  init_registry();
-  init_risu_helpers();
-  VIDEO_EXTENSIONS = new Set(["mp4", "webm", "avi", "m4p", "m4v"]);
-  TRIMMER_EXTS = [
-    "webp",
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "mp4",
-    "webm",
-    "avi",
-    "m4p",
-    "m4v",
-    "mp3",
-    "wav",
-    "ogg"
-  ];
-  register12("path", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    return hit?.src ?? "";
-  }, "Asset URL by name, plain string (for src=/url()). parser.svelte.ts.");
-  register12("img", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return imgTag(hit.src);
-  }, "Inline <img> for a named asset. parser.svelte.ts.");
-  register12("image", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="${hit.src}" alt="${hit.src}" style="${ASSET_WIDTH_STYLE}"/></div>
-`;
-  }, "Inlay image wrapper. parser.svelte.ts.");
-  register12("emotion", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.emotionImages, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return imgTag(hit.src);
-  }, "Emotion image by name. parser.svelte.ts.");
-  register12("asset", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    if (hit.ext && VIDEO_EXTENSIONS.has(hit.ext.toLowerCase())) {
-      return videoTag(hit.src, { controls: false, muted: true });
-    }
-    return `${imgTag(hit.src)}
-`;
-  }, "Asset by name — img or video depending on extension. parser.svelte.ts.");
-  register12("bg", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<div style="width:100%;height:100%;background: linear-gradient(rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.8)),url(${hit.src}); background-size: cover;"></div>`;
-  }, "Background panel. parser.svelte.ts.");
-  register12("video", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return videoTag(hit.src, { controls: true, muted: false });
-  }, "Full-featured video. parser.svelte.ts.");
-  register12("video-img", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return videoTag(hit.src, { controls: false, muted: true });
-  }, "Muted autoplay video (image-substitute). parser.svelte.ts.");
-  register12("audio", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<audio controls autoplay loop><source src="${hit.src}" type="audio/mpeg"></audio>
-`;
-  }, "Audio player. parser.svelte.ts.");
-  register12("bgm", (ctx, args) => {
-    const name = String(args[0] ?? "");
-    if (!name)
-      return "";
-    const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
-    if (!hit)
-      return "";
-    return `<div risu-ctrl="bgm___auto___${hit.src}" style="display:none;"></div>
-`;
-  }, "BGM control marker. parser.svelte.ts. Lumi has no engine to act on it.");
-  register12("inlay", (_ctx, args) => {
-    const id = String(args[0] ?? "");
-    if (!id)
-      return "";
-    return `<img src="/api/v1/images/${id}"/>`;
-  }, "Bare inlay image (no wrapper). Risu parser.svelte.ts.");
-  register12("inlayed", (_ctx, args) => {
-    const id = String(args[0] ?? "");
-    if (!id)
-      return "";
-    return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
-
-`;
-  }, "Wrapped inlay image. Risu parser.svelte.ts + 688.");
-  register12("inlayeddata", (_ctx, args) => {
-    const id = String(args[0] ?? "");
-    if (!id)
-      return "";
-    return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
-
-`;
-  }, "Wrapped inlay image (data variant). Risu parser.svelte.ts + 688.");
-  register12("source", (ctx, args) => {
-    const kind = String(args[0] ?? "").toLowerCase();
-    if (kind === "char")
-      return ctx.character.image;
-    if (kind === "user")
-      return ctx.identity.personaImage;
-    return "";
-  }, "{{source::char}} / {{source::user}} avatar URLs. parser.svelte.ts. Empty string when no avatar uploaded.");
-});
-
-// src/risu-compat/handlers/index.ts
-var init_handlers = __esm(() => {
-  init_trigger_id();
-  init_context_reads();
-  init_math();
-  init_logic();
-  init_strings();
-  init_arrays();
-  init_random();
-  init_variables();
-  init_misc();
-  init_chat_context();
-  init_display();
-  init_metadata();
-  init_assets();
-});
-
-// src/risu-compat/index.ts
-var init_risu_compat = __esm(() => {
-  init_handlers();
-  init_registry();
-});
-
-// src/core/cbs/normalize.ts
-function normalizeMacroName(raw) {
-  let out = "";
-  for (let i = 0;i < raw.length; i++) {
-    const c = raw.charCodeAt(i);
-    if (c === 32 || c === 95 || c === 45)
-      continue;
-    if (c >= 65 && c <= 90)
-      out += String.fromCharCode(c + 32);
-    else
-      out += raw[i];
-  }
-  return out;
-}
-
-// node_modules/zod/v3/helpers/util.js
-var util, objectUtil, ZodParsedType, getParsedType = (data) => {
-  const t = typeof data;
-  switch (t) {
-    case "undefined":
-      return ZodParsedType.undefined;
-    case "string":
-      return ZodParsedType.string;
-    case "number":
-      return Number.isNaN(data) ? ZodParsedType.nan : ZodParsedType.number;
-    case "boolean":
-      return ZodParsedType.boolean;
-    case "function":
-      return ZodParsedType.function;
-    case "bigint":
-      return ZodParsedType.bigint;
-    case "symbol":
-      return ZodParsedType.symbol;
-    case "object":
-      if (Array.isArray(data)) {
-        return ZodParsedType.array;
-      }
-      if (data === null) {
-        return ZodParsedType.null;
-      }
-      if (data.then && typeof data.then === "function" && data.catch && typeof data.catch === "function") {
-        return ZodParsedType.promise;
-      }
-      if (typeof Map !== "undefined" && data instanceof Map) {
-        return ZodParsedType.map;
-      }
-      if (typeof Set !== "undefined" && data instanceof Set) {
-        return ZodParsedType.set;
-      }
-      if (typeof Date !== "undefined" && data instanceof Date) {
-        return ZodParsedType.date;
-      }
-      return ZodParsedType.object;
-    default:
-      return ZodParsedType.unknown;
-  }
-};
-var init_util = __esm(() => {
-  (function(util) {
-    util.assertEqual = (_) => {};
-    function assertIs(_arg) {}
-    util.assertIs = assertIs;
-    function assertNever(_x) {
-      throw new Error;
-    }
-    util.assertNever = assertNever;
-    util.arrayToEnum = (items) => {
-      const obj = {};
-      for (const item of items) {
-        obj[item] = item;
-      }
-      return obj;
-    };
-    util.getValidEnumValues = (obj) => {
-      const validKeys = util.objectKeys(obj).filter((k) => typeof obj[obj[k]] !== "number");
-      const filtered = {};
-      for (const k of validKeys) {
-        filtered[k] = obj[k];
-      }
-      return util.objectValues(filtered);
-    };
-    util.objectValues = (obj) => {
-      return util.objectKeys(obj).map(function(e) {
-        return obj[e];
-      });
-    };
-    util.objectKeys = typeof Object.keys === "function" ? (obj) => Object.keys(obj) : (object) => {
-      const keys = [];
-      for (const key in object) {
-        if (Object.prototype.hasOwnProperty.call(object, key)) {
-          keys.push(key);
-        }
-      }
-      return keys;
-    };
-    util.find = (arr, checker) => {
-      for (const item of arr) {
-        if (checker(item))
-          return item;
-      }
-      return;
-    };
-    util.isInteger = typeof Number.isInteger === "function" ? (val) => Number.isInteger(val) : (val) => typeof val === "number" && Number.isFinite(val) && Math.floor(val) === val;
-    function joinValues(array, separator = " | ") {
-      return array.map((val) => typeof val === "string" ? `'${val}'` : val).join(separator);
-    }
-    util.joinValues = joinValues;
-    util.jsonStringifyReplacer = (_, value) => {
-      if (typeof value === "bigint") {
-        return value.toString();
-      }
-      return value;
-    };
-  })(util || (util = {}));
-  (function(objectUtil) {
-    objectUtil.mergeShapes = (first, second) => {
-      return {
-        ...first,
-        ...second
-      };
-    };
-  })(objectUtil || (objectUtil = {}));
-  ZodParsedType = util.arrayToEnum([
-    "string",
-    "nan",
-    "number",
-    "integer",
-    "float",
-    "boolean",
-    "date",
-    "bigint",
-    "symbol",
-    "function",
-    "undefined",
-    "null",
-    "array",
-    "object",
-    "unknown",
-    "promise",
-    "void",
-    "never",
-    "map",
-    "set"
-  ]);
-});
-
-// node_modules/zod/v3/ZodError.js
-var ZodIssueCode, ZodError;
-var init_ZodError = __esm(() => {
-  init_util();
-  ZodIssueCode = util.arrayToEnum([
-    "invalid_type",
-    "invalid_literal",
-    "custom",
-    "invalid_union",
-    "invalid_union_discriminator",
-    "invalid_enum_value",
-    "unrecognized_keys",
-    "invalid_arguments",
-    "invalid_return_type",
-    "invalid_date",
-    "invalid_string",
-    "too_small",
-    "too_big",
-    "invalid_intersection_types",
-    "not_multiple_of",
-    "not_finite"
-  ]);
-  ZodError = class ZodError extends Error {
-    get errors() {
-      return this.issues;
-    }
-    constructor(issues) {
-      super();
-      this.issues = [];
-      this.addIssue = (sub) => {
-        this.issues = [...this.issues, sub];
-      };
-      this.addIssues = (subs = []) => {
-        this.issues = [...this.issues, ...subs];
-      };
-      const actualProto = new.target.prototype;
-      if (Object.setPrototypeOf) {
-        Object.setPrototypeOf(this, actualProto);
-      } else {
-        this.__proto__ = actualProto;
-      }
-      this.name = "ZodError";
-      this.issues = issues;
-    }
-    format(_mapper) {
-      const mapper = _mapper || function(issue) {
-        return issue.message;
-      };
-      const fieldErrors = { _errors: [] };
-      const processError = (error) => {
-        for (const issue of error.issues) {
-          if (issue.code === "invalid_union") {
-            issue.unionErrors.map(processError);
-          } else if (issue.code === "invalid_return_type") {
-            processError(issue.returnTypeError);
-          } else if (issue.code === "invalid_arguments") {
-            processError(issue.argumentsError);
-          } else if (issue.path.length === 0) {
-            fieldErrors._errors.push(mapper(issue));
-          } else {
-            let curr = fieldErrors;
-            let i = 0;
-            while (i < issue.path.length) {
-              const el = issue.path[i];
-              const terminal = i === issue.path.length - 1;
-              if (!terminal) {
-                curr[el] = curr[el] || { _errors: [] };
-              } else {
-                curr[el] = curr[el] || { _errors: [] };
-                curr[el]._errors.push(mapper(issue));
-              }
-              curr = curr[el];
-              i++;
-            }
-          }
-        }
-      };
-      processError(this);
-      return fieldErrors;
-    }
-    static assert(value) {
-      if (!(value instanceof ZodError)) {
-        throw new Error(`Not a ZodError: ${value}`);
-      }
-    }
-    toString() {
-      return this.message;
-    }
-    get message() {
-      return JSON.stringify(this.issues, util.jsonStringifyReplacer, 2);
-    }
-    get isEmpty() {
-      return this.issues.length === 0;
-    }
-    flatten(mapper = (issue) => issue.message) {
-      const fieldErrors = {};
-      const formErrors = [];
-      for (const sub of this.issues) {
-        if (sub.path.length > 0) {
-          const firstEl = sub.path[0];
-          fieldErrors[firstEl] = fieldErrors[firstEl] || [];
-          fieldErrors[firstEl].push(mapper(sub));
-        } else {
-          formErrors.push(mapper(sub));
-        }
-      }
-      return { formErrors, fieldErrors };
-    }
-    get formErrors() {
-      return this.flatten();
-    }
-  };
-  ZodError.create = (issues) => {
-    const error = new ZodError(issues);
-    return error;
-  };
-});
-
-// node_modules/zod/v3/locales/en.js
-var errorMap = (issue, _ctx) => {
-  let message;
-  switch (issue.code) {
-    case ZodIssueCode.invalid_type:
-      if (issue.received === ZodParsedType.undefined) {
-        message = "Required";
-      } else {
-        message = `Expected ${issue.expected}, received ${issue.received}`;
-      }
-      break;
-    case ZodIssueCode.invalid_literal:
-      message = `Invalid literal value, expected ${JSON.stringify(issue.expected, util.jsonStringifyReplacer)}`;
-      break;
-    case ZodIssueCode.unrecognized_keys:
-      message = `Unrecognized key(s) in object: ${util.joinValues(issue.keys, ", ")}`;
-      break;
-    case ZodIssueCode.invalid_union:
-      message = `Invalid input`;
-      break;
-    case ZodIssueCode.invalid_union_discriminator:
-      message = `Invalid discriminator value. Expected ${util.joinValues(issue.options)}`;
-      break;
-    case ZodIssueCode.invalid_enum_value:
-      message = `Invalid enum value. Expected ${util.joinValues(issue.options)}, received '${issue.received}'`;
-      break;
-    case ZodIssueCode.invalid_arguments:
-      message = `Invalid function arguments`;
-      break;
-    case ZodIssueCode.invalid_return_type:
-      message = `Invalid function return type`;
-      break;
-    case ZodIssueCode.invalid_date:
-      message = `Invalid date`;
-      break;
-    case ZodIssueCode.invalid_string:
-      if (typeof issue.validation === "object") {
-        if ("includes" in issue.validation) {
-          message = `Invalid input: must include "${issue.validation.includes}"`;
-          if (typeof issue.validation.position === "number") {
-            message = `${message} at one or more positions greater than or equal to ${issue.validation.position}`;
-          }
-        } else if ("startsWith" in issue.validation) {
-          message = `Invalid input: must start with "${issue.validation.startsWith}"`;
-        } else if ("endsWith" in issue.validation) {
-          message = `Invalid input: must end with "${issue.validation.endsWith}"`;
-        } else {
-          util.assertNever(issue.validation);
-        }
-      } else if (issue.validation !== "regex") {
-        message = `Invalid ${issue.validation}`;
-      } else {
-        message = "Invalid";
-      }
-      break;
-    case ZodIssueCode.too_small:
-      if (issue.type === "array")
-        message = `Array must contain ${issue.exact ? "exactly" : issue.inclusive ? `at least` : `more than`} ${issue.minimum} element(s)`;
-      else if (issue.type === "string")
-        message = `String must contain ${issue.exact ? "exactly" : issue.inclusive ? `at least` : `over`} ${issue.minimum} character(s)`;
-      else if (issue.type === "number")
-        message = `Number must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${issue.minimum}`;
-      else if (issue.type === "bigint")
-        message = `Number must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${issue.minimum}`;
-      else if (issue.type === "date")
-        message = `Date must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${new Date(Number(issue.minimum))}`;
-      else
-        message = "Invalid input";
-      break;
-    case ZodIssueCode.too_big:
-      if (issue.type === "array")
-        message = `Array must contain ${issue.exact ? `exactly` : issue.inclusive ? `at most` : `less than`} ${issue.maximum} element(s)`;
-      else if (issue.type === "string")
-        message = `String must contain ${issue.exact ? `exactly` : issue.inclusive ? `at most` : `under`} ${issue.maximum} character(s)`;
-      else if (issue.type === "number")
-        message = `Number must be ${issue.exact ? `exactly` : issue.inclusive ? `less than or equal to` : `less than`} ${issue.maximum}`;
-      else if (issue.type === "bigint")
-        message = `BigInt must be ${issue.exact ? `exactly` : issue.inclusive ? `less than or equal to` : `less than`} ${issue.maximum}`;
-      else if (issue.type === "date")
-        message = `Date must be ${issue.exact ? `exactly` : issue.inclusive ? `smaller than or equal to` : `smaller than`} ${new Date(Number(issue.maximum))}`;
-      else
-        message = "Invalid input";
-      break;
-    case ZodIssueCode.custom:
-      message = `Invalid input`;
-      break;
-    case ZodIssueCode.invalid_intersection_types:
-      message = `Intersection results could not be merged`;
-      break;
-    case ZodIssueCode.not_multiple_of:
-      message = `Number must be a multiple of ${issue.multipleOf}`;
-      break;
-    case ZodIssueCode.not_finite:
-      message = "Number must be finite";
-      break;
-    default:
-      message = _ctx.defaultError;
-      util.assertNever(issue);
-  }
-  return { message };
-}, en_default;
-var init_en = __esm(() => {
-  init_ZodError();
-  init_util();
-  en_default = errorMap;
-});
-
-// node_modules/zod/v3/errors.js
-function getErrorMap() {
-  return overrideErrorMap;
-}
-var overrideErrorMap;
-var init_errors = __esm(() => {
-  init_en();
-  overrideErrorMap = en_default;
-});
-
-// node_modules/zod/v3/helpers/parseUtil.js
-function addIssueToContext(ctx, issueData) {
-  const overrideMap = getErrorMap();
-  const issue = makeIssue({
-    issueData,
-    data: ctx.data,
-    path: ctx.path,
-    errorMaps: [
-      ctx.common.contextualErrorMap,
-      ctx.schemaErrorMap,
-      overrideMap,
-      overrideMap === en_default ? undefined : en_default
-    ].filter((x) => !!x)
-  });
-  ctx.common.issues.push(issue);
-}
-
-class ParseStatus {
-  constructor() {
-    this.value = "valid";
-  }
-  dirty() {
-    if (this.value === "valid")
-      this.value = "dirty";
-  }
-  abort() {
-    if (this.value !== "aborted")
-      this.value = "aborted";
-  }
-  static mergeArray(status, results) {
-    const arrayValue = [];
-    for (const s of results) {
-      if (s.status === "aborted")
-        return INVALID;
-      if (s.status === "dirty")
-        status.dirty();
-      arrayValue.push(s.value);
-    }
-    return { status: status.value, value: arrayValue };
-  }
-  static async mergeObjectAsync(status, pairs) {
-    const syncPairs = [];
-    for (const pair of pairs) {
-      const key = await pair.key;
-      const value = await pair.value;
-      syncPairs.push({
-        key,
-        value
-      });
-    }
-    return ParseStatus.mergeObjectSync(status, syncPairs);
-  }
-  static mergeObjectSync(status, pairs) {
-    const finalObject = {};
-    for (const pair of pairs) {
-      const { key, value } = pair;
-      if (key.status === "aborted")
-        return INVALID;
-      if (value.status === "aborted")
-        return INVALID;
-      if (key.status === "dirty")
-        status.dirty();
-      if (value.status === "dirty")
-        status.dirty();
-      if (key.value !== "__proto__" && (typeof value.value !== "undefined" || pair.alwaysSet)) {
-        finalObject[key.value] = value.value;
-      }
-    }
-    return { status: status.value, value: finalObject };
-  }
-}
-var makeIssue = (params) => {
-  const { data, path, errorMaps, issueData } = params;
-  const fullPath = [...path, ...issueData.path || []];
-  const fullIssue = {
-    ...issueData,
-    path: fullPath
-  };
-  if (issueData.message !== undefined) {
-    return {
-      ...issueData,
-      path: fullPath,
-      message: issueData.message
-    };
-  }
-  let errorMessage = "";
-  const maps = errorMaps.filter((m) => !!m).slice().reverse();
-  for (const map of maps) {
-    errorMessage = map(fullIssue, { data, defaultError: errorMessage }).message;
-  }
-  return {
-    ...issueData,
-    path: fullPath,
-    message: errorMessage
-  };
-}, INVALID, DIRTY = (value) => ({ status: "dirty", value }), OK = (value) => ({ status: "valid", value }), isAborted = (x) => x.status === "aborted", isDirty = (x) => x.status === "dirty", isValid = (x) => x.status === "valid", isAsync = (x) => typeof Promise !== "undefined" && x instanceof Promise;
-var init_parseUtil = __esm(() => {
-  init_errors();
-  init_en();
-  INVALID = Object.freeze({
-    status: "aborted"
-  });
-});
-
-// node_modules/zod/v3/helpers/typeAliases.js
-var init_typeAliases = () => {};
-
-// node_modules/zod/v3/helpers/errorUtil.js
-var errorUtil;
-var init_errorUtil = __esm(() => {
-  (function(errorUtil) {
-    errorUtil.errToObj = (message) => typeof message === "string" ? { message } : message || {};
-    errorUtil.toString = (message) => typeof message === "string" ? message : message?.message;
-  })(errorUtil || (errorUtil = {}));
-});
-
-// node_modules/zod/v3/types.js
-class ParseInputLazyPath {
-  constructor(parent, value, path, key) {
-    this._cachedPath = [];
-    this.parent = parent;
-    this.data = value;
-    this._path = path;
-    this._key = key;
-  }
-  get path() {
-    if (!this._cachedPath.length) {
-      if (Array.isArray(this._key)) {
-        this._cachedPath.push(...this._path, ...this._key);
-      } else {
-        this._cachedPath.push(...this._path, this._key);
-      }
-    }
-    return this._cachedPath;
-  }
-}
-function processCreateParams(params) {
-  if (!params)
-    return {};
-  const { errorMap, invalid_type_error, required_error, description } = params;
-  if (errorMap && (invalid_type_error || required_error)) {
-    throw new Error(`Can't use "invalid_type_error" or "required_error" in conjunction with custom error map.`);
-  }
-  if (errorMap)
-    return { errorMap, description };
-  const customMap = (iss, ctx) => {
-    const { message } = params;
-    if (iss.code === "invalid_enum_value") {
-      return { message: message ?? ctx.defaultError };
-    }
-    if (typeof ctx.data === "undefined") {
-      return { message: message ?? required_error ?? ctx.defaultError };
-    }
-    if (iss.code !== "invalid_type")
-      return { message: ctx.defaultError };
-    return { message: message ?? invalid_type_error ?? ctx.defaultError };
-  };
-  return { errorMap: customMap, description };
-}
-
-class ZodType {
-  get description() {
-    return this._def.description;
-  }
-  _getType(input) {
-    return getParsedType(input.data);
-  }
-  _getOrReturnCtx(input, ctx) {
-    return ctx || {
-      common: input.parent.common,
-      data: input.data,
-      parsedType: getParsedType(input.data),
-      schemaErrorMap: this._def.errorMap,
-      path: input.path,
-      parent: input.parent
-    };
-  }
-  _processInputParams(input) {
-    return {
-      status: new ParseStatus,
-      ctx: {
-        common: input.parent.common,
-        data: input.data,
-        parsedType: getParsedType(input.data),
-        schemaErrorMap: this._def.errorMap,
-        path: input.path,
-        parent: input.parent
-      }
-    };
-  }
-  _parseSync(input) {
-    const result = this._parse(input);
-    if (isAsync(result)) {
-      throw new Error("Synchronous parse encountered promise.");
-    }
-    return result;
-  }
-  _parseAsync(input) {
-    const result = this._parse(input);
-    return Promise.resolve(result);
-  }
-  parse(data, params) {
-    const result = this.safeParse(data, params);
-    if (result.success)
-      return result.data;
-    throw result.error;
-  }
-  safeParse(data, params) {
-    const ctx = {
-      common: {
-        issues: [],
-        async: params?.async ?? false,
-        contextualErrorMap: params?.errorMap
-      },
-      path: params?.path || [],
-      schemaErrorMap: this._def.errorMap,
-      parent: null,
-      data,
-      parsedType: getParsedType(data)
-    };
-    const result = this._parseSync({ data, path: ctx.path, parent: ctx });
-    return handleResult(ctx, result);
-  }
-  "~validate"(data) {
-    const ctx = {
-      common: {
-        issues: [],
-        async: !!this["~standard"].async
-      },
-      path: [],
-      schemaErrorMap: this._def.errorMap,
-      parent: null,
-      data,
-      parsedType: getParsedType(data)
-    };
-    if (!this["~standard"].async) {
-      try {
-        const result = this._parseSync({ data, path: [], parent: ctx });
-        return isValid(result) ? {
-          value: result.value
-        } : {
-          issues: ctx.common.issues
-        };
-      } catch (err) {
-        if (err?.message?.toLowerCase()?.includes("encountered")) {
-          this["~standard"].async = true;
-        }
-        ctx.common = {
-          issues: [],
-          async: true
-        };
-      }
-    }
-    return this._parseAsync({ data, path: [], parent: ctx }).then((result) => isValid(result) ? {
-      value: result.value
-    } : {
-      issues: ctx.common.issues
-    });
-  }
-  async parseAsync(data, params) {
-    const result = await this.safeParseAsync(data, params);
-    if (result.success)
-      return result.data;
-    throw result.error;
-  }
-  async safeParseAsync(data, params) {
-    const ctx = {
-      common: {
-        issues: [],
-        contextualErrorMap: params?.errorMap,
-        async: true
-      },
-      path: params?.path || [],
-      schemaErrorMap: this._def.errorMap,
-      parent: null,
-      data,
-      parsedType: getParsedType(data)
-    };
-    const maybeAsyncResult = this._parse({ data, path: ctx.path, parent: ctx });
-    const result = await (isAsync(maybeAsyncResult) ? maybeAsyncResult : Promise.resolve(maybeAsyncResult));
-    return handleResult(ctx, result);
-  }
-  refine(check, message) {
-    const getIssueProperties = (val) => {
-      if (typeof message === "string" || typeof message === "undefined") {
-        return { message };
-      } else if (typeof message === "function") {
-        return message(val);
-      } else {
-        return message;
-      }
-    };
-    return this._refinement((val, ctx) => {
-      const result = check(val);
-      const setError = () => ctx.addIssue({
-        code: ZodIssueCode.custom,
-        ...getIssueProperties(val)
-      });
-      if (typeof Promise !== "undefined" && result instanceof Promise) {
-        return result.then((data) => {
-          if (!data) {
-            setError();
-            return false;
-          } else {
-            return true;
-          }
-        });
-      }
-      if (!result) {
-        setError();
-        return false;
-      } else {
-        return true;
-      }
-    });
-  }
-  refinement(check, refinementData) {
-    return this._refinement((val, ctx) => {
-      if (!check(val)) {
-        ctx.addIssue(typeof refinementData === "function" ? refinementData(val, ctx) : refinementData);
-        return false;
-      } else {
-        return true;
-      }
-    });
-  }
-  _refinement(refinement) {
-    return new ZodEffects({
-      schema: this,
-      typeName: ZodFirstPartyTypeKind.ZodEffects,
-      effect: { type: "refinement", refinement }
-    });
-  }
-  superRefine(refinement) {
-    return this._refinement(refinement);
-  }
-  constructor(def) {
-    this.spa = this.safeParseAsync;
-    this._def = def;
-    this.parse = this.parse.bind(this);
-    this.safeParse = this.safeParse.bind(this);
-    this.parseAsync = this.parseAsync.bind(this);
-    this.safeParseAsync = this.safeParseAsync.bind(this);
-    this.spa = this.spa.bind(this);
-    this.refine = this.refine.bind(this);
-    this.refinement = this.refinement.bind(this);
-    this.superRefine = this.superRefine.bind(this);
-    this.optional = this.optional.bind(this);
-    this.nullable = this.nullable.bind(this);
-    this.nullish = this.nullish.bind(this);
-    this.array = this.array.bind(this);
-    this.promise = this.promise.bind(this);
-    this.or = this.or.bind(this);
-    this.and = this.and.bind(this);
-    this.transform = this.transform.bind(this);
-    this.brand = this.brand.bind(this);
-    this.default = this.default.bind(this);
-    this.catch = this.catch.bind(this);
-    this.describe = this.describe.bind(this);
-    this.pipe = this.pipe.bind(this);
-    this.readonly = this.readonly.bind(this);
-    this.isNullable = this.isNullable.bind(this);
-    this.isOptional = this.isOptional.bind(this);
-    this["~standard"] = {
-      version: 1,
-      vendor: "zod",
-      validate: (data) => this["~validate"](data)
-    };
-  }
-  optional() {
-    return ZodOptional.create(this, this._def);
-  }
-  nullable() {
-    return ZodNullable.create(this, this._def);
-  }
-  nullish() {
-    return this.nullable().optional();
-  }
-  array() {
-    return ZodArray.create(this);
-  }
-  promise() {
-    return ZodPromise.create(this, this._def);
-  }
-  or(option) {
-    return ZodUnion.create([this, option], this._def);
-  }
-  and(incoming) {
-    return ZodIntersection.create(this, incoming, this._def);
-  }
-  transform(transform) {
-    return new ZodEffects({
-      ...processCreateParams(this._def),
-      schema: this,
-      typeName: ZodFirstPartyTypeKind.ZodEffects,
-      effect: { type: "transform", transform }
-    });
-  }
-  default(def) {
-    const defaultValueFunc = typeof def === "function" ? def : () => def;
-    return new ZodDefault({
-      ...processCreateParams(this._def),
-      innerType: this,
-      defaultValue: defaultValueFunc,
-      typeName: ZodFirstPartyTypeKind.ZodDefault
-    });
-  }
-  brand() {
-    return new ZodBranded({
-      typeName: ZodFirstPartyTypeKind.ZodBranded,
-      type: this,
-      ...processCreateParams(this._def)
-    });
-  }
-  catch(def) {
-    const catchValueFunc = typeof def === "function" ? def : () => def;
-    return new ZodCatch({
-      ...processCreateParams(this._def),
-      innerType: this,
-      catchValue: catchValueFunc,
-      typeName: ZodFirstPartyTypeKind.ZodCatch
-    });
-  }
-  describe(description) {
-    const This = this.constructor;
-    return new This({
-      ...this._def,
-      description
-    });
-  }
-  pipe(target) {
-    return ZodPipeline.create(this, target);
-  }
-  readonly() {
-    return ZodReadonly.create(this);
-  }
-  isOptional() {
-    return this.safeParse(undefined).success;
-  }
-  isNullable() {
-    return this.safeParse(null).success;
-  }
-}
-function timeRegexSource(args) {
-  let secondsRegexSource = `[0-5]\\d`;
-  if (args.precision) {
-    secondsRegexSource = `${secondsRegexSource}\\.\\d{${args.precision}}`;
-  } else if (args.precision == null) {
-    secondsRegexSource = `${secondsRegexSource}(\\.\\d+)?`;
-  }
-  const secondsQuantifier = args.precision ? "+" : "?";
-  return `([01]\\d|2[0-3]):[0-5]\\d(:${secondsRegexSource})${secondsQuantifier}`;
-}
-function timeRegex(args) {
-  return new RegExp(`^${timeRegexSource(args)}$`);
-}
-function datetimeRegex(args) {
-  let regex = `${dateRegexSource}T${timeRegexSource(args)}`;
-  const opts = [];
-  opts.push(args.local ? `Z?` : `Z`);
-  if (args.offset)
-    opts.push(`([+-]\\d{2}:?\\d{2})`);
-  regex = `${regex}(${opts.join("|")})`;
-  return new RegExp(`^${regex}$`);
-}
-function isValidIP(ip, version) {
-  if ((version === "v4" || !version) && ipv4Regex.test(ip)) {
-    return true;
-  }
-  if ((version === "v6" || !version) && ipv6Regex.test(ip)) {
-    return true;
-  }
-  return false;
-}
-function isValidJWT(jwt, alg) {
-  if (!jwtRegex.test(jwt))
-    return false;
-  try {
-    const [header] = jwt.split(".");
-    if (!header)
-      return false;
-    const base64 = header.replace(/-/g, "+").replace(/_/g, "/").padEnd(header.length + (4 - header.length % 4) % 4, "=");
-    const decoded = JSON.parse(atob(base64));
-    if (typeof decoded !== "object" || decoded === null)
-      return false;
-    if ("typ" in decoded && decoded?.typ !== "JWT")
-      return false;
-    if (!decoded.alg)
-      return false;
-    if (alg && decoded.alg !== alg)
-      return false;
-    return true;
-  } catch {
-    return false;
-  }
-}
-function isValidCidr(ip, version) {
-  if ((version === "v4" || !version) && ipv4CidrRegex.test(ip)) {
-    return true;
-  }
-  if ((version === "v6" || !version) && ipv6CidrRegex.test(ip)) {
-    return true;
-  }
-  return false;
-}
-function floatSafeRemainder(val, step) {
-  const valDecCount = (val.toString().split(".")[1] || "").length;
-  const stepDecCount = (step.toString().split(".")[1] || "").length;
-  const decCount = valDecCount > stepDecCount ? valDecCount : stepDecCount;
-  const valInt = Number.parseInt(val.toFixed(decCount).replace(".", ""));
-  const stepInt = Number.parseInt(step.toFixed(decCount).replace(".", ""));
-  return valInt % stepInt / 10 ** decCount;
-}
-function deepPartialify(schema) {
-  if (schema instanceof ZodObject) {
-    const newShape = {};
-    for (const key in schema.shape) {
-      const fieldSchema = schema.shape[key];
-      newShape[key] = ZodOptional.create(deepPartialify(fieldSchema));
-    }
-    return new ZodObject({
-      ...schema._def,
-      shape: () => newShape
-    });
-  } else if (schema instanceof ZodArray) {
-    return new ZodArray({
-      ...schema._def,
-      type: deepPartialify(schema.element)
-    });
-  } else if (schema instanceof ZodOptional) {
-    return ZodOptional.create(deepPartialify(schema.unwrap()));
-  } else if (schema instanceof ZodNullable) {
-    return ZodNullable.create(deepPartialify(schema.unwrap()));
-  } else if (schema instanceof ZodTuple) {
-    return ZodTuple.create(schema.items.map((item) => deepPartialify(item)));
-  } else {
-    return schema;
-  }
-}
-function mergeValues(a, b) {
-  const aType = getParsedType(a);
-  const bType = getParsedType(b);
-  if (a === b) {
-    return { valid: true, data: a };
-  } else if (aType === ZodParsedType.object && bType === ZodParsedType.object) {
-    const bKeys = util.objectKeys(b);
-    const sharedKeys = util.objectKeys(a).filter((key) => bKeys.indexOf(key) !== -1);
-    const newObj = { ...a, ...b };
-    for (const key of sharedKeys) {
-      const sharedValue = mergeValues(a[key], b[key]);
-      if (!sharedValue.valid) {
-        return { valid: false };
-      }
-      newObj[key] = sharedValue.data;
-    }
-    return { valid: true, data: newObj };
-  } else if (aType === ZodParsedType.array && bType === ZodParsedType.array) {
-    if (a.length !== b.length) {
-      return { valid: false };
-    }
-    const newArray = [];
-    for (let index = 0;index < a.length; index++) {
-      const itemA = a[index];
-      const itemB = b[index];
-      const sharedValue = mergeValues(itemA, itemB);
-      if (!sharedValue.valid) {
-        return { valid: false };
-      }
-      newArray.push(sharedValue.data);
-    }
-    return { valid: true, data: newArray };
-  } else if (aType === ZodParsedType.date && bType === ZodParsedType.date && +a === +b) {
-    return { valid: true, data: a };
-  } else {
-    return { valid: false };
-  }
-}
-function createZodEnum(values, params) {
-  return new ZodEnum({
-    values,
-    typeName: ZodFirstPartyTypeKind.ZodEnum,
-    ...processCreateParams(params)
-  });
-}
-var handleResult = (ctx, result) => {
-  if (isValid(result)) {
-    return { success: true, data: result.value };
-  } else {
-    if (!ctx.common.issues.length) {
-      throw new Error("Validation failed but no issues detected.");
-    }
-    return {
-      success: false,
-      get error() {
-        if (this._error)
-          return this._error;
-        const error = new ZodError(ctx.common.issues);
-        this._error = error;
-        return this._error;
-      }
-    };
-  }
-}, cuidRegex, cuid2Regex, ulidRegex, uuidRegex, nanoidRegex, jwtRegex, durationRegex, emailRegex, _emojiRegex = `^(\\p{Extended_Pictographic}|\\p{Emoji_Component})+$`, emojiRegex, ipv4Regex, ipv4CidrRegex, ipv6Regex, ipv6CidrRegex, base64Regex, base64urlRegex, dateRegexSource = `((\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|(02)-(0[1-9]|1\\d|2[0-8])))`, dateRegex, ZodString, ZodNumber, ZodBigInt, ZodBoolean, ZodDate, ZodSymbol, ZodUndefined, ZodNull, ZodAny, ZodUnknown, ZodNever, ZodVoid, ZodArray, ZodObject, ZodUnion, getDiscriminator = (type) => {
-  if (type instanceof ZodLazy) {
-    return getDiscriminator(type.schema);
-  } else if (type instanceof ZodEffects) {
-    return getDiscriminator(type.innerType());
-  } else if (type instanceof ZodLiteral) {
-    return [type.value];
-  } else if (type instanceof ZodEnum) {
-    return type.options;
-  } else if (type instanceof ZodNativeEnum) {
-    return util.objectValues(type.enum);
-  } else if (type instanceof ZodDefault) {
-    return getDiscriminator(type._def.innerType);
-  } else if (type instanceof ZodUndefined) {
-    return [undefined];
-  } else if (type instanceof ZodNull) {
-    return [null];
-  } else if (type instanceof ZodOptional) {
-    return [undefined, ...getDiscriminator(type.unwrap())];
-  } else if (type instanceof ZodNullable) {
-    return [null, ...getDiscriminator(type.unwrap())];
-  } else if (type instanceof ZodBranded) {
-    return getDiscriminator(type.unwrap());
-  } else if (type instanceof ZodReadonly) {
-    return getDiscriminator(type.unwrap());
-  } else if (type instanceof ZodCatch) {
-    return getDiscriminator(type._def.innerType);
-  } else {
-    return [];
-  }
-}, ZodDiscriminatedUnion, ZodIntersection, ZodTuple, ZodRecord, ZodMap, ZodSet, ZodFunction, ZodLazy, ZodLiteral, ZodEnum, ZodNativeEnum, ZodPromise, ZodEffects, ZodOptional, ZodNullable, ZodDefault, ZodCatch, ZodNaN, BRAND, ZodBranded, ZodPipeline, ZodReadonly, late, ZodFirstPartyTypeKind, stringType, numberType, nanType, bigIntType, booleanType, dateType, symbolType, undefinedType, nullType, anyType, unknownType, neverType, voidType, arrayType, objectType, strictObjectType, unionType, discriminatedUnionType, intersectionType, tupleType, recordType, mapType, setType, functionType, lazyType, literalType, enumType, nativeEnumType, promiseType, effectsType, optionalType, nullableType, preprocessType, pipelineType;
-var init_types = __esm(() => {
-  init_ZodError();
-  init_errors();
-  init_errorUtil();
-  init_parseUtil();
-  init_util();
-  cuidRegex = /^c[^\s-]{8,}$/i;
-  cuid2Regex = /^[0-9a-z]+$/;
-  ulidRegex = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
-  uuidRegex = /^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$/i;
-  nanoidRegex = /^[a-z0-9_-]{21}$/i;
-  jwtRegex = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]*$/;
-  durationRegex = /^[-+]?P(?!$)(?:(?:[-+]?\d+Y)|(?:[-+]?\d+[.,]\d+Y$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:(?:[-+]?\d+W)|(?:[-+]?\d+[.,]\d+W$))?(?:(?:[-+]?\d+D)|(?:[-+]?\d+[.,]\d+D$))?(?:T(?=[\d+-])(?:(?:[-+]?\d+H)|(?:[-+]?\d+[.,]\d+H$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:[-+]?\d+(?:[.,]\d+)?S)?)??$/;
-  emailRegex = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
-  ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
-  ipv4CidrRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/(3[0-2]|[12]?[0-9])$/;
-  ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$/;
-  ipv6CidrRegex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
-  base64Regex = /^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$/;
-  base64urlRegex = /^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$/;
-  dateRegex = new RegExp(`^${dateRegexSource}$`);
-  ZodString = class ZodString extends ZodType {
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = String(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.string) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.string,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const status = new ParseStatus;
-      let ctx = undefined;
-      for (const check of this._def.checks) {
-        if (check.kind === "min") {
-          if (input.data.length < check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              minimum: check.value,
-              type: "string",
-              inclusive: true,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          if (input.data.length > check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              maximum: check.value,
-              type: "string",
-              inclusive: true,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "length") {
-          const tooBig = input.data.length > check.value;
-          const tooSmall = input.data.length < check.value;
-          if (tooBig || tooSmall) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            if (tooBig) {
-              addIssueToContext(ctx, {
-                code: ZodIssueCode.too_big,
-                maximum: check.value,
-                type: "string",
-                inclusive: true,
-                exact: true,
-                message: check.message
-              });
-            } else if (tooSmall) {
-              addIssueToContext(ctx, {
-                code: ZodIssueCode.too_small,
-                minimum: check.value,
-                type: "string",
-                inclusive: true,
-                exact: true,
-                message: check.message
-              });
-            }
-            status.dirty();
-          }
-        } else if (check.kind === "email") {
-          if (!emailRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "email",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "emoji") {
-          if (!emojiRegex) {
-            emojiRegex = new RegExp(_emojiRegex, "u");
-          }
-          if (!emojiRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "emoji",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "uuid") {
-          if (!uuidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "uuid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "nanoid") {
-          if (!nanoidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "nanoid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "cuid") {
-          if (!cuidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "cuid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "cuid2") {
-          if (!cuid2Regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "cuid2",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "ulid") {
-          if (!ulidRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "ulid",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "url") {
-          try {
-            new URL(input.data);
-          } catch {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "url",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "regex") {
-          check.regex.lastIndex = 0;
-          const testResult = check.regex.test(input.data);
-          if (!testResult) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "regex",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "trim") {
-          input.data = input.data.trim();
-        } else if (check.kind === "includes") {
-          if (!input.data.includes(check.value, check.position)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: { includes: check.value, position: check.position },
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "toLowerCase") {
-          input.data = input.data.toLowerCase();
-        } else if (check.kind === "toUpperCase") {
-          input.data = input.data.toUpperCase();
-        } else if (check.kind === "startsWith") {
-          if (!input.data.startsWith(check.value)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: { startsWith: check.value },
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "endsWith") {
-          if (!input.data.endsWith(check.value)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: { endsWith: check.value },
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "datetime") {
-          const regex = datetimeRegex(check);
-          if (!regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: "datetime",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "date") {
-          const regex = dateRegex;
-          if (!regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: "date",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "time") {
-          const regex = timeRegex(check);
-          if (!regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_string,
-              validation: "time",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "duration") {
-          if (!durationRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "duration",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "ip") {
-          if (!isValidIP(input.data, check.version)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "ip",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "jwt") {
-          if (!isValidJWT(input.data, check.alg)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "jwt",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "cidr") {
-          if (!isValidCidr(input.data, check.version)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "cidr",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "base64") {
-          if (!base64Regex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "base64",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "base64url") {
-          if (!base64urlRegex.test(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              validation: "base64url",
-              code: ZodIssueCode.invalid_string,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return { status: status.value, value: input.data };
-    }
-    _regex(regex, validation, message) {
-      return this.refinement((data) => regex.test(data), {
-        validation,
-        code: ZodIssueCode.invalid_string,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    _addCheck(check) {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    email(message) {
-      return this._addCheck({ kind: "email", ...errorUtil.errToObj(message) });
-    }
-    url(message) {
-      return this._addCheck({ kind: "url", ...errorUtil.errToObj(message) });
-    }
-    emoji(message) {
-      return this._addCheck({ kind: "emoji", ...errorUtil.errToObj(message) });
-    }
-    uuid(message) {
-      return this._addCheck({ kind: "uuid", ...errorUtil.errToObj(message) });
-    }
-    nanoid(message) {
-      return this._addCheck({ kind: "nanoid", ...errorUtil.errToObj(message) });
-    }
-    cuid(message) {
-      return this._addCheck({ kind: "cuid", ...errorUtil.errToObj(message) });
-    }
-    cuid2(message) {
-      return this._addCheck({ kind: "cuid2", ...errorUtil.errToObj(message) });
-    }
-    ulid(message) {
-      return this._addCheck({ kind: "ulid", ...errorUtil.errToObj(message) });
-    }
-    base64(message) {
-      return this._addCheck({ kind: "base64", ...errorUtil.errToObj(message) });
-    }
-    base64url(message) {
-      return this._addCheck({
-        kind: "base64url",
-        ...errorUtil.errToObj(message)
-      });
-    }
-    jwt(options) {
-      return this._addCheck({ kind: "jwt", ...errorUtil.errToObj(options) });
-    }
-    ip(options) {
-      return this._addCheck({ kind: "ip", ...errorUtil.errToObj(options) });
-    }
-    cidr(options) {
-      return this._addCheck({ kind: "cidr", ...errorUtil.errToObj(options) });
-    }
-    datetime(options) {
-      if (typeof options === "string") {
-        return this._addCheck({
-          kind: "datetime",
-          precision: null,
-          offset: false,
-          local: false,
-          message: options
-        });
-      }
-      return this._addCheck({
-        kind: "datetime",
-        precision: typeof options?.precision === "undefined" ? null : options?.precision,
-        offset: options?.offset ?? false,
-        local: options?.local ?? false,
-        ...errorUtil.errToObj(options?.message)
-      });
-    }
-    date(message) {
-      return this._addCheck({ kind: "date", message });
-    }
-    time(options) {
-      if (typeof options === "string") {
-        return this._addCheck({
-          kind: "time",
-          precision: null,
-          message: options
-        });
-      }
-      return this._addCheck({
-        kind: "time",
-        precision: typeof options?.precision === "undefined" ? null : options?.precision,
-        ...errorUtil.errToObj(options?.message)
-      });
-    }
-    duration(message) {
-      return this._addCheck({ kind: "duration", ...errorUtil.errToObj(message) });
-    }
-    regex(regex, message) {
-      return this._addCheck({
-        kind: "regex",
-        regex,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    includes(value, options) {
-      return this._addCheck({
-        kind: "includes",
-        value,
-        position: options?.position,
-        ...errorUtil.errToObj(options?.message)
-      });
-    }
-    startsWith(value, message) {
-      return this._addCheck({
-        kind: "startsWith",
-        value,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    endsWith(value, message) {
-      return this._addCheck({
-        kind: "endsWith",
-        value,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    min(minLength, message) {
-      return this._addCheck({
-        kind: "min",
-        value: minLength,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    max(maxLength, message) {
-      return this._addCheck({
-        kind: "max",
-        value: maxLength,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    length(len, message) {
-      return this._addCheck({
-        kind: "length",
-        value: len,
-        ...errorUtil.errToObj(message)
-      });
-    }
-    nonempty(message) {
-      return this.min(1, errorUtil.errToObj(message));
-    }
-    trim() {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, { kind: "trim" }]
-      });
-    }
-    toLowerCase() {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, { kind: "toLowerCase" }]
-      });
-    }
-    toUpperCase() {
-      return new ZodString({
-        ...this._def,
-        checks: [...this._def.checks, { kind: "toUpperCase" }]
-      });
-    }
-    get isDatetime() {
-      return !!this._def.checks.find((ch) => ch.kind === "datetime");
-    }
-    get isDate() {
-      return !!this._def.checks.find((ch) => ch.kind === "date");
-    }
-    get isTime() {
-      return !!this._def.checks.find((ch) => ch.kind === "time");
-    }
-    get isDuration() {
-      return !!this._def.checks.find((ch) => ch.kind === "duration");
-    }
-    get isEmail() {
-      return !!this._def.checks.find((ch) => ch.kind === "email");
-    }
-    get isURL() {
-      return !!this._def.checks.find((ch) => ch.kind === "url");
-    }
-    get isEmoji() {
-      return !!this._def.checks.find((ch) => ch.kind === "emoji");
-    }
-    get isUUID() {
-      return !!this._def.checks.find((ch) => ch.kind === "uuid");
-    }
-    get isNANOID() {
-      return !!this._def.checks.find((ch) => ch.kind === "nanoid");
-    }
-    get isCUID() {
-      return !!this._def.checks.find((ch) => ch.kind === "cuid");
-    }
-    get isCUID2() {
-      return !!this._def.checks.find((ch) => ch.kind === "cuid2");
-    }
-    get isULID() {
-      return !!this._def.checks.find((ch) => ch.kind === "ulid");
-    }
-    get isIP() {
-      return !!this._def.checks.find((ch) => ch.kind === "ip");
-    }
-    get isCIDR() {
-      return !!this._def.checks.find((ch) => ch.kind === "cidr");
-    }
-    get isBase64() {
-      return !!this._def.checks.find((ch) => ch.kind === "base64");
-    }
-    get isBase64url() {
-      return !!this._def.checks.find((ch) => ch.kind === "base64url");
-    }
-    get minLength() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min;
-    }
-    get maxLength() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max;
-    }
-  };
-  ZodString.create = (params) => {
-    return new ZodString({
-      checks: [],
-      typeName: ZodFirstPartyTypeKind.ZodString,
-      coerce: params?.coerce ?? false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNumber = class ZodNumber extends ZodType {
-    constructor() {
-      super(...arguments);
-      this.min = this.gte;
-      this.max = this.lte;
-      this.step = this.multipleOf;
-    }
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = Number(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.number) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.number,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      let ctx = undefined;
-      const status = new ParseStatus;
-      for (const check of this._def.checks) {
-        if (check.kind === "int") {
-          if (!util.isInteger(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.invalid_type,
-              expected: "integer",
-              received: "float",
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "min") {
-          const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
-          if (tooSmall) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              minimum: check.value,
-              type: "number",
-              inclusive: check.inclusive,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
-          if (tooBig) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              maximum: check.value,
-              type: "number",
-              inclusive: check.inclusive,
-              exact: false,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "multipleOf") {
-          if (floatSafeRemainder(input.data, check.value) !== 0) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.not_multiple_of,
-              multipleOf: check.value,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "finite") {
-          if (!Number.isFinite(input.data)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.not_finite,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return { status: status.value, value: input.data };
-    }
-    gte(value, message) {
-      return this.setLimit("min", value, true, errorUtil.toString(message));
-    }
-    gt(value, message) {
-      return this.setLimit("min", value, false, errorUtil.toString(message));
-    }
-    lte(value, message) {
-      return this.setLimit("max", value, true, errorUtil.toString(message));
-    }
-    lt(value, message) {
-      return this.setLimit("max", value, false, errorUtil.toString(message));
-    }
-    setLimit(kind, value, inclusive, message) {
-      return new ZodNumber({
-        ...this._def,
-        checks: [
-          ...this._def.checks,
-          {
-            kind,
-            value,
-            inclusive,
-            message: errorUtil.toString(message)
-          }
-        ]
-      });
-    }
-    _addCheck(check) {
-      return new ZodNumber({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    int(message) {
-      return this._addCheck({
-        kind: "int",
-        message: errorUtil.toString(message)
-      });
-    }
-    positive(message) {
-      return this._addCheck({
-        kind: "min",
-        value: 0,
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    negative(message) {
-      return this._addCheck({
-        kind: "max",
-        value: 0,
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonpositive(message) {
-      return this._addCheck({
-        kind: "max",
-        value: 0,
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonnegative(message) {
-      return this._addCheck({
-        kind: "min",
-        value: 0,
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    multipleOf(value, message) {
-      return this._addCheck({
-        kind: "multipleOf",
-        value,
-        message: errorUtil.toString(message)
-      });
-    }
-    finite(message) {
-      return this._addCheck({
-        kind: "finite",
-        message: errorUtil.toString(message)
-      });
-    }
-    safe(message) {
-      return this._addCheck({
-        kind: "min",
-        inclusive: true,
-        value: Number.MIN_SAFE_INTEGER,
-        message: errorUtil.toString(message)
-      })._addCheck({
-        kind: "max",
-        inclusive: true,
-        value: Number.MAX_SAFE_INTEGER,
-        message: errorUtil.toString(message)
-      });
-    }
-    get minValue() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min;
-    }
-    get maxValue() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max;
-    }
-    get isInt() {
-      return !!this._def.checks.find((ch) => ch.kind === "int" || ch.kind === "multipleOf" && util.isInteger(ch.value));
-    }
-    get isFinite() {
-      let max = null;
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "finite" || ch.kind === "int" || ch.kind === "multipleOf") {
-          return true;
-        } else if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        } else if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return Number.isFinite(min) && Number.isFinite(max);
-    }
-  };
-  ZodNumber.create = (params) => {
-    return new ZodNumber({
-      checks: [],
-      typeName: ZodFirstPartyTypeKind.ZodNumber,
-      coerce: params?.coerce || false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodBigInt = class ZodBigInt extends ZodType {
-    constructor() {
-      super(...arguments);
-      this.min = this.gte;
-      this.max = this.lte;
-    }
-    _parse(input) {
-      if (this._def.coerce) {
-        try {
-          input.data = BigInt(input.data);
-        } catch {
-          return this._getInvalidInput(input);
-        }
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.bigint) {
-        return this._getInvalidInput(input);
-      }
-      let ctx = undefined;
-      const status = new ParseStatus;
-      for (const check of this._def.checks) {
-        if (check.kind === "min") {
-          const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
-          if (tooSmall) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              type: "bigint",
-              minimum: check.value,
-              inclusive: check.inclusive,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
-          if (tooBig) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              type: "bigint",
-              maximum: check.value,
-              inclusive: check.inclusive,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "multipleOf") {
-          if (input.data % check.value !== BigInt(0)) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.not_multiple_of,
-              multipleOf: check.value,
-              message: check.message
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return { status: status.value, value: input.data };
-    }
-    _getInvalidInput(input) {
-      const ctx = this._getOrReturnCtx(input);
-      addIssueToContext(ctx, {
-        code: ZodIssueCode.invalid_type,
-        expected: ZodParsedType.bigint,
-        received: ctx.parsedType
-      });
-      return INVALID;
-    }
-    gte(value, message) {
-      return this.setLimit("min", value, true, errorUtil.toString(message));
-    }
-    gt(value, message) {
-      return this.setLimit("min", value, false, errorUtil.toString(message));
-    }
-    lte(value, message) {
-      return this.setLimit("max", value, true, errorUtil.toString(message));
-    }
-    lt(value, message) {
-      return this.setLimit("max", value, false, errorUtil.toString(message));
-    }
-    setLimit(kind, value, inclusive, message) {
-      return new ZodBigInt({
-        ...this._def,
-        checks: [
-          ...this._def.checks,
-          {
-            kind,
-            value,
-            inclusive,
-            message: errorUtil.toString(message)
-          }
-        ]
-      });
-    }
-    _addCheck(check) {
-      return new ZodBigInt({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    positive(message) {
-      return this._addCheck({
-        kind: "min",
-        value: BigInt(0),
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    negative(message) {
-      return this._addCheck({
-        kind: "max",
-        value: BigInt(0),
-        inclusive: false,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonpositive(message) {
-      return this._addCheck({
-        kind: "max",
-        value: BigInt(0),
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    nonnegative(message) {
-      return this._addCheck({
-        kind: "min",
-        value: BigInt(0),
-        inclusive: true,
-        message: errorUtil.toString(message)
-      });
-    }
-    multipleOf(value, message) {
-      return this._addCheck({
-        kind: "multipleOf",
-        value,
-        message: errorUtil.toString(message)
-      });
-    }
-    get minValue() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min;
-    }
-    get maxValue() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max;
-    }
-  };
-  ZodBigInt.create = (params) => {
-    return new ZodBigInt({
-      checks: [],
-      typeName: ZodFirstPartyTypeKind.ZodBigInt,
-      coerce: params?.coerce ?? false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodBoolean = class ZodBoolean extends ZodType {
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = Boolean(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.boolean) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.boolean,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodBoolean.create = (params) => {
-    return new ZodBoolean({
-      typeName: ZodFirstPartyTypeKind.ZodBoolean,
-      coerce: params?.coerce || false,
-      ...processCreateParams(params)
-    });
-  };
-  ZodDate = class ZodDate extends ZodType {
-    _parse(input) {
-      if (this._def.coerce) {
-        input.data = new Date(input.data);
-      }
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.date) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.date,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      if (Number.isNaN(input.data.getTime())) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_date
-        });
-        return INVALID;
-      }
-      const status = new ParseStatus;
-      let ctx = undefined;
-      for (const check of this._def.checks) {
-        if (check.kind === "min") {
-          if (input.data.getTime() < check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_small,
-              message: check.message,
-              inclusive: true,
-              exact: false,
-              minimum: check.value,
-              type: "date"
-            });
-            status.dirty();
-          }
-        } else if (check.kind === "max") {
-          if (input.data.getTime() > check.value) {
-            ctx = this._getOrReturnCtx(input, ctx);
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.too_big,
-              message: check.message,
-              inclusive: true,
-              exact: false,
-              maximum: check.value,
-              type: "date"
-            });
-            status.dirty();
-          }
-        } else {
-          util.assertNever(check);
-        }
-      }
-      return {
-        status: status.value,
-        value: new Date(input.data.getTime())
-      };
-    }
-    _addCheck(check) {
-      return new ZodDate({
-        ...this._def,
-        checks: [...this._def.checks, check]
-      });
-    }
-    min(minDate, message) {
-      return this._addCheck({
-        kind: "min",
-        value: minDate.getTime(),
-        message: errorUtil.toString(message)
-      });
-    }
-    max(maxDate, message) {
-      return this._addCheck({
-        kind: "max",
-        value: maxDate.getTime(),
-        message: errorUtil.toString(message)
-      });
-    }
-    get minDate() {
-      let min = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "min") {
-          if (min === null || ch.value > min)
-            min = ch.value;
-        }
-      }
-      return min != null ? new Date(min) : null;
-    }
-    get maxDate() {
-      let max = null;
-      for (const ch of this._def.checks) {
-        if (ch.kind === "max") {
-          if (max === null || ch.value < max)
-            max = ch.value;
-        }
-      }
-      return max != null ? new Date(max) : null;
-    }
-  };
-  ZodDate.create = (params) => {
-    return new ZodDate({
-      checks: [],
-      coerce: params?.coerce || false,
-      typeName: ZodFirstPartyTypeKind.ZodDate,
-      ...processCreateParams(params)
-    });
-  };
-  ZodSymbol = class ZodSymbol extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.symbol) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.symbol,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodSymbol.create = (params) => {
-    return new ZodSymbol({
-      typeName: ZodFirstPartyTypeKind.ZodSymbol,
-      ...processCreateParams(params)
-    });
-  };
-  ZodUndefined = class ZodUndefined extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.undefined) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.undefined,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodUndefined.create = (params) => {
-    return new ZodUndefined({
-      typeName: ZodFirstPartyTypeKind.ZodUndefined,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNull = class ZodNull extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.null) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.null,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodNull.create = (params) => {
-    return new ZodNull({
-      typeName: ZodFirstPartyTypeKind.ZodNull,
-      ...processCreateParams(params)
-    });
-  };
-  ZodAny = class ZodAny extends ZodType {
-    constructor() {
-      super(...arguments);
-      this._any = true;
-    }
-    _parse(input) {
-      return OK(input.data);
-    }
-  };
-  ZodAny.create = (params) => {
-    return new ZodAny({
-      typeName: ZodFirstPartyTypeKind.ZodAny,
-      ...processCreateParams(params)
-    });
-  };
-  ZodUnknown = class ZodUnknown extends ZodType {
-    constructor() {
-      super(...arguments);
-      this._unknown = true;
-    }
-    _parse(input) {
-      return OK(input.data);
-    }
-  };
-  ZodUnknown.create = (params) => {
-    return new ZodUnknown({
-      typeName: ZodFirstPartyTypeKind.ZodUnknown,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNever = class ZodNever extends ZodType {
-    _parse(input) {
-      const ctx = this._getOrReturnCtx(input);
-      addIssueToContext(ctx, {
-        code: ZodIssueCode.invalid_type,
-        expected: ZodParsedType.never,
-        received: ctx.parsedType
-      });
-      return INVALID;
-    }
-  };
-  ZodNever.create = (params) => {
-    return new ZodNever({
-      typeName: ZodFirstPartyTypeKind.ZodNever,
-      ...processCreateParams(params)
-    });
-  };
-  ZodVoid = class ZodVoid extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.undefined) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.void,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-  };
-  ZodVoid.create = (params) => {
-    return new ZodVoid({
-      typeName: ZodFirstPartyTypeKind.ZodVoid,
-      ...processCreateParams(params)
-    });
-  };
-  ZodArray = class ZodArray extends ZodType {
-    _parse(input) {
-      const { ctx, status } = this._processInputParams(input);
-      const def = this._def;
-      if (ctx.parsedType !== ZodParsedType.array) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.array,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      if (def.exactLength !== null) {
-        const tooBig = ctx.data.length > def.exactLength.value;
-        const tooSmall = ctx.data.length < def.exactLength.value;
-        if (tooBig || tooSmall) {
-          addIssueToContext(ctx, {
-            code: tooBig ? ZodIssueCode.too_big : ZodIssueCode.too_small,
-            minimum: tooSmall ? def.exactLength.value : undefined,
-            maximum: tooBig ? def.exactLength.value : undefined,
-            type: "array",
-            inclusive: true,
-            exact: true,
-            message: def.exactLength.message
-          });
-          status.dirty();
-        }
-      }
-      if (def.minLength !== null) {
-        if (ctx.data.length < def.minLength.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_small,
-            minimum: def.minLength.value,
-            type: "array",
-            inclusive: true,
-            exact: false,
-            message: def.minLength.message
-          });
-          status.dirty();
-        }
-      }
-      if (def.maxLength !== null) {
-        if (ctx.data.length > def.maxLength.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_big,
-            maximum: def.maxLength.value,
-            type: "array",
-            inclusive: true,
-            exact: false,
-            message: def.maxLength.message
-          });
-          status.dirty();
-        }
-      }
-      if (ctx.common.async) {
-        return Promise.all([...ctx.data].map((item, i) => {
-          return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
-        })).then((result) => {
-          return ParseStatus.mergeArray(status, result);
-        });
-      }
-      const result = [...ctx.data].map((item, i) => {
-        return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
-      });
-      return ParseStatus.mergeArray(status, result);
-    }
-    get element() {
-      return this._def.type;
-    }
-    min(minLength, message) {
-      return new ZodArray({
-        ...this._def,
-        minLength: { value: minLength, message: errorUtil.toString(message) }
-      });
-    }
-    max(maxLength, message) {
-      return new ZodArray({
-        ...this._def,
-        maxLength: { value: maxLength, message: errorUtil.toString(message) }
-      });
-    }
-    length(len, message) {
-      return new ZodArray({
-        ...this._def,
-        exactLength: { value: len, message: errorUtil.toString(message) }
-      });
-    }
-    nonempty(message) {
-      return this.min(1, message);
-    }
-  };
-  ZodArray.create = (schema, params) => {
-    return new ZodArray({
-      type: schema,
-      minLength: null,
-      maxLength: null,
-      exactLength: null,
-      typeName: ZodFirstPartyTypeKind.ZodArray,
-      ...processCreateParams(params)
-    });
-  };
-  ZodObject = class ZodObject extends ZodType {
-    constructor() {
-      super(...arguments);
-      this._cached = null;
-      this.nonstrict = this.passthrough;
-      this.augment = this.extend;
-    }
-    _getCached() {
-      if (this._cached !== null)
-        return this._cached;
-      const shape = this._def.shape();
-      const keys = util.objectKeys(shape);
-      this._cached = { shape, keys };
-      return this._cached;
-    }
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.object) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.object,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const { status, ctx } = this._processInputParams(input);
-      const { shape, keys: shapeKeys } = this._getCached();
-      const extraKeys = [];
-      if (!(this._def.catchall instanceof ZodNever && this._def.unknownKeys === "strip")) {
-        for (const key in ctx.data) {
-          if (!shapeKeys.includes(key)) {
-            extraKeys.push(key);
-          }
-        }
-      }
-      const pairs = [];
-      for (const key of shapeKeys) {
-        const keyValidator = shape[key];
-        const value = ctx.data[key];
-        pairs.push({
-          key: { status: "valid", value: key },
-          value: keyValidator._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
-          alwaysSet: key in ctx.data
-        });
-      }
-      if (this._def.catchall instanceof ZodNever) {
-        const unknownKeys = this._def.unknownKeys;
-        if (unknownKeys === "passthrough") {
-          for (const key of extraKeys) {
-            pairs.push({
-              key: { status: "valid", value: key },
-              value: { status: "valid", value: ctx.data[key] }
-            });
-          }
-        } else if (unknownKeys === "strict") {
-          if (extraKeys.length > 0) {
-            addIssueToContext(ctx, {
-              code: ZodIssueCode.unrecognized_keys,
-              keys: extraKeys
-            });
-            status.dirty();
-          }
-        } else if (unknownKeys === "strip") {} else {
-          throw new Error(`Internal ZodObject error: invalid unknownKeys value.`);
-        }
-      } else {
-        const catchall = this._def.catchall;
-        for (const key of extraKeys) {
-          const value = ctx.data[key];
-          pairs.push({
-            key: { status: "valid", value: key },
-            value: catchall._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
-            alwaysSet: key in ctx.data
-          });
-        }
-      }
-      if (ctx.common.async) {
-        return Promise.resolve().then(async () => {
-          const syncPairs = [];
-          for (const pair of pairs) {
-            const key = await pair.key;
-            const value = await pair.value;
-            syncPairs.push({
-              key,
-              value,
-              alwaysSet: pair.alwaysSet
-            });
-          }
-          return syncPairs;
-        }).then((syncPairs) => {
-          return ParseStatus.mergeObjectSync(status, syncPairs);
-        });
-      } else {
-        return ParseStatus.mergeObjectSync(status, pairs);
-      }
-    }
-    get shape() {
-      return this._def.shape();
-    }
-    strict(message) {
-      errorUtil.errToObj;
-      return new ZodObject({
-        ...this._def,
-        unknownKeys: "strict",
-        ...message !== undefined ? {
-          errorMap: (issue, ctx) => {
-            const defaultError = this._def.errorMap?.(issue, ctx).message ?? ctx.defaultError;
-            if (issue.code === "unrecognized_keys")
-              return {
-                message: errorUtil.errToObj(message).message ?? defaultError
-              };
-            return {
-              message: defaultError
-            };
-          }
-        } : {}
-      });
-    }
-    strip() {
-      return new ZodObject({
-        ...this._def,
-        unknownKeys: "strip"
-      });
-    }
-    passthrough() {
-      return new ZodObject({
-        ...this._def,
-        unknownKeys: "passthrough"
-      });
-    }
-    extend(augmentation) {
-      return new ZodObject({
-        ...this._def,
-        shape: () => ({
-          ...this._def.shape(),
-          ...augmentation
-        })
-      });
-    }
-    merge(merging) {
-      const merged = new ZodObject({
-        unknownKeys: merging._def.unknownKeys,
-        catchall: merging._def.catchall,
-        shape: () => ({
-          ...this._def.shape(),
-          ...merging._def.shape()
-        }),
-        typeName: ZodFirstPartyTypeKind.ZodObject
-      });
-      return merged;
-    }
-    setKey(key, schema) {
-      return this.augment({ [key]: schema });
-    }
-    catchall(index) {
-      return new ZodObject({
-        ...this._def,
-        catchall: index
-      });
-    }
-    pick(mask) {
-      const shape = {};
-      for (const key of util.objectKeys(mask)) {
-        if (mask[key] && this.shape[key]) {
-          shape[key] = this.shape[key];
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => shape
-      });
-    }
-    omit(mask) {
-      const shape = {};
-      for (const key of util.objectKeys(this.shape)) {
-        if (!mask[key]) {
-          shape[key] = this.shape[key];
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => shape
-      });
-    }
-    deepPartial() {
-      return deepPartialify(this);
-    }
-    partial(mask) {
-      const newShape = {};
-      for (const key of util.objectKeys(this.shape)) {
-        const fieldSchema = this.shape[key];
-        if (mask && !mask[key]) {
-          newShape[key] = fieldSchema;
-        } else {
-          newShape[key] = fieldSchema.optional();
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => newShape
-      });
-    }
-    required(mask) {
-      const newShape = {};
-      for (const key of util.objectKeys(this.shape)) {
-        if (mask && !mask[key]) {
-          newShape[key] = this.shape[key];
-        } else {
-          const fieldSchema = this.shape[key];
-          let newField = fieldSchema;
-          while (newField instanceof ZodOptional) {
-            newField = newField._def.innerType;
-          }
-          newShape[key] = newField;
-        }
-      }
-      return new ZodObject({
-        ...this._def,
-        shape: () => newShape
-      });
-    }
-    keyof() {
-      return createZodEnum(util.objectKeys(this.shape));
-    }
-  };
-  ZodObject.create = (shape, params) => {
-    return new ZodObject({
-      shape: () => shape,
-      unknownKeys: "strip",
-      catchall: ZodNever.create(),
-      typeName: ZodFirstPartyTypeKind.ZodObject,
-      ...processCreateParams(params)
-    });
-  };
-  ZodObject.strictCreate = (shape, params) => {
-    return new ZodObject({
-      shape: () => shape,
-      unknownKeys: "strict",
-      catchall: ZodNever.create(),
-      typeName: ZodFirstPartyTypeKind.ZodObject,
-      ...processCreateParams(params)
-    });
-  };
-  ZodObject.lazycreate = (shape, params) => {
-    return new ZodObject({
-      shape,
-      unknownKeys: "strip",
-      catchall: ZodNever.create(),
-      typeName: ZodFirstPartyTypeKind.ZodObject,
-      ...processCreateParams(params)
-    });
-  };
-  ZodUnion = class ZodUnion extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const options = this._def.options;
-      function handleResults(results) {
-        for (const result of results) {
-          if (result.result.status === "valid") {
-            return result.result;
-          }
-        }
-        for (const result of results) {
-          if (result.result.status === "dirty") {
-            ctx.common.issues.push(...result.ctx.common.issues);
-            return result.result;
-          }
-        }
-        const unionErrors = results.map((result) => new ZodError(result.ctx.common.issues));
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_union,
-          unionErrors
-        });
-        return INVALID;
-      }
-      if (ctx.common.async) {
-        return Promise.all(options.map(async (option) => {
-          const childCtx = {
-            ...ctx,
-            common: {
-              ...ctx.common,
-              issues: []
-            },
-            parent: null
-          };
-          return {
-            result: await option._parseAsync({
-              data: ctx.data,
-              path: ctx.path,
-              parent: childCtx
-            }),
-            ctx: childCtx
-          };
-        })).then(handleResults);
-      } else {
-        let dirty = undefined;
-        const issues = [];
-        for (const option of options) {
-          const childCtx = {
-            ...ctx,
-            common: {
-              ...ctx.common,
-              issues: []
-            },
-            parent: null
-          };
-          const result = option._parseSync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: childCtx
-          });
-          if (result.status === "valid") {
-            return result;
-          } else if (result.status === "dirty" && !dirty) {
-            dirty = { result, ctx: childCtx };
-          }
-          if (childCtx.common.issues.length) {
-            issues.push(childCtx.common.issues);
-          }
-        }
-        if (dirty) {
-          ctx.common.issues.push(...dirty.ctx.common.issues);
-          return dirty.result;
-        }
-        const unionErrors = issues.map((issues) => new ZodError(issues));
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_union,
-          unionErrors
-        });
-        return INVALID;
-      }
-    }
-    get options() {
-      return this._def.options;
-    }
-  };
-  ZodUnion.create = (types, params) => {
-    return new ZodUnion({
-      options: types,
-      typeName: ZodFirstPartyTypeKind.ZodUnion,
-      ...processCreateParams(params)
-    });
-  };
-  ZodDiscriminatedUnion = class ZodDiscriminatedUnion extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.object) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.object,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const discriminator = this.discriminator;
-      const discriminatorValue = ctx.data[discriminator];
-      const option = this.optionsMap.get(discriminatorValue);
-      if (!option) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_union_discriminator,
-          options: Array.from(this.optionsMap.keys()),
-          path: [discriminator]
-        });
-        return INVALID;
-      }
-      if (ctx.common.async) {
-        return option._parseAsync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        });
-      } else {
-        return option._parseSync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        });
-      }
-    }
-    get discriminator() {
-      return this._def.discriminator;
-    }
-    get options() {
-      return this._def.options;
-    }
-    get optionsMap() {
-      return this._def.optionsMap;
-    }
-    static create(discriminator, options, params) {
-      const optionsMap = new Map;
-      for (const type of options) {
-        const discriminatorValues = getDiscriminator(type.shape[discriminator]);
-        if (!discriminatorValues.length) {
-          throw new Error(`A discriminator value for key \`${discriminator}\` could not be extracted from all schema options`);
-        }
-        for (const value of discriminatorValues) {
-          if (optionsMap.has(value)) {
-            throw new Error(`Discriminator property ${String(discriminator)} has duplicate value ${String(value)}`);
-          }
-          optionsMap.set(value, type);
-        }
-      }
-      return new ZodDiscriminatedUnion({
-        typeName: ZodFirstPartyTypeKind.ZodDiscriminatedUnion,
-        discriminator,
-        options,
-        optionsMap,
-        ...processCreateParams(params)
-      });
-    }
-  };
-  ZodIntersection = class ZodIntersection extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      const handleParsed = (parsedLeft, parsedRight) => {
-        if (isAborted(parsedLeft) || isAborted(parsedRight)) {
-          return INVALID;
-        }
-        const merged = mergeValues(parsedLeft.value, parsedRight.value);
-        if (!merged.valid) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.invalid_intersection_types
-          });
-          return INVALID;
-        }
-        if (isDirty(parsedLeft) || isDirty(parsedRight)) {
-          status.dirty();
-        }
-        return { status: status.value, value: merged.data };
-      };
-      if (ctx.common.async) {
-        return Promise.all([
-          this._def.left._parseAsync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          }),
-          this._def.right._parseAsync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          })
-        ]).then(([left, right]) => handleParsed(left, right));
-      } else {
-        return handleParsed(this._def.left._parseSync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        }), this._def.right._parseSync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        }));
-      }
-    }
-  };
-  ZodIntersection.create = (left, right, params) => {
-    return new ZodIntersection({
-      left,
-      right,
-      typeName: ZodFirstPartyTypeKind.ZodIntersection,
-      ...processCreateParams(params)
-    });
-  };
-  ZodTuple = class ZodTuple extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.array) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.array,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      if (ctx.data.length < this._def.items.length) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.too_small,
-          minimum: this._def.items.length,
-          inclusive: true,
-          exact: false,
-          type: "array"
-        });
-        return INVALID;
-      }
-      const rest = this._def.rest;
-      if (!rest && ctx.data.length > this._def.items.length) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.too_big,
-          maximum: this._def.items.length,
-          inclusive: true,
-          exact: false,
-          type: "array"
-        });
-        status.dirty();
-      }
-      const items = [...ctx.data].map((item, itemIndex) => {
-        const schema = this._def.items[itemIndex] || this._def.rest;
-        if (!schema)
-          return null;
-        return schema._parse(new ParseInputLazyPath(ctx, item, ctx.path, itemIndex));
-      }).filter((x) => !!x);
-      if (ctx.common.async) {
-        return Promise.all(items).then((results) => {
-          return ParseStatus.mergeArray(status, results);
-        });
-      } else {
-        return ParseStatus.mergeArray(status, items);
-      }
-    }
-    get items() {
-      return this._def.items;
-    }
-    rest(rest) {
-      return new ZodTuple({
-        ...this._def,
-        rest
-      });
-    }
-  };
-  ZodTuple.create = (schemas, params) => {
-    if (!Array.isArray(schemas)) {
-      throw new Error("You must pass an array of schemas to z.tuple([ ... ])");
-    }
-    return new ZodTuple({
-      items: schemas,
-      typeName: ZodFirstPartyTypeKind.ZodTuple,
-      rest: null,
-      ...processCreateParams(params)
-    });
-  };
-  ZodRecord = class ZodRecord extends ZodType {
-    get keySchema() {
-      return this._def.keyType;
-    }
-    get valueSchema() {
-      return this._def.valueType;
-    }
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.object) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.object,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const pairs = [];
-      const keyType = this._def.keyType;
-      const valueType = this._def.valueType;
-      for (const key in ctx.data) {
-        pairs.push({
-          key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, key)),
-          value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key], ctx.path, key)),
-          alwaysSet: key in ctx.data
-        });
-      }
-      if (ctx.common.async) {
-        return ParseStatus.mergeObjectAsync(status, pairs);
-      } else {
-        return ParseStatus.mergeObjectSync(status, pairs);
-      }
-    }
-    get element() {
-      return this._def.valueType;
-    }
-    static create(first, second, third) {
-      if (second instanceof ZodType) {
-        return new ZodRecord({
-          keyType: first,
-          valueType: second,
-          typeName: ZodFirstPartyTypeKind.ZodRecord,
-          ...processCreateParams(third)
-        });
-      }
-      return new ZodRecord({
-        keyType: ZodString.create(),
-        valueType: first,
-        typeName: ZodFirstPartyTypeKind.ZodRecord,
-        ...processCreateParams(second)
-      });
-    }
-  };
-  ZodMap = class ZodMap extends ZodType {
-    get keySchema() {
-      return this._def.keyType;
-    }
-    get valueSchema() {
-      return this._def.valueType;
-    }
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.map) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.map,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const keyType = this._def.keyType;
-      const valueType = this._def.valueType;
-      const pairs = [...ctx.data.entries()].map(([key, value], index) => {
-        return {
-          key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, [index, "key"])),
-          value: valueType._parse(new ParseInputLazyPath(ctx, value, ctx.path, [index, "value"]))
-        };
-      });
-      if (ctx.common.async) {
-        const finalMap = new Map;
-        return Promise.resolve().then(async () => {
-          for (const pair of pairs) {
-            const key = await pair.key;
-            const value = await pair.value;
-            if (key.status === "aborted" || value.status === "aborted") {
-              return INVALID;
-            }
-            if (key.status === "dirty" || value.status === "dirty") {
-              status.dirty();
-            }
-            finalMap.set(key.value, value.value);
-          }
-          return { status: status.value, value: finalMap };
-        });
-      } else {
-        const finalMap = new Map;
-        for (const pair of pairs) {
-          const key = pair.key;
-          const value = pair.value;
-          if (key.status === "aborted" || value.status === "aborted") {
-            return INVALID;
-          }
-          if (key.status === "dirty" || value.status === "dirty") {
-            status.dirty();
-          }
-          finalMap.set(key.value, value.value);
-        }
-        return { status: status.value, value: finalMap };
-      }
-    }
-  };
-  ZodMap.create = (keyType, valueType, params) => {
-    return new ZodMap({
-      valueType,
-      keyType,
-      typeName: ZodFirstPartyTypeKind.ZodMap,
-      ...processCreateParams(params)
-    });
-  };
-  ZodSet = class ZodSet extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.set) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.set,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const def = this._def;
-      if (def.minSize !== null) {
-        if (ctx.data.size < def.minSize.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_small,
-            minimum: def.minSize.value,
-            type: "set",
-            inclusive: true,
-            exact: false,
-            message: def.minSize.message
-          });
-          status.dirty();
-        }
-      }
-      if (def.maxSize !== null) {
-        if (ctx.data.size > def.maxSize.value) {
-          addIssueToContext(ctx, {
-            code: ZodIssueCode.too_big,
-            maximum: def.maxSize.value,
-            type: "set",
-            inclusive: true,
-            exact: false,
-            message: def.maxSize.message
-          });
-          status.dirty();
-        }
-      }
-      const valueType = this._def.valueType;
-      function finalizeSet(elements) {
-        const parsedSet = new Set;
-        for (const element of elements) {
-          if (element.status === "aborted")
-            return INVALID;
-          if (element.status === "dirty")
-            status.dirty();
-          parsedSet.add(element.value);
-        }
-        return { status: status.value, value: parsedSet };
-      }
-      const elements = [...ctx.data.values()].map((item, i) => valueType._parse(new ParseInputLazyPath(ctx, item, ctx.path, i)));
-      if (ctx.common.async) {
-        return Promise.all(elements).then((elements) => finalizeSet(elements));
-      } else {
-        return finalizeSet(elements);
-      }
-    }
-    min(minSize, message) {
-      return new ZodSet({
-        ...this._def,
-        minSize: { value: minSize, message: errorUtil.toString(message) }
-      });
-    }
-    max(maxSize, message) {
-      return new ZodSet({
-        ...this._def,
-        maxSize: { value: maxSize, message: errorUtil.toString(message) }
-      });
-    }
-    size(size, message) {
-      return this.min(size, message).max(size, message);
-    }
-    nonempty(message) {
-      return this.min(1, message);
-    }
-  };
-  ZodSet.create = (valueType, params) => {
-    return new ZodSet({
-      valueType,
-      minSize: null,
-      maxSize: null,
-      typeName: ZodFirstPartyTypeKind.ZodSet,
-      ...processCreateParams(params)
-    });
-  };
-  ZodFunction = class ZodFunction extends ZodType {
-    constructor() {
-      super(...arguments);
-      this.validate = this.implement;
-    }
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.function) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.function,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      function makeArgsIssue(args, error) {
-        return makeIssue({
-          data: args,
-          path: ctx.path,
-          errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
-          issueData: {
-            code: ZodIssueCode.invalid_arguments,
-            argumentsError: error
-          }
-        });
-      }
-      function makeReturnsIssue(returns, error) {
-        return makeIssue({
-          data: returns,
-          path: ctx.path,
-          errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
-          issueData: {
-            code: ZodIssueCode.invalid_return_type,
-            returnTypeError: error
-          }
-        });
-      }
-      const params = { errorMap: ctx.common.contextualErrorMap };
-      const fn = ctx.data;
-      if (this._def.returns instanceof ZodPromise) {
-        const me = this;
-        return OK(async function(...args) {
-          const error = new ZodError([]);
-          const parsedArgs = await me._def.args.parseAsync(args, params).catch((e) => {
-            error.addIssue(makeArgsIssue(args, e));
-            throw error;
-          });
-          const result = await Reflect.apply(fn, this, parsedArgs);
-          const parsedReturns = await me._def.returns._def.type.parseAsync(result, params).catch((e) => {
-            error.addIssue(makeReturnsIssue(result, e));
-            throw error;
-          });
-          return parsedReturns;
-        });
-      } else {
-        const me = this;
-        return OK(function(...args) {
-          const parsedArgs = me._def.args.safeParse(args, params);
-          if (!parsedArgs.success) {
-            throw new ZodError([makeArgsIssue(args, parsedArgs.error)]);
-          }
-          const result = Reflect.apply(fn, this, parsedArgs.data);
-          const parsedReturns = me._def.returns.safeParse(result, params);
-          if (!parsedReturns.success) {
-            throw new ZodError([makeReturnsIssue(result, parsedReturns.error)]);
-          }
-          return parsedReturns.data;
-        });
-      }
-    }
-    parameters() {
-      return this._def.args;
-    }
-    returnType() {
-      return this._def.returns;
-    }
-    args(...items) {
-      return new ZodFunction({
-        ...this._def,
-        args: ZodTuple.create(items).rest(ZodUnknown.create())
-      });
-    }
-    returns(returnType) {
-      return new ZodFunction({
-        ...this._def,
-        returns: returnType
-      });
-    }
-    implement(func) {
-      const validatedFunc = this.parse(func);
-      return validatedFunc;
-    }
-    strictImplement(func) {
-      const validatedFunc = this.parse(func);
-      return validatedFunc;
-    }
-    static create(args, returns, params) {
-      return new ZodFunction({
-        args: args ? args : ZodTuple.create([]).rest(ZodUnknown.create()),
-        returns: returns || ZodUnknown.create(),
-        typeName: ZodFirstPartyTypeKind.ZodFunction,
-        ...processCreateParams(params)
-      });
-    }
-  };
-  ZodLazy = class ZodLazy extends ZodType {
-    get schema() {
-      return this._def.getter();
-    }
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const lazySchema = this._def.getter();
-      return lazySchema._parse({ data: ctx.data, path: ctx.path, parent: ctx });
-    }
-  };
-  ZodLazy.create = (getter, params) => {
-    return new ZodLazy({
-      getter,
-      typeName: ZodFirstPartyTypeKind.ZodLazy,
-      ...processCreateParams(params)
-    });
-  };
-  ZodLiteral = class ZodLiteral extends ZodType {
-    _parse(input) {
-      if (input.data !== this._def.value) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          received: ctx.data,
-          code: ZodIssueCode.invalid_literal,
-          expected: this._def.value
-        });
-        return INVALID;
-      }
-      return { status: "valid", value: input.data };
-    }
-    get value() {
-      return this._def.value;
-    }
-  };
-  ZodLiteral.create = (value, params) => {
-    return new ZodLiteral({
-      value,
-      typeName: ZodFirstPartyTypeKind.ZodLiteral,
-      ...processCreateParams(params)
-    });
-  };
-  ZodEnum = class ZodEnum extends ZodType {
-    _parse(input) {
-      if (typeof input.data !== "string") {
-        const ctx = this._getOrReturnCtx(input);
-        const expectedValues = this._def.values;
-        addIssueToContext(ctx, {
-          expected: util.joinValues(expectedValues),
-          received: ctx.parsedType,
-          code: ZodIssueCode.invalid_type
-        });
-        return INVALID;
-      }
-      if (!this._cache) {
-        this._cache = new Set(this._def.values);
-      }
-      if (!this._cache.has(input.data)) {
-        const ctx = this._getOrReturnCtx(input);
-        const expectedValues = this._def.values;
-        addIssueToContext(ctx, {
-          received: ctx.data,
-          code: ZodIssueCode.invalid_enum_value,
-          options: expectedValues
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-    get options() {
-      return this._def.values;
-    }
-    get enum() {
-      const enumValues = {};
-      for (const val of this._def.values) {
-        enumValues[val] = val;
-      }
-      return enumValues;
-    }
-    get Values() {
-      const enumValues = {};
-      for (const val of this._def.values) {
-        enumValues[val] = val;
-      }
-      return enumValues;
-    }
-    get Enum() {
-      const enumValues = {};
-      for (const val of this._def.values) {
-        enumValues[val] = val;
-      }
-      return enumValues;
-    }
-    extract(values, newDef = this._def) {
-      return ZodEnum.create(values, {
-        ...this._def,
-        ...newDef
-      });
-    }
-    exclude(values, newDef = this._def) {
-      return ZodEnum.create(this.options.filter((opt) => !values.includes(opt)), {
-        ...this._def,
-        ...newDef
-      });
-    }
-  };
-  ZodEnum.create = createZodEnum;
-  ZodNativeEnum = class ZodNativeEnum extends ZodType {
-    _parse(input) {
-      const nativeEnumValues = util.getValidEnumValues(this._def.values);
-      const ctx = this._getOrReturnCtx(input);
-      if (ctx.parsedType !== ZodParsedType.string && ctx.parsedType !== ZodParsedType.number) {
-        const expectedValues = util.objectValues(nativeEnumValues);
-        addIssueToContext(ctx, {
-          expected: util.joinValues(expectedValues),
-          received: ctx.parsedType,
-          code: ZodIssueCode.invalid_type
-        });
-        return INVALID;
-      }
-      if (!this._cache) {
-        this._cache = new Set(util.getValidEnumValues(this._def.values));
-      }
-      if (!this._cache.has(input.data)) {
-        const expectedValues = util.objectValues(nativeEnumValues);
-        addIssueToContext(ctx, {
-          received: ctx.data,
-          code: ZodIssueCode.invalid_enum_value,
-          options: expectedValues
-        });
-        return INVALID;
-      }
-      return OK(input.data);
-    }
-    get enum() {
-      return this._def.values;
-    }
-  };
-  ZodNativeEnum.create = (values, params) => {
-    return new ZodNativeEnum({
-      values,
-      typeName: ZodFirstPartyTypeKind.ZodNativeEnum,
-      ...processCreateParams(params)
-    });
-  };
-  ZodPromise = class ZodPromise extends ZodType {
-    unwrap() {
-      return this._def.type;
-    }
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      if (ctx.parsedType !== ZodParsedType.promise && ctx.common.async === false) {
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.promise,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      const promisified = ctx.parsedType === ZodParsedType.promise ? ctx.data : Promise.resolve(ctx.data);
-      return OK(promisified.then((data) => {
-        return this._def.type.parseAsync(data, {
-          path: ctx.path,
-          errorMap: ctx.common.contextualErrorMap
-        });
-      }));
-    }
-  };
-  ZodPromise.create = (schema, params) => {
-    return new ZodPromise({
-      type: schema,
-      typeName: ZodFirstPartyTypeKind.ZodPromise,
-      ...processCreateParams(params)
-    });
-  };
-  ZodEffects = class ZodEffects extends ZodType {
-    innerType() {
-      return this._def.schema;
-    }
-    sourceType() {
-      return this._def.schema._def.typeName === ZodFirstPartyTypeKind.ZodEffects ? this._def.schema.sourceType() : this._def.schema;
-    }
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      const effect = this._def.effect || null;
-      const checkCtx = {
-        addIssue: (arg) => {
-          addIssueToContext(ctx, arg);
-          if (arg.fatal) {
-            status.abort();
-          } else {
-            status.dirty();
-          }
-        },
-        get path() {
-          return ctx.path;
-        }
-      };
-      checkCtx.addIssue = checkCtx.addIssue.bind(checkCtx);
-      if (effect.type === "preprocess") {
-        const processed = effect.transform(ctx.data, checkCtx);
-        if (ctx.common.async) {
-          return Promise.resolve(processed).then(async (processed) => {
-            if (status.value === "aborted")
-              return INVALID;
-            const result = await this._def.schema._parseAsync({
-              data: processed,
-              path: ctx.path,
-              parent: ctx
-            });
-            if (result.status === "aborted")
-              return INVALID;
-            if (result.status === "dirty")
-              return DIRTY(result.value);
-            if (status.value === "dirty")
-              return DIRTY(result.value);
-            return result;
-          });
-        } else {
-          if (status.value === "aborted")
-            return INVALID;
-          const result = this._def.schema._parseSync({
-            data: processed,
-            path: ctx.path,
-            parent: ctx
-          });
-          if (result.status === "aborted")
-            return INVALID;
-          if (result.status === "dirty")
-            return DIRTY(result.value);
-          if (status.value === "dirty")
-            return DIRTY(result.value);
-          return result;
-        }
-      }
-      if (effect.type === "refinement") {
-        const executeRefinement = (acc) => {
-          const result = effect.refinement(acc, checkCtx);
-          if (ctx.common.async) {
-            return Promise.resolve(result);
-          }
-          if (result instanceof Promise) {
-            throw new Error("Async refinement encountered during synchronous parse operation. Use .parseAsync instead.");
-          }
-          return acc;
-        };
-        if (ctx.common.async === false) {
-          const inner = this._def.schema._parseSync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          });
-          if (inner.status === "aborted")
-            return INVALID;
-          if (inner.status === "dirty")
-            status.dirty();
-          executeRefinement(inner.value);
-          return { status: status.value, value: inner.value };
-        } else {
-          return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((inner) => {
-            if (inner.status === "aborted")
-              return INVALID;
-            if (inner.status === "dirty")
-              status.dirty();
-            return executeRefinement(inner.value).then(() => {
-              return { status: status.value, value: inner.value };
-            });
-          });
-        }
-      }
-      if (effect.type === "transform") {
-        if (ctx.common.async === false) {
-          const base = this._def.schema._parseSync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          });
-          if (!isValid(base))
-            return INVALID;
-          const result = effect.transform(base.value, checkCtx);
-          if (result instanceof Promise) {
-            throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
-          }
-          return { status: status.value, value: result };
-        } else {
-          return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((base) => {
-            if (!isValid(base))
-              return INVALID;
-            return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
-              status: status.value,
-              value: result
-            }));
-          });
-        }
-      }
-      util.assertNever(effect);
-    }
-  };
-  ZodEffects.create = (schema, effect, params) => {
-    return new ZodEffects({
-      schema,
-      typeName: ZodFirstPartyTypeKind.ZodEffects,
-      effect,
-      ...processCreateParams(params)
-    });
-  };
-  ZodEffects.createWithPreprocess = (preprocess, schema, params) => {
-    return new ZodEffects({
-      schema,
-      effect: { type: "preprocess", transform: preprocess },
-      typeName: ZodFirstPartyTypeKind.ZodEffects,
-      ...processCreateParams(params)
-    });
-  };
-  ZodOptional = class ZodOptional extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType === ZodParsedType.undefined) {
-        return OK(undefined);
-      }
-      return this._def.innerType._parse(input);
-    }
-    unwrap() {
-      return this._def.innerType;
-    }
-  };
-  ZodOptional.create = (type, params) => {
-    return new ZodOptional({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodOptional,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNullable = class ZodNullable extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType === ZodParsedType.null) {
-        return OK(null);
-      }
-      return this._def.innerType._parse(input);
-    }
-    unwrap() {
-      return this._def.innerType;
-    }
-  };
-  ZodNullable.create = (type, params) => {
-    return new ZodNullable({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodNullable,
-      ...processCreateParams(params)
-    });
-  };
-  ZodDefault = class ZodDefault extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      let data = ctx.data;
-      if (ctx.parsedType === ZodParsedType.undefined) {
-        data = this._def.defaultValue();
-      }
-      return this._def.innerType._parse({
-        data,
-        path: ctx.path,
-        parent: ctx
-      });
-    }
-    removeDefault() {
-      return this._def.innerType;
-    }
-  };
-  ZodDefault.create = (type, params) => {
-    return new ZodDefault({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodDefault,
-      defaultValue: typeof params.default === "function" ? params.default : () => params.default,
-      ...processCreateParams(params)
-    });
-  };
-  ZodCatch = class ZodCatch extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const newCtx = {
-        ...ctx,
-        common: {
-          ...ctx.common,
-          issues: []
-        }
-      };
-      const result = this._def.innerType._parse({
-        data: newCtx.data,
-        path: newCtx.path,
-        parent: {
-          ...newCtx
-        }
-      });
-      if (isAsync(result)) {
-        return result.then((result) => {
-          return {
-            status: "valid",
-            value: result.status === "valid" ? result.value : this._def.catchValue({
-              get error() {
-                return new ZodError(newCtx.common.issues);
-              },
-              input: newCtx.data
-            })
-          };
-        });
-      } else {
-        return {
-          status: "valid",
-          value: result.status === "valid" ? result.value : this._def.catchValue({
-            get error() {
-              return new ZodError(newCtx.common.issues);
-            },
-            input: newCtx.data
-          })
-        };
-      }
-    }
-    removeCatch() {
-      return this._def.innerType;
-    }
-  };
-  ZodCatch.create = (type, params) => {
-    return new ZodCatch({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodCatch,
-      catchValue: typeof params.catch === "function" ? params.catch : () => params.catch,
-      ...processCreateParams(params)
-    });
-  };
-  ZodNaN = class ZodNaN extends ZodType {
-    _parse(input) {
-      const parsedType = this._getType(input);
-      if (parsedType !== ZodParsedType.nan) {
-        const ctx = this._getOrReturnCtx(input);
-        addIssueToContext(ctx, {
-          code: ZodIssueCode.invalid_type,
-          expected: ZodParsedType.nan,
-          received: ctx.parsedType
-        });
-        return INVALID;
-      }
-      return { status: "valid", value: input.data };
-    }
-  };
-  ZodNaN.create = (params) => {
-    return new ZodNaN({
-      typeName: ZodFirstPartyTypeKind.ZodNaN,
-      ...processCreateParams(params)
-    });
-  };
-  BRAND = Symbol("zod_brand");
-  ZodBranded = class ZodBranded extends ZodType {
-    _parse(input) {
-      const { ctx } = this._processInputParams(input);
-      const data = ctx.data;
-      return this._def.type._parse({
-        data,
-        path: ctx.path,
-        parent: ctx
-      });
-    }
-    unwrap() {
-      return this._def.type;
-    }
-  };
-  ZodPipeline = class ZodPipeline extends ZodType {
-    _parse(input) {
-      const { status, ctx } = this._processInputParams(input);
-      if (ctx.common.async) {
-        const handleAsync = async () => {
-          const inResult = await this._def.in._parseAsync({
-            data: ctx.data,
-            path: ctx.path,
-            parent: ctx
-          });
-          if (inResult.status === "aborted")
-            return INVALID;
-          if (inResult.status === "dirty") {
-            status.dirty();
-            return DIRTY(inResult.value);
-          } else {
-            return this._def.out._parseAsync({
-              data: inResult.value,
-              path: ctx.path,
-              parent: ctx
-            });
-          }
-        };
-        return handleAsync();
-      } else {
-        const inResult = this._def.in._parseSync({
-          data: ctx.data,
-          path: ctx.path,
-          parent: ctx
-        });
-        if (inResult.status === "aborted")
-          return INVALID;
-        if (inResult.status === "dirty") {
-          status.dirty();
-          return {
-            status: "dirty",
-            value: inResult.value
-          };
-        } else {
-          return this._def.out._parseSync({
-            data: inResult.value,
-            path: ctx.path,
-            parent: ctx
-          });
-        }
-      }
-    }
-    static create(a, b) {
-      return new ZodPipeline({
-        in: a,
-        out: b,
-        typeName: ZodFirstPartyTypeKind.ZodPipeline
-      });
-    }
-  };
-  ZodReadonly = class ZodReadonly extends ZodType {
-    _parse(input) {
-      const result = this._def.innerType._parse(input);
-      const freeze = (data) => {
-        if (isValid(data)) {
-          data.value = Object.freeze(data.value);
-        }
-        return data;
-      };
-      return isAsync(result) ? result.then((data) => freeze(data)) : freeze(result);
-    }
-    unwrap() {
-      return this._def.innerType;
-    }
-  };
-  ZodReadonly.create = (type, params) => {
-    return new ZodReadonly({
-      innerType: type,
-      typeName: ZodFirstPartyTypeKind.ZodReadonly,
-      ...processCreateParams(params)
-    });
-  };
-  late = {
-    object: ZodObject.lazycreate
-  };
-  (function(ZodFirstPartyTypeKind) {
-    ZodFirstPartyTypeKind["ZodString"] = "ZodString";
-    ZodFirstPartyTypeKind["ZodNumber"] = "ZodNumber";
-    ZodFirstPartyTypeKind["ZodNaN"] = "ZodNaN";
-    ZodFirstPartyTypeKind["ZodBigInt"] = "ZodBigInt";
-    ZodFirstPartyTypeKind["ZodBoolean"] = "ZodBoolean";
-    ZodFirstPartyTypeKind["ZodDate"] = "ZodDate";
-    ZodFirstPartyTypeKind["ZodSymbol"] = "ZodSymbol";
-    ZodFirstPartyTypeKind["ZodUndefined"] = "ZodUndefined";
-    ZodFirstPartyTypeKind["ZodNull"] = "ZodNull";
-    ZodFirstPartyTypeKind["ZodAny"] = "ZodAny";
-    ZodFirstPartyTypeKind["ZodUnknown"] = "ZodUnknown";
-    ZodFirstPartyTypeKind["ZodNever"] = "ZodNever";
-    ZodFirstPartyTypeKind["ZodVoid"] = "ZodVoid";
-    ZodFirstPartyTypeKind["ZodArray"] = "ZodArray";
-    ZodFirstPartyTypeKind["ZodObject"] = "ZodObject";
-    ZodFirstPartyTypeKind["ZodUnion"] = "ZodUnion";
-    ZodFirstPartyTypeKind["ZodDiscriminatedUnion"] = "ZodDiscriminatedUnion";
-    ZodFirstPartyTypeKind["ZodIntersection"] = "ZodIntersection";
-    ZodFirstPartyTypeKind["ZodTuple"] = "ZodTuple";
-    ZodFirstPartyTypeKind["ZodRecord"] = "ZodRecord";
-    ZodFirstPartyTypeKind["ZodMap"] = "ZodMap";
-    ZodFirstPartyTypeKind["ZodSet"] = "ZodSet";
-    ZodFirstPartyTypeKind["ZodFunction"] = "ZodFunction";
-    ZodFirstPartyTypeKind["ZodLazy"] = "ZodLazy";
-    ZodFirstPartyTypeKind["ZodLiteral"] = "ZodLiteral";
-    ZodFirstPartyTypeKind["ZodEnum"] = "ZodEnum";
-    ZodFirstPartyTypeKind["ZodEffects"] = "ZodEffects";
-    ZodFirstPartyTypeKind["ZodNativeEnum"] = "ZodNativeEnum";
-    ZodFirstPartyTypeKind["ZodOptional"] = "ZodOptional";
-    ZodFirstPartyTypeKind["ZodNullable"] = "ZodNullable";
-    ZodFirstPartyTypeKind["ZodDefault"] = "ZodDefault";
-    ZodFirstPartyTypeKind["ZodCatch"] = "ZodCatch";
-    ZodFirstPartyTypeKind["ZodPromise"] = "ZodPromise";
-    ZodFirstPartyTypeKind["ZodBranded"] = "ZodBranded";
-    ZodFirstPartyTypeKind["ZodPipeline"] = "ZodPipeline";
-    ZodFirstPartyTypeKind["ZodReadonly"] = "ZodReadonly";
-  })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
-  stringType = ZodString.create;
-  numberType = ZodNumber.create;
-  nanType = ZodNaN.create;
-  bigIntType = ZodBigInt.create;
-  booleanType = ZodBoolean.create;
-  dateType = ZodDate.create;
-  symbolType = ZodSymbol.create;
-  undefinedType = ZodUndefined.create;
-  nullType = ZodNull.create;
-  anyType = ZodAny.create;
-  unknownType = ZodUnknown.create;
-  neverType = ZodNever.create;
-  voidType = ZodVoid.create;
-  arrayType = ZodArray.create;
-  objectType = ZodObject.create;
-  strictObjectType = ZodObject.strictCreate;
-  unionType = ZodUnion.create;
-  discriminatedUnionType = ZodDiscriminatedUnion.create;
-  intersectionType = ZodIntersection.create;
-  tupleType = ZodTuple.create;
-  recordType = ZodRecord.create;
-  mapType = ZodMap.create;
-  setType = ZodSet.create;
-  functionType = ZodFunction.create;
-  lazyType = ZodLazy.create;
-  literalType = ZodLiteral.create;
-  enumType = ZodEnum.create;
-  nativeEnumType = ZodNativeEnum.create;
-  promiseType = ZodPromise.create;
-  effectsType = ZodEffects.create;
-  optionalType = ZodOptional.create;
-  nullableType = ZodNullable.create;
-  preprocessType = ZodEffects.createWithPreprocess;
-  pipelineType = ZodPipeline.create;
-});
-
-// node_modules/zod/v3/external.js
-var init_external = __esm(() => {
-  init_errors();
-  init_parseUtil();
-  init_typeAliases();
-  init_util();
-  init_types();
-  init_ZodError();
-});
-
-// node_modules/zod/index.js
-var init_zod = __esm(() => {
-  init_external();
-  init_external();
-});
-
-// src/core/cbs/catalog/schema.ts
-function isComplete(entry) {
-  if (entry.argShape === "UNCERTAIN")
-    return false;
-  if (entry.summary.trim().length === 0)
-    return false;
-  if (!entry.pure && entry.readsState.length === 0 && entry.writesState.length === 0)
-    return false;
-  return true;
-}
-var stateReadKindSchema, stateWriteKindSchema, macroCategorySchema, lumiverseCollisionSchema, macroCatalogEntrySchema, macroCatalogSchema;
-var init_schema = __esm(() => {
-  init_zod();
-  stateReadKindSchema = enumType([
-    "none",
-    "localVars",
-    "globalVars",
-    "chatState",
-    "characterFields",
-    "time",
-    "rng",
-    "messages"
-  ]);
-  stateWriteKindSchema = enumType([
-    "none",
-    "localVars",
-    "globalVars",
-    "chatState",
-    "messages"
-  ]);
-  macroCategorySchema = enumType([
-    "identity",
-    "character_fields",
-    "chat_context",
-    "time",
-    "variables",
-    "math",
-    "logic",
-    "arrays",
-    "strings",
-    "random",
-    "tokenize",
-    "display",
-    "escape_markup",
-    "control_flow",
-    "metadata",
-    "flow_control",
-    "other"
-  ]);
-  lumiverseCollisionSchema = objectType({
-    name: stringType(),
-    compatible: booleanType(),
-    notes: stringType()
-  });
-  macroCatalogEntrySchema = objectType({
-    name: stringType().min(1),
-    aliases: arrayType(stringType()),
-    category: macroCategorySchema,
-    argShape: stringType().min(1),
-    minArgs: numberType().int().min(0),
-    maxArgs: numberType().int().min(-1),
-    pure: booleanType(),
-    readsState: arrayType(stateReadKindSchema),
-    writesState: arrayType(stateWriteKindSchema),
-    lumiverseCollision: lumiverseCollisionSchema.nullable(),
-    risuFile: stringType(),
-    risuLine: numberType().int().min(1),
-    summary: stringType(),
-    notes: stringType()
-  });
-  macroCatalogSchema = arrayType(macroCatalogEntrySchema);
-});
-
-// src/core/cbs/catalog/loader.ts
-class CatalogIndex {
-  entriesByCanonical = new Map;
-  entriesByLookup = new Map;
-  entries;
-  constructor(entries) {
-    this.entries = entries;
-    for (const e of entries) {
-      const canonical = stripBlockMarker(e.name);
-      if (this.entriesByCanonical.has(canonical)) {
-        throw new Error(`catalog: duplicate canonical name "${canonical}"`);
-      }
-      this.entriesByCanonical.set(canonical, e);
-      const canonicalNorm = normalizeMacroName(canonical);
-      this.entriesByLookup.set(canonicalNorm, e);
-      for (const alias of e.aliases) {
-        const norm = normalizeMacroName(stripBlockMarker(alias));
-        if (!this.entriesByLookup.has(norm))
-          this.entriesByLookup.set(norm, e);
-      }
-    }
-  }
-  find(name) {
-    const norm = normalizeMacroName(stripBlockMarker(name));
-    return this.entriesByLookup.get(norm) ?? null;
-  }
-  delegatesToLumiverse(name) {
-    const e = this.find(name);
-    return !!e && !!e.lumiverseCollision && e.lumiverseCollision.compatible;
-  }
-  needsRename(name) {
-    const e = this.find(name);
-    return !!e && !!e.lumiverseCollision && !e.lumiverseCollision.compatible;
-  }
-  incompatibleNames() {
-    const names = [];
-    for (const e of this.entries) {
-      if (!e.lumiverseCollision || e.lumiverseCollision.compatible)
-        continue;
-      names.push(e.name);
-      if (e.aliases)
-        names.push(...e.aliases);
-    }
-    return names;
-  }
-  handlerEntries() {
-    return this.entries.filter((e) => !e.lumiverseCollision || !e.lumiverseCollision.compatible);
-  }
-  completeEntries() {
-    return this.entries.filter(isComplete);
-  }
-  skeletonEntries() {
-    return this.entries.filter((e) => !isComplete(e));
-  }
-}
-function stripBlockMarker(name) {
-  if (name.startsWith("#") || name.startsWith(":"))
-    return name.slice(1);
-  return name;
-}
-function parseCatalog(raw) {
-  return macroCatalogSchema.parse(raw);
-}
-var init_loader = __esm(() => {
-  init_schema();
-});
-
-// src/core/cbs/catalog/index.ts
-var init_catalog = __esm(() => {
-  init_schema();
-  init_loader();
-});
-// src/core/cbs/runtime/index.ts
-var init_runtime = () => {};
-
-// src/core/cbs/index.ts
-var init_cbs = __esm(() => {
-  init_catalog();
-  init_runtime();
-});
-
-// src/core/cbs/catalog/risu-macros.json
-var risu_macros_default;
-var init_risu_macros = __esm(() => {
-  risu_macros_default = [
-    {
-      name: "#each",
-      aliases: [
-        ":each"
-      ],
-      category: "control_flow",
-      argShape: "[::keep ]ARRAY as VAR + body",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1388,
-      summary: "Iterates over a JSON or §-delimited array, substituting {{slot::VAR}} inside the body per iteration.",
-      notes: "Known deviation: inner macros are not re-evaluated per iteration; remaining {{…}} in output appear literal."
-    },
-    {
-      name: "#code",
-      aliases: [
-        "#normalize"
-      ],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1486,
-      summary: "Normalizes a code body: trims, strips newlines and tabs, processes backslash escape sequences (\\n, \\r, \\t, \\uXXXX, \\x, etc).",
-      notes: "Often used to inline machine-generated JSON into a prompt."
-    },
-    {
-      name: "#ignore",
-      aliases: [],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1517,
-      summary: "Discards the block body and returns empty string. Inner macros are not evaluated.",
-      notes: "Typical use: disabling a section of a card without deleting it."
-    },
-    {
-      name: "#escape",
-      aliases: [],
-      category: "control_flow",
-      argShape: "[::keep] + body",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1514,
-      summary: "Replaces { } ( ) in the body with Private Use Area chars so they don't parse as macro/function syntax.",
-      notes: "Body is trimmed unless mode=keep. Inner macros are not evaluated (opaque block)."
-    },
-    {
-      name: "#if",
-      aliases: [],
-      category: "control_flow",
-      argShape: "cond + body",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1138,
-      summary: 'Conditional block. Returns body if condition is truthy ("true" or "1"), else empty (or {{:else}} branch if present).',
-      notes: "DEPRECATED. Use #when instead. Risu short-circuits body evaluation for the untaken branch; Lumiverse does not."
-    },
-    {
-      name: "#if_pure",
-      aliases: [],
-      category: "control_flow",
-      argShape: "cond + body",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1143,
-      summary: "Conditional block variant that preserves interior whitespace. DEPRECATED; use #when::keep::cond instead.",
-      notes: "DEPRECATED."
-    },
-    {
-      name: "#pure",
-      aliases: [],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1420,
-      summary: "Returns the block body as literal text without evaluating inner CBS macros.",
-      notes: "Body is trimmed. Inner macros are preserved verbatim (opaque block)."
-    },
-    {
-      name: "#puredisplay",
-      aliases: [
-        "pure_display",
-        "pure-display"
-      ],
-      category: "control_flow",
-      argShape: "body",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1722,
-      summary: "Returns the trimmed block body with {{ and }} backslash-escaped so downstream parsers leave them alone.",
-      notes: "Like #pure, but additionally escapes brace pairs to prevent any further macro parsing."
-    },
-    {
-      name: "#when",
-      aliases: [],
-      category: "control_flow",
-      argShape: "[op::]cond[::op::cond::…] + body",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "localVars",
-        "globalVars"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1150,
-      summary: "Conditional block with operator chain. Supports and/or/is/isnot/not/var/vis/visnot/toggle/tis/tisnot/>/</>=/<= plus whitespace modes keep and legacy.",
-      notes: "Known deviation: body eager-evaluates in Lumiverse regardless of condition; side effects in the untaken branch still fire."
-    },
-    {
-      name: "//",
-      aliases: [],
-      category: "other",
-      argShape: "TEXT",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2257,
-      summary: "Inline comment — always returns ''.",
-      notes: ""
-    },
-    {
-      name: ":else",
-      aliases: [],
-      category: "other",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2442,
-      summary: "Else statement for CBS. Must be used inside {{#when}}. if {{#when}} is multiline",
-      notes: ""
-    },
-    {
-      name: "?",
-      aliases: [],
-      category: "other",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2264,
-      summary: "Runs math operations on numbers. Supports +, -, *, /, %, ^ (exponentiation), % (",
-      notes: ""
-    },
-    {
-      name: "__",
-      aliases: [],
-      category: "other",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2271,
-      summary: "**INTERNAL FUNCTION - DO NOT USE**",
-      notes: ""
-    },
-    {
-      name: "abs",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "abs",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1128,
-      summary: "Returns the absolute value of a number.",
-      notes: ""
-    },
-    {
-      name: "addvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::DELTA",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: {
-        name: "addvar",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 810,
-      summary: "Adds DELTA to the current numeric value of NAME.",
-      notes: ""
-    },
-    {
-      name: "all",
-      aliases: [],
-      category: "other",
-      argShape: "ARR or F1::F2::…",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1667,
-      summary: "Returns '1' iff every value is the literal '1'. Accepts a JSON array or multiple args.",
-      notes: ""
-    },
-    {
-      name: "and",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "and",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 943,
-      summary: "Boolean AND: returns '1' iff both args are the literal '1'.",
-      notes: ""
-    },
-    {
-      name: "any",
-      aliases: [],
-      category: "other",
-      argShape: "ARR or F1::F2::…",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1680,
-      summary: "Returns '1' if any value is the literal '1'.",
-      notes: ""
-    },
-    {
-      name: "arrayassert",
-      aliases: [
-        "arrayassert"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::INDEX::VALUE",
-      minArgs: 3,
-      maxArgs: 3,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1280,
-      summary: "Sets arr[INDEX]=VALUE only if INDEX is out of bounds (extends the array).",
-      notes: ""
-    },
-    {
-      name: "arrayelement",
-      aliases: [
-        "arrayelement"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::INDEX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1178,
-      summary: "Returns arr[INDEX] (JSON-stringified if object). 'null' if OOB.",
-      notes: ""
-    },
-    {
-      name: "arraylength",
-      aliases: [
-        "arraylength"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1065,
-      summary: "Length of a JSON array.",
-      notes: ""
-    },
-    {
-      name: "arraypop",
-      aliases: [
-        "arraypop"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1247,
-      summary: "Removes and discards the last element.",
-      notes: ""
-    },
-    {
-      name: "arraypush",
-      aliases: [
-        "arraypush"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::ELEM",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1258,
-      summary: "Appends an element to the array.",
-      notes: ""
-    },
-    {
-      name: "arrayshift",
-      aliases: [
-        "arrayshift"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1236,
-      summary: "Removes and discards the first element; returns the modified JSON array.",
-      notes: ""
-    },
-    {
-      name: "arraysplice",
-      aliases: [
-        "arraysplice"
-      ],
-      category: "arrays",
-      argShape: "JSON_ARR::START::DELETE_COUNT::NEW_ELEM",
-      minArgs: 4,
-      maxArgs: 4,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1269,
-      summary: "Risu-style splice: (arr, start, deleteCount, newElement).",
-      notes: ""
-    },
-    {
-      name: "asset",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2282,
-      summary: "doc_only — stripped at prompt stage; rendered as character asset element at display.",
-      notes: "Shim returns '' at prompt stage. Display-time HTML injection belongs to a Lumiverse renderer extension."
-    },
-    {
-      name: "assetlist",
-      aliases: [],
-      category: "display",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1340,
-      summary: "JSON array of additional asset names. '' for group characters.",
-      notes: ""
-    },
-    {
-      name: "audio",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2296,
-      summary: "doc_only — audio asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "authornote",
-      aliases: [
-        "author_note"
-      ],
-      category: "logic",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 393,
-      summary: "Returns the author's note for the current chat.",
-      notes: ""
-    },
-    {
-      name: "average",
-      aliases: [],
-      category: "other",
-      argShape: "ARR or N1::N2::…",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1741,
-      summary: "Arithmetic mean. Returns NaN on empty input.",
-      notes: ""
-    },
-    {
-      name: "axmodel",
-      aliases: [],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 660,
-      summary: "Returns the id of the auxiliary model.",
-      notes: ""
-    },
-    {
-      name: "bg",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2303,
-      summary: "doc_only — background image NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "bgm",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2310,
-      summary: "doc_only — background music NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "bkspc",
-      aliases: [],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [
-        "chatState"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2179,
-      summary: "Risu rewinds the generated buffer by one word. No buffer in risu-compat — shim '' (deviation).",
-      notes: ""
-    },
-    {
-      name: "blank",
-      aliases: [
-        "none"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 435,
-      summary: "Returns an empty string.",
-      notes: ""
-    },
-    {
-      name: "bo",
-      aliases: [
-        "ddecbo",
-        "doubledisplayescapedcurlybracketopen"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1415,
-      summary: "Displays as {{ (two PUA sentinels).",
-      notes: ""
-    },
-    {
-      name: "br",
-      aliases: [
-        "newline"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 641,
-      summary: "Returns a literal newline character.",
-      notes: ""
-    },
-    {
-      name: "button",
-      aliases: [],
-      category: "other",
-      argShape: "LABEL::TRIGGER",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 869,
-      summary: 'HTML button with risu-trigger="TRIGGER" that fires the named manual trigger when clicked.',
-      notes: ""
-    },
-    {
-      name: "calc",
-      aliases: [],
-      category: "math",
-      argShape: "EXPR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars",
-        "globalVars"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "calc",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 801,
-      summary: "Evaluates a math expression. Supports +, -, *, /, ^, %, and comparisons. $var reads a local chat var; @var reads a global chat var.",
-      notes: ""
-    },
-    {
-      name: "capitalize",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "capitalize",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1092,
-      summary: "Uppercases only the first character of STR.",
-      notes: ""
-    },
-    {
-      name: "cbr",
-      aliases: [
-        "cnl",
-        "cnewline"
-      ],
-      category: "other",
-      argShape: "[N]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1386,
-      summary: "Emits literal '\\n' (backslash+n) without args. With N, repeats the raw macro payload, preserving its spelling.",
-      notes: "Risu uses String.repeat with counts below 1 clamped to 1; nonnumeric counts produce empty output."
-    },
-    {
-      name: "ceil",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "ceil",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1119,
-      summary: "Rounds toward positive infinity (ceil).",
-      notes: ""
-    },
-    {
-      name: "char",
-      aliases: [
-        "bot"
-      ],
-      category: "character_fields",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "char",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 146,
-      summary: "Returns the name or nickname of the current character/bot. In consistent charact",
-      notes: ""
-    },
-    {
-      name: "chardisplayasset",
-      aliases: [],
-      category: "character_fields",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1487,
-      summary: "JSON array of display assets filtered by prebuiltAssetExclude. Empty when prebuiltAssetCommand is off.",
-      notes: ""
-    },
-    {
-      name: "charhistory",
-      aliases: [
-        "charmessages",
-        "char_history"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 354,
-      summary: "JSON array of all assistant/character messages. role normalized to Risu's 'char'.",
-      notes: ""
-    },
-    {
-      name: "chatindex",
-      aliases: [
-        "chat_index"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 415,
-      summary: "Index of the current message being processed. Empty string outside a message context.",
-      notes: ""
-    },
-    {
-      name: "codeblock",
-      aliases: [],
-      category: "other",
-      argShape: "[LANG::]CODE",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2159,
-      summary: "Emits <pre><code>...</code></pre> or a highlight-ready placeholder when LANG is provided.",
-      notes: ""
-    },
-    {
-      name: "comment",
-      aliases: [],
-      category: "other",
-      argShape: "TEXT",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "comment",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2129,
-      summary: "Emits '' in model prompt; renders as a <div> on display. Our runtime never hits display mode, so always returns ''.",
-      notes: ""
-    },
-    {
-      name: "contains",
-      aliases: [],
-      category: "other",
-      argShape: "STR::NEEDLE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1001,
-      summary: "Returns '1' if STR contains NEEDLE anywhere.",
-      notes: ""
-    },
-    {
-      name: "crypt",
-      aliases: [
-        "crypto",
-        "caesar",
-        "encrypt",
-        "decrypt"
-      ],
-      category: "other",
-      argShape: "STR[::SHIFT]",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1973,
-      summary: "Caesar-style Unicode shift cipher. Default SHIFT = 32768 (self-inverting over 16-bit code points).",
-      notes: ""
-    },
-    {
-      name: "date",
-      aliases: [
-        "datetimeformat"
-      ],
-      category: "time",
-      argShape: "[FMT[::UNIX_MS]]",
-      minArgs: 0,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "date",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1563,
-      summary: "No args → YYYY-M-D. First arg = format string. Second arg = unix ms.",
-      notes: ""
-    },
-    {
-      name: "decbo",
-      aliases: [
-        "displayescapedcurlybracketopen"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1397,
-      summary: "Displays as { without re-parsing (PUA sentinel \\uE9B8).",
-      notes: ""
-    },
-    {
-      name: "declare",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2249,
-      summary: "Sets a __declared_NAME__ marker in the optional parser caller variable map.",
-      notes: "Current callers do not supply that map. Risu retains the literal macro when the map is absent; this parser leaves it unhandled."
-    },
-    {
-      name: "description",
-      aliases: [
-        "chardesc"
-      ],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "description",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 252,
-      summary: "Returns the description field of the current character. The text is processed th",
-      notes: ""
-    },
-    {
-      name: "dice",
-      aliases: [],
-      category: "random",
-      argShape: "NdS",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1826,
-      summary: "Dice roll via NdS notation. Both numbers required — returns NaN otherwise.",
-      notes: ""
-    },
-    {
-      name: "dictelement",
-      aliases: [
-        "dictelement",
-        "objectelement"
-      ],
-      category: "arrays",
-      argShape: "JSON_OBJ::KEY",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1188,
-      summary: "Returns dict[KEY] or 'null' if missing.",
-      notes: ""
-    },
-    {
-      name: "displayescapedanglebracketclose",
-      aliases: [
-        "deabc",
-        ">"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1460,
-      summary: "Displays as > (PUA \\uE9BD).",
-      notes: ""
-    },
-    {
-      name: "displayescapedanglebracketopen",
-      aliases: [
-        "deabo",
-        "<"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1451,
-      summary: "Displays as < (PUA \\uE9BC).",
-      notes: ""
-    },
-    {
-      name: "displayescapedbracketclose",
-      aliases: [
-        "debc",
-        ")"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1442,
-      summary: "Displays as ) (PUA \\uE9BB).",
-      notes: ""
-    },
-    {
-      name: "displayescapedbracketopen",
-      aliases: [
-        "debo",
-        "("
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1433,
-      summary: "Displays as ( (PUA \\uE9BA).",
-      notes: ""
-    },
-    {
-      name: "displayescapedcolon",
-      aliases: [
-        "dec",
-        ":"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1469,
-      summary: "Displays as : without being parsed as a CBS separator (PUA \\uE9BE).",
-      notes: ""
-    },
-    {
-      name: "displayescapedsemicolon",
-      aliases: [
-        ";"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1478,
-      summary: "Displays as ; (PUA \\uE9BF).",
-      notes: ""
-    },
-    {
-      name: "element",
-      aliases: [
-        "ele"
-      ],
-      category: "arrays",
-      argShape: "JSON::KEY1[::KEY2…]",
-      minArgs: 2,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1211,
-      summary: "Walks a JSON structure by successive keys/indices; returns 'null' if any step fails.",
-      notes: ""
-    },
-    {
-      name: "emotion",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2289,
-      summary: "doc_only — emotion image NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "emotionlist",
-      aliases: [],
-      category: "display",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1324,
-      summary: "JSON array of emotion image names for the current character.",
-      notes: ""
-    },
-    {
-      name: "endswith",
-      aliases: [],
-      category: "other",
-      argShape: "STR::SUFFIX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 992,
-      summary: "Returns '1' if STR ends with SUFFIX.",
-      notes: ""
-    },
-    {
-      name: "equal",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 889,
-      summary: "Returns '1' if A === B (string compare), else '0'.",
-      notes: ""
-    },
-    {
-      name: "erase",
-      aliases: [],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [
-        "chatState"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2211,
-      summary: "Risu rewinds the generated buffer by one sentence. Shim '' (deviation).",
-      notes: ""
-    },
-    {
-      name: "exampledialogue",
-      aliases: [
-        "examplemessage",
-        "example_dialogue"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 283,
-      summary: "Returns the example dialogue/message field of the current character.",
-      notes: ""
-    },
-    {
-      name: "file",
-      aliases: [],
-      category: "other",
-      argShape: "NAME::BASE64",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 970,
-      summary: "Decodes base64 file content to UTF-8 for inclusion in the model prompt. (Risu's display mode returns an HTML div; renderer-only — not ported.)",
-      notes: ""
-    },
-    {
-      name: "filter",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR::MODE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1639,
-      summary: "Filters a JSON array. MODE = 'all' (unique + non-empty), 'nonempty', or 'unique'.",
-      notes: ""
-    },
-    {
-      name: "firstmsgindex",
-      aliases: [
-        "firstmessageindex",
-        "first_msg_index"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 424,
-      summary: "Index of the selected first-message/alternate-greeting. Always '0' in our model.",
-      notes: ""
-    },
-    {
-      name: "fixnum",
-      aliases: [
-        "fixnum",
-        "fixnumber"
-      ],
-      category: "other",
-      argShape: "N::DIGITS",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1758,
-      summary: "Rounds N to DIGITS decimal places (via toFixed).",
-      notes: ""
-    },
-    {
-      name: "floor",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "floor",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1110,
-      summary: "Rounds toward negative infinity (floor).",
-      notes: ""
-    },
-    {
-      name: "fromhex",
-      aliases: [],
-      category: "escape_markup",
-      argShape: "HEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1845,
-      summary: "Converts a hex string to its decimal representation.",
-      notes: ""
-    },
-    {
-      name: "getglobalvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "globalVars"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 860,
-      summary: "Reads a global (cross-chat) variable.",
-      notes: ""
-    },
-    {
-      name: "getvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "getvar",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 792,
-      summary: "Reads a chat-scoped variable. Empty string if unset.",
-      notes: ""
-    },
-    {
-      name: "globalnote",
-      aliases: [
-        "globalnote",
-        "systemnote",
-        "ujb"
-      ],
-      category: "logic",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 383,
-      summary: "Returns the global note / system note / ujb appended to prompts.",
-      notes: ""
-    },
-    {
-      name: "greater",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "greater",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 907,
-      summary: "Returns '1' if Number(A) > Number(B).",
-      notes: ""
-    },
-    {
-      name: "greaterequal",
-      aliases: [
-        "greater_equal"
-      ],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 925,
-      summary: "Returns '1' if Number(A) >= Number(B).",
-      notes: ""
-    },
-    {
-      name: "hash",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1803,
-      summary: "Deterministic 7-digit hash of the input string.",
-      notes: ""
-    },
-    {
-      name: "hiddenkey",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2111,
-      summary: "Activates lorebook entries by keyword but emits nothing — returns the empty string.",
-      notes: ""
-    },
-    {
-      name: "history",
-      aliases: [
-        "messages"
-      ],
-      category: "chat_context",
-      argShape: "[role]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "messages",
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1511,
-      summary: "No args → full JSON history with first-greeting prepended. Arg 'role' → array of 'role: data' strings.",
-      notes: ""
-    },
-    {
-      name: "idleduration",
-      aliases: [
-        "idle_duration"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 604,
-      summary: "HH:MM:SS since the last message.",
-      notes: ""
-    },
-    {
-      name: "image",
-      aliases: [],
-      category: "display",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2331,
-      summary: "doc_only — image asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "img",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2338,
-      summary: "doc_only — unstyled image asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "inlay",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2352,
-      summary: "doc_only — unstyled inlay NAME (not sent to model). Stripped at prompt.",
-      notes: ""
-    },
-    {
-      name: "inlayed",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2359,
-      summary: "doc_only — styled inlay NAME (not sent to model). Stripped at prompt.",
-      notes: ""
-    },
-    {
-      name: "inlayeddata",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2366,
-      summary: "doc_only — styled inlay NAME (included in model request). Stripped at prompt in risu-compat.",
-      notes: "Risu's implementation DOES include this in the model prompt. Our shim drops it; enable only when a display-adapter is wired."
-    },
-    {
-      name: "iserror",
-      aliases: [],
-      category: "logic",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1937,
-      summary: "Returns '1' if STR begins with 'error:' (case-insensitive).",
-      notes: ""
-    },
-    {
-      name: "isfirstmsg",
-      aliases: [
-        "isfirstmsg",
-        "isfirstmessage"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 690,
-      summary: "Returns 1 if the current context is the first greeting message, 0 otherwise.",
-      notes: ""
-    },
-    {
-      name: "isodate",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 536,
-      summary: "Returns the current UTC date in YYYY-M-D format (unpadded).",
-      notes: ""
-    },
-    {
-      name: "isotime",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 526,
-      summary: "Returns the current UTC time in H:M:S format.",
-      notes: ""
-    },
-    {
-      name: "jb",
-      aliases: [
-        "jailbreak"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 373,
-      summary: "Returns the jailbreak prompt text.",
-      notes: ""
-    },
-    {
-      name: "jbtoggled",
-      aliases: [],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 702,
-      summary: "'1' iff the global jailbreak toggle is on.",
-      notes: ""
-    },
-    {
-      name: "join",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR::DELIM",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "join",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1028,
-      summary: "Joins a JSON array with DELIM.",
-      notes: ""
-    },
-    {
-      name: "lastmessage",
-      aliases: [],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "lastmessage",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 722,
-      summary: "Content of the most recent message in the chat (any role). '' if empty.",
-      notes: ""
-    },
-    {
-      name: "lastmessageid",
-      aliases: [
-        "lastmessageindex"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "lastmessageid",
-        compatible: false,
-        notes: "Risu: chat.message[].length - 1 (greeting excluded) → -1 on greeting-only. Lumi: messages.length - 1 (greeting included as msg 0) → 0 on greeting-only. Card-level literal comparisons like {{equal::lastmessageid::-1}} require the compatibility evaluator's Risu-frame handler."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 737,
-      summary: "Index of the last message (count-1) or '' if empty.",
-      notes: ""
-    },
-    {
-      name: "length",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "length",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1055,
-      summary: "Returns the character length of STR.",
-      notes: ""
-    },
-    {
-      name: "less",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 916,
-      summary: "Returns '1' if Number(A) < Number(B).",
-      notes: ""
-    },
-    {
-      name: "lessequal",
-      aliases: [
-        "less_equal"
-      ],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 934,
-      summary: "Returns '1' if Number(A) <= Number(B).",
-      notes: ""
-    },
-    {
-      name: "lorebook",
-      aliases: [
-        "worldinfo"
-      ],
-      category: "logic",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 317,
-      summary: "JSON array of all active lorebook entries (character + chat + module lore).",
-      notes: ""
-    },
-    {
-      name: "lower",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "lower",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1074,
-      summary: "Locale-aware lowercase.",
-      notes: ""
-    },
-    {
-      name: "mainprompt",
-      aliases: [
-        "systemprompt",
-        "main_prompt"
-      ],
-      category: "other",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 308,
-      summary: "Returns the system/main prompt for the current character.",
-      notes: ""
-    },
-    {
-      name: "makearray",
-      aliases: [
-        "array",
-        "a",
-        "makearray"
-      ],
-      category: "arrays",
-      argShape: "E1::E2::…",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1294,
-      summary: "Creates a JSON array from the given arguments.",
-      notes: ""
-    },
-    {
-      name: "makedict",
-      aliases: [
-        "dict",
-        "d",
-        "makedict",
-        "makeobject",
-        "object",
-        "o"
-      ],
-      category: "other",
-      argShape: "K1=V1[::K2=V2…]",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1303,
-      summary: "Creates a JSON object from key=value arguments, splitting each at its first equals sign.",
-      notes: "Arguments without an equals sign are ignored; later duplicate keys replace earlier values."
-    },
-    {
-      name: "max",
-      aliases: [],
-      category: "math",
-      argShape: "ARR or N1::N2::…",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "max",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1709,
-      summary: "Largest numeric value. Accepts a JSON array or multiple args.",
-      notes: ""
-    },
-    {
-      name: "maxcontext",
-      aliases: [],
-      category: "math",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 712,
-      summary: "Max context token limit for the active model, as a decimal string.",
-      notes: ""
-    },
-    {
-      name: "messagedate",
-      aliases: [
-        "message_date"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 469,
-      summary: "Local date the current message was sent.",
-      notes: ""
-    },
-    {
-      name: "messageidleduration",
-      aliases: [
-        "message_idle_duration"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 547,
-      summary: "HH:MM:SS between the current and previous user message.",
-      notes: ""
-    },
-    {
-      name: "messagetime",
-      aliases: [
-        "message_time"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 445,
-      summary: "Local time the current message was sent.",
-      notes: ""
-    },
-    {
-      name: "messageunixtimearray",
-      aliases: [
-        "message_unixtime_array"
-      ],
-      category: "chat_context",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 492,
-      summary: "JSON array of all message unix timestamps.",
-      notes: ""
-    },
-    {
-      name: "metadata",
-      aliases: [],
-      category: "other",
-      argShape: "KEY",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1863,
-      summary: "Host metadata. Supported: imateapot, mobile/local/node, risutype, modelname/modelshortname/modelinternalid, version, majorversion/majorver/major, maxcontext, language/locale/lang, browserlanguage/browserlocale/browserlang. Unsupported (still error): modelformat, modelprovider, modeltokenizer.",
-      notes: ""
-    },
-    {
-      name: "min",
-      aliases: [],
-      category: "math",
-      argShape: "ARR or N1::N2::…",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "min",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1693,
-      summary: "Smallest numeric value. Accepts a JSON array or multiple args; non-numeric values treated as 0.",
-      notes: ""
-    },
-    {
-      name: "model",
-      aliases: [],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "model",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 650,
-      summary: "Returns the id of the currently selected AI model.",
-      notes: ""
-    },
-    {
-      name: "moduleassetlist",
-      aliases: [
-        "module_assetlist"
-      ],
-      category: "display",
-      argShape: "NAMESPACE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1622,
-      summary: "JSON array of module asset names for NAMESPACE. Empty without module state.",
-      notes: ""
-    },
-    {
-      name: "moduleenabled",
-      aliases: [
-        "module_enabled"
-      ],
-      category: "other",
-      argShape: "NAMESPACE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1607,
-      summary: "Returns '1' if module NAMESPACE is loaded, else '0'. Our ctx has no module state — always '0'.",
-      notes: ""
-    },
-    {
-      name: "not",
-      aliases: [],
-      category: "logic",
-      argShape: "A",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "not",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 961,
-      summary: "Boolean NOT: '1' → '0'; any other value → '1'.",
-      notes: ""
-    },
-    {
-      name: "notequal",
-      aliases: [
-        "not_equal"
-      ],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 898,
-      summary: "Returns '1' if A !== B, else '0'.",
-      notes: ""
-    },
-    {
-      name: "objectassert",
-      aliases: [
-        "dictassert",
-        "object_assert"
-      ],
-      category: "other",
-      argShape: "JSON_OBJ::KEY::VALUE",
-      minArgs: 3,
-      maxArgs: 3,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1198,
-      summary: "Sets obj[KEY]=VALUE only if KEY is missing/falsy.",
-      notes: ""
-    },
-    {
-      name: "or",
-      aliases: [],
-      category: "logic",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 952,
-      summary: "Boolean OR: returns '1' if either arg is '1'.",
-      notes: ""
-    },
-    {
-      name: "path",
-      aliases: [
-        "raw"
-      ],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2345,
-      summary: "doc_only — asset URL lookup. Shim returns ''.",
-      notes: ""
-    },
-    {
-      name: "persona",
-      aliases: [
-        "userpersona"
-      ],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "persona",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 298,
-      summary: "Returns the user persona prompt text. The text is processed through the chat par",
-      notes: ""
-    },
-    {
-      name: "personality",
-      aliases: [
-        "charpersona"
-      ],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "personality",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 237,
-      summary: "Returns the personality field of the current character. The text is processed th",
-      notes: ""
-    },
-    {
-      name: "pick",
-      aliases: [],
-      category: "random",
-      argShape: "[ARR or E1::E2::…]",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "rng",
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2033,
-      summary: "Hash-deterministic pick seeded by message count + character name. Same inputs at same chat position return the same element.",
-      notes: ""
-    },
-    {
-      name: "position",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2497,
-      summary: "doc_only — @@position decorator marker. Shim returns ''.",
-      notes: ""
-    },
-    {
-      name: "pow",
-      aliases: [],
-      category: "math",
-      argShape: "BASE::EXP",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1169,
-      summary: "Returns BASE raised to EXP (Math.pow).",
-      notes: ""
-    },
-    {
-      name: "prefillsupported",
-      aliases: [
-        "prefill_supported",
-        "prefill"
-      ],
-      category: "logic",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1356,
-      summary: "'1' if the active model id starts with 'claude', else '0'.",
-      notes: ""
-    },
-    {
-      name: "previouscharchat",
-      aliases: [
-        "previouscharchat",
-        "lastcharmessage"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 194,
-      summary: "Last assistant message prior to currentMessageIndex; first-greeting fallback.",
-      notes: ""
-    },
-    {
-      name: "previouschatlog",
-      aliases: [
-        "previous_chat_log"
-      ],
-      category: "chat_context",
-      argShape: "INDEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1146,
-      summary: "Returns message[INDEX].content or 'Out of range' if invalid.",
-      notes: ""
-    },
-    {
-      name: "previoususerchat",
-      aliases: [
-        "previoususerchat",
-        "lastusermessage"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages",
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 213,
-      summary: "Last user message prior to currentMessageIndex. '' if currentMessageIndex=null.",
-      notes: ""
-    },
-    {
-      name: "randint",
-      aliases: [],
-      category: "logic",
-      argShape: "MIN::MAX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1812,
-      summary: "Uniform random integer in [MIN, MAX] inclusive.",
-      notes: ""
-    },
-    {
-      name: "random",
-      aliases: [],
-      category: "logic",
-      argShape: "[ARR or E1::E2::…]",
-      minArgs: 0,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "random",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2024,
-      summary: "No args → random [0,1). One array arg → picks a random element. Multiple args → picks one.",
-      notes: ""
-    },
-    {
-      name: "range",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1544,
-      summary: "Creates a range. [N] → [0..N-1]. [A,B] → [A..B-1]. [A,B,S] → step S.",
-      notes: ""
-    },
-    {
-      name: "remaind",
-      aliases: [],
-      category: "other",
-      argShape: "A::B",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1137,
-      summary: "Returns A mod B (JavaScript % operator).",
-      notes: ""
-    },
-    {
-      name: "replace",
-      aliases: [],
-      category: "strings",
-      argShape: "STR::NEEDLE::REPL",
-      minArgs: 3,
-      maxArgs: 3,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "replace",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1010,
-      summary: "Replaces all occurrences of NEEDLE in STR with REPL (case-sensitive, global).",
-      notes: ""
-    },
-    {
-      name: "return",
-      aliases: [],
-      category: "flow_control",
-      argShape: "VALUE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 778,
-      summary: "Risu sets __force_return__ to halt parsing and returns VALUE. Our port emits VALUE in place; known deviation.",
-      notes: ""
-    },
-    {
-      name: "reverse",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2120,
-      summary: "Reverses a string (code-point safe via spread/join).",
-      notes: ""
-    },
-    {
-      name: "risu",
-      aliases: [],
-      category: "other",
-      argShape: "[SIZE]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 878,
-      summary: "Embeds the RisuAI logo <img> at SIZE px (default 45).",
-      notes: ""
-    },
-    {
-      name: "role",
-      aliases: [],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 670,
-      summary: "Returns the role of the current message (user, char, system), or literal null when unknown.",
-      notes: ""
-    },
-    {
-      name: "roll",
-      aliases: [],
-      category: "random",
-      argShape: "[NdS|S]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "rng"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "roll",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2047,
-      summary: "Dice roll. 'XdY' syntax; default 1d6 when no arg. Returns NaN on invalid notation.",
-      notes: ""
-    },
-    {
-      name: "rollp",
-      aliases: [
-        "rollpick"
-      ],
-      category: "random",
-      argShape: "[NdS|S]",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "rng",
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2076,
-      summary: "Hash-deterministic dice roll. Same chat position returns the same outcome.",
-      notes: ""
-    },
-    {
-      name: "round",
-      aliases: [],
-      category: "math",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "round",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1101,
-      summary: "Rounds a decimal number to the nearest integer (half-up).",
-      notes: ""
-    },
-    {
-      name: "ruby",
-      aliases: [
-        "furigana"
-      ],
-      category: "other",
-      argShape: "BASE::READING",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2150,
-      summary: "Emits <ruby>...<rt>...</rt></ruby> furigana HTML.",
-      notes: ""
-    },
-    {
-      name: "scenario",
-      aliases: [],
-      category: "character_fields",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "characterFields"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "scenario",
-        compatible: true,
-        notes: "Both return the equivalent character field; semantics match."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 267,
-      summary: "Returns the scenario field of the current character. The text is processed throu",
-      notes: ""
-    },
-    {
-      name: "screenheight",
-      aliases: [
-        "screen_height"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1375,
-      summary: "Window height in pixels. No host introspection — always '0'.",
-      notes: ""
-    },
-    {
-      name: "screenwidth",
-      aliases: [
-        "screen_width"
-      ],
-      category: "other",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1366,
-      summary: "Window width in pixels. No host introspection in risu-compat — always '0' (known deviation).",
-      notes: ""
-    },
-    {
-      name: "setdefaultvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 842,
-      summary: "Sets NAME=VALUE only if NAME is currently unset or empty.",
-      notes: ""
-    },
-    {
-      name: "settempvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 765,
-      summary: "Sets a per-evaluation temporary variable.",
-      notes: ""
-    },
-    {
-      name: "setvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: {
-        name: "setvar",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 826,
-      summary: "Sets a chat-scoped variable.",
-      notes: ""
-    },
-    {
-      name: "slot",
-      aliases: [],
-      category: "other",
-      argShape: "VAR",
-      minArgs: 0,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2490,
-      summary: "Iteration/func slot reference. Resolved inside each/call block handlers via string substitution.",
-      notes: ""
-    },
-    {
-      name: "source",
-      aliases: [],
-      category: "other",
-      argShape: "user|char",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2373,
-      summary: "doc_only — avatar URL for 'user' or 'char'. Shim returns ''.",
-      notes: ""
-    },
-    {
-      name: "split",
-      aliases: [],
-      category: "other",
-      argShape: "STR::DELIM",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "split",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1019,
-      summary: "Splits STR by DELIM; returns a JSON array.",
-      notes: ""
-    },
-    {
-      name: "spread",
-      aliases: [],
-      category: "other",
-      argShape: "JSON_ARR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1037,
-      summary: "Joins a JSON array with '::' (CBS argument separator).",
-      notes: ""
-    },
-    {
-      name: "startswith",
-      aliases: [],
-      category: "other",
-      argShape: "STR::PREFIX",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 983,
-      summary: "Returns '1' if STR starts with PREFIX (case-sensitive).",
-      notes: ""
-    },
-    {
-      name: "sum",
-      aliases: [],
-      category: "math",
-      argShape: "ARR or N1::N2::…",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1725,
-      summary: "Sum of numeric values. Accepts a JSON array or multiple args.",
-      notes: ""
-    },
-    {
-      name: "tempvar",
-      aliases: [
-        "gettempvar"
-      ],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 753,
-      summary: "Reads a per-evaluation temporary variable.",
-      notes: "Risu stores temp vars in a `vars` dict that lives for a single parser pass. Our context implements them as the 'temp' scope of ctx.vars."
-    },
-    {
-      name: "tex",
-      aliases: [
-        "latex",
-        "katex"
-      ],
-      category: "other",
-      argShape: "EXPR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2141,
-      summary: "Wraps EXPR in $$...$$ for KaTeX rendering.",
-      notes: ""
-    },
-    {
-      name: "time",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "time",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 516,
-      summary: "Returns the current local time in H:M:S format (unpadded).",
-      notes: ""
-    },
-    {
-      name: "tohex",
-      aliases: [],
-      category: "escape_markup",
-      argShape: "N",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1854,
-      summary: "Converts a decimal number to a hex string.",
-      notes: ""
-    },
-    {
-      name: "tonumber",
-      aliases: [],
-      category: "other",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1158,
-      summary: "Extracts digits and decimal points from a string (drops everything else).",
-      notes: ""
-    },
-    {
-      name: "trigger_id",
-      aliases: [
-        "triggerid"
-      ],
-      category: "identity",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 184,
-      summary: "Returns the ID value from the risu-id attribute of the clicked element that trig",
-      notes: ""
-    },
-    {
-      name: "trim",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1046,
-      summary: "Removes leading and trailing whitespace.",
-      notes: ""
-    },
-    {
-      name: "u",
-      aliases: [
-        "unicodedecodefromhex"
-      ],
-      category: "other",
-      argShape: "HEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1785,
-      summary: "Returns the character for a hex Unicode code point.",
-      notes: ""
-    },
-    {
-      name: "ue",
-      aliases: [
-        "unicodeencodefromhex"
-      ],
-      category: "other",
-      argShape: "HEX",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1794,
-      summary: "Alias of {{u}}.",
-      notes: ""
-    },
-    {
-      name: "unicodedecode",
-      aliases: [
-        "unicode_decode"
-      ],
-      category: "escape_markup",
-      argShape: "CODE",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1776,
-      summary: "Converts a decimal Unicode code point to its character.",
-      notes: ""
-    },
-    {
-      name: "unicodeencode",
-      aliases: [
-        "unicode_encode"
-      ],
-      category: "escape_markup",
-      argShape: "STR[::INDEX]",
-      minArgs: 1,
-      maxArgs: 2,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1767,
-      summary: "Returns the Unicode code point of STR[INDEX] (default 0) as decimal.",
-      notes: ""
-    },
-    {
-      name: "unixtime",
-      aliases: [],
-      category: "time",
-      argShape: "no args",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "time"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 506,
-      summary: "Returns the current unix timestamp in seconds.",
-      notes: ""
-    },
-    {
-      name: "upper",
-      aliases: [],
-      category: "strings",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "upper",
-        compatible: false,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1083,
-      summary: "Locale-aware uppercase.",
-      notes: ""
-    },
-    {
-      name: "user",
-      aliases: [],
-      category: "identity",
-      argShape: "UNCERTAIN",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: {
-        name: "user",
-        compatible: true,
-        notes: ""
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 172,
-      summary: "Returns the current user\\",
-      notes: ""
-    },
-    {
-      name: "userhistory",
-      aliases: [
-        "usermessages",
-        "user_history"
-      ],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 336,
-      summary: "JSON array of all user messages with role='user'.",
-      notes: ""
-    },
-    {
-      name: "video",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2317,
-      summary: "doc_only — video asset NAME. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "video-img",
-      aliases: [],
-      category: "other",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 2324,
-      summary: "doc_only — video rendered as image. Stripped at prompt stage.",
-      notes: ""
-    },
-    {
-      name: "xor",
-      aliases: [
-        "xorencrypt",
-        "xorencode",
-        "xore"
-      ],
-      category: "logic",
-      argShape: "STR",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1947,
-      summary: "XOR-encrypts STR with 0xFF and base64-encodes the result.",
-      notes: ""
-    },
-    {
-      name: "xordecrypt",
-      aliases: [
-        "xordecode",
-        "xord"
-      ],
-      category: "logic",
-      argShape: "B64",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1960,
-      summary: "Inverse of {{xor}} — decodes base64 + XOR with 0xFF.",
-      notes: ""
-    },
-    {
-      name: "#func",
-      aliases: [
-        "#function"
-      ],
-      category: "control_flow",
-      argShape: "funcName arg0 arg1 ... + body",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "chatState"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1400,
-      summary: "Defines a named function. The body is stored and invoked later via {{call::funcName::…}}.",
-      notes: "Deviation: function table is Lumiscript-session scoped, not per-evaluation pass like Risu."
-    },
-    {
-      name: "call",
-      aliases: [],
-      category: "flow_control",
-      argShape: "funcName::arg0::arg1::…",
-      minArgs: 1,
-      maxArgs: -1,
-      pure: false,
-      readsState: [
-        "chatState"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1737,
-      summary: "Invokes a function previously defined by #func. Arguments are passed as additional :: tokens; referenced inside the function body as {{arg::0}}, {{arg::1}}, etc.",
-      notes: "Known deviation: inner macros in the function body are not re-evaluated after substitution."
-    },
-    {
-      name: "legacy",
-      aliases: [],
-      category: "control_flow",
-      argShape: `{#if cond
-content#} expression`,
-      minArgs: 1,
-      maxArgs: 1,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/parser/parser.svelte.ts",
-      risuLine: 1082,
-      summary: `Legacy {#if cond
-content#} form. Returns trimmed content if cond is not the empty string, 0, or -1.`,
-      notes: "Deprecated Risu form; preserved for compatibility."
-    },
-    {
-      name: "deletevar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/process/triggers.ts",
-      risuLine: 1,
-      summary: "Deletes a chat-scoped variable. Exposed via Risu's editCharVar trigger op — shim in risu-compat.",
-      notes: "Not a cbs.ts registerFunction; exists as a trigger effect in Risu. Added so triggers that compile into {{deletevar::X}} macro calls survive the discipline gate."
-    },
-    {
-      name: "flushvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: null,
-      risuFile: "src/ts/process/triggers.ts",
-      risuLine: 1,
-      summary: "Alias of deletevar. Name matches older Risu trigger-compiler output.",
-      notes: "Synthetic alias; see deletevar."
-    },
-    {
-      name: "getchatvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME",
-      minArgs: 1,
-      maxArgs: 1,
-      pure: false,
-      readsState: [
-        "localVars"
-      ],
-      writesState: [],
-      lumiverseCollision: {
-        name: "getchatvar",
-        compatible: false,
-        notes: "Lumiverse getchatvar uses a distinct chat scope; Risu only has one chat scope so our shim aliases to local."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 792,
-      summary: "Reads a chat-scoped variable. Aliased to getvar in Risu's single-chat-scope model.",
-      notes: "Synthetic; Risu has no separate chat-scope. Provided for parity with Lumiverse's getchatvar."
-    },
-    {
-      name: "setchatvar",
-      aliases: [],
-      category: "variables",
-      argShape: "NAME::VALUE",
-      minArgs: 2,
-      maxArgs: 2,
-      pure: false,
-      readsState: [],
-      writesState: [
-        "localVars"
-      ],
-      lumiverseCollision: {
-        name: "setchatvar",
-        compatible: false,
-        notes: "See getchatvar."
-      },
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 826,
-      summary: "Sets a chat-scoped variable. Aliased to setvar.",
-      notes: "Synthetic; see getchatvar."
-    },
-    {
-      name: "bc",
-      aliases: [
-        "ddecbc",
-        "doubledisplayescapedcurlybracketclose"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1424,
-      summary: "Displays as }} without being re-parsed (two PUA sentinels).",
-      notes: ""
-    },
-    {
-      name: "decbc",
-      aliases: [
-        "displayescapedcurlybracketclose"
-      ],
-      category: "escape_markup",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: true,
-      readsState: [],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1406,
-      summary: "Displays as } without being re-parsed (PUA \\uE9B9).",
-      notes: ""
-    },
-    {
-      name: "messagecount",
-      aliases: [],
-      category: "chat_context",
-      argShape: "(no args)",
-      minArgs: 0,
-      maxArgs: 0,
-      pure: false,
-      readsState: [
-        "messages"
-      ],
-      writesState: [],
-      lumiverseCollision: null,
-      risuFile: "src/ts/cbs.ts",
-      risuLine: 1,
-      summary: "Total number of messages in the chat as a string. Frequently synthesized in CBS templates.",
-      notes: "Not registered in Risu's cbs.ts as a named function; many cards use it via script."
-    }
-  ];
-});
-
-// src/interpreter/evaluator/builtins.ts
-function registerBuiltins(register) {
-  register("bot", (ctx) => ctx.identity.charName, false);
-  register("user", (ctx) => ctx.identity.userName, false);
-  register("char", (ctx) => ctx.identity.charName, false);
-  register("charname", (ctx) => ctx.identity.charName, false);
-  register("notchar", (ctx) => ctx.identity.userName, false);
-  register("nl", () => `
-`, false);
-  register("n", () => `
-`, false);
-  register("space", () => " ", false);
-  register("noop", () => "", false);
-  register("note", () => "", false);
-  register("uppercase", (_ctx, a) => (a[0] ?? "").toUpperCase(), false);
-  register("toupper", (_ctx, a) => (a[0] ?? "").toUpperCase(), false);
-  register("lowercase", (_ctx, a) => (a[0] ?? "").toLowerCase(), false);
-  register("tolower", (_ctx, a) => (a[0] ?? "").toLowerCase(), false);
-  register("charjailbreak", (ctx) => ctx.character.jailbreakPrompt ?? "", false);
-}
-
-// src/interpreter/evaluator/dispatch.ts
-function strip(name) {
-  return normalizeMacroName(name);
-}
-function registerInto(name, handler, scoped) {
-  const key = strip(name);
-  if (!key)
-    return;
-  if (!table.has(key)) {
-    table.set(key, { handler, scoped, name });
-  }
-}
-function init() {
-  if (initialised)
-    return;
-  initialised = true;
-  for (const reg of registry.entries()) {
-    registerInto(reg.name, reg.handler, reg.scoped);
-  }
-  try {
-    const catalog = new CatalogIndex(parseCatalog(risu_macros_default));
-    for (const entry of catalog.entries) {
-      if (!entry.aliases || entry.aliases.length === 0)
-        continue;
-      const canonicalKey = strip(entry.name);
-      const primary = table.get(canonicalKey);
-      if (!primary)
-        continue;
-      for (const alias of entry.aliases) {
-        if (typeof alias !== "string" || alias.length === 0)
-          continue;
-        registerInto(alias, primary.handler, primary.scoped);
-      }
-    }
-  } catch {}
-  registerBuiltins((name, handler, scoped) => {
-    registerInto(name, handler, scoped);
-  });
-}
-function lookup(name) {
-  if (!initialised)
-    init();
-  return table.get(strip(name)) ?? null;
-}
-var table, initialised = false;
-var init_dispatch = __esm(() => {
-  init_risu_compat();
-  init_cbs();
-  init_risu_macros();
-  table = new Map;
-});
-
-// src/interpreter/evaluator/scanner.ts
-function splitMacroArgs(payload) {
-  const colon = payload.indexOf(":");
-  let parts;
-  if (colon !== -1 && payload[colon + 1] === ":") {
-    parts = payload.split("::");
-  } else {
-    parts = payload.split(":");
-  }
-  return { name: parts[0] ?? "", args: parts.slice(1) };
-}
-function tryCalcShortcut(payload, ctx) {
-  if (!payload.startsWith("? "))
-    return null;
-  const expr = payload.substring(2);
-  const entry = lookup("calc");
-  if (!entry)
-    return null;
-  try {
-    return entry.handler(ctx, [expr], "calc::" + expr);
-  } catch {
-    return null;
-  }
-}
-function dispatchLeaf(payload, ctx, callStack) {
-  const calc = tryCalcShortcut(payload, ctx);
-  if (calc !== null)
-    return calc;
-  const { name, args } = splitMacroArgs(payload);
-  const resolved = ctx.resolveLeaf?.(name, args, payload);
-  if (resolved) {
-    return !resolved.terminal && resolved.text.includes("{{") && resolved.text !== `{{${payload}}}` ? evaluate(resolved.text, ctx, { callStack }) : resolved.text;
-  }
-  const entry = lookup(name);
-  if (!entry)
-    return null;
-  try {
-    const result = entry.handler(ctx, args, payload);
-    if (ctx.reparseMacroResults === true && typeof result === "string" && result.includes("{{") && result !== `{{${payload}}}`) {
-      return evaluate(result, ctx, { callStack });
-    }
-    return result;
-  } catch {
-    return null;
-  }
-}
-function rewindLastWord(root) {
-  if (!root)
-    return root;
-  const trimmed = root.trimEnd();
-  let trimPointer = trimmed.length - 1;
-  for (;trimPointer >= 0; trimPointer--) {
-    const char = trimmed[trimPointer];
-    if (trimPointer === 0 || char === " " || char === `
-` || char === "\t")
-      break;
-  }
-  if (trimPointer === -1)
-    trimPointer = 0;
-  return trimmed.substring(0, trimPointer).trimEnd();
-}
-function rewindLastSentence(root) {
-  if (!root)
-    return root;
-  const trimmed = root.trimEnd();
-  let trimPointer = trimmed.length - 1;
-  let sentenceEndFound = false;
-  for (;trimPointer >= 0; trimPointer--) {
-    const char = trimmed[trimPointer];
-    if (char === "." || char === "!" || char === "?" || char === `
-`) {
-      sentenceEndFound = true;
-      break;
-    }
-    if (trimPointer === 0)
-      break;
-  }
-  if (trimPointer === -1)
-    trimPointer = 0;
-  else if (sentenceEndFound)
-    trimPointer += 1;
-  return trimmed.substring(0, trimPointer).trimEnd();
-}
-function evaluate(template, ctx, opts = {}) {
-  const callStack = (opts.callStack ?? ctx.callStack ?? 0) + 1;
-  if (callStack > CALL_STACK_LIMIT) {
-    return "ERROR: Call stack limit reached";
-  }
-  const tempVars = {};
-  const innerCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx) ?? null), ctx, {
-    callStack,
-    tempVars
-  });
-  let da = template.replace(/<(user|char|bot)>/gi, "{{$1}}");
-  let pointer = 0;
-  const nested = [""];
-  const stackType = new Array(512).fill(0);
-  const pureModeNest = new Map;
-  const blockNestType = new Map;
-  const isPureMode = () => pureModeNest.size > 0;
-  while (pointer < da.length) {
-    const ch = da[pointer];
-    switch (ch) {
-      case "{": {
-        if (da[pointer + 1] !== "{" && da[pointer + 1] !== "#") {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        nested.unshift("");
-        stackType[nested.length] = 1;
-        break;
-      }
-      case "#": {
-        if (da[pointer + 1] !== "}" || nested.length === 1 || stackType[nested.length] !== 1) {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        const dat = nested.shift();
-        const mc = legacyBlockMatcher(dat);
-        nested[0] += mc ?? `{#${dat}#}`;
-        break;
-      }
-      case "}": {
-        if (da[pointer + 1] !== "}" || nested.length === 1 || stackType[nested.length] !== 1) {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        const dat = nested.shift();
-        if (dat.startsWith("#") || dat.startsWith(":")) {
-          if (isPureMode()) {
-            nested[0] += `{{${dat}}}`;
-            if (dat !== ":else") {
-              nested.unshift("");
-              stackType[nested.length] = 6;
-            }
-            break;
-          }
-          const matchResult = blockStartMatcher(dat, innerCtx);
-          if (matchResult.type === "nothing") {
-            nested[0] += `{{${dat}}}`;
-            break;
-          }
-          nested.unshift("");
-          stackType[nested.length] = 5;
-          blockNestType.set(nested.length, matchResult);
-          if (matchResult.type === "ignore" || matchResult.type === "pure" || matchResult.type === "each" || matchResult.type === "function" || matchResult.type === "pure-display" || matchResult.type === "escape") {
-            pureModeNest.set(nested.length, true);
-          }
-          break;
-        }
-        if (dat.startsWith("/") && !dat.startsWith("//")) {
-          if (stackType[nested.length] === 5) {
-            const blockType = blockNestType.get(nested.length);
-            if (blockType.type === "ignore" || blockType.type === "pure" || blockType.type === "each" || blockType.type === "function" || blockType.type === "pure-display" || blockType.type === "escape") {
-              pureModeNest.delete(nested.length);
-            }
-            blockNestType.delete(nested.length);
-            const body = nested.shift();
-            const matchResult = blockEndMatcher(body, blockType);
-            if (blockType.type === "each") {
-              const type2 = blockType.type2 ?? "";
-              const asIndex = type2.lastIndexOf(" as ");
-              let sub;
-              let array;
-              if (asIndex === -1) {
-                const subind = type2.lastIndexOf(" ");
-                if (subind === -1) {
-                  break;
-                }
-                sub = type2.substring(subind + 1);
-                array = parseArray(type2.substring(0, subind));
-              } else {
-                sub = type2.substring(asIndex + 4).trim();
-                array = parseArray(type2.substring(0, asIndex));
-              }
-              let added = "";
-              for (let i = 0;i < array.length; i++) {
-                const v = array[i];
-                const valueStr = typeof v === "string" ? v : JSON.stringify(v);
-                added += matchResult.replaceAll(`{{slot::${sub}}}`, valueStr);
-              }
-              const toInsert = blockType.mode === "keep" ? added : added.trim();
-              da = da.substring(0, pointer + 1) + toInsert + da.substring(pointer + 1);
-              break;
-            }
-            if (blockType.type === "function") {
-              const funcArg = blockType.funcArg ?? [];
-              innerCtx.functions.define(funcArg[0] ?? "", matchResult, funcArg.slice(1));
-              break;
-            }
-            if (blockType.type === "ignore") {
-              break;
-            }
-            if (blockType.type === "pure-display") {
-              nested[0] += matchResult.replaceAll("{{", "\\{\\{").replaceAll("}}", "\\}\\}");
-              break;
-            }
-            if (matchResult === "")
-              break;
-            nested[0] += matchResult;
-            break;
-          }
-          if (stackType[nested.length] === 6) {
-            const sft = nested.shift();
-            nested[0] += sft + `{{${dat}}}`;
-            break;
-          }
-        }
-        if (dat.startsWith("call::")) {
-          if (callStack > CALL_STACK_LIMIT) {
-            nested[0] += "ERROR: Call stack limit reached";
-            break;
-          }
-          const argData = dat.split("::").slice(1);
-          const funcName = argData[0] ?? "";
-          const func = innerCtx.functions.get(funcName);
-          if (func) {
-            let data = func.body;
-            for (let i = 0;i < argData.length; i++) {
-              data = data.replaceAll(`{{arg::${i}}}`, argData[i] ?? "");
-            }
-            nested[0] += evaluate(data, innerCtx, { callStack });
-            break;
-          }
-        }
-        const leafName = normalizeMacroName(splitMacroArgs(dat).name);
-        if (!isPureMode() && leafName === "bkspc") {
-          nested[0] = rewindLastWord(nested[0] ?? "");
-          break;
-        }
-        if (!isPureMode() && leafName === "erase") {
-          nested[0] = rewindLastSentence(nested[0] ?? "");
-          break;
-        }
-        const mc = isPureMode() ? null : dispatchLeaf(dat, innerCtx, callStack);
-        if (mc == null) {
-          nested[0] += `{{${dat}}}`;
-        } else {
-          nested[0] += mc;
-        }
-        if (tempVars.__force_return__)
-          return tempVars.__return__ ?? "null";
-        break;
-      }
-      default:
-        nested[0] += ch;
-    }
-    pointer++;
-  }
-  if (nested.length === 1) {
-    return nested[0];
-  }
-  let result = "";
-  while (nested.length > 1) {
-    const dat = (stackType[nested.length] === 1 ? "{{" : "<") + nested.shift();
-    result = dat + result;
-  }
-  return nested[0] + result;
-}
-var CALL_STACK_LIMIT = 20;
-var init_scanner = __esm(() => {
-  init_dispatch();
-  init_cbs();
-});
-
 // node:url
 var exports_url = {};
 function util_isString(arg) {
@@ -14483,7 +4945,7 @@ ${traceback}`;
   });
 });
 
-// src/display/_glue-wasm-b64.ts
+// src/interpreter/_glue-wasm-b64.ts
 var GLUE_WASM_DATA_URI = "data:application/wasm;base64,AGFzbQEAAAAB5wI2YAF/AX9gBH9/f38Bf2ADf39/AX9gAn9/AX9gAn9/AGADf39/AGABfwBgBH9/f38AYAV/f39/fwBgBX9/f39/AX9gAAF/YAV/fn5+fgBgAABgA39+fwF+YAF/AX5gAn9/AX5gA39/fgBgAXwBfGACfHwBfGAEf35+fwBgAAF8YAJ+fwBgAn98AGADf39+AX9gBn9/f39/fwF/YAJ/fwF8YAZ/f39/f38AYAd/f39/f39/AX9gAnx/AX9gA3x8fwF8YAJ8fwF8YAZ/fH9/f38Bf2AEf35/fwF/YAF/AXxgA39/fwF8YAN/f38BfmACf34AYAN/f3wBfGADf39+AX5gA398fwBgCX9/f39/f39/fwBgBH9/fn4AYAR/f35+AX5gBX9/f39/AX5gBH9/fn8AYAJ/fgF/YAJ+fgF+YAABfmADf35/AX9gAX4Bf2ACfn8Bf2AEfn5+fgF/YAN+fn4Bf2ACfn4BfAKcBRsDZW52BWFib3J0AAwDZW52Cmludm9rZV92aWkABQNlbnYIc3RyZnRpbWUAAQNlbnYGc3lzdGVtAAADZW52BGV4aXQABgNlbnYTZW1zY3JpcHRlbl9kYXRlX25vdwAUA2VudiBfZW1zY3JpcHRlbl9nZXRfbm93X2lzX21vbm90b25pYwAKA2VudhBfX3N5c2NhbGxfb3BlbmF0AAEDZW52EV9fc3lzY2FsbF9mY250bDY0AAIDZW52D19fc3lzY2FsbF9pb2N0bAACFndhc2lfc25hcHNob3RfcHJldmlldzEIZmRfd3JpdGUAARZ3YXNpX3NuYXBzaG90X3ByZXZpZXcxB2ZkX3JlYWQAARZ3YXNpX3NuYXBzaG90X3ByZXZpZXcxCGZkX2Nsb3NlAAADZW52Dl9fc3lzY2FsbF9kdXAzAAIWd2FzaV9zbmFwc2hvdF9wcmV2aWV3MRFlbnZpcm9uX3NpemVzX2dldAADFndhc2lfc25hcHNob3RfcHJldmlldzELZW52aXJvbl9nZXQAAxZ3YXNpX3NuYXBzaG90X3ByZXZpZXcxB2ZkX3NlZWsAIANlbnYKX21rdGltZV9qcwAOA2Vudg1fbG9jYWx0aW1lX2pzABUDZW52Cl9nbXRpbWVfanMAFQNlbnYSX19zeXNjYWxsX3VubGlua2F0AAIDZW52D19fc3lzY2FsbF9ybWRpcgAAA2VudhJfX3N5c2NhbGxfcmVuYW1lYXQAAQNlbnYUX19zeXNjYWxsX3JlYWRsaW5rYXQAAQNlbnYJX3R6c2V0X2pzAAUDZW52FmVtc2NyaXB0ZW5fcmVzaXplX2hlYXAAAANlbnYZX2Vtc2NyaXB0ZW5fdGhyb3dfbG9uZ2ptcAAMA5QFkgUMAwUDIQMABAQFBQQDAwMDAwMDAgQBAyIjAwIPAwMDAwYWJAIDAgUEBAADAwIXAxcCBQMCBAUEBRAEBwUQAwIIGAQJAQACAAMEBAQDBQUFAgICAggHAgMEBAMGBgICAgICBAIDAwQCAgEBAgUFBBklDwQmBQUEAgMFAgMCCQIDAg8CAgcHAQoBAAUFJwAFAAAAAAACAAAAAAACAAACAAIAAAAAAAAAAAAAAAAEAwkABQUIBAEEEAIFBAQFBQMEBAMFBAIEBQEEGigIBwcAAAACAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAHAAAAAgICAgIFAwcFAQUGBwUFAwUEAgICBgYIBAMFAQIFBQEEBAABAgQJBAUEAwQEAQACBQQEBAIFBAQDAAAEBgYABgQEAgUABAYAAAAAAAUABAAAAAAAAAIAAAACAAACAwAAAAAAAAAAAwQFAgYDBgAFAwAEAwApAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAbAQEJBgECAAAAAAAABwACAAkCAAAJKgMEAgUEAgUAAAAEAAAAAAAAAAACAAAGBgQFBgIEBQMBBAcHBAgEBAUHBAMABgYABAMDBAYGAwQCAwMAAAAAAQADAAAAAAIHAAAAAAAAAAAJAAArAwIABQAAAAAAAAAAAgcHAywAAy0DAwgOAAAEAAAAAAAABwICAgMICAkaARgFBAMAAAAAAAAAAAMDHAMICAIELgQAAgoRERIcHQovAAAAAAMSAA0CAgADAwIABAQEAh4wDgIBAAAUABECAhIxHgMDAQ0DAwMDAwAAAgMDAwALEwsOGR0GDAQJGwUABzIIHwQCAwAAAgAGAwsTMzQLBAEEFgQEEwsLCzUKBgAMCgoKBAUBcADGAQUHAQGAAoCAAgYYBH8BQcCSwgALfwFBAAt/AUEAC38BQQALB6gVpQEGbWVtb3J5AgARX193YXNtX2NhbGxfY3RvcnMAGw5sdWFfY2hlY2tzdGFjawAcCWx1YV94bW92ZQAdC2x1YV9hdHBhbmljAB4LbHVhX3ZlcnNpb24AHwxsdWFfYWJzaW5kZXgAIApsdWFfZ2V0dG9wACEKbHVhX3NldHRvcAAiDWx1YV9jbG9zZXNsb3QAIwpsdWFfcm90YXRlACQIbHVhX2NvcHkAJQ1sdWFfcHVzaHZhbHVlACYIbHVhX3R5cGUAJwxsdWFfdHlwZW5hbWUAKA9sdWFfaXNjZnVuY3Rpb24AKQ1sdWFfaXNpbnRlZ2VyACoMbHVhX2lzbnVtYmVyACsMbHVhX2lzc3RyaW5nACwObHVhX2lzdXNlcmRhdGEALQxsdWFfcmF3ZXF1YWwALglsdWFfYXJpdGgALwtsdWFfY29tcGFyZQAwEmx1YV9zdHJpbmd0b251bWJlcgAxDWx1YV90b251bWJlcngAMg5sdWFfdG9pbnRlZ2VyeAAzDWx1YV90b2Jvb2xlYW4ANA1sdWFfdG9sc3RyaW5nADUKbHVhX3Jhd2xlbgA2D2x1YV90b2NmdW5jdGlvbgA3Dmx1YV90b3VzZXJkYXRhADgMbHVhX3RvdGhyZWFkADkNbHVhX3RvcG9pbnRlcgA6C2x1YV9wdXNobmlsADsObHVhX3B1c2hudW1iZXIAPA9sdWFfcHVzaGludGVnZXIAPQ9sdWFfcHVzaGxzdHJpbmcAPg5sdWFfcHVzaHN0cmluZwA/EGx1YV9wdXNoY2Nsb3N1cmUAQQ9sdWFfcHVzaGJvb2xlYW4AQhVsdWFfcHVzaGxpZ2h0dXNlcmRhdGEAQw5sdWFfcHVzaHRocmVhZABEDWx1YV9nZXRnbG9iYWwARQxsdWFfZ2V0dGFibGUARgxsdWFfZ2V0ZmllbGQARwhsdWFfZ2V0aQBICmx1YV9yYXdnZXQASQtsdWFfcmF3Z2V0aQBKC2x1YV9yYXdnZXRwAEsPbHVhX2NyZWF0ZXRhYmxlAEwQbHVhX2dldG1ldGF0YWJsZQBNEWx1YV9nZXRpdXNlcnZhbHVlAE4NbHVhX3NldGdsb2JhbABPDGx1YV9zZXR0YWJsZQBRDGx1YV9zZXRmaWVsZABSCGx1YV9zZXRpAFMKbHVhX3Jhd3NldABUC2x1YV9yYXdzZXRwAFYLbHVhX3Jhd3NldGkAVxBsdWFfc2V0bWV0YXRhYmxlAFgRbHVhX3NldGl1c2VydmFsdWUAWQlsdWFfY2FsbGsAWgpsdWFfcGNhbGxrAFsIbHVhX2xvYWQAXQhsdWFfZHVtcABeCmx1YV9zdGF0dXMAXwlsdWFfZXJyb3IAYQhsdWFfbmV4dABiC2x1YV90b2Nsb3NlAGMKbHVhX2NvbmNhdABkB2x1YV9sZW4AZQ1sdWFfZ2V0YWxsb2NmAGYNbHVhX3NldGFsbG9jZgBnDGx1YV9zZXR3YXJuZgBoC2x1YV93YXJuaW5nAGkRbHVhX25ld3VzZXJkYXRhdXYAag5sdWFfZ2V0dXB2YWx1ZQBrDmx1YV9zZXR1cHZhbHVlAGwNbHVhX3VwdmFsdWVpZABtD2x1YV91cHZhbHVlam9pbgBuGV9faW5kaXJlY3RfZnVuY3Rpb25fdGFibGUBAA5sdWFMX3RyYWNlYmFjawBvDGx1YV9nZXRzdGFjawCJAgtsdWFfZ2V0aW5mbwCMAg1sdWFMX2J1ZmZpbml0AHIObHVhTF9hZGRzdHJpbmcAcxFsdWFMX3ByZXBidWZmc2l6ZQB0DWx1YUxfYWRkdmFsdWUAdQ9sdWFMX3B1c2hyZXN1bHQAdg1sdWFMX2FyZ2Vycm9yAHcObHVhTF90eXBlZXJyb3IAehFsdWFMX2dldG1ldGFmaWVsZAB7Cmx1YUxfd2hlcmUAfA9sdWFMX2ZpbGVyZXN1bHQAfRBfX2Vycm5vX2xvY2F0aW9uAMIED2x1YUxfZXhlY3Jlc3VsdAB+EWx1YUxfbmV3bWV0YXRhYmxlAH8RbHVhTF9zZXRtZXRhdGFibGUAgAEObHVhTF90ZXN0dWRhdGEAgQEPbHVhTF9jaGVja3VkYXRhAIIBD2x1YUxfb3B0bHN0cmluZwCEARFsdWFMX2NoZWNrbHN0cmluZwCFAQ9sdWFMX2NoZWNrc3RhY2sAhgEObHVhTF9jaGVja3R5cGUAhwENbHVhTF9jaGVja2FueQCIARBsdWFMX2NoZWNrbnVtYmVyAIkBDmx1YUxfb3B0bnVtYmVyAIoBEWx1YUxfY2hlY2tpbnRlZ2VyAIsBD2x1YUxfb3B0aW50ZWdlcgCNAQ1sdWFMX3NldGZ1bmNzAI4BD2x1YUxfYWRkbHN0cmluZwCPARNsdWFMX3B1c2hyZXN1bHRzaXplAJABEWx1YUxfYnVmZmluaXRzaXplAJEBCGx1YUxfcmVmAJIBCmx1YUxfdW5yZWYAkwEObHVhTF9sb2FkZmlsZXgAlAEQbHVhTF9sb2FkYnVmZmVyeACXAQ9sdWFMX2xvYWRzdHJpbmcAmQENbHVhTF9jYWxsbWV0YQCaAQhsdWFMX2xlbgCbAQ5sdWFMX3RvbHN0cmluZwCcARBsdWFMX2dldHN1YnRhYmxlAJ0BDWx1YUxfcmVxdWlyZWYAngEMbHVhTF9hZGRnc3ViAJ8BCWx1YUxfZ3N1YgCgAQ1sdWFMX25ld3N0YXRlAKEBDGx1YV9uZXdzdGF0ZQDdAwRmcmVlAJQFB3JlYWxsb2MAlQUGZmZsdXNoAMsEEmx1YUxfY2hlY2t2ZXJzaW9uXwCmAQxsdWFvcGVuX2Jhc2UAqQERbHVhb3Blbl9jb3JvdXRpbmUA5wENbHVhX25ld3RocmVhZADaAwpsdWFfeWllbGRrAKwCD2x1YV9pc3lpZWxkYWJsZQCrAg9sdWFfcmVzZXR0aHJlYWQA3AMKbHVhX3Jlc3VtZQCoAg1sdWFvcGVuX2RlYnVnAPIBD2x1YV9nZXRob29rbWFzawCHAgtsdWFfZ2V0aG9vawCGAhBsdWFfZ2V0aG9va2NvdW50AIgCDGx1YV9nZXRsb2NhbACKAgtsdWFfc2V0aG9vawCFAgxsdWFfc2V0bG9jYWwAiwISbHVhX3NldGNzdGFja2xpbWl0ANYDBm1hbGxvYwCTBQ1sdWFMX29wZW5saWJzAM8CD2x1YW9wZW5fcGFja2FnZQCcAw1sdWFvcGVuX3RhYmxlAJcECmx1YW9wZW5faW8A0AIKbHVhb3Blbl9vcwCzAw5sdWFvcGVuX3N0cmluZwDmAwxsdWFvcGVuX21hdGgA/AIMbHVhb3Blbl91dGY4AK4ECWx1YV9jbG9zZQDgAwhzZXRUaHJldwCbBRVlbXNjcmlwdGVuX3N0YWNrX2luaXQAqQUZZW1zY3JpcHRlbl9zdGFja19nZXRfZnJlZQCqBRllbXNjcmlwdGVuX3N0YWNrX2dldF9iYXNlAKsFGGVtc2NyaXB0ZW5fc3RhY2tfZ2V0X2VuZACsBQlzdGFja1NhdmUApgUMc3RhY2tSZXN0b3JlAKcFCnN0YWNrQWxsb2MAqAUcZW1zY3JpcHRlbl9zdGFja19nZXRfY3VycmVudACmBQmQAwEAQQELxQFclgGYAaIBowGkAaUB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AQJAIAAoAggiAygCCCIGIAAoAhhrIgQgBEEfdSIFcyAFa0H/AE0EQCAAIAAsADUiBUEBajoANSAFQQBODQELIAIgAygCNCACKAJEIAAoAiQgAkEkakEIQf////8BQb0REJUDIgM2AkQgAyAAKAIkIgRBA3RqIgMgATYCACAAIARBAWo2AiQgAyAGNgIEIABBAToANSAAKAIIIQNBgH8hBAsgAiADKAI0IAIoAkAgASACQRhqQQFB/////wdB0xEQlQMiAjYCQCABIAJqIAQ6AAAgACAGNgIYIAAoAhBBAWsLGwAgACACQQd0IAFyIANBEHRyIARBGHRyEMcBCw0AIABBuP7//wcQxwELKwAgACACQRB0QYCABGogAUEHdEHIAEHGACACQQFGG0HHACACG3JyEMcBGgsQACAAIAEgAkH/ASACEMwBC9ICAQd/AkACQAJAIAFBf0YNACADQQd0QYD/AXEhCSAAKAIAKAI0IQogA0H/AUYhCwNAIAogAUECdGoiCCgCACEGAkAgAUEASgRAIAhBBGsiBygCACIFQf8AcUHw1QBqLQAAQRBxDQELIAYhBSAIIQcLAkAgBUH/AHFBwwBGBEAgBwJ/AkAgCw0AIAVBEHZB/wFxIANGDQAgBUH/gH5xIAlyDAELIAVBgIACcSAFQQl2QYD/AXFyQcIAcgs2AgAgAUF/cyACaiIFQf///wdqQYCAgBBPDQQgCCgCACEHDAELIAYhByABQX9zIARqIgVB////B2pBgICAEE8NBAsgCCAHQf8AcSAFQQd0ckGA////B2o2AgAgBkEHdkH///8HayIGQX9GDQEgASAGakEBaiIBQX9HDQALCw8LIAAoAghBnyEQ8AIACyAAKAIIQZ8hEPACAAseAQF/IAAgACgCECICNgIUIAAgASACQf8BIAIQzAELFQAgACACQQd0IAFyIANBD3RyEMcBC0IBAX8CQCAALQA0IAFqIgEgACgCACICLQAISgRAIAFB/wFODQEgAiABOgAICyAAIAE6ADQPCyAAKAIIQfkOEPACAAuZAQECfyMAQRBrIgMkAAJAIAJCgYAEfUKAgHhaBEAgACACp0EPdEGAgP7/B2ogAUEHdHJBAXIQxwEaDAELIANBAzoACCADIAI3AwAgAUEHdCEBIAAgAyADENEBIgRB//8HTARAIAAgASAEQQ90ckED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QCACIgAoAgAiAiABRw0ACyAAIAEoAgA2AgAgASADKAJgNgIAIAMgATYCYCABIAEtAAVBwAByOgAFCwuDCgEEfwJAAkACQAJAAkACQAJAAkACQAJAAkAgAS0ABEEEaw4jBwQCBgUBAAkJCQkJCQkJCQgJCQkJCQkJCQkJCQkJCQkJCQMJCyAAKAIQIgMoAgQgASgCNCABKAIUQQJ0IgJBACADKAIAEQEAGiADIAMoAgwgAms2AgwgACgCECIDKAIEIAEoAjggASgCHEECdCICQQAgAygCABEBABogAyADKAIMIAJrNgIMIAAoAhAiAygCBCABKAIwIAEoAhBBBHQiAkEAIAMoAgARAQAaIAMgAygCDCACazYCDCAAKAIQIgMoAgQgASgCQCABKAIYIgJBACADKAIAEQEAGiADIAMoAgwgAms2AgwgACgCECIDKAIEIAEoAkQgASgCJEEDdCICQQAgAygCABEBABogAyADKAIMIAJrNgIMIAAoAhAiAygCBCABKAJIIAEoAiBBDGwiAkEAIAMoAgARAQAaIAMgAygCDCACazYCDCAAKAIQIgMoAgQgASgCPCABKAIMQQN0IgJBACADKAIAEQEAGiADIAMoAgwgAms2AgwgACgCECIAKAIEIAFB1ABBACAAKAIAEQEAGiAAIAAoAgxB1ABrNgIMDwsgASgCCCABQRBqRwRAIAEoAhQgASgCECICNgIAIAIEQCACIAEoAhQ2AhQLCyAAKAIQIgAoAgQgAUEgQQAgACgCABEBABogACAAKAIMQSBrNgIMDwsgACgCECICKAIEIAEgAS0ABkECdEEQaiIAQQAgAigCABEBABoMBwsgACgCECICKAIEIAEgAS0ABkEEdEEQaiIAQQAgAigCABEBABoMBgsgASgCFARAIAAoAhAiAygCBCABKAIQQRggAS0AB3QiAkEAIAMoAgARAQAaIAMgAygCDCACazYCDAsgASgCDCEEIAEoAgghAwJAIAEsAAZBAE4NACADaUECSQ0AIANBAXYgA3IiAkECdiACciICQQR2IAJyIgJBCHYgAnIiAkEQdiACckEBaiEDCyAAKAIQIgUoAgQgBCADQQR0IgJBACAFKAIAEQEAGiAFIAUoAgwgAms2AgwgACgCECIAKAIEIAFBIEEAIAAoAgARAQAaIAAgACgCDEEgazYCDA8LIAAgASABKAIcELUCIAEoAhwiBARAIAEgAUE0ajYCFCABQUBrIgIoAgAhACACQQA2AgAgAARAA0AgACgCDCABKAIQIgQoAgQgAEEkQQAgBCgCABEBABogBCAEKAIMQSRrNgIMIAEgAS8BCEEBazsBCCIADQALIAEoAhwhBAsgASgCECICKAIEIAQgASgCGCAEa0HQAGoiAEEAIAIoAgARAQAaIAIgAigCDCAAazYCDAsoAhAiACgCBCABQQRrQfgAQQAgACgCABEBABogACAAKAIMQfgAazYCDA8LIAAoAhAiAigCBCABIAEoAgggAS8BBiIAQQR0QRhqQRAgABtqIgBBACACKAIAEQEAGgwDCyAAKAIQIgUoAhggASgCCCAFKAIgQQFrcUECdGohAwNAIAMiAigCACIEQQxqIQMgASAERw0ACyACIAEoAgw2AgAgBSAFKAIcQQFrNgIcIAAoAhAiAigCBCABIAEtAAdBEWoiAEEAIAIoAgARAQAaDAILIAAoAhAiAigCBCABIAEoAgxBEWoiAEEAIAIoAgARAQAaIAIgAigCDCAAazYCDAsPCyACIAIoAgwgAGs2AgwL1QEBAX8CQCAAKAIQIgItAE4gAUYNACABQQFGBEAgACACEMECGgwBCyACLQBMQRhxIQAgAigCWCIBBEADQCABIAEtAAVBwAFxIAByOgAFIAEoAgAiAQ0ACwsgAkEANgKIASACQgA3A4ABIAIoAmAiAQRAA0AgASABLQAFQcABcSAAcjoABSABKAIAIgENAAsLIAIoAngiAQRAA0AgASABLQAFQcABcSAAcjoABSABKAIAIgENAAsLIAJBADYCmAEgAkIANwOQASACQQg7AE0LIAJBADYCFAtwAQF/AkAgACgCECICLQBNQQhHBEADQCAAEMICGiACLQBNQQhHDQALIAAoAhAiAi0ATUUNAQsDQCAAEMICGiACLQBNDQALCyAAEMMCIAAgARDEAiABQQAgAS0AUCABKAIMIAEoAghqQeQAbmxrENUDC7oKAQl/IAAoAhAiAUEBOgBPAkACQAJAAkACQAJAAkACQAJAAkACQCABLQBNDgkBAgoDBAUGBwAKCyABQgA3AmQgAUEANgJ0IAFCADcCbCABKAKkASIALQAFQRhxBEAgASAAELoCCwJAIAEtADBBwABxRQ0AIAEoAigiAC0ABUEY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xAFxOgAFDAILIAIoAgggAkEQakYNACACIARBxAFxOgAFDAELIAIgA0EkcjoABQsgAiEDCyADKAIAIgINAAsgASgCWCEDCyABQQA2AowBIAEgAzYCiAEgASADNgKEASABIAM2AoABIAEoAmAiAgRAIAAoAhAhBSABQeAAaiEDA0ACQCACLQAFIgRBGHEEQCADIAIoAgA2AgAgACACEL8CDAELIARB+AFxIgNBBHIhBAJAAkACQAJAIAItAARBCGsOAgABAgsgAiAFKAJoNgIoIAUgAjYCaCACIARBxAFxOgAFDAILIAIoAgggAkEQakYNACACIARBxAFxOgAFDAELIAIgA0EkcjoABQsgAiEDCyADKAIAIgINAAsgASgCYCEGCyABIAY2ApgBIAEgBjYClAEgASAGNgKQASABKAJ4IgIEQCABQfgAaiEDIAAoAhAhBQNAAkAgAi0ABSIEQRhxBEAgAyACKAIANgIAIAAgAhC/AgwBCyAEQfgBcSIDQQRyIQQCQAJAAkACQCACLQAEQQhrDgIAAQILIAIgBSgCaDYCKCAFIAI2AmggAiAEQcQBcToABQwCCyACKAIIIAJBEGpGDQAgAiAEQcQBcToABQwBCyACIANBJHI6AAULIAIhAwsgAygCACICDQALCyABQQA2AhQgAUEBOgBOIAEgASgCDCABKAIIajYCECAAIAEQyQILvwQBBn8jAEEQayIEJAAgACgCECICIAIoAngiASgCADYCeCABIAIoAlg2AgAgAiABNgJYIAEgAS0ABSIDQb8BcToABQJAIAItAE1BA2tB/wFxQQNNBEAgASACLQBMQRhxIANBhwFxcjoABQwBCyADQQdxQQNHDQAgAiABNgKMAQsgBCABNgIAIAQgAS0ABEHAAHI6AAgCQCAAIARBAhCjBCIBLQAIQQ9xRQ0AIAAtAAchBSACIAItAFIiBkECcjoAUiAAQQA6AAcgACAAKAIMIgNBEGo2AgwgAyABKQMANwMAIAMgAS0ACDoACCAAIAAoAgwiAUEQajYCDCABIAQpAwA3AwAgASAELQAIOgAIIAAoAhQiASABLwEiQYABcjsBIiAAQcUAQQAgACgCDCAAKAIca0Ega0EAEK8CIAAoAhQiAyADLwEiQf/+A3E7ASIgACAFOgAHIAIgBjoAUkUNAEGWIyECIAAoAgwiAUEIay0AAEEPcUEERgRAIAFBEGsoAgBBEGohAgsCQCAAKAIQIgEoAtwFIgNFDQAgASgC4AVBqcUAQQEgAxEFACAAKAIQIgEoAtwFIgNFDQAgASgC4AVBzTRBASADEQUAIAAoAhAiASgC3AUiA0UNACABKALgBUHEP0EBIAMRBQAgACgCECIBKALcBSIDRQ0AIAEoAuAFIAJBASADEQUAIAAoAhAiAigC3AUiAUUNACACKALgBUHCP0EAIAERBQALIAAgACgCDEEQazYCDAsgBEEQaiQAC6QCAQF/AkAgACgCkAIiAUUNACABLQAFQRhxRQ0AIAAgARC6AgsCQCAAKAKUAiIBRQ0AIAEtAAVBGHFFDQAgACABELoCCwJAIAAoApgCIgFFDQAgAS0ABUEYcUUNACAAIAEQugILAkAgACgCnAIiAUUNACABLQAFQRhxRQ0AIAAgARC6AgsCQCAAKAKgAiIBRQ0AIAEtAAVBGHFFDQAgACABELoCCwJAIAAoAqQCIgFFDQAgAS0ABUEYcUUNACAAIAEQugILAkAgACgCqAIiAUUNACABLQAFQRhxRQ0AIAAgARC6AgsCQCAAKAKsAiIBRQ0AIAEtAAVBGHFFDQAgACABELoCCwJAIAAoArACIgFFDQAgAS0ABUEYcUUNACAAIAEQugILC+sRAQZ/IAAoAmQiASABLQAFQSByOgAFAkACQAJAAkACQAJAAkACQAJAAkACQAJAIAEtAARBBmsOIQMCBgsFCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLAAELIAAgASgCCDYCZCABLQAGIgMNA0EBDwsgACABKAIcNgJkIAEoAhgiAg0GDAcLIAAgASgCEDYCZAJAIAEoAgwiAkUNACACLQAFQRhxRQ0AIAAgAhC6AgsgAS8BBiIDBH9BACECA0ACQCABIAJBBHRqIgQtACBBwABxRQ0AIAQoAhgiBC0ABUEYcUUNACAAIAQQugIgAS8BBiEDCyACQQFqIgIgA0H//wNxIgRJDQALIARBAWoFQQELIQICQAJAIAEtAAUiBEEHcUEFaw4CAAEGCyABQRBqIQMCQAJAAkACQAJAAkAgAS0ABEEGaw4hAAUCDwMPDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8BBAsgAUEIaiEDDAQLIAFBCGohAwwDCyABQShqIQMMAgsgAUHQAGohAwwBCyABQRxqIQMLIAMgACgCaDYCACAAIAE2AmggASAEQccBcToABSACDwsgASAEQQJzOgAFIAIPCyAAIAEoAgg2AmQCQCABKAIMIgJFDQAgAi0ABUEYcUUNACAAIAIQugILIAEtAAYiA0UEQEEBDwtBACECA0ACQCABIAJBAnRqKAIQIgRFDQAgBC0ABUEYcUUNACAAIAQQugIgAS0ABiEDCyACQQFqIgIgA0H/AXEiBEkNAAsgBEEBag8LA0ACQCABIAJBBHRqIgQtABhBwABxRQ0AIAQoAhAiBC0ABUEYcUUNACAAIAQQugIgAS0ABiEDCyACQQFqIgIgA0H/AXEiBEkNAAsgBEEBag8LIAAgASgCUDYCZAJAIAEoAkwiAkUNACACLQAFQRhxRQ0AIAAgAhC6AgsgASgCECIDQQBKBEBBACECA0ACQCABKAIwIAJBBHRqIgQtAAhBwABxRQ0AIAQoAgAiBC0ABUEYcUUNACAAIAQQugIgASgCECEDCyACQQFqIgIgA0gNAAsLIAEoAgwiA0EASgRAQQAhAgNAAkAgASgCPCACQQN0aigCACIERQ0AIAQtAAVBGHFFDQAgACAEELoCIAEoAgwhAwsgAkEBaiICIANIDQALCyABKAIcIgNBAEoEQEEAIQIDQAJAIAEoAjggAkECdGooAgAiBEUNACAELQAFQRhxRQ0AIAAgBBC6AiABKAIcIQMLIAJBAWoiAiADSA0ACwsgASgCICIEQQBKBEBBACECA0ACQCABKAJIIAJBDGxqKAIAIgNFDQAgAy0ABUEYcUUNACAAIAMQugIgASgCICEECyACQQFqIgIgBEgNAAsgASgCHCEDCyABKAIMIAEoAhAgAyAEampqQQFqDwsgACABKAIoNgJkIAEoAhwhAgJAIAEtAAUiA0EGcUUEQCAALQBNDQELIAEgACgCaDYCKCAAIAE2AmggASADQccBcToABQsgAkUEQEEBDwsgASgCDCIDIAJLBEADQAJAIAItAAhBwABxRQ0AIAIoAgAiBC0ABUEYcUUNACAAIAQQugIgASgCDCEDCyACQRBqIgIgA0kNAAsLIAEoAiAiAwRAA0AgAy0ABUEYcQRAIAAgAxC6AgsgAygCECIDDQALCwJAIAAtAE1BAkYEQCABKAIYQdAAaiACSwRAA0AgAkEAOgAIIAJBEGoiAiABKAIYQdAAakkNAAsLIAEoAiwgAUcNASABKAIgRQ0BIAEgACgCnAE2AiwgACABNgKcAQwBCyAALQBTDQAgARCeAgsgASgCGCABKAIca0EEdUEBaiECCyACDwsCQCACLQAGQQhxRQRAIAJBAyAAKAK4ARCiBCEDIAEoAhgiAkUNAQsgAi0ABUEYcUUNACAAIAIQugILIANFDQAgAy0ACEEPcUEERw0AIAMoAgBBEGoiAkHrABDwBCIDIAJB9gAQ8AQiAnJFDQAgA0UEQCABKAIIIQMgASAAQegAQewAQegAQRggAS0AByIEdEEATAR/IAMFIAEoAhAiAkEBIAR0QRhsaiEGIANBAEchAwNAIAItAAlBwABxIQQCQCACLQAIQQ9xRQRAIARFDQEgAkELOgAJDAELAkAgBEUNACACKAIQIgQtAAVBGHFFDQAgACAEELoCCyADBEBBASEDDAELAkAgAi0ACEHAAHFFDQAgAigCACIDRQ0AIAMtAAVBGHEhBCADLQAEQQ9xQQRGBEAgBEUNASAAIAMQugIMAQtBASEDIAQNAQtBACEDCyACQRhqIgIgBkkNAAsgAwsbIAAtAE1BAkcbaiIAKAIANgIcIAAgATYCACABIAEtAAVBxwFxOgAFDAILIAJFBEAgACABQQAQywIaDAILIAEgACgCdDYCHCAAIAE2AnQgASABLQAFQccBcToABQwBCyABQRBqIQQgASgCEEEBIAEtAAd0QRhsaiEGIAEQigQiAwRAQQAhAgNAAkAgASgCDCACQQR0aiIFLQAIQcAAcUUNACAFKAIAIgUtAAVBGHFFDQAgACAFELoCCyACQQFqIgIgA0cNAAsLIAYgASgCECICSwRAA0AgAi0ACUHAAHEhBQJAIAItAAgiA0EPcUUEQCAFRQ0BIAJBCzoACQwBCwJAIAVFDQAgAigCECIFLQAFQRhxRQ0AIAAgBRC6AiACLQAIIQMLIANBwABxRQ0AIAIoAgAiAy0ABUEYcUUNACAAIAMQugILIAJBGGoiAiAGSQ0ACwsgAQJ/AkACQCABLQAFIgJBB3FBBWsOAgABAwsCQAJAAkACQAJAAkAgAS0ABEEGaw4hAAUCCQMJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkBBAsgAUEIaiEEDAQLIAFBCGohBAwDCyABQShqIQQMAgsgAUHQAGohBAwBCyABQRxqIQQLIAQgACgCaDYCACAAIAE2AmggAkHHAXEMAQsgAkECcws6AAULIAEoAgghAiABKAIUBH9BAiABLQAHdAVBAAsgAmpBAWoPCwALxxEBCH8CQCAAKAIQIgEtAFINACABKAIUIQMCQAJAAkACQCABLQBOQQFHBEAgA0UNBCABLQBNDQEMAgsgA0UNAiABLQBMQRhxIQQgASgCWCICBEADQCACIAItAAVBwAFxIARyOgAFIAIoAgAiAg0ACwsgAUEANgKIASABQgA3A4ABIAEoAmAiAgRAA0AgAiACLQAFQcABcSAEcjoABSACKAIAIgINAAsLIAEoAngiAgRAA0AgAiACLQAFQcABcSAEcjoABSACKAIAIgINAAsLIAFBADYCmAEgAUIANwOQASABQQg7AE0gAUEANgIUCwNAIAAQwgIaIAEtAE0NAAsLIAAQwwIiCCADQQN2IANqSQRAIAAgARDEAiABQQAgAS0AUCABKAIMIAEoAghqQeQAbmxrENUDDwsgASABKAIMIAEoAghqNgIQIAAoAhAiA0EDOgBNAkACQAJAIAMoAlgiAgRAIANB2ABqIQcgAyEGDAELIANBADYCXCADIQIMAQsDQCAHIQRBACEFIAIEQAJAIAItAAUiBSAGLQBMIgZBGHNxBEAgBCACKAIANgIAIAAgAhC/AgwBCyACIAVBwAFxIAZBGHFyOgAFIAIhBAsgBCgCACEFCyAHIARBACAFGyIERgRAIAAoAhAhBiAHKAIAIQIMAQsLIAAoAhAiAi0ATSADIAQ2AlxBCEYNAQsDQCAAEMICGiACLQBNQQhHDQALCyABIAEoAgwgASgCCGpB/////wcgASgCEEHkAG4iACABLQBUQQJ0IgNsIANB/////wcgAG5PG2siAEEfdSAAcRDVAyABIAg2AhQPCyABKAIQIgdB5ABuIQMCQCABKAIMIgJBAEwNACABKAIIIAJqIAEtAFEgA2xBAnQiBCAHak0NACABLQBMQRhxIQMgASgCWCICBEADQCACIAItAAVBwAFxIANyOgAFIAIoAgAiAg0ACwsgAUEANgKIASABQgA3A4ABIAEoAmAiAgRAA0AgAiACLQAFQcABcSADcjoABSACKAIAIgINAAsLIAEoAngiAgRAA0AgAiACLQAFQcABcSADcjoABSACKAIAIgIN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IQIMAQsgACABQQhqIAIgB6ciAEEBa2wgACADbGoiAhCRASEAIAdCAloEQANAIAAgBCABKAKcBPwKAAAgASgCnAQgAGohACABKAKYBCIDBEAgACAFIAP8CgAAIAEoApgEIABqIQALIAdCAlYgB0IBfSEHDQALCyAAIAQgASgCnAT8CgAAIAFBCGogAhCQAUEBIQILIAFBoARqJAAgAguDAQEEfyMAQaAEayIBJAAgAEEBIAFBnARqEIUBIQMgACABQQhqIAEoApwEEJEBIQQCQCABKAKcBCIARQRAQQAhAAwBCwNAIAIgBGogACADaiACQX9zai0AADoAACACQQFqIgIgASgCnAQiAEkNAAsLIAFBCGogABCQASABQaAEaiQAQQELywECAn4EfyMAQRBrIgUkAEEBIQMgAEEBIAVBDGoQhQEhBiAAQQIQiwEhASAFKAIMIgStIQICQCABQgBVBEAgAachAwwBCyABUA0AIAFCACACfVMNACAEIAGnakEBaiEDCwJAAn8gBCACIABBA0J/EI0BIgFTDQAaIAGnIAFCAFkNABpBACABQgAgAn1TDQAaIAQgAadqQQFqCyIEIANPBEAgACADIAZqQQFrIAQgA2tBAWoQPhoMAQsgAEHOxgAQPxoLIAVBEGokAEEBC40BAQR/IwBBoARrIgEkACAAQQEgAUGcBGoQhQEhAyAAIAFBCGogASgCnAQQkQEhBAJAIAEoApwERQRAQQAhAAwBCwNAIAIgBGogAiADai0AACIAQd8AcSAAIABB4QBrQRpJGzoAACACQQFqIgIgASgCnAQiAEkNAAsLIAFBCGogABCQASABQaAEaiQAQQELhBQEDn8DfgF8AX0jAEGwBGsiASQAIABBAUEAEIUBIQcgAUKBgICAEDcCGCABIAA2AhQgASAHNgIQIAAoAgxBADoACCAAIAAoAgxBEGo2AgwgACABQSBqEHIgBy0AAARAQQEhBwNAIAFBFGogDCABQRBqIAFBDGogAUEIahD7AyEFIAEoAggiAiAMaiEGIAEoAgwhBCACQQBKBEADQCABKAIoIgMgASgCJE8EQCABQSBqQQEQdBogASgCKCEDCyABIANBAWo2AiggASgCICADakEAOgAAIAJBAUogAkEBayECDQALCyAEIAZqIQwgByICQQFqIQcCQAJAAkACQAJAAkACQAJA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AX8jAEHQAGsiBCQAAkAgA0GAgAFOBEAgBEEgaiABIAJCAEKAgICAgICA//8AEKIFIAQpAyghAiAEKQMgIQEgA0H//wFJBEAgA0H//wBrIQMMAgsgBEEQaiABIAJCAEKAgICAgICA//8AEKIFQf3/AiADIANB/f8CThtB/v8BayEDIAQpAxghAiAEKQMQIQEMAQsgA0GBgH9KDQAgBEFAayABIAJCAEKAgICAgICAORCiBSAEKQNIIQIgBCkDQCEBIANB9IB+SwRAIANBjf8AaiEDDAELIARBMGogASACQgBCgICAgICAgDkQogVB6IF9IAMgA0HogX1MG0Ga/gFqIQMgBCkDOCECIAQpAzAhAQsgBCABIAJCACADQf//AGqtQjCGEKIFIAAgBCkDCDcDCCAAIAQpAwA3AwAgBEHQAGokAAvJBgIEfwN+IwBBgAFrIgUkAAJAAkACQCADIARCAEIAEJgFRQ0AAn8gBEL///////8/gyEKAn8gBEIwiKdB//8BcSIGQf//AUcEQEEEIAYNARpBAkEDIAMgCoRQGwwCCyADIAqEUAsLIAJCMIinIghB//8BcSIHQf//AUYNAA0BCyAFQRBqIAEgAiADIAQQogUgBSAFKQMQIgIgBSkDGCIBIAIgARCaBSAFKQMIIQIgBSkDACEEDAELIAEgAkL///////////8AgyIKIAMgBEL///////////8AgyIJEJgFQQBMBEAgASAKIAMgCRCYBQRAIAEhBAwCCyAFQfAAaiABIAJCAEIAEKIFIAUpA3ghAiAFKQNwIQQMAQsgBEIwiKdB//8BcSEGIAcEfiABBSAFQeAAaiABIApCAEKAgICAgIDAu8AAEKIFIAUpA2giCkIwiKdB+ABrIQcgBSkDYAshBCAGRQRAIAVB0ABqIAMgCUIAQoCAgICAgMC7wAAQogUgBSkDWCIJQjCIp0H4AGshBiAFKQNQIQMLIAlC////////P4NCgICAgICAwACEIQsgCkL///////8/g0KAgICAgIDAAIQhCiAGIAdIBEADQAJ+IAogC30gAyAEVq19IglCAFkEQCAJIAQgA30iBIRQBEAgBUEgaiABIAJCAEIAEKIFIAUpAyghAiAFKQMgIQQMBQsgCUIBhiAEQj+IhAwBCyAKQgGGIARCP4iECyEKIARCAYYhBCAHQQFrIgcgBkoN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fiMAQfAAayIGJAAgBEL///////////8AgyEJAkACQCABUCIFIAJC////////////AIMiCkKAgICAgIDA//8AfUKAgICAgIDAgIB/VCAKUBtFBEAgA0IAUiAJQoCAgICAgMD//wB9IgtCgICAgICAwICAf1YgC0KAgICAgIDAgIB/URsNAQsgBSAKQoCAgICAgMD//wBUIApCgICAgICAwP//AFEbRQRAIAJCgICAgICAIIQhBCABIQMMAgsgA1AgCUKAgICAgIDA//8AVCAJQoCAgICAgMD//wBRG0UEQCAEQoCAgICAgCCEIQQMAgsgASAKQoCAgICAgMD//wCFhFAEQEKAgICAgIDg//8AIAIgASADhSACIASFQoCAgICAgICAgH+FhFAiBRshBEIAIAEgBRshAwwCCyADIAlCgICAgICAwP//AIWEUA0BIAEgCoRQBEAgAyAJhEIAUg0CIAEgA4MhAyACIASDIQQMAgsgAyAJhEIAUg0AIAEhAyACIQQMAQsgAyABIAEgA1QgCSAKViAJIApRGyIIGyEKIAQgAiAIGyILQv///////z+DIQkgAiAEIAgbIgJCMIinQf//AXEhByALQjCIp0H//wFxIgVFBEAgBkHgAGogCiAJIAogCSAJUCIFG3kgBUEGdK18pyIFQQ9rEJcFIAYpA2ghCSAGKQNgIQpBECAFayEFCyABIAMgCBshAyACQv///////z+DIQQgB0UEQCAGQdAAaiADIAQgAyAEIARQIgcbeSAHQQZ0rXynIgdBD2sQlwVBECAHayEHIAYpA1ghBCAGKQNQIQMLIARCA4YgA0I9iIRCgICAgICAgASEIQEgCUIDhiAKQj2IhCACIAuFIQ0CfiADQgOGIgIgBSAHRg0AGiAFIAdrIgdB/wBLBEBCACEBQgEMAQsgBkFAayACIAFBgAEgB2sQlwUgBkEwaiACIAEgBxChBSAGKQM4IQEgBikDMCAGKQNAIAYpA0iEQgBSrYQLIQlCgICAgICAgASEIQwgCkIDhiEKAkAgDUIAUwRAQgAhA0IAIQQgCSAKhSABIAyFhFANAiAKIAl9IQIgDCABfSAJIApWrX0iBEL/////////A1YNASAGQSBqIAIgBCACIAQgBFAiBxt5IAdBBnStfKdBDGsiBxCXBSAFIAdrIQUgBikDKCEEIAYpAyAhAgwBCyAJIAp8IgIgCVStIAEgDHx8IgRCgICAgICAgAiDUA0AIAlCAYMgBEI/hiACQgGIhIQhAiAFQQFqIQUgBEIBiCEECyALQoCAgICAgICAgH+DIQEgBUH//wFOBEAgAUKAgICAgIDA//8AhCEEQgAhAwwBC0EAIQcCQCAFQQBKBEAgBSEHDAELIAZBEGogAiAEIAVB/wBqEJcFIAYgAiAEQQEgBWsQoQUgBikDACAGKQMQIAYpAxiEQgBSrYQhAiAGKQMIIQQLIAKnQQdxIgVBBEutIARCPYYgAkIDiIQiAnwiAyACVK0gBEIDiEL///////8/gyAHrUIwhoQgAYR8IQQCQCAFQQRGBEAgBCADQgGDIgEgA3wiAyABVK18IQQMAQsgBUUNAQsLIAAgAzcDACAAIAQ3AwggBkHwAGokAAtQAQF+AkAgA0HAAHEEQCABIANBQGqthiECQgAhAQwBCyADRQ0AIAIgA60iBIYgAUHAACADa62IhCECIAEgBIYhAQsgACABNwMAIAAgAjcDCAvbAQIBfwJ+QQEhBAJAIABCAFIgAUL///////////8AgyIFQoCAgICAgMD//wBWIAVCgICAgICAwP//AFEbDQAgAkIAUiADQv///////////wCDIgZCgICAgICAwP//AFYgBkKAgICAgIDA//8AURsNACAAIAKEIAUgBoSEUARAQQAPCyABIAODQgBZBEBBfyEEIAAgAlQgASADUyABIANRGw0BIAAgAoUgASADhYRCAFIPC0F/IQQgACACViABIANVIAEgA1EbDQAgACAChSABIAOFhEIAUiEECyAEC8ABAgF/An5BfyEDAkAgAEIAUiABQv///////////wCDIgRCgICAgICAwP//AFYgBEKAgICAgIDA//8AURsNACACQv///////////wCDIgVCgICAgICAwP//AFYgBUKAgICAgIDA//8AUnENACAAIAQgBYSEUARAQQAPCyABIAKDQgBZBEAgASACUiABIAJTcQ0BIAAgASAChYRCAFIPCyAAQgBSIAEgAlUgASACURsNACAAIAEgAoWEQgBSIQMLIAMLvg8CBX8PfiMAQdACayIFJAAgBEL///////8/gyEKIAJC////////P4MhCyACIASFQoCAgICAgICAgH+DIQwgBEIwiKdB//8BcSEIAkACQCACQjCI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AxgiBFYgASAEURtxrXwiAlatfCIEIAIgBEKAgICAgIDA//8AVCADIAUpAwBWIAEgBSkDCCIDViABIANRG3GtfCIBIAJUrXwgDIQhDAsgACABNwMAIAAgDDcDCCAFQdACaiQACx8AQbCSAigCAEUEQEGwkgIgADYCAEG0kgIgATYCAAsLfgEDf0G4kgJBuJICKAIAQQFqIgU2AgAgACAFNgIAIAMEQANAIAIgBkEDdGoiBCgCAEUEQCAEIAU2AgAgBCABNgIEIARBADYCCCADJAEgAg8LIAZBAWoiBiADRw0ACwsgACABIAIgA0EEdEEIchCVBSADQQF0IgAQnAUgACQBCyEAQbCSAigCAEUEQEGwkgIgADYCAEG0kgIgATYCAAsQGgv6AQIDfgJ/IwBBEGsiBSQAAn4gAb0iBEL///////////8AgyICQoCAgICAgIAIfUL/////////7/8AWARAIAJCPIYhAyACQgSIQoCAgICAgICAPHwMAQsgAkKAgICAgICA+P8AWgRAIARCPIYhAyAEQgSIQoCAgICAgMD//wCEDAELIAJQBEBCAAwBCyAFIAJCACACp2dBIGogAkIgiKdnIAJCgICAgBBUGyIGQTFqEJcFIAUpAwAhAyAFKQMIQoCAgICAgMAAhUGM+AAgBmutQjCGhAshAiAAIAM3AwAgACACIARCgICAgICAgICAf4OENwMIIAVBEGokAAt/AgJ/AX4jAEEQayIDJAAgAAJ+IAFFBEBCAAwBCyADIAEgAUEfdSICcyACayICrUIAIAJnIgJB0QBqEJcFIAMpAwhCgICAgICAwACFQZ6AASACa61CMIZ8IAFBgICAgHhxrUIghoQhBCADKQMACzcDACAAIAQ3AwggA0EQaiQAC2cCAX8BfiMAQRBrIgIkACAAAn4gAUUEQEIADAELIAIgAa1CAEHwACABZyIBQR9zaxCXBSACKQMIQoCAgICAgMAAhUGegAEgAWutQjCGfCEDIAIpAwALNwMAIAAgAzcDCCACQRBqJAALUAEBfgJAIANBwABxBEAgAiADQUBqrYghAUIAIQIMAQsgA0UNACACQcAAIANrrYYgASADrSIEiIQhASACIASIIQILIAAgATcDACAAIAI3AwgLwQoCBX8PfiMAQeAAayIFJAAgBEL///////8/gyEMIAIgBIVCgICAgICAgICAf4MhCiACQv///////z+DIg1CIIghDiAEQjCIp0H//wFxIQcCQAJAIAJCMIinQf//AXEiCUH//wFrQYKAfk8EQCAHQf//AWtBgYB+Sw0BCyABUCACQv///////////wCDIgtCgICAgICAwP//AFQgC0KAgICAgIDA//8AURtFBEAgAkKAgICAgIAghCEKDAILIANQIARC////////////AIMiAkKAgICAgIDA//8AVCACQoCAgICAgMD//wBRG0UEQCAEQoCAgICAgCCEIQogAyEBDAILIAEgC0KAgICAgIDA//8AhYRQBEAgAiADhFAEQEKAgICAgIDg//8AIQpCACEBDAMLIApCgICAgICAwP//AIQhCkIAIQEMAgsgAyACQoCAgICAgMD//wCFhFAEQCABIAuEQgAhAVAEQEKAgICAgIDg//8AIQoMAwsgCkKAgICAgIDA//8AhCEKDAILIAEgC4RQBEBCACEBDAILIAIgA4RQBEBCACEBDAILIAtC////////P1gEQCAFQdAAaiABIA0gASANIA1QIgYbeSAGQQZ0rXynIgZBD2sQlwVBECAGayEGIAUpA1giDUIgiCEOIAUpA1AhAQsgAkL///////8/Vg0AIAVBQGsgAyAMIAMgDCAMUCIIG3kgCEEGdK18pyIIQQ9rEJcFIAYgCGtBEGohBiAFKQNIIQwgBSkDQCEDCyADQg+GIgtCgID+/w+DIgIgAUIgiCIEfiIQIAtCIIgiEyABQv////8PgyIBfnwiD0IghiIRIAEgAn58IgsgEVStIAIgDUL/////D4MiDX4iFSAEIBN+fCIRIAxCD4YiEiADQjGIhEL/////D4MiAyABfnwiFCAPIBBUrUIghiAPQiCIhHwiDyACIA5CgIAEhCIMfiIWIA0gE358Ig4gEkIgiEKAgICACIQiAiABfnwiECADIAR+fCISQiCGfCIXfCEBIAcgCWogBmpB//8AayEGAkAgAiAEfiIYIAwgE358IgQgGFStIAQgBCADIA1+fCIEVq18IAIgDH58IAQgBCARIBVUrSARIBRWrXx8IgRWrXwgAyAMfiIDIAIgDX58IgIgA1StQiCGIAJCIIiEfCAEIAJCIIZ8IgIgBFStfCACIAIgECASVq0gDiAWVK0gDiAQVq18fEIghiASQiCIhHwiAlatfCACIAIgDyAUVK0gDyAXVq18fCICVq18IgRCgICAgICAwACDQgBSBEAgBkEBaiEGDAELIAtCP4ggBEIBhiACQj+IhCEEIAJCAYYgAUI/iIQhAiALQgGGIQsgAUIBhoQhAQsgBkH//wFOBEAgCkKAgICAgIDA//8AhCEKQgAhAQwBCwJ+IAZBAEwEQEEBIAZrIgdB/wBNBEAgBUEwaiALIAEgBkH/AGoiBhCXBSAFQSBqIAIgBCAGEJcFIAVBEGogCyABIAcQoQUgBSACIAQgBxChBSAFKQMwIAUpAziEQgBSrSAFKQMgIAUpAxCEhCELIAUpAyggBSkDGIQhASAFKQMAIQIgBSkDCAwCC0IAIQEMAgsgBEL///////8/gyAGrUIwhoQLIAqEIQogC1AgAUIAWSABQoCAgICAgICAgH9RG0UEQCAKIAJCAXwiAVCtfCEKDAELIAsgAUKAgICAgICAgIB/hYRCAFIEQCACIQEMAQsgCiACIAJCAYN8IgEgAlStfCEKCyAAIAE3AwAgACAKNwMIIAVB4ABqJAALdQEBfiAAIAEgBH4gAiADfnwgA0IgiCICIAFCIIgiBH58IANC/////w+DIgMgAUL/////D4MiAX4iBUIgiCADIAR+fCIDQiCIfCABIAJ+IANC/////w+DfCIBQiCIfDcDCCAAIAVC/////w+DIAFCIIaENwMAC0UBAX8jAEEQayIFJAAgBSABIAIgAyAEQoCAgICAgICAgH+FEJYFIAUpAwAhASAAIAUpAwg3AwggACABNwMAIAVBEGokAAvTAwICfgJ/IwBBIGsiBCQAAkAgAUL///////////8AgyIDQoCAgICAgMCAPH0gA0KAgICAgIDA/8MAfVQEQCABQgSGIABCPIiEIQMgAEL//////////w+DIgBCgYCAgICAgIAIWgRAIANCgYCAgICAgIDAAHwhAgwCCyADQoCAgICAgICAQH0hAiAAQoCAgICAgICACFINASACIANCAYN8IQIMAQsgAFAgA0KAgICAgIDA//8AVCADQoCAgICAgMD//wBRG0UEQCABQgSGIABCPIiEQv////////8Dg0KAgICAgICA/P8AhCECDAELQoCAgICAgID4/wAhAiADQv///////7//wwBWDQBCACECIANCMIinIgVBkfcASQ0AIARBEGogACABQv///////z+DQoCAgICAgMAAhCICIAVBgfcAaxCXBSAEIAAgAkGB+AAgBWsQoQUgBCkDCEIEhiAEKQMAIgBCPIiEIQIgBCkDECAEKQMYhEIAUq0gAEL//////////w+DhCIAQoGAgICAgICACFoEQCACQgF8IQIMAQsgAEKAgICAgICAgAhSDQAgAkIBgyACfCECCyAEQSBqJAAgAiABQoCAgICAgICAgH+DhL8LBAAjAAsGACAAJAALEAAjACAAa0FwcSIAJAAgAAsPAEHAksIAJANBwJICJAILBwAjACMCawsEACMDCwQAIwILC8TkAcQBAEGACAvOPmludGVydmFsIGlzIGVtcHR5AGluZmluaXR5AGdldHJlZ2lzdHJ5AG5vdCBlbm91Z2ggbWVtb3J5AG1vbmV0YXJ5AGJpbmFyeQBhdHRlbXB0IHRvIHlpZWxkIGFjcm9zcyBhIEMtY2FsbCBib3VuZGFyeQB5ZGF5AHdkYXkAYUFiQmNDZERlRmdHaEhJam1NbnByUlN0VHVVVndXeFh5WXpaJXx8RWNFQ0V4RVhFeUVZT2RPZU9IT0lPbU9NT1NPdU9VT1ZPd09XT3kAMHglbGx4AHBhdHRlcm4gdG9vIGNvbXBsZXgAX19uZXdpbmRleABfX2luZGV4AGludGVnZXIgaW5kZXgAaW52YWxpZCB1cHZhbHVlIGluZGV4AG1heAAtKyAgIDBYMHgALTBYKzBYIDBYLTB4KzB4IDB4AF9fcG93AGludGVnZXIgb3ZlcmZsb3cAQyBzdGFjayBvdmVyZmxvdwBzdHJpbmcgbGVuZ3RoIG92ZXJmbG93AHRhYmxlIG92ZXJmbG93AHVuc2lnbmVkIG92ZXJmbG93AGdldGVudgBfX2lkaXYAX19kaXYAZmxuU3J0dQB0ZXh0AG5leHQAX0lPX291dHB1dABfSU9faW5wdXQAc3Rkb3V0AGNvbnN0AG11bHRpcGxlIHRvLWJlLWNsb3NlZCB2YXJpYWJsZXMgaW4gbG9jYWwgbGlzdABpc2RzdABzcXJ0AHNvcnQAZGF0YSBzdHJpbmcgdG9vIHNob3J0AGFzc2VydABpbnNlcnQAcmVzdGFydABfX2Jub3QAY291bnQAU2xudABwcmludABjb2RlcG9pbnQAYWJzZW50AGNvbW1lbnQAY29uc3RhbnQAdWx0AF9fbHQAZXhpdABpbml0AHNldGNzdGFja2xpbWl0AHJhd3NldABvZmZzZXQAcmF3Z2V0AGNvbGxlY3QAc2VsZWN0AGJ0AGZsb2F0AHZhcmlhYmxlLWxlbmd0aCBmb3JtYXQAaW52YWxpZCBmb3JtYXQAbmFtZXdoYXQAcmVwZWF0AF9fY29uY2F0ACp0AHN0YXR1cwB0b28gbWFueSBhcmd1bWVudHMAd3JvbmcgbnVtYmVyIG9mIGFyZ3VtZW50cwBjb25zdGFudHMAdG9vIG1hbnkgcmVzdWx0cwBpcGFpcnMAX19wYWlycwBmdW5jdGlvbiBvciBleHByZXNzaW9uIG5lZWRzIHRvbyBtYW55IHJlZ2lzdGVycwBzcGVjaWZpZXIgJyUlcScgY2Fubm90IGhhdmUgbW9kaWZpZXJzAHNlYXJjaGVycwBudXBzAGxhYmVscy9nb3RvcwBzdHJpbmcgY29udGFpbnMgemVyb3MAYWNvcwB0b28gbWFueSBuZXN0ZWQgZnVuY3Rpb25zAG5wYXJhbXMAdG9vIG1hbnkgdXB2YWx1ZXMAYXR0ZW1wdCB0byBjb21wYXJlIHR3byAlcyB2YWx1ZXMAdG9vIG1hbnkgY2FwdHVyZXMAY29yZSBhbmQgbGlicmFyeSBoYXZlIGluY29tcGF0aWJsZSBudW1lcmljIHR5cGVzAGFjdGl2ZWxpbmVzAGNodW5rIGhhcyB0b28gbWFueSBsaW5lcwBsb2NhbCB2YXJpYWJsZXMAb3Bjb2RlcwBmaW5hbCBwb3NpdGlvbiBvdXQgb2YgYm91bmRzAGluaXRpYWwgcG9zaXRpb24gb3V0IG9mIGJvdW5kcwBhYnMAJXMlcwBhdHRlbXB0IHRvICVzIGEgJXMgdmFsdWUlcwBsdWFvcGVuXyVzAEAlcwA+JXMAbW9kdWxlICclcycgbm90IGZvdW5kOiVzACVzIGV4cGVjdGVkLCBnb3QgJXMAJXMgbmVhciAlcwB0b28gbWFueSAlcyAobGltaXQgaXMgJWQpIGluICVzAGF0dGVtcHQgdG8gY29tcGFyZSAlcyB3aXRoICVzAGNhbm5vdCAlcyAlczogJXMAJXM6JWQ6ICVzAGVycm9yIGxvYWRpbmcgbW9kdWxlICclcycgZnJvbSBmaWxlICclcyc6CgklcwBob3VyAGN1cgBzdGRlcnIAX19ieG9yAGZvciBpdGVyYXRvcgBzeW50YXggZXJyb3IAZmxvb3IAZm9yAF9fYm9yAF9fc2hyAGxvd2VyAGludmFsaWQgbG9uZyBzdHJpbmcgZGVsaW1pdGVyAHVwcGVyAG1heGludGVnZXIAdG9pbnRlZ2VyAG1pbmludGVnZXIAb2JqZWN0IGxlbmd0aCBpcyBub3QgYW4gaW50ZWdlcgBmaWVsZCAnJXMnIGlzIG5vdCBhbiBpbnRlZ2VyAGx1YV9JbnRlZ2VyACVkLWJ5dGUgaW50ZWdlciBkb2VzIG5vdCBmaXQgaW50byBMdWEgSW50ZWdlcgBudHJhbnNmZXIAZnRyYW5zZmVyAHRvbnVtYmVyAG1hbGZvcm1lZCBudW1iZXIAbHVhX051bWJlcgBjaGFyAHllYXIAX19lcQBleHAAc3RvcAAnX19uZXdpbmRleCcgY2hhaW4gdG9vIGxvbmc7IHBvc3NpYmxlIGxvb3AAJ19faW5kZXgnIGNoYWluIHRvbyBsb25nOyBwb3NzaWJsZSBsb29wAGR1bXAAc3RlcAByZXAAd3JhcABQcAAlczogJXAAcHJvdG8AZ290bwAvdXNyL2xvY2FsL2xpYi9sdWEvNS40Lz8uc287L3Vzci9sb2NhbC9saWIvbHVhLzUuNC9sb2FkYWxsLnNvOy4vPy5zbwBhdHRlbXB0IHRvIGRpdmlkZSBieSB6ZXJvACdmb3InIHN0ZXAgaXMgemVybwBubwBpbwBnZXRpbmZvAGRvAHJldHVybgBjaGFycGF0dGVybgBtaXNzaW5nICdbJyBhZnRlciAnJSVmJyBpbiBwYXR0ZXJuAHdhcm4AaW52YWxpZCBvcHRpb24ASW5zdHJ1Y3Rpb24AbWFpbiBmdW5jdGlvbgB1bmFibGUgdG8gZHVtcCBnaXZlbiBmdW5jdGlvbgBjYW5ub3QgdXNlICcuLi4nIG91dHNpZGUgYSB2YXJhcmcgZnVuY3Rpb24AbnVtYmVyJXMgaGFzIG5vIGludGVnZXIgcmVwcmVzZW50YXRpb24AbnVtYmVyIGhhcyBubyBpbnRlZ2VyIHJlcHJlc2VudGF0aW9uAGRhdGUgcmVzdWx0IGNhbm5vdCBiZSByZXByZXNlbnRlZCBpbiB0aGlzIGluc3RhbGxhdGlvbgB0aW1lIHJlc3VsdCBjYW5ub3QgYmUgcmVwcmVzZW50ZWQgaW4gdGhpcyBpbnN0YWxsYXRpb24AZHluYW1pYyBsaWJyYXJpZXMgbm90IGVuYWJsZWQ7IGNoZWNrIHlvdXIgTHVhIGluc3RhbGxhdGlvbgBwZXJmb3JtIGJpdHdpc2Ugb3BlcmF0aW9uIG9uAHBlcmZvcm0gYXJpdGhtZXRpYyBvbgBhc2luAHVwdmFsdWVqb2luAG1pbgA9c3RkaW4AbWFpbgBwb3BlbgByZW9wZW4AcmF3bGVuAF9fbGVuAHRoZW4AYXRhbgBuYW4AYm9vbGVhbgB2YWx1ZSBoYXMgbm8gbGl0ZXJhbCBmb3JtAHJhbmRvbQBfX3VubQBzZXRzdGVwbXVsAF9fbXVsAHVuZXhwZWN0ZWQgc3ltYm9sAGZ1bGwAeHBjYWxsAGlzdGFpbGNhbGwAX19jYWxsAHRhaWwgY2FsbAB1bnRpbAB0YWJsZSBpbmRleCBpcyBuaWwAY2VpbABfX3NobAByYXdlcXVhbABpbmNyZW1lbnRhbABnZW5lcmF0aW9uYWwAbm9ybWFsAHNldGxvY2FsAGdldGxvY2FsAGdsb2JhbABTbABzZXRob29rAGdldGhvb2sAZXh0ZXJuYWwgaG9vawBub3QgYSBiaW5hcnkgY2h1bmsAbWFpbiBjaHVuawBjb3JydXB0ZWQgY2h1bmsAdHJ1bmNhdGVkIGNodW5rAHNlZWsAY2xvY2sAdG9vIG1hbnkgcmVzdWx0cyB0byB1bnBhY2sAdHJhY2ViYWNrAGJyZWFrAHBpAG1vbnRoAHNlYXJjaHBhdGgAY3BhdGgAbWF0aABmbHVzaABmbG9hdCBmb3JtYXQgbWlzbWF0Y2gAaW50ZWdlciBmb3JtYXQgbWlzbWF0Y2gAdmVyc2lvbiBtaXNtYXRjaAAlcyBzaXplIG1pc21hdGNoAGdtYXRjaABkZWJ1ZwBpc3ZhcmFyZwBsb2cAbGV4aWNhbCBlbGVtZW50IHRvbyBsb25nAGNvbnRyb2wgc3RydWN0dXJlIHRvbyBsb25nAHN0cmluZyBzbGljZSB0b28gbG9uZwBpbnZhbGlkIG9yZGVyIGZ1bmN0aW9uIGZvciBzb3J0aW5nAF9fdG9zdHJpbmcAYmluYXJ5IHN0cmluZwBpbnZhbGlkIHVzZSBvZiAnJWMnIGluIHJlcGxhY2VtZW50IHN0cmluZwBiYWQgZm9ybWF0IGZvciBjb25zdGFudCBzdHJpbmcAdGFibGUgb3Igc3RyaW5nAGluaXRpYWwgcG9zaXRpb24gb3V0IG9mIHN0cmluZwB1bmZpbmlzaGVkIHN0cmluZwBlcnJvciBvYmplY3QgaXMgbm90IGEgc3RyaW5nAHJlYWRlciBmdW5jdGlvbiBtdXN0IHJldHVybiBhIHN0cmluZwAnX190b3N0cmluZycgbXVzdCByZXR1cm4gYSBzdHJpbmcAJ3BhY2thZ2UuJXMnIG11c3QgYmUgYSBzdHJpbmcAaXNydW5uaW5nAGVycm9yIGluIGVycm9yIGhhbmRsaW5nAGNvbmZpZwBhcnJheSB0b28gYmlnAG1lbW9yeSBhbGxvY2F0aW9uIGVycm9yOiBibG9jayB0b28gYmlnAGRlZwAlLjE0ZwBzZXR2YnVmAGdldCBsZW5ndGggb2YAaW5mAHNlbGYAZWxzZWlmAG9mZgBtb2RmAHZlcnNpb24gbWlzbWF0Y2g6IGFwcC4gbmVlZHMgJWYsIEx1YSBjb3JlIHByb3ZpZGVzICVmAHBhY2tzaXplAHN0cmluZyBsZW5ndGggZG9lcyBub3QgZml0IGluIGdpdmVuIHNpemUAc3RyaW5nIGxvbmdlciB0aGFuIGdpdmVuIHNpemUAcmVtb3ZlAHRvbyBtYW55IGVsZW1lbnRzIHRvIG1vdmUAdHJ1ZQBzZXR1c2VydmFsdWUAZ2V0dXNlcnZhbHVlAHNldHVwdmFsdWUAZ2V0dXB2YWx1ZQBubyB2YWx1ZQBpbml0aWFsIHZhbHVlAHZhcmlhYmxlICclcycgZ290IGEgbm9uLWNsb3NhYmxlIHZhbHVlAGluaXRpYWwgcG9zaXRpb24gaXMgYSBjb250aW51YXRpb24gYnl0ZQBleGVjdXRlAHdyaXRlAGNvbmNhdGVuYXRlAGNvbGxhdGUAY3JlYXRlAGRhdGUAc2V0cGF1c2UAcmV2ZXJzZQBfX2Nsb3NlAGVsc2UAZmFsc2UAaW52YWxpZCBwYXR0ZXJuIGNhcHR1cmUAdW5maW5pc2hlZCBjYXB0dXJlAHJlcXVpcmUAY3R5cGUAY2Fubm90IGNsb3NlIGEgJXMgY29yb3V0aW5lAGNhbm5vdCByZXN1bWUgbm9uLXN1c3BlbmRlZCBjb3JvdXRpbmUAY2Fubm90IHJlc3VtZSBkZWFkIGNvcm91dGluZQBhdHRlbXB0IHRvIHlpZWxkIGZyb20gb3V0c2lkZSBhIGNvcm91dGluZQBjdXJyZW50bGluZQB0b28gbWFueSBhcmd1bWVudHMgdG8gcmVzdW1lAHRvbyBtYW55IHJlc3VsdHMgdG8gcmVzdW1lAGRpZmZ0aW1lAHRtcG5hbWUAcmVuYW1lAHVuYWJsZSB0byBnZW5lcmF0ZSBhIHVuaXF1ZSBmaWxlbmFtZQBfX25hbWUAd2hpbGUAdG1wZmlsZQBkb2ZpbGUAbG9hZGZpbGUAY2Fubm90IGNsb3NlIHN0YW5kYXJkIGZpbGUAYXR0ZW1wdCB0byB1c2UgYSBjbG9zZWQgZmlsZQBzZXRtZXRhdGFibGUAZ2V0bWV0YXRhYmxlAF9fbWV0YXRhYmxlAGNhbm5vdCBjaGFuZ2UgYSBwcm90ZWN0ZWQgbWV0YXRhYmxlAHN0cmluZy9mdW5jdGlvbi90YWJsZQBuaWwgb3IgdGFibGUAZmllbGQgJyVzJyBtaXNzaW5nIGluIGRhdGUgdGFibGUAJ3BhY2thZ2Uuc2VhcmNoZXJzJyBtdXN0IGJlIGEgdGFibGUAaXN5aWVsZGFibGUAc2V0bG9jYWxlAF9fbGUAaHVnZQBmb3JtYXQgcmVzdWx0IHRvbyBsYXJnZQBidWZmZXIgdG9vIGxhcmdlAHJlc3VsdGluZyBzdHJpbmcgdG9vIGxhcmdlAFVURi04IHZhbHVlIHRvbyBsYXJnZQBkZWNpbWFsIGVzY2FwZSB0b28gbGFyZ2UAbm90IGFuIGludGVnZXIgaW4gcHJvcGVyIHJhbmdlAGluZGV4IG91dCBvZiByYW5nZQBsZXZlbCBvdXQgb2YgcmFuZ2UAdmFsdWUgb3V0IG9mIHJhbmdlAGJhc2Ugb3V0IG9mIHJhbmdlAHBhY2thZ2UAY29sbGVjdGdhcmJhZ2UAX19tb2RlAGludmFsaWQgbW9kZQBpbnZhbGlkIFVURi04IGNvZGUAc291cmNlAGludmFsaWQgZXNjYXBlIHNlcXVlbmNlAEVlAGZtb2QAX19tb2QAbWV0YW1ldGhvZABkZXN0aW5hdGlvbiB3cmFwIGFyb3VuZABmaWVsZCAnJXMnIGlzIG91dC1vZi1ib3VuZABmaW5kAGVuZABfX2JhbmQAJWxsZAB5aWVsZABmaWVsZAB1cHZhbHVlaWQAJ3BvcGVuJyBub3Qgc3VwcG9ydGVkAGhleGFkZWNpbWFsIGRpZ2l0IGV4cGVjdGVkAGZ1bmN0aW9uIGFyZ3VtZW50cyBleHBlY3RlZAAlcyBleHBlY3RlZABMdWEgZnVuY3Rpb24gZXhwZWN0ZWQAdmFsdWUgZXhwZWN0ZWQAJz0nIG9yICdpbicgZXhwZWN0ZWQAPG5hbWU+IG9yICcuLi4nIGV4cGVjdGVkAGZpbGUgaXMgYWxyZWFkeSBjbG9zZWQAZGVmYXVsdCAlcyBmaWxlIGlzIGNsb3NlZABsYXN0bGluZWRlZmluZWQAcmFuZG9tc2VlZABzdXNwZW5kZWQAbG9hZGVkAF9fYWRkAHJhZABwcmVsb2FkAHRocmVhZABkZWFkAFwlMDNkAFwlZABpbnZhbGlkIGNhcHR1cmUgaW5kZXggJSUlZABicmVhayBvdXRzaWRlIGxvb3AgYXQgbGluZSAlZABmdW5jdGlvbiBhdCBsaW5lICVkAG5vIHZpc2libGUgbGFiZWwgJyVzJyBmb3IgPGdvdG8+IGF0IGxpbmUgJWQAbGFiZWwgJyVzJyBhbHJlYWR5IGRlZmluZWQgb24gbGluZSAlZABzaG9ydF9zcmMAZnVuYwBudW1lcmljAF9fZ2MAc2VjACVjAGdzdWIAX19zdWIAcmIAbG9hZGxpYgByd2EAL3Vzci9sb2NhbC9zaGFyZS9sdWEvNS40Lz8ubHVhOy91c3IvbG9jYWwvc2hhcmUvbHVhLzUuNC8/L2luaXQubHVhOy91c3IvbG9jYWwvbGliL2x1YS81LjQvPy5sdWE7L3Vzci9sb2NhbC9saWIvbHVhLzUuNC8/L2luaXQubHVhOy4vPy5sdWE7Li8/L2luaXQubHVhABtMdWEAbGlnaHQgdXNlcmRhdGEAJWEAXwBpbnRlZ3JhbCBzaXplICglZCkgb3V0IG9mIGxpbWl0cyBbMSwlZF0APVtDXQBubyBmaWVsZCBwYWNrYWdlLnByZWxvYWRbJyVzJ10AIl0AX0hPT0tLRVkAeFgAUE9TSVgAX0VOVgBMVUFfTk9FTlYAJVUAR01UAF9DTElCUwBwUAAueFhuTgB0YWJsZSBpbmRleCBpcyBOYU4AX1ZFUlNJT04ATkFOAExDX0FMTAAlSQBMVUFfUEFUSABMVUFfQ1BBVEgAX0cATEFORwBJTkYAZUUAX0xPQURFRABfUFJFTE9BRABDAD0/ADxpbnRlZ2VyPgA8bnVtYmVyPgA8c3RyaW5nPgA8ZW9mPgA8bmFtZT4AZnVuY3Rpb24gPCVzOiVkPgA+PgB+PQA+PQA9PQA8PQA8PAA7OwBzdGFjayB0cmFjZWJhY2s6ADpwcmVsb2FkOgA6OgAtMWU5OTk5AC0wMTIzNDU2Nzg5AHV0ZjgAQy5VVEYtOABfNV80AEx1YSA1LjQAZm9ybWF0IGFza3MgZm9yIGFsaWdubWVudCBub3QgcG93ZXIgb2YgMgAtMAAtIzAALy8AX0cuAC0rIzAgMTIzNDU2Nzg5LgAuLi4AXiQqKz8uKFslLQB3KwAtKwBfVUJPWCoARklMRSoAKHRlbXBvcmFyeSkAKEMgdGVtcG9yYXJ5KQAKCS4uLgkoc2tpcHBpbmcgJWQgbGV2ZWxzKQBzdGFjayBvdmVyZmxvdyAoJXMpACVzOiBiYWQgYmluYXJ5IGZvcm1hdCAoJXMpAGNhbGxpbmcgJyVzJyBvbiBiYWQgc2VsZiAoJXMpAGJhZCBhcmd1bWVudCAjJWQgKCVzKQBiYWQgYXJndW1lbnQgIyVkIHRvICclcycgKCVzKQBjYW5ub3Qgb3BlbiBmaWxlICclcycgKCVzKQBiYWQgJ2ZvcicgJXMgKG51bWJlciBleHBlY3RlZCwgZ290ICVzKQBpbnZhbGlkIHJlcGxhY2VtZW50IHZhbHVlIChhICVzKQBmaWxlICglcCkAKG51bGwpACh2YXJhcmcpAGludmFsaWQgZm9ybWF0ICh0b28gbG9uZykAKGZvciBzdGF0ZSkAKG5vIG5hbWUpAD0oZGVidWcgY29tbWFuZCkAZmlsZSAoY2xvc2VkKQA9KGxvYWQpAHRvbyBtYW55ICVzIChsaW1pdCBpcyAlZCkAJXMgZXhwZWN0ZWQgKHRvIGNsb3NlICVzIGF0IGxpbmUgJWQpAHVuZmluaXNoZWQgbG9uZyAlcyAoc3RhcnRpbmcgYXQgbGluZSAlZCkAKDAvMCkACgkoLi4udGFpbCBjYWxscy4uLikAYXR0ZW1wdCB0byBsb2FkIGEgJXMgY2h1bmsgKG1vZGUgaXMgJyVzJykAICglcyAnJXMnKQBtYWxmb3JtZWQgcGF0dGVybiAobWlzc2luZyBhcmd1bWVudHMgdG8gJyUlYicpAG1hbGZvcm1lZCBwYXR0ZXJuIChtaXNzaW5nICddJykAbWFsZm9ybWVkIHBhdHRlcm4gKGVuZHMgd2l0aCAnJSUnKQAgKABtaXNzaW5nICd9JwBtaXNzaW5nICd7JwB1bmZpbmlzaGVkIHN0cmluZyBmb3IgZm9ybWF0ICd6JwBpbnZhbGlkIGtleSB0byAnbmV4dCcAd3JvbmcgbnVtYmVyIG9mIGFyZ3VtZW50cyB0byAnaW5zZXJ0JwBpbnZhbGlkIGNvbnZlcnNpb24gJyVzJyB0byAnZm9ybWF0JwBpbnZhbGlkIHZhbHVlICglcykgYXQgaW5kZXggJUkgaW4gdGFibGUgZm9yICdjb25jYXQnACVzICclcycAaW52YWxpZCBvcHRpb24gJyVzJwBmdW5jdGlvbiAnJXMnADxnb3RvICVzPiBhdCBsaW5lICVkIGp1bXBzIGludG8gdGhlIHNjb3BlIG9mIGxvY2FsICclcycAdW5rbm93biBhdHRyaWJ1dGUgJyVzJwBubyBtb2R1bGUgJyVzJyBpbiBmaWxlICclcycAYXR0ZW1wdCB0byBhc3NpZ24gdG8gY29uc3QgdmFyaWFibGUgJyVzJwBhdHRlbXB0IHRvICVzIGEgJyVzJyB3aXRoIGEgJyVzJwBpbnZhbGlkIGNvbnZlcnNpb24gc3BlY2lmaWNhdGlvbjogJyVzJwBpbnZhbGlkIGNvbnZlcnNpb24gc3BlY2lmaWVyICclJSVzJwBpbnZhbGlkIG9wdGlvbiAnJSUlYycgdG8gJ2x1YV9wdXNoZnN0cmluZycAbWlzc2luZyBzaXplIGZvciBmb3JtYXQgb3B0aW9uICdjJwBpbnZhbGlkIGZvcm1hdCBvcHRpb24gJyVjJwBpbnZhbGlkIG5leHQgb3B0aW9uIGZvciBvcHRpb24gJ1gnACc8XCVkPicAaW52YWxpZCBvcHRpb24gJz4nAGF0dGVtcHQgdG8gcGVyZm9ybSAnbiUlMCcAJwoJbm8gZmlsZSAnAFtzdHJpbmcgIgBhc3NlcnRpb24gZmFpbGVkIQBlcnJvciBpbiAACgkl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dGVkIHN5c3RlbSBjYWxsAFJlc291cmNlIHRlbXBvcmFyaWx5IHVuYXZhaWxhYmxlAEludmFsaWQgc2VlawBDcm9zcy1kZXZpY2UgbGluawBSZWFkLW9ubHkgZmlsZSBzeXN0ZW0ARGlyZWN0b3J5IG5vdCBlbXB0eQBDb25uZWN0aW9uIHJlc2V0IGJ5IHBlZXIAT3BlcmF0aW9uIHRpbWVkIG91dABDb25uZWN0aW9uIHJlZnVzZWQASG9zdCBpcyBkb3duAEhvc3QgaXMgdW5yZWFjaGFibGUAQWRkcmVzcyBpbiB1c2UAQnJva2VuIHBpcGUASS9PIGVycm9yAE5vIHN1Y2ggZGV2aWNlIG9yIGFkZHJlc3MAQmxvY2sgZGV2aWNlIHJlcXVpcmVkAE5vIHN1Y2ggZGV2aWNlAE5vdCBhIGRpcmVjdG9yeQBJcyBhIGRpcmVjdG9yeQBUZXh0IGZpbGUgYnVzeQBFeGVjIGZvcm1hdCBlcnJvcgBJbnZhbGlkIGFyZ3VtZW50AEFyZ3VtZW50IGxpc3QgdG9vIGxvbmcAU3ltYm9saWMgbGluayBsb29wAEZpbGVuYW1lIHRvbyBsb25nAFRvbyBtYW55IG9wZW4gZmlsZXMgaW4gc3lzdGVtAE5vIGZpbGUgZGVzY3JpcHRvcnMgYXZhaWxhYmxlAEJhZCBmaWxlIGRlc2NyaXB0b3IATm8gY2hpbGQgcHJvY2VzcwBCYWQgYWRkcmVzcwBGaWxlIHRvbyBsYXJnZQBUb28gbWFueSBsaW5rcwBObyBsb2NrcyBhdmFpbGFibGUAUmVzb3VyY2UgZGVhZGxvY2sgd291bGQgb2NjdXIAU3RhdGUgbm90IHJlY292ZXJhYmxlAFByZXZpb3VzIG93bmVyIGRpZWQAT3BlcmF0aW9uIGNhbmNlbGVkAEZ1bmN0aW9uIG5vdCBpbXBsZW1lbnRlZABObyBtZXNzYWdlIG9mIGRlc2lyZWQgdHlwZQBJZGVudGlmaWVyIHJlbW92ZWQARGV2aWNlIG5vdCBhIHN0cmVhbQBObyBkYXRhIGF2YWlsYWJsZQBEZXZpY2UgdGltZW91dABPdXQgb2Ygc3RyZWFtcyByZXNvdXJjZXMATGluayBoYXMgYmVlbiBzZXZlcmVkAFByb3RvY29sIGVycm9yAEJhZCBtZXNzYWdlAEZpbGUgZGVzY3JpcHRvciBpbiBiYWQgc3RhdGUATm90IGEgc29ja2V0AERlc3RpbmF0aW9uIGFkZHJlc3MgcmVxdWlyZWQATWVzc2FnZSB0b28gbGFyZ2UAUHJvdG9jb2wgd3JvbmcgdHlwZSBmb3Igc29ja2V0AFByb3RvY29sIG5vdCBhdmFpbGFibGUAUHJvdG9jb2wgbm90IHN1cHBvcnRlZABTb2NrZXQgdHlwZSBub3Qgc3VwcG9ydGVkAE5vdCBzdXBwb3J0ZWQAUHJvdG9jb2wgZmFtaWx5IG5vdCBzdXBwb3J0ZWQAQWRkcmVzcyBmYW1pbHkgbm90IHN1cHBvcnRlZCBieSBwcm90b2NvbABBZGRyZXNzIG5vdCBhdmFpbGFibGUATmV0d29yayBpcyBkb3duAE5ldHdvcmsgdW5yZWFjaGFibGUAQ29ubmVjdGlvbiByZXNldCBieSBuZXR3b3JrAENvbm5lY3Rpb24gYWJvcnRlZABObyBidWZmZXIgc3BhY2UgYXZhaWxhYmxlAFNvY2tldCBpcyBjb25uZWN0ZWQAU29ja2V0IG5vdCBjb25uZWN0ZWQAQ2Fubm90IHNlbmQgYWZ0ZXIgc29ja2V0IHNodXRkb3duAE9wZXJhdGlvbiBhbHJlYWR5IGluIHByb2dyZXNzAE9wZXJhdGlvbiBpbiBwcm9ncmVzcwBTdGFsZSBmaWxlIGhhbmRsZQBSZW1vdGUgSS9PIGVycm9yAFF1b3RhIGV4Y2VlZGVkAE5vIG1lZGl1bSBmb3VuZABXcm9uZyBtZWRpdW0gdHlwZQBNdWx0aWhvcCBhdHRlbXB0ZWQAUmVxdWlyZWQga2V5IG5vdCBhdmFpbGFibGUAS2V5IGhhcyBleHBpcmVkAEtleSBoYXMgYmVlbiByZXZva2VkAEtleSB3YXMgcmVqZWN0ZWQgYnkgc2VydmljZQAAAAAApQJbAPABtQWMBSUBgwYdA5QE/wDHAzEDCwa8AY8BfwPKBCsA2gavAEIDTgPcAQ4EFQChBg0BlAILAjgGZAK8Av8CXQPnBAsHzwLLBe8F2wXhAh4GRQKFAIICbANvBPEA8wMYBdkA2gNMBlQCewGdA70EAABRABUCuwCzA20A/wGFBC8F+QQ4AGUBRgGfALcGqAFzAlMBAEH47AELDCEEAAAAAAAAAAAvAgBBmO0BCwY1BEcEVgQAQa7tAQsCoAQAQcLtAQsiRgVgBW4FYQYAAM8BAAAAAAAAAADJBukG+QYeBzkHSQdeBwBB8O0BC5EB0XSeAFedvSqAcFIP//8+JwoAAABkAAAA6AMAABAnAACghgEAQEIPAICWmAAA4fUFGAAAADUAAABxAAAAa////877//+Sv///AAAAAAAAAAAZAAoAGRkZAAAAAAUAAAAAAAAJAAAAAAsAAAAAAAAAABkAEQoZGRkDCgcAAQAJCxgAAAkGCwAACwAGGQAAABkZGQBBke8BCyEOAAAAAAAAAAAZAAoNGRkZAA0AAAIACQ4AAAAJAA4AAA4AQcvvAQsBDABB1+8BCxUTAAAAABMAAAAACQwAAAAAAAwAAAwAQYXwAQsBEABBkfABCxUPAAAABA8AAAAACRAAAAAAABAAABAAQb/wAQsBEgBBy/ABCx4RAAAAABEAAAAACRIAAAAAABIAABIAABoAAAAaGhoAQYLxAQsOGgAAABoaGgAAAAAAAAkAQbPxAQsBFABBv/EBCxUXAAAAABcAAAAACRQAAAAAABQAABQAQe3xAQsBFgBB+fEBCycVAAAAABUAAAAACRYAAAAAABYAABYAADAxMjM0NTY3ODlBQkNERUYAQaDyAQsBBQBBrPIBCwHAAEHE8gELCr4AAAC9AAAAyHwAQdzyAQsBAgBB7PIBCwj//////////wBBsPMBCwkgeQAAAAAAAAkAQcTzAQsBwABB2PMBCxK/AAAAAAAAAL0AAADYfAAAAAQAQYT0AQsE/////wBByPQBCwEFAEHU9AELAcEAQez0AQsOvgAAAMIAAADogAAAAAQAQYT1AQsBAQBBlPUBCwX/////CgBB2PUBCwdIegAAQIkQ";
 
 // node_modules/requires-port/index.js
@@ -14985,8 +5447,9426 @@ async function uploadImageFile(file, name) {
   }
 }
 
-// src/interpreter/evaluator/pipeline.ts
-init_scanner();
+// src/interpreter/evaluator/scoped.ts
+function isTruthy(s) {
+  return s === "true" || s === "1";
+}
+function trimLines(p1) {
+  return p1.split(`
+`).map((v) => v.trimStart()).join(`
+`).trim();
+}
+function risuEscape(text) {
+  return text.replace(/[{}()]/g, (f) => {
+    switch (f) {
+      case "{":
+        return "";
+      case "}":
+        return "";
+      case "(":
+        return "";
+      case ")":
+        return "";
+      default:
+        return f;
+    }
+  });
+}
+function blockStartMatcher(input, ctx) {
+  const p1 = input;
+  if (p1.startsWith("#if") || p1.startsWith("#if_pure ")) {
+    const statement = p1.split(" ", 2);
+    const state = statement[1];
+    if (state === "true" || state === "1") {
+      return { type: p1.startsWith("#if_pure") ? "ifpure" : "parse" };
+    }
+    return { type: "ignore" };
+  }
+  if (p1.startsWith("#when")) {
+    if (p1.startsWith("#when ")) {
+      const statement = p1.split(" ", 2);
+      const state = statement[1];
+      return { type: state === "true" || state === "1" ? "newif" : "newif-falsy" };
+    } else if (p1.startsWith("#when::")) {
+      const statement = p1.split("::").slice(1);
+      if (statement.length === 1) {
+        const state = statement[0];
+        return { type: state === "true" || state === "1" ? "newif" : "newif-falsy" };
+      }
+      let mode = "normal";
+      while (statement.length > 1) {
+        const condition = statement.pop();
+        const operator = statement.pop();
+        switch (operator) {
+          case "not":
+            statement.push(isTruthy(condition) ? "0" : "1");
+            break;
+          case "keep":
+            mode = "keep";
+            statement.push(condition);
+            break;
+          case "legacy":
+            mode = "legacy";
+            statement.push(condition);
+            break;
+          case "and": {
+            const c2 = statement.pop();
+            statement.push(isTruthy(condition) && isTruthy(c2) ? "1" : "0");
+            break;
+          }
+          case "or": {
+            const c2 = statement.pop();
+            statement.push(isTruthy(condition) || isTruthy(c2) ? "1" : "0");
+            break;
+          }
+          case "is": {
+            const c2 = statement.pop();
+            statement.push(condition === c2 ? "1" : "0");
+            break;
+          }
+          case "isnot": {
+            const c2 = statement.pop();
+            statement.push(condition !== c2 ? "1" : "0");
+            break;
+          }
+          case "var": {
+            const v = ctx.vars.get("local", condition);
+            statement.push(isTruthy(v) ? "1" : "0");
+            break;
+          }
+          case "toggle": {
+            const v = ctx.vars.get("global", "toggle_" + condition);
+            statement.push(isTruthy(v) ? "1" : "0");
+            break;
+          }
+          case "vis": {
+            const name = statement.pop();
+            statement.push(ctx.vars.get("local", name) === condition ? "1" : "0");
+            break;
+          }
+          case "visnot": {
+            const name = statement.pop();
+            statement.push(ctx.vars.get("local", name) !== condition ? "1" : "0");
+            break;
+          }
+          case "tis": {
+            const name = statement.pop();
+            statement.push(ctx.vars.get("global", "toggle_" + name) === condition ? "1" : "0");
+            break;
+          }
+          case "tisnot": {
+            const name = statement.pop();
+            statement.push(ctx.vars.get("global", "toggle_" + name) !== condition ? "1" : "0");
+            break;
+          }
+          case ">": {
+            const c2 = statement.pop();
+            statement.push(parseFloat(c2) > parseFloat(condition) ? "1" : "0");
+            break;
+          }
+          case "<": {
+            const c2 = statement.pop();
+            statement.push(parseFloat(c2) < parseFloat(condition) ? "1" : "0");
+            break;
+          }
+          case ">=": {
+            const c2 = statement.pop();
+            statement.push(parseFloat(c2) >= parseFloat(condition) ? "1" : "0");
+            break;
+          }
+          case "<=": {
+            const c2 = statement.pop();
+            statement.push(parseFloat(c2) <= parseFloat(condition) ? "1" : "0");
+            break;
+          }
+          default:
+            statement.push(isTruthy(condition) ? "1" : "0");
+        }
+      }
+      const finalCondition = statement[0];
+      if (isTruthy(finalCondition)) {
+        if (mode === "keep")
+          return { type: "newif", type2: "keep" };
+        if (mode === "legacy")
+          return { type: "parse" };
+        return { type: "newif" };
+      }
+      if (mode === "keep")
+        return { type: "newif-falsy", type2: "keep" };
+      if (mode === "legacy")
+        return { type: "ignore" };
+      return { type: "newif-falsy" };
+    }
+    return { type: "newif-falsy" };
+  }
+  if (p1 === "#pure")
+    return { type: "pure" };
+  if (p1 === "#pure_display" || p1 === "#puredisplay")
+    return { type: "pure-display" };
+  if (p1 === "#code")
+    return { type: "normalize" };
+  if (p1.startsWith("#escape")) {
+    const t2 = p1.substring(7).trim();
+    const mode = t2 === "::keep" ? "keep" : undefined;
+    return { type: "escape", ...mode ? { mode } : {} };
+  }
+  if (p1.startsWith("#each")) {
+    let t2 = p1.substring(5).trim();
+    let mode;
+    if (t2.startsWith("::keep ")) {
+      mode = "keep";
+      t2 = t2.substring(7).trim();
+    }
+    if (t2.startsWith("as ")) {
+      t2 = t2.substring(3).trim();
+    }
+    return { type: "each", type2: t2, ...mode ? { mode } : {} };
+  }
+  if (p1.startsWith("#func")) {
+    const statement = p1.split(" ");
+    if (statement.length > 1) {
+      return { type: "function", funcArg: statement.slice(1) };
+    }
+  }
+  return { type: "nothing" };
+}
+function blockEndMatcher(p1, type) {
+  const p1Trimmed = p1.trim();
+  switch (type.type) {
+    case "pure":
+    case "pure-display":
+    case "function":
+      return p1Trimmed;
+    case "parse":
+      return trimLines(p1Trimmed);
+    case "each":
+      if (type.mode === "keep")
+        return p1;
+      return trimLines(p1Trimmed);
+    case "ifpure":
+      return p1;
+    case "newif":
+    case "newif-falsy": {
+      const findElse = (s) => {
+        const index = s.indexOf("{{:else}}");
+        return { index, len: index === -1 ? 0 : 9 };
+      };
+      const isElseLine = (v) => {
+        return v.trim() === "{{:else}}";
+      };
+      const lines = p1.split(`
+`);
+      if (lines.length === 1) {
+        const hit = findElse(p1);
+        if (hit.index !== -1) {
+          if (type.type === "newif")
+            return p1.substring(0, hit.index);
+          if (type.type === "newif-falsy")
+            return p1.substring(hit.index + hit.len);
+        } else {
+          if (type.type === "newif")
+            return p1;
+          if (type.type === "newif-falsy")
+            return "";
+        }
+      }
+      const elseLine = lines.findIndex(isElseLine);
+      if (elseLine !== -1 && type.type === "newif") {
+        lines.splice(elseLine);
+      }
+      if (elseLine !== -1 && type.type === "newif-falsy") {
+        lines.splice(0, elseLine + 1);
+      }
+      if (elseLine === -1 && type.type === "newif-falsy")
+        return "";
+      if (type.type2 !== "keep") {
+        while (lines.length > 0 && lines[0].trim() === "")
+          lines.shift();
+        while (lines.length > 0 && lines[lines.length - 1].trim() === "")
+          lines.pop();
+      }
+      return lines.join(`
+`);
+    }
+    case "normalize":
+      return p1Trimmed.replaceAll(`
+`, "").replaceAll("\t", "").replaceAll(/\\u([0-9A-Fa-f]{4})/g, (_m, p) => String.fromCharCode(parseInt(p, 16))).replaceAll(/\\(.)/g, (_m, p) => {
+        switch (p) {
+          case "n":
+            return `
+`;
+          case "r":
+            return "\r";
+          case "t":
+            return "\t";
+          case "b":
+            return "\b";
+          case "f":
+            return "\f";
+          case "v":
+            return "\v";
+          case "a":
+            return "\x07";
+          case "x":
+            return "\x00";
+          default:
+            return p;
+        }
+      });
+    case "escape":
+      return risuEscape(type.mode === "keep" ? p1 : p1Trimmed);
+    default:
+      return "";
+  }
+}
+
+// src/interpreter/evaluator/legacy.ts
+function legacyBlockMatcher(p1) {
+  const bn = p1.indexOf(`
+`);
+  if (bn === -1)
+    return null;
+  const logic = p1.substring(0, bn);
+  const content = p1.substring(bn + 1);
+  const statement = logic.split(" ", 2);
+  if (statement[0] === "if") {
+    if (["", "0", "-1"].includes(statement[1] ?? ""))
+      return "";
+    return content.trim();
+  }
+  return null;
+}
+
+// src/interpreter/evaluator/parse-array.ts
+function parseArray(p1) {
+  try {
+    const arr = JSON.parse(p1);
+    if (Array.isArray(arr))
+      return arr;
+    return p1.split("§");
+  } catch {
+    return p1.split("§");
+  }
+}
+
+// src/risu-compat/registry.ts
+class HandlerRegistry {
+  byName = new Map;
+  register(reg) {
+    if (this.byName.has(reg.name)) {
+      throw new Error(`risu-compat: duplicate handler registration for "${reg.name}". ` + `Each macro may be registered by exactly one module.`);
+    }
+    this.byName.set(reg.name, reg);
+  }
+  get(name) {
+    return this.byName.get(name) ?? null;
+  }
+  entries() {
+    return Array.from(this.byName.values());
+  }
+  size() {
+    return this.byName.size;
+  }
+}
+var registry = new HandlerRegistry;
+
+// src/risu-compat/handlers/trigger-id.ts
+var triggerIdHandler = (ctx) => {
+  return ctx.triggerId ?? "null";
+};
+registry.register({
+  name: "trigger_id",
+  handler: triggerIdHandler,
+  description: 'Returns the ID from the risu-id attribute of the last clicked trigger element, or the literal string "null".',
+  category: "Risu / Identity",
+  scoped: false
+});
+
+// src/util/role-coerce.ts
+function risuRoleToLumi(r) {
+  return r === "user" ? "user" : "assistant";
+}
+function lumiRoleToRisu(r) {
+  return r === "user" ? "user" : "char";
+}
+function normalizeRoleToLumi(r) {
+  if (r === "user" || r === "assistant" || r === "system")
+    return r;
+  if (r === "char" || r === "bot")
+    return "assistant";
+  if (r === "sys")
+    return "system";
+  return null;
+}
+
+// src/risu-compat/risu-helpers.ts
+function parseArray2(s) {
+  try {
+    const arr = JSON.parse(s);
+    if (Array.isArray(arr))
+      return arr;
+  } catch {}
+  return s.split("§");
+}
+function parseDict(s) {
+  try {
+    return JSON.parse(s);
+  } catch {}
+  return {};
+}
+function makeArray(arr) {
+  return JSON.stringify(arr.map((v) => {
+    if (typeof v === "string")
+      return v.replaceAll("::", "\\u003A\\u003A");
+    return v;
+  }));
+}
+function sfc32(a, b, c, d) {
+  return function() {
+    a |= 0;
+    b |= 0;
+    c |= 0;
+    d |= 0;
+    const t = (a + b | 0) + d | 0;
+    d = d + 1 | 0;
+    a = b ^ b >>> 9;
+    b = c + (c << 3) | 0;
+    c = c << 21 | c >>> 11;
+    c = c + t | 0;
+    return (t >>> 0) / 4294967296;
+  };
+}
+function pickHashRand(cid, word) {
+  let hashAddress = 5515;
+  const rand = (w) => {
+    for (let counter = 0;counter < w.length; counter++) {
+      hashAddress = (hashAddress << 5) + hashAddress + w.charCodeAt(counter);
+    }
+    return hashAddress;
+  };
+  const randF = sfc32(rand(word), rand(word), rand(word), rand(word));
+  const v = cid % 1000;
+  for (let i = 0;i < v; i++)
+    randF();
+  return randF();
+}
+function dateTimeFormat(main, time = 0, now = Date.now) {
+  const date = new Date(time === 0 ? now() : time);
+  if (!main)
+    return "";
+  if (main.startsWith(":"))
+    main = main.substring(1);
+  if (main.length > 300)
+    return "";
+  if (!Number.isFinite(date.getTime()))
+    throw new RangeError("Invalid time value");
+  return main.replace(/YYYY/g, date.getFullYear().toString()).replace(/YY/g, date.getFullYear().toString().substring(2)).replace(/MMMM/g, main.includes("MMMM") ? new Intl.DateTimeFormat("en", { month: "long" }).format(date) : "").replace(/MMM/g, main.includes("MMM") ? new Intl.DateTimeFormat("en", { month: "short" }).format(date) : "").replace(/MM/g, (date.getMonth() + 1).toString().padStart(2, "0")).replace(/DDDD/g, Math.floor((date.getTime() - new Date(date.getFullYear(), 0, 0).getTime()) / (1000 * 60 * 60 * 24)).toString()).replace(/DD/g, date.getDate().toString().padStart(2, "0")).replace(/dddd/g, main.includes("dddd") ? new Intl.DateTimeFormat("en", { weekday: "long" }).format(date) : "").replace(/ddd/g, main.includes("ddd") ? new Intl.DateTimeFormat("en", { weekday: "short" }).format(date) : "").replace(/HH/g, date.getHours().toString().padStart(2, "0")).replace(/hh/g, (date.getHours() % 12 || 12).toString().padStart(2, "0")).replace(/mm/g, date.getMinutes().toString().padStart(2, "0")).replace(/ss/g, date.getSeconds().toString().padStart(2, "0")).replace(/X/g, Math.floor(date.getTime() / 1000).toString()).replace(/x/g, date.getTime().toString()).replace(/A/g, date.getHours() >= 12 ? "PM" : "AM");
+}
+function formatDateTimeArgs(args, now) {
+  const time = args[1] ? Number(args[1]) / 1000 : 0;
+  return dateTimeFormat(args[0] ?? "", Number.isNaN(time) ? 0 : time, now);
+}
+function calcString(text, readLocal, readGlobal) {
+  const depthText = [""];
+  for (let i = 0;i < text.length; i++) {
+    if (text[i] === "(") {
+      depthText.push("");
+    } else if (text[i] === ")" && depthText.length > 1) {
+      const inner = depthText.pop();
+      const result = executeRPN(inner, readLocal, readGlobal);
+      depthText[depthText.length - 1] += result;
+    } else {
+      depthText[depthText.length - 1] += text[i];
+    }
+  }
+  return executeRPN(depthText.join(""), readLocal, readGlobal);
+}
+function executeRPN(text, readLocal, readGlobal) {
+  const substituted = text.replace(/\$([a-zA-Z0-9_]+)/g, (_, p1) => {
+    const v = readLocal(p1);
+    const parsed = parseFloat(v);
+    return isNaN(parsed) ? "0" : parsed.toString();
+  }).replace(/@([a-zA-Z0-9_]+)/g, (_, p1) => {
+    const v = readGlobal(p1);
+    const parsed = parseFloat(v);
+    return isNaN(parsed) ? "0" : parsed.toString();
+  }).replace(/&&/g, "&").replace(/\|\|/g, "|").replace(/<=/g, "≤").replace(/>=/g, "≥").replace(/==/g, "=").replace(/!=/g, "≠").replace(/null/gi, "0");
+  const rpn = toRPN(substituted);
+  return calculateRPN(rpn);
+}
+var OPERATORS = {
+  "+": { precedence: 2, associativity: "Left" },
+  "-": { precedence: 2, associativity: "Left" },
+  "*": { precedence: 3, associativity: "Left" },
+  "/": { precedence: 3, associativity: "Left" },
+  "^": { precedence: 4, associativity: "Left" },
+  "%": { precedence: 3, associativity: "Left" },
+  "<": { precedence: 1, associativity: "Left" },
+  ">": { precedence: 1, associativity: "Left" },
+  "|": { precedence: 1, associativity: "Left" },
+  "&": { precedence: 1, associativity: "Left" },
+  "≤": { precedence: 1, associativity: "Left" },
+  "≥": { precedence: 1, associativity: "Left" },
+  "=": { precedence: 1, associativity: "Left" },
+  "≠": { precedence: 1, associativity: "Left" },
+  "!": { precedence: 5, associativity: "Right" }
+};
+var OPERATOR_CHARS = new Set(Object.keys(OPERATORS));
+function toRPN(expression) {
+  expression = expression.replace(/\s+/g, "");
+  const expr2 = [];
+  let lastToken = "";
+  for (let i = 0;i < expression.length; i++) {
+    const char = expression[i];
+    if (char === "-" && (i === 0 || OPERATOR_CHARS.has(expression[i - 1]) || expression[i - 1] === "(")) {
+      lastToken += char;
+    } else if (OPERATOR_CHARS.has(char)) {
+      expr2.push(lastToken !== "" ? lastToken : "0");
+      lastToken = "";
+      expr2.push(char);
+    } else {
+      lastToken += char;
+    }
+  }
+  expr2.push(lastToken !== "" ? lastToken : "0");
+  let outputQueue = "";
+  const operatorStack = [];
+  for (const token of expr2) {
+    if (parseFloat(token) || token === "0") {
+      outputQueue += token + " ";
+    } else if (OPERATOR_CHARS.has(token)) {
+      while (operatorStack.length > 0) {
+        const top = operatorStack[operatorStack.length - 1];
+        const op = OPERATORS[token];
+        const topOp = OPERATORS[top];
+        const drain = op.associativity === "Left" ? op.precedence <= topOp.precedence : op.precedence < topOp.precedence;
+        if (!drain)
+          break;
+        outputQueue += operatorStack.pop() + " ";
+      }
+      operatorStack.push(token);
+    }
+  }
+  while (operatorStack.length > 0)
+    outputQueue += operatorStack.pop() + " ";
+  return outputQueue.trim();
+}
+function calculateRPN(expression) {
+  const stack = [];
+  for (const token of expression.split(" ")) {
+    if (parseFloat(token) || token === "0") {
+      stack.push(parseFloat(token));
+    } else {
+      const b = stack.pop();
+      const a = stack.pop();
+      switch (token) {
+        case "+":
+          stack.push(a + b);
+          break;
+        case "-":
+          stack.push(a - b);
+          break;
+        case "*":
+          stack.push(a * b);
+          break;
+        case "/":
+          stack.push(a / b);
+          break;
+        case "^":
+          stack.push(a ** b);
+          break;
+        case "%":
+          stack.push(a % b);
+          break;
+        case "<":
+          stack.push(a < b ? 1 : 0);
+          break;
+        case ">":
+          stack.push(a > b ? 1 : 0);
+          break;
+        case "|":
+          stack.push(a || b);
+          break;
+        case "&":
+          stack.push(a && b);
+          break;
+        case "≤":
+          stack.push(a <= b ? 1 : 0);
+          break;
+        case "≥":
+          stack.push(a >= b ? 1 : 0);
+          break;
+        case "=":
+          stack.push(a === b ? 1 : 0);
+          break;
+        case "≠":
+          stack.push(a !== b ? 1 : 0);
+          break;
+        case "!":
+          stack.push(b ? 0 : 1);
+          break;
+      }
+    }
+  }
+  return stack.length === 0 ? 0 : stack.pop();
+}
+
+// src/risu-compat/handlers/context-reads.ts
+function register(name, handler, description) {
+  registry.register({
+    name,
+    handler,
+    description,
+    category: "Risu / Context",
+    scoped: false
+  });
+}
+function recurse(ctx, field) {
+  return ctx.evaluate ? ctx.evaluate(field) : field;
+}
+register("description", (ctx) => recurse(ctx, ctx.character.description), "Returns the character description, recursively parsed.");
+register("personality", (ctx) => recurse(ctx, ctx.character.personality), "Returns the character personality field, recursively parsed.");
+register("scenario", (ctx) => recurse(ctx, ctx.character.scenario), "Returns the character scenario field, recursively parsed.");
+register("persona", (ctx) => recurse(ctx, ctx.identity.personaText), "Returns the user persona prompt, recursively parsed.");
+register("exampledialogue", (ctx) => recurse(ctx, ctx.character.exampleDialogue), "Returns the character's example dialogue field, recursively parsed.");
+register("mainprompt", (ctx) => recurse(ctx, ctx.character.mainPrompt), "Returns the system/main prompt configured for the current character, recursively parsed.");
+register("jb", (ctx) => recurse(ctx, ctx.character.jailbreakPrompt), "Returns the jailbreak prompt text, recursively parsed.");
+register("globalnote", (ctx) => recurse(ctx, ctx.character.globalNote), "Returns the global note (system note / ujb), recursively parsed.");
+register("authornote", (ctx) => recurse(ctx, ctx.character.authorsNote), "Returns the author's note for the current chat, recursively parsed.");
+register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
+register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
+register("role", (ctx) => {
+  if (ctx.role !== null)
+    return lumiRoleToRisu(ctx.role);
+  if (ctx.cbsContext)
+    return "null";
+  if (ctx.promptRegexLiteralVars)
+    return "null";
+  if (ctx.isFirstMessage)
+    return "char";
+  return "null";
+}, "Returns the role of the current message ('user', 'char'/'assistant', 'system').");
+register("isfirstmsg", (ctx) => {
+  if (ctx.cbsContext)
+    return "0";
+  if (ctx.promptRegexLiteralVars)
+    return "0";
+  if (ctx.currentMessageIndex !== null && ctx.currentMessageIndex !== undefined) {
+    return ctx.currentMessageIndex === -1 ? "1" : "0";
+  }
+  return ctx.isFirstMessage ? "1" : "0";
+}, "Returns '1' if the current context is the first (greeting) message, '0' otherwise.");
+register("unixtime", (ctx) => Math.floor(ctx.clock.now() / 1000).toString(), "Returns the current unix timestamp in seconds.");
+register("time", (ctx, args) => {
+  if (args.length > 0)
+    return formatDateTimeArgs(args, () => ctx.clock.now());
+  const d = new Date(ctx.clock.now());
+  return `${d.getHours()}:${d.getMinutes()}:${d.getSeconds()}`;
+}, "Returns the current local time in H:M:S format (unpadded, matching Risu).");
+register("isotime", (ctx) => {
+  const d = new Date(ctx.clock.now());
+  return `${d.getUTCHours()}:${d.getUTCMinutes()}:${d.getUTCSeconds()}`;
+}, "Returns the current UTC time in H:M:S format.");
+register("isodate", (ctx) => {
+  const d = new Date(ctx.clock.now());
+  return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`;
+}, "Returns the current UTC date in YYYY-M-D format (month/day not zero-padded, matching Risu).");
+register("messagetime", (ctx) => {
+  if (ctx.currentMessageIndex === null)
+    return "[Cannot get time]";
+  const msgs = ctx.messages.all();
+  const msg = msgs[ctx.currentMessageIndex];
+  if (!msg)
+    return "[Cannot get time]";
+  if (!msg.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  return new Date(msg.createdAt).toLocaleTimeString();
+}, "Returns the local time the current message was sent.");
+register("messagedate", (ctx) => {
+  if (ctx.currentMessageIndex === null)
+    return "[Cannot get time]";
+  const msgs = ctx.messages.all();
+  const msg = msgs[ctx.currentMessageIndex];
+  if (!msg)
+    return "[Cannot get time]";
+  if (!msg.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  return new Date(msg.createdAt).toLocaleDateString();
+}, "Returns the local date the current message was sent.");
+register("messageunixtimearray", (ctx) => {
+  const arr = ctx.messages.all().map((m) => String(m.createdAt ?? 0));
+  return makeArray2(arr);
+}, "Returns a JSON-encoded array of all message unix timestamps (milliseconds).");
+register("idleduration", (ctx) => {
+  const msgs = ctx.messages.all();
+  if (msgs.length === 0)
+    return "00:00:00";
+  const last = msgs[msgs.length - 1];
+  if (!last.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  return formatDuration(ctx.clock.now() - last.createdAt);
+}, "Returns HH:MM:SS since the most recent message.");
+register("messageidleduration", (ctx) => {
+  if (ctx.currentMessageIndex === null)
+    return "[Cannot get time]";
+  const msgs = ctx.messages.all();
+  let pointer = ctx.currentMessageIndex;
+  let message;
+  let previous;
+  let stage = "findLast";
+  while (pointer >= 0) {
+    const m = msgs[pointer];
+    if (m && m.role === "user") {
+      if (stage === "findLast") {
+        message = m;
+        stage = "findSecondLast";
+      } else {
+        previous = m;
+        break;
+      }
+    }
+    pointer--;
+  }
+  if (!message)
+    return "[No user message found]";
+  if (!previous)
+    return "[No previous user message found]";
+  if (!message.createdAt)
+    return "[Cannot get time, message was sent in older version]";
+  if (!previous.createdAt)
+    return "[Cannot get time, previous message was sent in older version]";
+  return formatDuration(message.createdAt - previous.createdAt);
+}, "Returns HH:MM:SS between the current and the previous user message.");
+register("br", () => `
+`, "Returns a literal newline character.");
+register("blank", () => "", "Returns an empty string.");
+function formatDuration(ms) {
+  let seconds = Math.floor(ms / 1000);
+  let minutes = Math.floor(seconds / 60);
+  let hours = Math.floor(minutes / 60);
+  seconds = seconds % 60;
+  minutes = minutes % 60;
+  return `${hours}:${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
+}
+function makeArray2(arr) {
+  return JSON.stringify(arr.map((v) => {
+    if (typeof v === "string")
+      return v.replaceAll("::", "\\u003A\\u003A");
+    return v;
+  }));
+}
+
+// src/risu-compat/handlers/math.ts
+function register2(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Math", scoped: false });
+}
+register2("round", (_c, a) => Math.round(Number(a[0])).toString(), "Rounds to nearest integer (half-up).");
+register2("floor", (_c, a) => Math.floor(Number(a[0])).toString(), "Floors (rounds toward negative infinity).");
+register2("ceil", (_c, a) => Math.ceil(Number(a[0])).toString(), "Ceils (rounds toward positive infinity).");
+register2("abs", (_c, a) => Math.abs(Number(a[0])).toString(), "Absolute value.");
+register2("remaind", (_c, a) => (Number(a[0]) % Number(a[1])).toString(), "Returns (a % b) as string.");
+register2("pow", (_c, a) => Math.pow(Number(a[0]), Number(a[1])).toString(), "Returns a^b.");
+var aggSource = (args) => args.length > 1 ? args : parseArray2(args[0]);
+var toNum = (s) => {
+  const n = Number(s);
+  return isNaN(n) ? 0 : n;
+};
+register2("min", (_c, a) => Math.min(...aggSource(a).map(toNum)).toString(), "Minimum of the given values (non-numeric treated as 0).");
+register2("max", (_c, a) => Math.max(...aggSource(a).map(toNum)).toString(), "Maximum of the given values.");
+register2("sum", (_c, a) => aggSource(a).map(toNum).reduce((x, y) => x + y, 0).toString(), "Sum of the given values.");
+register2("average", (_c, a) => {
+  const src = aggSource(a);
+  if (src.length === 0)
+    return "NaN";
+  return (src.map(toNum).reduce((x, y) => x + y, 0) / src.length).toString();
+}, "Arithmetic mean of the given values.");
+register2("tonumber", (_c, a) => {
+  const s = a[0];
+  let out = "";
+  for (const ch of s) {
+    if (!isNaN(Number(ch)) || ch === ".")
+      out += ch;
+  }
+  return out;
+}, "Extracts digits (and decimal points) from the input string.");
+register2("fixnum", (_c, a) => Number(a[0]).toFixed(Number(a[1])).toString(), "Rounds to N decimal places via toFixed.");
+register2("calc", (ctx, a) => {
+  const expr = a[0];
+  const n = calcString(expr, (name) => ctx.vars.get("local", name), (name) => ctx.vars.get("global", name));
+  return n.toString();
+}, "Evaluates a mathematical expression. Supports + - * / ^ % and comparison operators; $x reads local var, @x reads global var.");
+
+// src/risu-compat/handlers/logic.ts
+function register3(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Logic", scoped: false });
+}
+register3("equal", (_c, a) => a[0] === a[1] ? "1" : "0", "Returns '1' if args[0] === args[1] (string compare), else '0'.");
+register3("notequal", (_c, a) => a[0] !== a[1] ? "1" : "0", "Returns '1' if args[0] !== args[1], else '0'.");
+register3("greater", (_c, a) => Number(a[0]) > Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) > Number(args[1]).");
+register3("less", (_c, a) => Number(a[0]) < Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) < Number(args[1]).");
+register3("greaterequal", (_c, a) => Number(a[0]) >= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) >= Number(args[1]).");
+register3("lessequal", (_c, a) => Number(a[0]) <= Number(a[1]) ? "1" : "0", "Returns '1' if Number(args[0]) <= Number(args[1]).");
+register3("and", (_c, a) => a[0] === "1" && a[1] === "1" ? "1" : "0", "Boolean AND: returns '1' if both args are the literal string '1'.");
+register3("or", (_c, a) => a[0] === "1" || a[1] === "1" ? "1" : "0", "Boolean OR: returns '1' if either arg is '1'.");
+register3("not", (_c, a) => a[0] === "1" ? "0" : "1", "Boolean NOT of a '1'/'0' value.");
+var bag = (a) => a.length > 1 ? a : parseArray2(a[0]);
+register3("all", (_c, a) => bag(a).every((f) => f === "1") ? "1" : "0", "Returns '1' if every value is the literal string '1'.");
+register3("any", (_c, a) => bag(a).some((f) => f === "1") ? "1" : "0", "Returns '1' if any value is '1'.");
+register3("startswith", (_c, a) => a[0].startsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] starts with args[1].");
+register3("endswith", (_c, a) => a[0].endsWith(a[1]) ? "1" : "0", "Returns '1' if args[0] ends with args[1].");
+register3("contains", (_c, a) => a[0].includes(a[1]) ? "1" : "0", "Returns '1' if args[0] contains args[1] anywhere.");
+register3("iserror", (_c, a) => a[0].toLocaleLowerCase().startsWith("error:") ? "1" : "0", "Returns '1' if the argument begins with 'error:' (case-insensitive).");
+
+// src/risu-compat/handlers/strings.ts
+function register4(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Strings", scoped: false });
+}
+register4("replace", (_c, a) => a[0].replaceAll(a[1], a[2]), "Replaces all occurrences of needle with replacement.");
+register4("split", (_c, a) => makeArray(a[0].split(a[1])), "Splits a string on the delimiter and returns a JSON array.");
+register4("join", (_c, a) => parseArray2(a[0]).join(a[1]), "Joins a JSON array using the given separator.");
+register4("spread", (_c, a) => parseArray2(a[0]).join("::"), "Joins a JSON array using :: as the separator.");
+register4("trim", (_c, a) => a[0].trim(), "Strips leading/trailing whitespace.");
+register4("length", (_c, a) => a[0].length.toString(), "Returns the character length of a string.");
+register4("lower", (_c, a) => a[0].toLocaleLowerCase(), "Lowercases using locale-aware conversion.");
+register4("upper", (_c, a) => a[0].toLocaleUpperCase(), "Uppercases using locale-aware conversion.");
+register4("capitalize", (_c, a) => {
+  const s = a[0];
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}, "Uppercases only the first character.");
+register4("reverse", (_c, a) => [...a[0] ?? ""].reverse().join(""), "Reverses a string (code-point safe via iterator).");
+
+// src/risu-compat/handlers/arrays.ts
+function register5(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Arrays", scoped: false });
+}
+register5("arraylength", (_c, a) => parseArray2(a[0]).length.toString(), "Returns the length of a JSON array.");
+register5("arrayshift", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.shift();
+  return makeArray(arr);
+}, "Removes and discards the first element.");
+register5("arraypop", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.pop();
+  return makeArray(arr);
+}, "Removes and discards the last element.");
+register5("arraypush", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.push(a[1]);
+  return makeArray(arr);
+}, "Appends a new element.");
+register5("arraysplice", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  arr.splice(Number(a[1]), Number(a[2]), a[3]);
+  return makeArray(arr);
+}, "Risu-style splice: (array, start, deleteCount, newElement).");
+register5("arrayassert", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  const idx = Number(a[1]);
+  if (idx >= arr.length)
+    arr[idx] = a[2];
+  return makeArray(arr);
+}, "Sets arr[idx] = value if idx is out of bounds; else leaves array unchanged.");
+register5("arrayelement", (_c, a) => {
+  const el = parseArray2(a[0]).at(Number(a[1])) ?? "null";
+  return typeof el === "object" ? JSON.stringify(el) : String(el);
+}, "Returns the element at index (JSON-stringifies if object). 'null' if OOB.");
+register5("dictelement", (_c, a) => {
+  const el = parseDict(a[0])[a[1]] ?? "null";
+  return typeof el === "object" ? JSON.stringify(el) : String(el);
+}, "Returns dict[key] or 'null'.");
+register5("objectassert", (_c, a) => {
+  const d = parseDict(a[0]);
+  if (!d[a[1]])
+    d[a[1]] = a[2];
+  return JSON.stringify(d);
+}, "Sets obj[key] = value if missing or falsy; returns JSON.");
+register5("element", (_c, a) => {
+  try {
+    let current = a[0] ?? "";
+    for (const step of a.slice(1)) {
+      const parsed = JSON.parse(current);
+      if (parsed === null || typeof parsed !== "object" && !Array.isArray(parsed))
+        return "null";
+      current = parsed[step];
+      if (!current)
+        return "null";
+    }
+    return String(current);
+  } catch {
+    return "null";
+  }
+}, "Walks a JSON structure by successive keys/indices. Returns 'null' if any step fails.");
+register5("makearray", (_c, a) => makeArray(a), "Creates a JSON array from the given arguments.");
+register5("makedict", (_c, a) => {
+  const d = {};
+  for (const pair of a) {
+    const separator = pair.indexOf("=");
+    if (separator === -1)
+      continue;
+    d[pair.slice(0, separator)] = pair.slice(separator + 1);
+  }
+  return JSON.stringify(d);
+}, "Creates a JSON object from key=value arguments.");
+register5("range", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  const start = arr.length > 1 ? Number(arr[0]) : 0;
+  const end = arr.length > 1 ? Number(arr[1]) : Number(arr[0]);
+  const step = arr.length > 2 ? Number(arr[2]) : 1;
+  const out = [];
+  if (step !== 0) {
+    for (let i = start;i < end; i += step)
+      out.push(i.toString());
+  }
+  return makeArray(out);
+}, "Creates a range. [n] → [0,1,…,n-1]. [a,b] → [a,…,b-1]. [a,b,s] → step s.");
+register5("filter", (_c, a) => {
+  const arr = parseArray2(a[0]);
+  const mode = ["all", "nonempty", "unique"].indexOf(a[1] ?? "all");
+  const filterType = mode === -1 ? 0 : mode;
+  return makeArray(arr.filter((f, i) => {
+    switch (filterType) {
+      case 0:
+        return f !== "" && i === arr.indexOf(f);
+      case 1:
+        return f !== "";
+      case 2:
+        return i === arr.indexOf(f);
+      default:
+        return true;
+    }
+  }));
+}, "Filters an array. mode='all' (unique + nonempty), 'nonempty', or 'unique'.");
+
+// src/risu-compat/handlers/random.ts
+function register6(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Random", scoped: false });
+}
+function randomPickImpl(args, rand) {
+  if (args.length === 0)
+    return rand.toString();
+  let arr;
+  if (args.length === 1) {
+    const s = args[0] ?? "";
+    if (s.startsWith("[") && s.endsWith("]")) {
+      arr = parseArray2(s);
+    } else {
+      arr = s.replace(/\\,/g, "§X").split(/:|,/);
+    }
+  } else {
+    arr = [...args];
+  }
+  const idx = Math.floor(rand * arr.length);
+  const el = arr[idx];
+  return typeof el === "string" ? el.replace(/\u00A7X/g, ",") : JSON.stringify(el) ?? "";
+}
+register6("random", (ctx, a) => randomPickImpl(a, ctx.rng.random()), "Random element picker. No args → returns a random [0,1) number. One arg → picks from a JSON array or a comma/colon-delimited string. Multiple args → random one.");
+register6("pick", (ctx, a) => {
+  const rand = pickHashRand(ctx.messages.count(), ctx.character.chaId + ctx.chatId);
+  return randomPickImpl(a, rand);
+}, "Hash-deterministic pick. Same inputs at the same chat position return the same element.");
+register6("roll", (ctx, a) => {
+  if (a.length === 0)
+    return "1";
+  const notation = (a[0] ?? "").split("d");
+  let num = 1;
+  let sides = 6;
+  if (notation.length === 2) {
+    num = Number(notation[0] || 1);
+    sides = Number(notation[1] || 6);
+  } else if (notation.length === 1) {
+    sides = Number(notation[0]);
+  }
+  if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
+    return "NaN";
+  let total = 0;
+  for (let i = 0;i < num; i++)
+    total += Math.floor(ctx.rng.random() * sides) + 1;
+  return total.toString();
+}, "Dice roll. XdY syntax (default 1d6). Sum of N uniform rolls.");
+register6("rollp", (ctx, a) => {
+  if (a.length === 0)
+    return "1";
+  const notation = (a[0] ?? "").split("d");
+  let num = 1;
+  let sides = 6;
+  if (notation.length === 2) {
+    num = Number(notation[0] || 1);
+    sides = Number(notation[1] || 6);
+  } else if (notation.length === 1) {
+    sides = Number(notation[0]);
+  }
+  if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
+    return "NaN";
+  let total = 0;
+  for (let i = 0;i < num; i++) {
+    const cid = ctx.messages.count() + i * 15;
+    total += Math.floor(pickHashRand(cid, ctx.character.chaId + ctx.chatId) * sides) + 1;
+  }
+  return total.toString();
+}, "Hash-deterministic dice roll. Same chat position returns the same outcome.");
+register6("dice", (ctx, a) => {
+  const notation = (a[0] ?? "").split("d");
+  const num = Number(notation[0]);
+  const sides = Number(notation[1]);
+  if (isNaN(num) || isNaN(sides))
+    return "NaN";
+  let total = 0;
+  for (let i = 0;i < num; i++)
+    total += Math.floor(ctx.rng.random() * sides) + 1;
+  return total.toString();
+}, "Dice roll via NdS notation. No defaults — both numbers required.");
+register6("randint", (ctx, a) => {
+  const min = Number(a[0]);
+  const max = Number(a[1]);
+  if (isNaN(min) || isNaN(max))
+    return "NaN";
+  return (Math.floor(ctx.rng.random() * (max - min + 1)) + min).toString();
+}, "Uniform random integer in [min, max] (inclusive).");
+register6("hash", (_c, a) => {
+  const v = pickHashRand(0, a[0] ?? "");
+  return (v * 1e7 + 1).toFixed(0).padStart(7, "0");
+}, "Returns a deterministic 7-digit hash of the input string.");
+
+// src/risu-compat/handlers/variables.ts
+function register7(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Variables", scoped: false });
+}
+function setvarMode(ctx) {
+  if (ctx.rmVar)
+    return "hide";
+  if (ctx.runVar)
+    return "run";
+  return "literal";
+}
+function leaveVarLiteral(ctx) {
+  return !ctx.commit || ctx.promptRegexLiteralVars === true;
+}
+register7("getvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a local chat variable. Empty string if unset.");
+register7("setvar", (ctx, a, raw) => {
+  const mode = setvarMode(ctx);
+  if (mode === "hide")
+    return "";
+  if (mode === "literal")
+    return `{{${raw}}}`;
+  ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
+  return "";
+}, "Sets a local chat variable.");
+register7("addvar", (ctx, a, raw) => {
+  const mode = setvarMode(ctx);
+  if (mode === "hide")
+    return "";
+  if (mode === "literal")
+    return `{{${raw}}}`;
+  ctx.vars.add("local", a[0] ?? "", Number(a[1]));
+  return "";
+}, "Adds delta to a local chat variable (coerces current value to number).");
+register7("setdefaultvar", (ctx, a, raw) => {
+  const mode = setvarMode(ctx);
+  if (mode === "hide")
+    return "";
+  if (mode === "literal")
+    return `{{${raw}}}`;
+  const name = a[0] ?? "";
+  const current = ctx.vars.get("local", name);
+  if (!current || current === "null") {
+    ctx.vars.set("local", name, a[1] ?? "");
+  }
+  return "";
+}, "Sets a local chat variable only if its current value is the empty string (Risu falsy check).");
+register7("getglobalvar", (ctx, a) => ctx.vars.get("global", a[0] ?? ""), "Reads a global chat variable.");
+register7("tempvar", (ctx, a) => ctx.tempVars[String(a[0])] ?? "", "Reads a temporary variable (per-evaluation scope).");
+register7("settempvar", (ctx, a) => {
+  ctx.tempVars[String(a[0])] = a[1];
+  return "";
+}, "Sets a temporary variable.");
+register7("deletevar", (ctx, a) => {
+  if (leaveVarLiteral(ctx))
+    return `{{deletevar::${a[0] ?? ""}}}`;
+  ctx.vars.delete("local", a[0] ?? "");
+  return "";
+}, "Deletes a local chat variable.");
+register7("flushvar", (ctx, a) => {
+  if (leaveVarLiteral(ctx))
+    return `{{flushvar::${a[0] ?? ""}}}`;
+  ctx.vars.delete("local", a[0] ?? "");
+  return "";
+}, "Alias of deletevar.");
+register7("getchatvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a chat-scoped variable (aliased to local in Risu).");
+register7("setchatvar", (ctx, a) => {
+  if (leaveVarLiteral(ctx))
+    return `{{setchatvar::${a[0] ?? ""}::${a[1] ?? ""}}}`;
+  ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
+  return "";
+}, "Sets a chat-scoped variable.");
+register7("return", (ctx, a) => {
+  ctx.tempVars.__return__ = a[0];
+  ctx.tempVars.__force_return__ = "1";
+  return "";
+}, "Halts further macro resolution, returns the given value as the entire parser output (Risu parity).");
+
+// src/util/base64.ts
+var B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var DECODE = new Int16Array(256).fill(-1);
+for (let i = 0;i < B64_ALPHABET.length; i++) {
+  DECODE[B64_ALPHABET.charCodeAt(i)] = i;
+}
+DECODE[45] = 62;
+DECODE[95] = 63;
+function base64ToBytes(input) {
+  const sextets = [];
+  for (let i = 0;i < input.length; i++) {
+    const v = DECODE[input.charCodeAt(i)] ?? -1;
+    if (v >= 0)
+      sextets.push(v);
+  }
+  const out = new Uint8Array(sextets.length * 6 >> 3);
+  let bitBuf = 0;
+  let bitCount = 0;
+  let o = 0;
+  for (const s of sextets) {
+    bitBuf = bitBuf << 6 | s;
+    bitCount += 6;
+    if (bitCount >= 8) {
+      bitCount -= 8;
+      out[o++] = bitBuf >> bitCount & 255;
+    }
+  }
+  return out;
+}
+function base64ToUtf8(input) {
+  return new TextDecoder().decode(base64ToBytes(input));
+}
+function bytesToBase64(bytes) {
+  let out = "";
+  let i = 0;
+  for (;i + 2 < bytes.length; i += 3) {
+    const n = bytes[i] << 16 | bytes[i + 1] << 8 | bytes[i + 2];
+    out += B64_ALPHABET[n >> 18 & 63] + B64_ALPHABET[n >> 12 & 63] + B64_ALPHABET[n >> 6 & 63] + B64_ALPHABET[n & 63];
+  }
+  const rem = bytes.length - i;
+  if (rem === 1) {
+    const n = bytes[i] << 16;
+    out += B64_ALPHABET[n >> 18 & 63] + B64_ALPHABET[n >> 12 & 63] + "==";
+  } else if (rem === 2) {
+    const n = bytes[i] << 16 | bytes[i + 1] << 8;
+    out += B64_ALPHABET[n >> 18 & 63] + B64_ALPHABET[n >> 12 & 63] + B64_ALPHABET[n >> 6 & 63] + "=";
+  }
+  return out;
+}
+
+// src/risu-compat/handlers/misc.ts
+function register8(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Misc", scoped: false });
+}
+register8("u", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Returns the character for a hex codepoint.");
+register8("ue", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Alias for {{u}}.");
+register8("unicodeencode", (_c, a) => a[0].charCodeAt(a[1] ? Number(a[1]) : 0).toString(), "Returns the Unicode code point of a character at the given index (default 0).");
+register8("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0] ?? "0")), "Converts a Unicode code point back to a character.");
+register8("fromhex", (_c, a) => Number.parseInt(a[0], 16).toString(), "Converts a hex string to decimal.");
+register8("tohex", (_c, a) => Number.parseInt(a[0]).toString(16), "Converts a decimal number to hex.");
+register8("xor", (_c, a) => {
+  const bytes = new TextEncoder().encode(a[0] ?? "");
+  for (let i = 0;i < bytes.length; i++)
+    bytes[i] ^= 255;
+  return bytesToBase64(bytes);
+}, "XOR-encrypts a string with 0xFF and base64-encodes.");
+register8("xordecrypt", (_c, a) => {
+  const bytes = base64ToBytes(a[0] ?? "");
+  for (let i = 0;i < bytes.length; i++)
+    bytes[i] ^= 255;
+  return new TextDecoder().decode(bytes);
+}, "Decrypts an XOR-encrypted base64 string.");
+register8("crypt", (_c, a) => {
+  let shift = a[1] ? Number(a[1]) : 32768;
+  if (isNaN(shift))
+    shift = 32768;
+  const input = a[0];
+  let result = "";
+  for (let i = 0;i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code > 65535) {
+      result += input[i];
+      continue;
+    }
+    let shifted = code + shift;
+    if (shifted > 65535)
+      shifted -= 65536;
+    result += String.fromCharCode(shifted);
+  }
+  return result;
+}, "Caesar-style Unicode shift cipher (default shift 32768 which self-inverts).");
+register8("date", (ctx, a) => {
+  if (a.length === 0) {
+    const d = new Date(ctx.clock.now());
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  }
+  return formatDateTimeArgs(a, () => ctx.clock.now());
+}, "Formats a date. No args → YYYY-M-D. First arg is format, optional second arg is unix ms.");
+register8("datetimeformat", (ctx, a) => {
+  if (a.length === 0) {
+    const d = new Date(ctx.clock.now());
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  }
+  return formatDateTimeArgs(a, () => ctx.clock.now());
+}, "Alias of {{date::fmt}}.");
+register8("hiddenkey", () => "", "A key that activates lorebook entries without being sent to the model.");
+register8("comment", (ctx, a) => {
+  const visualize = ctx.visualize ?? !(ctx.commit || ctx.cbsContext);
+  if (!visualize)
+    return "";
+  return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
+}, "Comment macro. Shown only when the parser caller enables visualization.");
+registry.register({
+  name: "//",
+  handler: () => "",
+  description: "Inline comment. Returns empty string.",
+  category: "Risu / Misc",
+  scoped: false
+});
+register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
+register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
+register8("codeblock", (_c, a) => {
+  const code = (a[a.length - 1] ?? "").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  if (a.length > 1)
+    return `<pre-hljs-placeholder lang="${a[0]}">${code}</pre-hljs-placeholder>`;
+  return `<pre><code>${code}</code></pre>`;
+}, "Code-block HTML wrapper. One arg → plain. Two args → highlighted, first is lang.");
+register8("risu", (_c, a) => {
+  const size = a[0] || "45";
+  return `<img src="/logo2.png" style="height:${size}px;width:${size}px" />`;
+}, "Embeds the RisuAI logo image.");
+var BARE_AMP_RE = /&(?!#x[0-9a-fA-F]+;|#[0-9]+;|[a-zA-Z][a-zA-Z0-9]*;)/g;
+function escapeButtonLabel(s) {
+  return s.replace(BARE_AMP_RE, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+register8("button", (_c, a) => {
+  const label = escapeButtonLabel(a[0] ?? "");
+  const trigger = (a[1] ?? "").replace(/"/g, "&quot;");
+  return `<button class="button-default x-risu-button-default" risu-trigger="${trigger}">${label}</button>`;
+}, "HTML button that fires the named risu-trigger when clicked.");
+register8("screenwidth", (ctx) => String(ctx.screenWidth ?? 0), "Viewport width in pixels. Read from the frontend-reported value; 0 before the first report.");
+register8("screenheight", (ctx) => String(ctx.screenHeight ?? 0), "Viewport height in pixels. Read from the frontend-reported value; 0 before the first report.");
+register8("moduleenabled", (ctx, a) => {
+  const ns = a[0] ?? "";
+  if (ns.length === 0)
+    return "0";
+  const map = ctx.modulesByNamespace;
+  if (map && map[ns])
+    return "1";
+  return "0";
+}, "Returns 1 if a module with the specified namespace is attached, 0 otherwise.");
+register8("moduleassetlist", (ctx, a) => {
+  const ns = a[0] ?? "";
+  if (ns.length === 0)
+    return "";
+  const map = ctx.modulesByNamespace;
+  if (!map)
+    return "";
+  const list = map[ns];
+  if (!list || list.length === 0)
+    return "";
+  return makeArray(list);
+}, "Returns a JSON array of asset names for the specified module namespace. Returns empty string if namespace not found.");
+register8("metadata", (ctx, a) => {
+  const key = a[0].toLocaleLowerCase();
+  switch (key) {
+    case "imateapot":
+      return "\uD83E\uDED6";
+    case "mobile":
+    case "local":
+    case "node":
+      return "0";
+    case "risutype":
+      return "web";
+    case "modelname":
+    case "modelshortname":
+    case "modelinternalid":
+      return ctx.aiModel || "";
+    case "version":
+      return ctx.appVersion;
+    case "majorversion":
+    case "majorver":
+    case "major":
+      return ctx.appVersion.split(".")[0] ?? "";
+    case "maxcontext":
+      return ctx.maxContext.toString();
+    case "language":
+    case "locale":
+    case "lang":
+    case "browserlanguage":
+    case "browserlocale":
+    case "browserlang":
+      return ctx.language;
+    default:
+      return `Error: ${a[0]} is not a valid metadata key.`;
+  }
+}, "Returns host metadata. Subset implemented — model fields read from ctx.aiModel; platform fields default to non-native; language and browserlanguage collapse to one value.");
+register8("chatindex", (ctx) => {
+  const idx = ctx.currentMessageIndex;
+  return idx === null ? "" : idx.toString();
+}, "Index of the current message being processed. Risu cbs() default returns -1.");
+register8("firstmsgindex", (ctx) => {
+  const idx = ctx.character.selectedAlternateGreetingIndex;
+  return String(typeof idx === "number" ? idx : -1);
+}, "Returns chat.fmIndex (selected alternate greeting index). -1 = default firstMessage.");
+
+// src/risu-compat/handlers/chat-context.ts
+function register9(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Chat", scoped: false });
+}
+function selectedGreeting(ctx) {
+  const character = ctx.character;
+  if (character.selectedGreeting !== undefined)
+    return character.selectedGreeting;
+  return character.selectedAlternateGreetingIndex === -1 ? character.firstMessage : character.alternateGreetings[character.selectedAlternateGreetingIndex] ?? character.firstMessage;
+}
+function risuRole(r) {
+  return r === "assistant" ? "char" : r;
+}
+function toSerializableMsg(m) {
+  const out = {
+    role: risuRole(m.role),
+    data: m.content,
+    time: m.createdAt
+  };
+  if (m.speaker)
+    out.speaker = m.speaker;
+  return out;
+}
+register9("lorebook", (ctx) => {
+  return makeArray(ctx.lorebook.map((e) => JSON.stringify(e)));
+}, "Returns all active lorebook entries as a JSON array (character + chat + module lore concatenated).");
+function evalMsg(ctx, m) {
+  const data = ctx.evaluate ? ctx.evaluate(m.content) : m.content;
+  const out = {
+    role: risuRole(m.role),
+    data,
+    time: m.createdAt
+  };
+  if (m.speaker)
+    out.speaker = m.speaker;
+  return out;
+}
+register9("userhistory", (ctx) => {
+  const filtered = ctx.messages.all().filter((m) => m.role === "user").map((m) => JSON.stringify(evalMsg(ctx, m)));
+  return makeArray(filtered);
+}, "Returns all user messages as a JSON array, each .data recursively parsed.");
+register9("charhistory", (ctx) => {
+  const filtered = ctx.messages.all().filter((m) => m.role === "assistant").map((m) => JSON.stringify(evalMsg(ctx, m)));
+  return makeArray(filtered);
+}, "Returns all character (assistant) messages as a JSON array, each .data recursively parsed.");
+register9("history", (ctx, a) => {
+  const msgs = ctx.messages.all();
+  if (a.length === 0) {
+    const fm = selectedGreeting(ctx);
+    const head = [{
+      role: "char",
+      data: ctx.evaluate ? ctx.evaluate(fm) : fm
+    }];
+    return makeArray([
+      ...head,
+      ...msgs.map((m) => ({
+        ...toSerializableMsg(m),
+        data: ctx.evaluate ? ctx.evaluate(m.content) : m.content
+      }))
+    ].map((v) => JSON.stringify(v)));
+  }
+  const withRole = a.includes("role");
+  return makeArray(msgs.map((m) => withRole ? `${risuRole(m.role)}: ${m.content}` : m.content));
+}, "No args → full JSON history with first-greeting at index 0. With 'role' arg → array of 'role: data' strings.");
+register9("previouschatlog", (ctx, a) => {
+  const idx = Number(a[0]);
+  const msgs = ctx.messages.all();
+  return msgs[idx]?.content ?? "Out of range";
+}, "Returns message[N].content, or 'Out of range' if index invalid.");
+register9("previouscharchat", (ctx) => {
+  const msgs = ctx.messages.all();
+  const start = ctx.cbsContext || ctx.currentMessageIndex === -1 ? msgs.length - 1 : ctx.currentMessageIndex !== null ? ctx.currentMessageIndex - 1 : msgs.length - 1;
+  for (let i = start;i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role === "assistant")
+      return m.content;
+  }
+  return selectedGreeting(ctx);
+}, "Last character message before the current index; index -1 or no index searches from chat-end.");
+register9("previoususerchat", (ctx) => {
+  if (ctx.cbsContext || ctx.currentMessageIndex === -1)
+    return "";
+  if (ctx.currentMessageIndex === null)
+    return "";
+  const msgs = ctx.messages.all();
+  for (let i = ctx.currentMessageIndex - 1;i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role === "user")
+      return m.content;
+  }
+  return selectedGreeting(ctx);
+}, "Last user message before the current index; index -1 or no index returns empty.");
+register9("lastmessage", (ctx) => {
+  const last = ctx.messages.last();
+  return last?.content ?? "";
+}, "Content of the most recent message, regardless of role.");
+register9("lastmessageid", (ctx) => {
+  const n = ctx.messages.count();
+  return Math.max(-1, n - 1).toString();
+}, "Index of the last message in Risu's greeting-excluded frame. Returns -1 when no messages (matches Risu cbs.ts (n-1).toString()).");
+register9("jbtoggled", (ctx) => ctx.jailbreakToggle ? "1" : "0", "Returns '1' when the global jailbreak toggle is on.");
+register9("maxcontext", (ctx) => ctx.maxContext.toString(), "Returns the configured max-context length as a string.");
+register9("messagecount", (ctx) => ctx.messages.count().toString(), "Returns the total number of messages in the chat.");
+
+// src/risu-compat/handlers/display.ts
+function register10(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Display", scoped: false });
+}
+register10("decbo", () => "", "Displays as { without being re-lexed by the parser (PUA sentinel).");
+register10("decbc", () => "", "Displays as } without being re-lexed.");
+register10("bo", () => "", "Displays as {{ without being re-lexed.");
+register10("bc", () => "", "Displays as }} without being re-lexed.");
+register10("displayescapedbracketopen", () => "", "Displays as ( (PUA sentinel).");
+register10("displayescapedbracketclose", () => "", "Displays as ).");
+register10("displayescapedanglebracketopen", () => "", "Displays as < (PUA sentinel).");
+register10("displayescapedanglebracketclose", () => "", "Displays as >.");
+register10("displayescapedcolon", () => "", "Displays as : without being parsed as a CBS separator.");
+register10("displayescapedsemicolon", () => "", "Displays as ;.");
+register10("cbr", (_c, a, raw) => {
+  if (a.length === 0)
+    return "\\n";
+  const n = Math.max(1, Number(a[0] ?? "1"));
+  return raw.repeat(n);
+}, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
+register10("position", (ctx, args, raw) => {
+  if (ctx.cbsContext) {
+    const source = raw || `position::${args.join("::")}`;
+    return `{{${source}}}`;
+  }
+  const name = args[0];
+  if (typeof name !== "string" || name.length === 0)
+    return "";
+  const map = ctx.positionPt;
+  if (!map)
+    return "";
+  return map[name] ?? "";
+}, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
+register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
+register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
+
+// src/risu-compat/handlers/metadata.ts
+function register11(name, handler, description) {
+  registry.register({ name, handler, description, category: "Risu / Metadata", scoped: false });
+}
+register11("emotionlist", (ctx) => {
+  return makeArray(ctx.character.emotionImages.map((e) => e.name));
+}, "JSON array of emotion image names for the current character.");
+register11("assetlist", (ctx) => {
+  if (ctx.character.type === "group")
+    return "";
+  return makeArray(ctx.character.additionalAssets.map((a) => a.name));
+}, "JSON array of additional asset names. '' for group characters.");
+register11("prefillsupported", (ctx) => {
+  if (!ctx.aiModel.startsWith("claude"))
+    return "0";
+  const version = /^claude-[a-z]+-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(ctx.aiModel);
+  const major = Number(version?.[1] ?? 0);
+  return major > 4 || major === 4 && Number(version?.[2] ?? 0) >= 6 ? "0" : "1";
+}, "'1' if the current AI model is a Claude model that accepts a prefilled reply.");
+register11("file", (ctx, a) => {
+  const visualize = ctx.visualize ?? !(ctx.cbsContext || ctx.commit);
+  if (visualize)
+    return `<br><div class="x-risu-risu-file">${a[0] ?? ""}</div><br>`;
+  const content = a[1] ?? "";
+  try {
+    return base64ToUtf8(content);
+  } catch {
+    return "";
+  }
+}, "Shows the filename when visualization is enabled; otherwise decodes base64 content to UTF-8.");
+register11("chardisplayasset", (ctx) => {
+  if (!ctx.character.prebuiltAssetCommand)
+    return makeArray([]);
+  const excludes = ctx.character.prebuiltAssetExclude;
+  const list = ctx.character.additionalAssets.filter((a) => !excludes.includes(a.src)).map((a) => a.name);
+  return makeArray(list);
+}, "JSON array of character display assets, minus the excluded set. Empty array if prebuiltAssetCommand is off.");
+
+// src/risu-compat/handlers/assets.ts
+function register12(name, handler, description) {
+  registry.register({
+    name,
+    description,
+    category: "Risu / Assets",
+    scoped: false,
+    handler: (ctx, args, raw) => ctx.cbsContext ? `{{${raw}}}` : handler(ctx, args, raw)
+  });
+}
+var ASSET_WIDTH_STYLE = "";
+var VIDEO_EXTENSIONS = new Set(["mp4", "webm", "avi", "m4p", "m4v"]);
+var TRIMMER_EXTS = [
+  "webp",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "mp4",
+  "webm",
+  "avi",
+  "m4p",
+  "m4v",
+  "mp3",
+  "wav",
+  "ogg"
+];
+function trimAssetKey(s) {
+  let out = s;
+  for (const e of TRIMMER_EXTS) {
+    if (out.endsWith("." + e)) {
+      out = out.substring(0, out.length - e.length - 1);
+      break;
+    }
+  }
+  return out.trim().replace(/[_ \-.]/g, "");
+}
+function getDistance(a, b) {
+  const h = a.length + 1;
+  const w = b.length + 1;
+  const d = new Int16Array(h * w);
+  for (let i = 0;i < h; i++)
+    d[i * w] = i;
+  for (let j = 0;j < w; j++)
+    d[j] = j;
+  for (let i = 1;i < h; i++) {
+    for (let j = 1;j < w; j++) {
+      d[i * w + j] = Math.min(d[(i - 1) * w + (j - 1)] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1), d[(i - 1) * w + j] + 1, d[i * w + (j - 1)] + 1);
+    }
+  }
+  return d[h * w - 1];
+}
+var ASSET_MAX_DIFFERENCE = 4;
+function findAsset(ctx, list, name, legacyMediaFindings) {
+  const norm = name.toLowerCase();
+  let matches = null;
+  for (const a of list) {
+    if (a.name.toLowerCase() === norm) {
+      if (matches === null)
+        matches = [a];
+      else
+        matches.push(a);
+    }
+  }
+  if (matches !== null) {
+    if (matches.length === 1)
+      return matches[0];
+    const chatID = ctx.currentMessageIndex ?? -1;
+    const seedWord = (ctx.character.chaId || "global") + String(chatID);
+    const cx = pickHashRand(chatID, seedWord);
+    const selIndex = Math.floor(cx * matches.length);
+    return matches[selIndex] ?? matches[0];
+  }
+  if (legacyMediaFindings)
+    return null;
+  const trimmedName = trimAssetKey(norm);
+  if (trimmedName.length === 0)
+    return null;
+  let closest = null;
+  let closestDist = Number.MAX_SAFE_INTEGER;
+  for (const a of list) {
+    const key = trimAssetKey(a.name.toLowerCase());
+    const dist = getDistance(trimmedName, key);
+    if (dist < closestDist) {
+      closest = a;
+      closestDist = dist;
+      if (dist === 0)
+        break;
+    }
+  }
+  if (closestDist > ASSET_MAX_DIFFERENCE)
+    return null;
+  return closest;
+}
+function imgTag(src) {
+  return `<img src="${src}" alt="${src}" style="${ASSET_WIDTH_STYLE} "/>`;
+}
+function videoTag(src, opts) {
+  const controls = opts.controls ? "controls " : "";
+  const muted = opts.muted ? "muted " : "";
+  return `<video ${controls}${muted}autoplay loop><source src="${src}" type="video/mp4"></video>
+`;
+}
+register12("path", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  return hit?.src ?? "";
+}, "Asset URL by name, plain string (for src=/url()). parser.svelte.ts.");
+register12("img", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return imgTag(hit.src);
+}, "Inline <img> for a named asset. parser.svelte.ts.");
+register12("image", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="${hit.src}" alt="${hit.src}" style="${ASSET_WIDTH_STYLE}"/></div>
+`;
+}, "Inlay image wrapper. parser.svelte.ts.");
+register12("emotion", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.emotionImages, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return imgTag(hit.src);
+}, "Emotion image by name. parser.svelte.ts.");
+register12("asset", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  if (hit.ext && VIDEO_EXTENSIONS.has(hit.ext.toLowerCase())) {
+    return videoTag(hit.src, { controls: false, muted: true });
+  }
+  return `${imgTag(hit.src)}
+`;
+}, "Asset by name — img or video depending on extension. parser.svelte.ts.");
+register12("bg", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<div style="width:100%;height:100%;background: linear-gradient(rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.8)),url(${hit.src}); background-size: cover;"></div>`;
+}, "Background panel. parser.svelte.ts.");
+register12("video", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return videoTag(hit.src, { controls: true, muted: false });
+}, "Full-featured video. parser.svelte.ts.");
+register12("video-img", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return videoTag(hit.src, { controls: false, muted: true });
+}, "Muted autoplay video (image-substitute). parser.svelte.ts.");
+register12("audio", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<audio controls autoplay loop><source src="${hit.src}" type="audio/mpeg"></audio>
+`;
+}, "Audio player. parser.svelte.ts.");
+register12("bgm", (ctx, args) => {
+  const name = String(args[0] ?? "");
+  if (!name)
+    return "";
+  const hit = findAsset(ctx, ctx.character.additionalAssets, name, ctx.legacyMediaFindings);
+  if (!hit)
+    return "";
+  return `<div risu-ctrl="bgm___auto___${hit.src}" style="display:none;"></div>
+`;
+}, "BGM control marker. parser.svelte.ts. Lumi has no engine to act on it.");
+register12("inlay", (_ctx, args) => {
+  const id = String(args[0] ?? "");
+  if (!id)
+    return "";
+  return `<img src="/api/v1/images/${id}"/>`;
+}, "Bare inlay image (no wrapper). Risu parser.svelte.ts.");
+register12("inlayed", (_ctx, args) => {
+  const id = String(args[0] ?? "");
+  if (!id)
+    return "";
+  return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
+
+`;
+}, "Wrapped inlay image. Risu parser.svelte.ts + 688.");
+register12("inlayeddata", (_ctx, args) => {
+  const id = String(args[0] ?? "");
+  if (!id)
+    return "";
+  return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>
+
+`;
+}, "Wrapped inlay image (data variant). Risu parser.svelte.ts + 688.");
+register12("source", (ctx, args) => {
+  const kind = String(args[0] ?? "").toLowerCase();
+  if (kind === "char")
+    return ctx.character.image;
+  if (kind === "user")
+    return ctx.identity.personaImage;
+  return "";
+}, "{{source::char}} / {{source::user}} avatar URLs. parser.svelte.ts. Empty string when no avatar uploaded.");
+// src/core/cbs/normalize.ts
+function normalizeMacroName(raw) {
+  let out = "";
+  for (let i = 0;i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    if (c === 32 || c === 95 || c === 45)
+      continue;
+    if (c >= 65 && c <= 90)
+      out += String.fromCharCode(c + 32);
+    else
+      out += raw[i];
+  }
+  return out;
+}
+// node_modules/zod/v3/helpers/util.js
+var util;
+(function(util) {
+  util.assertEqual = (_) => {};
+  function assertIs(_arg) {}
+  util.assertIs = assertIs;
+  function assertNever(_x) {
+    throw new Error;
+  }
+  util.assertNever = assertNever;
+  util.arrayToEnum = (items) => {
+    const obj = {};
+    for (const item of items) {
+      obj[item] = item;
+    }
+    return obj;
+  };
+  util.getValidEnumValues = (obj) => {
+    const validKeys = util.objectKeys(obj).filter((k) => typeof obj[obj[k]] !== "number");
+    const filtered = {};
+    for (const k of validKeys) {
+      filtered[k] = obj[k];
+    }
+    return util.objectValues(filtered);
+  };
+  util.objectValues = (obj) => {
+    return util.objectKeys(obj).map(function(e) {
+      return obj[e];
+    });
+  };
+  util.objectKeys = typeof Object.keys === "function" ? (obj) => Object.keys(obj) : (object) => {
+    const keys = [];
+    for (const key in object) {
+      if (Object.prototype.hasOwnProperty.call(object, key)) {
+        keys.push(key);
+      }
+    }
+    return keys;
+  };
+  util.find = (arr, checker) => {
+    for (const item of arr) {
+      if (checker(item))
+        return item;
+    }
+    return;
+  };
+  util.isInteger = typeof Number.isInteger === "function" ? (val) => Number.isInteger(val) : (val) => typeof val === "number" && Number.isFinite(val) && Math.floor(val) === val;
+  function joinValues(array, separator = " | ") {
+    return array.map((val) => typeof val === "string" ? `'${val}'` : val).join(separator);
+  }
+  util.joinValues = joinValues;
+  util.jsonStringifyReplacer = (_, value) => {
+    if (typeof value === "bigint") {
+      return value.toString();
+    }
+    return value;
+  };
+})(util || (util = {}));
+var objectUtil;
+(function(objectUtil) {
+  objectUtil.mergeShapes = (first, second) => {
+    return {
+      ...first,
+      ...second
+    };
+  };
+})(objectUtil || (objectUtil = {}));
+var ZodParsedType = util.arrayToEnum([
+  "string",
+  "nan",
+  "number",
+  "integer",
+  "float",
+  "boolean",
+  "date",
+  "bigint",
+  "symbol",
+  "function",
+  "undefined",
+  "null",
+  "array",
+  "object",
+  "unknown",
+  "promise",
+  "void",
+  "never",
+  "map",
+  "set"
+]);
+var getParsedType = (data) => {
+  const t = typeof data;
+  switch (t) {
+    case "undefined":
+      return ZodParsedType.undefined;
+    case "string":
+      return ZodParsedType.string;
+    case "number":
+      return Number.isNaN(data) ? ZodParsedType.nan : ZodParsedType.number;
+    case "boolean":
+      return ZodParsedType.boolean;
+    case "function":
+      return ZodParsedType.function;
+    case "bigint":
+      return ZodParsedType.bigint;
+    case "symbol":
+      return ZodParsedType.symbol;
+    case "object":
+      if (Array.isArray(data)) {
+        return ZodParsedType.array;
+      }
+      if (data === null) {
+        return ZodParsedType.null;
+      }
+      if (data.then && typeof data.then === "function" && data.catch && typeof data.catch === "function") {
+        return ZodParsedType.promise;
+      }
+      if (typeof Map !== "undefined" && data instanceof Map) {
+        return ZodParsedType.map;
+      }
+      if (typeof Set !== "undefined" && data instanceof Set) {
+        return ZodParsedType.set;
+      }
+      if (typeof Date !== "undefined" && data instanceof Date) {
+        return ZodParsedType.date;
+      }
+      return ZodParsedType.object;
+    default:
+      return ZodParsedType.unknown;
+  }
+};
+
+// node_modules/zod/v3/ZodError.js
+var ZodIssueCode = util.arrayToEnum([
+  "invalid_type",
+  "invalid_literal",
+  "custom",
+  "invalid_union",
+  "invalid_union_discriminator",
+  "invalid_enum_value",
+  "unrecognized_keys",
+  "invalid_arguments",
+  "invalid_return_type",
+  "invalid_date",
+  "invalid_string",
+  "too_small",
+  "too_big",
+  "invalid_intersection_types",
+  "not_multiple_of",
+  "not_finite"
+]);
+class ZodError extends Error {
+  get errors() {
+    return this.issues;
+  }
+  constructor(issues) {
+    super();
+    this.issues = [];
+    this.addIssue = (sub) => {
+      this.issues = [...this.issues, sub];
+    };
+    this.addIssues = (subs = []) => {
+      this.issues = [...this.issues, ...subs];
+    };
+    const actualProto = new.target.prototype;
+    if (Object.setPrototypeOf) {
+      Object.setPrototypeOf(this, actualProto);
+    } else {
+      this.__proto__ = actualProto;
+    }
+    this.name = "ZodError";
+    this.issues = issues;
+  }
+  format(_mapper) {
+    const mapper = _mapper || function(issue) {
+      return issue.message;
+    };
+    const fieldErrors = { _errors: [] };
+    const processError = (error) => {
+      for (const issue of error.issues) {
+        if (issue.code === "invalid_union") {
+          issue.unionErrors.map(processError);
+        } else if (issue.code === "invalid_return_type") {
+          processError(issue.returnTypeError);
+        } else if (issue.code === "invalid_arguments") {
+          processError(issue.argumentsError);
+        } else if (issue.path.length === 0) {
+          fieldErrors._errors.push(mapper(issue));
+        } else {
+          let curr = fieldErrors;
+          let i = 0;
+          while (i < issue.path.length) {
+            const el = issue.path[i];
+            const terminal = i === issue.path.length - 1;
+            if (!terminal) {
+              curr[el] = curr[el] || { _errors: [] };
+            } else {
+              curr[el] = curr[el] || { _errors: [] };
+              curr[el]._errors.push(mapper(issue));
+            }
+            curr = curr[el];
+            i++;
+          }
+        }
+      }
+    };
+    processError(this);
+    return fieldErrors;
+  }
+  static assert(value) {
+    if (!(value instanceof ZodError)) {
+      throw new Error(`Not a ZodError: ${value}`);
+    }
+  }
+  toString() {
+    return this.message;
+  }
+  get message() {
+    return JSON.stringify(this.issues, util.jsonStringifyReplacer, 2);
+  }
+  get isEmpty() {
+    return this.issues.length === 0;
+  }
+  flatten(mapper = (issue) => issue.message) {
+    const fieldErrors = {};
+    const formErrors = [];
+    for (const sub of this.issues) {
+      if (sub.path.length > 0) {
+        const firstEl = sub.path[0];
+        fieldErrors[firstEl] = fieldErrors[firstEl] || [];
+        fieldErrors[firstEl].push(mapper(sub));
+      } else {
+        formErrors.push(mapper(sub));
+      }
+    }
+    return { formErrors, fieldErrors };
+  }
+  get formErrors() {
+    return this.flatten();
+  }
+}
+ZodError.create = (issues) => {
+  const error = new ZodError(issues);
+  return error;
+};
+
+// node_modules/zod/v3/locales/en.js
+var errorMap = (issue, _ctx) => {
+  let message;
+  switch (issue.code) {
+    case ZodIssueCode.invalid_type:
+      if (issue.received === ZodParsedType.undefined) {
+        message = "Required";
+      } else {
+        message = `Expected ${issue.expected}, received ${issue.received}`;
+      }
+      break;
+    case ZodIssueCode.invalid_literal:
+      message = `Invalid literal value, expected ${JSON.stringify(issue.expected, util.jsonStringifyReplacer)}`;
+      break;
+    case ZodIssueCode.unrecognized_keys:
+      message = `Unrecognized key(s) in object: ${util.joinValues(issue.keys, ", ")}`;
+      break;
+    case ZodIssueCode.invalid_union:
+      message = `Invalid input`;
+      break;
+    case ZodIssueCode.invalid_union_discriminator:
+      message = `Invalid discriminator value. Expected ${util.joinValues(issue.options)}`;
+      break;
+    case ZodIssueCode.invalid_enum_value:
+      message = `Invalid enum value. Expected ${util.joinValues(issue.options)}, received '${issue.received}'`;
+      break;
+    case ZodIssueCode.invalid_arguments:
+      message = `Invalid function arguments`;
+      break;
+    case ZodIssueCode.invalid_return_type:
+      message = `Invalid function return type`;
+      break;
+    case ZodIssueCode.invalid_date:
+      message = `Invalid date`;
+      break;
+    case ZodIssueCode.invalid_string:
+      if (typeof issue.validation === "object") {
+        if ("includes" in issue.validation) {
+          message = `Invalid input: must include "${issue.validation.includes}"`;
+          if (typeof issue.validation.position === "number") {
+            message = `${message} at one or more positions greater than or equal to ${issue.validation.position}`;
+          }
+        } else if ("startsWith" in issue.validation) {
+          message = `Invalid input: must start with "${issue.validation.startsWith}"`;
+        } else if ("endsWith" in issue.validation) {
+          message = `Invalid input: must end with "${issue.validation.endsWith}"`;
+        } else {
+          util.assertNever(issue.validation);
+        }
+      } else if (issue.validation !== "regex") {
+        message = `Invalid ${issue.validation}`;
+      } else {
+        message = "Invalid";
+      }
+      break;
+    case ZodIssueCode.too_small:
+      if (issue.type === "array")
+        message = `Array must contain ${issue.exact ? "exactly" : issue.inclusive ? `at least` : `more than`} ${issue.minimum} element(s)`;
+      else if (issue.type === "string")
+        message = `String must contain ${issue.exact ? "exactly" : issue.inclusive ? `at least` : `over`} ${issue.minimum} character(s)`;
+      else if (issue.type === "number")
+        message = `Number must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${issue.minimum}`;
+      else if (issue.type === "bigint")
+        message = `Number must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${issue.minimum}`;
+      else if (issue.type === "date")
+        message = `Date must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${new Date(Number(issue.minimum))}`;
+      else
+        message = "Invalid input";
+      break;
+    case ZodIssueCode.too_big:
+      if (issue.type === "array")
+        message = `Array must contain ${issue.exact ? `exactly` : issue.inclusive ? `at most` : `less than`} ${issue.maximum} element(s)`;
+      else if (issue.type === "string")
+        message = `String must contain ${issue.exact ? `exactly` : issue.inclusive ? `at most` : `under`} ${issue.maximum} character(s)`;
+      else if (issue.type === "number")
+        message = `Number must be ${issue.exact ? `exactly` : issue.inclusive ? `less than or equal to` : `less than`} ${issue.maximum}`;
+      else if (issue.type === "bigint")
+        message = `BigInt must be ${issue.exact ? `exactly` : issue.inclusive ? `less than or equal to` : `less than`} ${issue.maximum}`;
+      else if (issue.type === "date")
+        message = `Date must be ${issue.exact ? `exactly` : issue.inclusive ? `smaller than or equal to` : `smaller than`} ${new Date(Number(issue.maximum))}`;
+      else
+        message = "Invalid input";
+      break;
+    case ZodIssueCode.custom:
+      message = `Invalid input`;
+      break;
+    case ZodIssueCode.invalid_intersection_types:
+      message = `Intersection results could not be merged`;
+      break;
+    case ZodIssueCode.not_multiple_of:
+      message = `Number must be a multiple of ${issue.multipleOf}`;
+      break;
+    case ZodIssueCode.not_finite:
+      message = "Number must be finite";
+      break;
+    default:
+      message = _ctx.defaultError;
+      util.assertNever(issue);
+  }
+  return { message };
+};
+var en_default = errorMap;
+
+// node_modules/zod/v3/errors.js
+var overrideErrorMap = en_default;
+function getErrorMap() {
+  return overrideErrorMap;
+}
+
+// node_modules/zod/v3/helpers/parseUtil.js
+var makeIssue = (params) => {
+  const { data, path, errorMaps, issueData } = params;
+  const fullPath = [...path, ...issueData.path || []];
+  const fullIssue = {
+    ...issueData,
+    path: fullPath
+  };
+  if (issueData.message !== undefined) {
+    return {
+      ...issueData,
+      path: fullPath,
+      message: issueData.message
+    };
+  }
+  let errorMessage = "";
+  const maps = errorMaps.filter((m) => !!m).slice().reverse();
+  for (const map of maps) {
+    errorMessage = map(fullIssue, { data, defaultError: errorMessage }).message;
+  }
+  return {
+    ...issueData,
+    path: fullPath,
+    message: errorMessage
+  };
+};
+function addIssueToContext(ctx, issueData) {
+  const overrideMap = getErrorMap();
+  const issue = makeIssue({
+    issueData,
+    data: ctx.data,
+    path: ctx.path,
+    errorMaps: [
+      ctx.common.contextualErrorMap,
+      ctx.schemaErrorMap,
+      overrideMap,
+      overrideMap === en_default ? undefined : en_default
+    ].filter((x) => !!x)
+  });
+  ctx.common.issues.push(issue);
+}
+
+class ParseStatus {
+  constructor() {
+    this.value = "valid";
+  }
+  dirty() {
+    if (this.value === "valid")
+      this.value = "dirty";
+  }
+  abort() {
+    if (this.value !== "aborted")
+      this.value = "aborted";
+  }
+  static mergeArray(status, results) {
+    const arrayValue = [];
+    for (const s of results) {
+      if (s.status === "aborted")
+        return INVALID;
+      if (s.status === "dirty")
+        status.dirty();
+      arrayValue.push(s.value);
+    }
+    return { status: status.value, value: arrayValue };
+  }
+  static async mergeObjectAsync(status, pairs) {
+    const syncPairs = [];
+    for (const pair of pairs) {
+      const key = await pair.key;
+      const value = await pair.value;
+      syncPairs.push({
+        key,
+        value
+      });
+    }
+    return ParseStatus.mergeObjectSync(status, syncPairs);
+  }
+  static mergeObjectSync(status, pairs) {
+    const finalObject = {};
+    for (const pair of pairs) {
+      const { key, value } = pair;
+      if (key.status === "aborted")
+        return INVALID;
+      if (value.status === "aborted")
+        return INVALID;
+      if (key.status === "dirty")
+        status.dirty();
+      if (value.status === "dirty")
+        status.dirty();
+      if (key.value !== "__proto__" && (typeof value.value !== "undefined" || pair.alwaysSet)) {
+        finalObject[key.value] = value.value;
+      }
+    }
+    return { status: status.value, value: finalObject };
+  }
+}
+var INVALID = Object.freeze({
+  status: "aborted"
+});
+var DIRTY = (value) => ({ status: "dirty", value });
+var OK = (value) => ({ status: "valid", value });
+var isAborted = (x) => x.status === "aborted";
+var isDirty = (x) => x.status === "dirty";
+var isValid = (x) => x.status === "valid";
+var isAsync = (x) => typeof Promise !== "undefined" && x instanceof Promise;
+
+// node_modules/zod/v3/helpers/errorUtil.js
+var errorUtil;
+(function(errorUtil) {
+  errorUtil.errToObj = (message) => typeof message === "string" ? { message } : message || {};
+  errorUtil.toString = (message) => typeof message === "string" ? message : message?.message;
+})(errorUtil || (errorUtil = {}));
+
+// node_modules/zod/v3/types.js
+class ParseInputLazyPath {
+  constructor(parent, value, path, key) {
+    this._cachedPath = [];
+    this.parent = parent;
+    this.data = value;
+    this._path = path;
+    this._key = key;
+  }
+  get path() {
+    if (!this._cachedPath.length) {
+      if (Array.isArray(this._key)) {
+        this._cachedPath.push(...this._path, ...this._key);
+      } else {
+        this._cachedPath.push(...this._path, this._key);
+      }
+    }
+    return this._cachedPath;
+  }
+}
+var handleResult = (ctx, result) => {
+  if (isValid(result)) {
+    return { success: true, data: result.value };
+  } else {
+    if (!ctx.common.issues.length) {
+      throw new Error("Validation failed but no issues detected.");
+    }
+    return {
+      success: false,
+      get error() {
+        if (this._error)
+          return this._error;
+        const error = new ZodError(ctx.common.issues);
+        this._error = error;
+        return this._error;
+      }
+    };
+  }
+};
+function processCreateParams(params) {
+  if (!params)
+    return {};
+  const { errorMap, invalid_type_error, required_error, description } = params;
+  if (errorMap && (invalid_type_error || required_error)) {
+    throw new Error(`Can't use "invalid_type_error" or "required_error" in conjunction with custom error map.`);
+  }
+  if (errorMap)
+    return { errorMap, description };
+  const customMap = (iss, ctx) => {
+    const { message } = params;
+    if (iss.code === "invalid_enum_value") {
+      return { message: message ?? ctx.defaultError };
+    }
+    if (typeof ctx.data === "undefined") {
+      return { message: message ?? required_error ?? ctx.defaultError };
+    }
+    if (iss.code !== "invalid_type")
+      return { message: ctx.defaultError };
+    return { message: message ?? invalid_type_error ?? ctx.defaultError };
+  };
+  return { errorMap: customMap, description };
+}
+
+class ZodType {
+  get description() {
+    return this._def.description;
+  }
+  _getType(input) {
+    return getParsedType(input.data);
+  }
+  _getOrReturnCtx(input, ctx) {
+    return ctx || {
+      common: input.parent.common,
+      data: input.data,
+      parsedType: getParsedType(input.data),
+      schemaErrorMap: this._def.errorMap,
+      path: input.path,
+      parent: input.parent
+    };
+  }
+  _processInputParams(input) {
+    return {
+      status: new ParseStatus,
+      ctx: {
+        common: input.parent.common,
+        data: input.data,
+        parsedType: getParsedType(input.data),
+        schemaErrorMap: this._def.errorMap,
+        path: input.path,
+        parent: input.parent
+      }
+    };
+  }
+  _parseSync(input) {
+    const result = this._parse(input);
+    if (isAsync(result)) {
+      throw new Error("Synchronous parse encountered promise.");
+    }
+    return result;
+  }
+  _parseAsync(input) {
+    const result = this._parse(input);
+    return Promise.resolve(result);
+  }
+  parse(data, params) {
+    const result = this.safeParse(data, params);
+    if (result.success)
+      return result.data;
+    throw result.error;
+  }
+  safeParse(data, params) {
+    const ctx = {
+      common: {
+        issues: [],
+        async: params?.async ?? false,
+        contextualErrorMap: params?.errorMap
+      },
+      path: params?.path || [],
+      schemaErrorMap: this._def.errorMap,
+      parent: null,
+      data,
+      parsedType: getParsedType(data)
+    };
+    const result = this._parseSync({ data, path: ctx.path, parent: ctx });
+    return handleResult(ctx, result);
+  }
+  "~validate"(data) {
+    const ctx = {
+      common: {
+        issues: [],
+        async: !!this["~standard"].async
+      },
+      path: [],
+      schemaErrorMap: this._def.errorMap,
+      parent: null,
+      data,
+      parsedType: getParsedType(data)
+    };
+    if (!this["~standard"].async) {
+      try {
+        const result = this._parseSync({ data, path: [], parent: ctx });
+        return isValid(result) ? {
+          value: result.value
+        } : {
+          issues: ctx.common.issues
+        };
+      } catch (err) {
+        if (err?.message?.toLowerCase()?.includes("encountered")) {
+          this["~standard"].async = true;
+        }
+        ctx.common = {
+          issues: [],
+          async: true
+        };
+      }
+    }
+    return this._parseAsync({ data, path: [], parent: ctx }).then((result) => isValid(result) ? {
+      value: result.value
+    } : {
+      issues: ctx.common.issues
+    });
+  }
+  async parseAsync(data, params) {
+    const result = await this.safeParseAsync(data, params);
+    if (result.success)
+      return result.data;
+    throw result.error;
+  }
+  async safeParseAsync(data, params) {
+    const ctx = {
+      common: {
+        issues: [],
+        contextualErrorMap: params?.errorMap,
+        async: true
+      },
+      path: params?.path || [],
+      schemaErrorMap: this._def.errorMap,
+      parent: null,
+      data,
+      parsedType: getParsedType(data)
+    };
+    const maybeAsyncResult = this._parse({ data, path: ctx.path, parent: ctx });
+    const result = await (isAsync(maybeAsyncResult) ? maybeAsyncResult : Promise.resolve(maybeAsyncResult));
+    return handleResult(ctx, result);
+  }
+  refine(check, message) {
+    const getIssueProperties = (val) => {
+      if (typeof message === "string" || typeof message === "undefined") {
+        return { message };
+      } else if (typeof message === "function") {
+        return message(val);
+      } else {
+        return message;
+      }
+    };
+    return this._refinement((val, ctx) => {
+      const result = check(val);
+      const setError = () => ctx.addIssue({
+        code: ZodIssueCode.custom,
+        ...getIssueProperties(val)
+      });
+      if (typeof Promise !== "undefined" && result instanceof Promise) {
+        return result.then((data) => {
+          if (!data) {
+            setError();
+            return false;
+          } else {
+            return true;
+          }
+        });
+      }
+      if (!result) {
+        setError();
+        return false;
+      } else {
+        return true;
+      }
+    });
+  }
+  refinement(check, refinementData) {
+    return this._refinement((val, ctx) => {
+      if (!check(val)) {
+        ctx.addIssue(typeof refinementData === "function" ? refinementData(val, ctx) : refinementData);
+        return false;
+      } else {
+        return true;
+      }
+    });
+  }
+  _refinement(refinement) {
+    return new ZodEffects({
+      schema: this,
+      typeName: ZodFirstPartyTypeKind.ZodEffects,
+      effect: { type: "refinement", refinement }
+    });
+  }
+  superRefine(refinement) {
+    return this._refinement(refinement);
+  }
+  constructor(def) {
+    this.spa = this.safeParseAsync;
+    this._def = def;
+    this.parse = this.parse.bind(this);
+    this.safeParse = this.safeParse.bind(this);
+    this.parseAsync = this.parseAsync.bind(this);
+    this.safeParseAsync = this.safeParseAsync.bind(this);
+    this.spa = this.spa.bind(this);
+    this.refine = this.refine.bind(this);
+    this.refinement = this.refinement.bind(this);
+    this.superRefine = this.superRefine.bind(this);
+    this.optional = this.optional.bind(this);
+    this.nullable = this.nullable.bind(this);
+    this.nullish = this.nullish.bind(this);
+    this.array = this.array.bind(this);
+    this.promise = this.promise.bind(this);
+    this.or = this.or.bind(this);
+    this.and = this.and.bind(this);
+    this.transform = this.transform.bind(this);
+    this.brand = this.brand.bind(this);
+    this.default = this.default.bind(this);
+    this.catch = this.catch.bind(this);
+    this.describe = this.describe.bind(this);
+    this.pipe = this.pipe.bind(this);
+    this.readonly = this.readonly.bind(this);
+    this.isNullable = this.isNullable.bind(this);
+    this.isOptional = this.isOptional.bind(this);
+    this["~standard"] = {
+      version: 1,
+      vendor: "zod",
+      validate: (data) => this["~validate"](data)
+    };
+  }
+  optional() {
+    return ZodOptional.create(this, this._def);
+  }
+  nullable() {
+    return ZodNullable.create(this, this._def);
+  }
+  nullish() {
+    return this.nullable().optional();
+  }
+  array() {
+    return ZodArray.create(this);
+  }
+  promise() {
+    return ZodPromise.create(this, this._def);
+  }
+  or(option) {
+    return ZodUnion.create([this, option], this._def);
+  }
+  and(incoming) {
+    return ZodIntersection.create(this, incoming, this._def);
+  }
+  transform(transform) {
+    return new ZodEffects({
+      ...processCreateParams(this._def),
+      schema: this,
+      typeName: ZodFirstPartyTypeKind.ZodEffects,
+      effect: { type: "transform", transform }
+    });
+  }
+  default(def) {
+    const defaultValueFunc = typeof def === "function" ? def : () => def;
+    return new ZodDefault({
+      ...processCreateParams(this._def),
+      innerType: this,
+      defaultValue: defaultValueFunc,
+      typeName: ZodFirstPartyTypeKind.ZodDefault
+    });
+  }
+  brand() {
+    return new ZodBranded({
+      typeName: ZodFirstPartyTypeKind.ZodBranded,
+      type: this,
+      ...processCreateParams(this._def)
+    });
+  }
+  catch(def) {
+    const catchValueFunc = typeof def === "function" ? def : () => def;
+    return new ZodCatch({
+      ...processCreateParams(this._def),
+      innerType: this,
+      catchValue: catchValueFunc,
+      typeName: ZodFirstPartyTypeKind.ZodCatch
+    });
+  }
+  describe(description) {
+    const This = this.constructor;
+    return new This({
+      ...this._def,
+      description
+    });
+  }
+  pipe(target) {
+    return ZodPipeline.create(this, target);
+  }
+  readonly() {
+    return ZodReadonly.create(this);
+  }
+  isOptional() {
+    return this.safeParse(undefined).success;
+  }
+  isNullable() {
+    return this.safeParse(null).success;
+  }
+}
+var cuidRegex = /^c[^\s-]{8,}$/i;
+var cuid2Regex = /^[0-9a-z]+$/;
+var ulidRegex = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+var uuidRegex = /^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$/i;
+var nanoidRegex = /^[a-z0-9_-]{21}$/i;
+var jwtRegex = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]*$/;
+var durationRegex = /^[-+]?P(?!$)(?:(?:[-+]?\d+Y)|(?:[-+]?\d+[.,]\d+Y$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:(?:[-+]?\d+W)|(?:[-+]?\d+[.,]\d+W$))?(?:(?:[-+]?\d+D)|(?:[-+]?\d+[.,]\d+D$))?(?:T(?=[\d+-])(?:(?:[-+]?\d+H)|(?:[-+]?\d+[.,]\d+H$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:[-+]?\d+(?:[.,]\d+)?S)?)??$/;
+var emailRegex = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
+var _emojiRegex = `^(\\p{Extended_Pictographic}|\\p{Emoji_Component})+$`;
+var emojiRegex;
+var ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
+var ipv4CidrRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/(3[0-2]|[12]?[0-9])$/;
+var ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$/;
+var ipv6CidrRegex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
+var base64Regex = /^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$/;
+var base64urlRegex = /^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$/;
+var dateRegexSource = `((\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|(02)-(0[1-9]|1\\d|2[0-8])))`;
+var dateRegex = new RegExp(`^${dateRegexSource}$`);
+function timeRegexSource(args) {
+  let secondsRegexSource = `[0-5]\\d`;
+  if (args.precision) {
+    secondsRegexSource = `${secondsRegexSource}\\.\\d{${args.precision}}`;
+  } else if (args.precision == null) {
+    secondsRegexSource = `${secondsRegexSource}(\\.\\d+)?`;
+  }
+  const secondsQuantifier = args.precision ? "+" : "?";
+  return `([01]\\d|2[0-3]):[0-5]\\d(:${secondsRegexSource})${secondsQuantifier}`;
+}
+function timeRegex(args) {
+  return new RegExp(`^${timeRegexSource(args)}$`);
+}
+function datetimeRegex(args) {
+  let regex = `${dateRegexSource}T${timeRegexSource(args)}`;
+  const opts = [];
+  opts.push(args.local ? `Z?` : `Z`);
+  if (args.offset)
+    opts.push(`([+-]\\d{2}:?\\d{2})`);
+  regex = `${regex}(${opts.join("|")})`;
+  return new RegExp(`^${regex}$`);
+}
+function isValidIP(ip, version) {
+  if ((version === "v4" || !version) && ipv4Regex.test(ip)) {
+    return true;
+  }
+  if ((version === "v6" || !version) && ipv6Regex.test(ip)) {
+    return true;
+  }
+  return false;
+}
+function isValidJWT(jwt, alg) {
+  if (!jwtRegex.test(jwt))
+    return false;
+  try {
+    const [header] = jwt.split(".");
+    if (!header)
+      return false;
+    const base64 = header.replace(/-/g, "+").replace(/_/g, "/").padEnd(header.length + (4 - header.length % 4) % 4, "=");
+    const decoded = JSON.parse(atob(base64));
+    if (typeof decoded !== "object" || decoded === null)
+      return false;
+    if ("typ" in decoded && decoded?.typ !== "JWT")
+      return false;
+    if (!decoded.alg)
+      return false;
+    if (alg && decoded.alg !== alg)
+      return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isValidCidr(ip, version) {
+  if ((version === "v4" || !version) && ipv4CidrRegex.test(ip)) {
+    return true;
+  }
+  if ((version === "v6" || !version) && ipv6CidrRegex.test(ip)) {
+    return true;
+  }
+  return false;
+}
+
+class ZodString extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = String(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.string) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.string,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const status = new ParseStatus;
+    let ctx = undefined;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        if (input.data.length < check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            minimum: check.value,
+            type: "string",
+            inclusive: true,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        if (input.data.length > check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            maximum: check.value,
+            type: "string",
+            inclusive: true,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "length") {
+        const tooBig = input.data.length > check.value;
+        const tooSmall = input.data.length < check.value;
+        if (tooBig || tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          if (tooBig) {
+            addIssueToContext(ctx, {
+              code: ZodIssueCode.too_big,
+              maximum: check.value,
+              type: "string",
+              inclusive: true,
+              exact: true,
+              message: check.message
+            });
+          } else if (tooSmall) {
+            addIssueToContext(ctx, {
+              code: ZodIssueCode.too_small,
+              minimum: check.value,
+              type: "string",
+              inclusive: true,
+              exact: true,
+              message: check.message
+            });
+          }
+          status.dirty();
+        }
+      } else if (check.kind === "email") {
+        if (!emailRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "email",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "emoji") {
+        if (!emojiRegex) {
+          emojiRegex = new RegExp(_emojiRegex, "u");
+        }
+        if (!emojiRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "emoji",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "uuid") {
+        if (!uuidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "uuid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "nanoid") {
+        if (!nanoidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "nanoid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cuid") {
+        if (!cuidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cuid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cuid2") {
+        if (!cuid2Regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cuid2",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "ulid") {
+        if (!ulidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "ulid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "url") {
+        try {
+          new URL(input.data);
+        } catch {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "url",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "regex") {
+        check.regex.lastIndex = 0;
+        const testResult = check.regex.test(input.data);
+        if (!testResult) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "regex",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "trim") {
+        input.data = input.data.trim();
+      } else if (check.kind === "includes") {
+        if (!input.data.includes(check.value, check.position)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { includes: check.value, position: check.position },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "toLowerCase") {
+        input.data = input.data.toLowerCase();
+      } else if (check.kind === "toUpperCase") {
+        input.data = input.data.toUpperCase();
+      } else if (check.kind === "startsWith") {
+        if (!input.data.startsWith(check.value)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { startsWith: check.value },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "endsWith") {
+        if (!input.data.endsWith(check.value)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { endsWith: check.value },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "datetime") {
+        const regex = datetimeRegex(check);
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "datetime",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "date") {
+        const regex = dateRegex;
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "date",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "time") {
+        const regex = timeRegex(check);
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "time",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "duration") {
+        if (!durationRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "duration",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "ip") {
+        if (!isValidIP(input.data, check.version)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "ip",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "jwt") {
+        if (!isValidJWT(input.data, check.alg)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "jwt",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cidr") {
+        if (!isValidCidr(input.data, check.version)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cidr",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "base64") {
+        if (!base64Regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "base64",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "base64url") {
+        if (!base64urlRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "base64url",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  _regex(regex, validation, message) {
+    return this.refinement((data) => regex.test(data), {
+      validation,
+      code: ZodIssueCode.invalid_string,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  _addCheck(check) {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  email(message) {
+    return this._addCheck({ kind: "email", ...errorUtil.errToObj(message) });
+  }
+  url(message) {
+    return this._addCheck({ kind: "url", ...errorUtil.errToObj(message) });
+  }
+  emoji(message) {
+    return this._addCheck({ kind: "emoji", ...errorUtil.errToObj(message) });
+  }
+  uuid(message) {
+    return this._addCheck({ kind: "uuid", ...errorUtil.errToObj(message) });
+  }
+  nanoid(message) {
+    return this._addCheck({ kind: "nanoid", ...errorUtil.errToObj(message) });
+  }
+  cuid(message) {
+    return this._addCheck({ kind: "cuid", ...errorUtil.errToObj(message) });
+  }
+  cuid2(message) {
+    return this._addCheck({ kind: "cuid2", ...errorUtil.errToObj(message) });
+  }
+  ulid(message) {
+    return this._addCheck({ kind: "ulid", ...errorUtil.errToObj(message) });
+  }
+  base64(message) {
+    return this._addCheck({ kind: "base64", ...errorUtil.errToObj(message) });
+  }
+  base64url(message) {
+    return this._addCheck({
+      kind: "base64url",
+      ...errorUtil.errToObj(message)
+    });
+  }
+  jwt(options) {
+    return this._addCheck({ kind: "jwt", ...errorUtil.errToObj(options) });
+  }
+  ip(options) {
+    return this._addCheck({ kind: "ip", ...errorUtil.errToObj(options) });
+  }
+  cidr(options) {
+    return this._addCheck({ kind: "cidr", ...errorUtil.errToObj(options) });
+  }
+  datetime(options) {
+    if (typeof options === "string") {
+      return this._addCheck({
+        kind: "datetime",
+        precision: null,
+        offset: false,
+        local: false,
+        message: options
+      });
+    }
+    return this._addCheck({
+      kind: "datetime",
+      precision: typeof options?.precision === "undefined" ? null : options?.precision,
+      offset: options?.offset ?? false,
+      local: options?.local ?? false,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  date(message) {
+    return this._addCheck({ kind: "date", message });
+  }
+  time(options) {
+    if (typeof options === "string") {
+      return this._addCheck({
+        kind: "time",
+        precision: null,
+        message: options
+      });
+    }
+    return this._addCheck({
+      kind: "time",
+      precision: typeof options?.precision === "undefined" ? null : options?.precision,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  duration(message) {
+    return this._addCheck({ kind: "duration", ...errorUtil.errToObj(message) });
+  }
+  regex(regex, message) {
+    return this._addCheck({
+      kind: "regex",
+      regex,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  includes(value, options) {
+    return this._addCheck({
+      kind: "includes",
+      value,
+      position: options?.position,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  startsWith(value, message) {
+    return this._addCheck({
+      kind: "startsWith",
+      value,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  endsWith(value, message) {
+    return this._addCheck({
+      kind: "endsWith",
+      value,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  min(minLength, message) {
+    return this._addCheck({
+      kind: "min",
+      value: minLength,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  max(maxLength, message) {
+    return this._addCheck({
+      kind: "max",
+      value: maxLength,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  length(len, message) {
+    return this._addCheck({
+      kind: "length",
+      value: len,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  nonempty(message) {
+    return this.min(1, errorUtil.errToObj(message));
+  }
+  trim() {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "trim" }]
+    });
+  }
+  toLowerCase() {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "toLowerCase" }]
+    });
+  }
+  toUpperCase() {
+    return new ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "toUpperCase" }]
+    });
+  }
+  get isDatetime() {
+    return !!this._def.checks.find((ch) => ch.kind === "datetime");
+  }
+  get isDate() {
+    return !!this._def.checks.find((ch) => ch.kind === "date");
+  }
+  get isTime() {
+    return !!this._def.checks.find((ch) => ch.kind === "time");
+  }
+  get isDuration() {
+    return !!this._def.checks.find((ch) => ch.kind === "duration");
+  }
+  get isEmail() {
+    return !!this._def.checks.find((ch) => ch.kind === "email");
+  }
+  get isURL() {
+    return !!this._def.checks.find((ch) => ch.kind === "url");
+  }
+  get isEmoji() {
+    return !!this._def.checks.find((ch) => ch.kind === "emoji");
+  }
+  get isUUID() {
+    return !!this._def.checks.find((ch) => ch.kind === "uuid");
+  }
+  get isNANOID() {
+    return !!this._def.checks.find((ch) => ch.kind === "nanoid");
+  }
+  get isCUID() {
+    return !!this._def.checks.find((ch) => ch.kind === "cuid");
+  }
+  get isCUID2() {
+    return !!this._def.checks.find((ch) => ch.kind === "cuid2");
+  }
+  get isULID() {
+    return !!this._def.checks.find((ch) => ch.kind === "ulid");
+  }
+  get isIP() {
+    return !!this._def.checks.find((ch) => ch.kind === "ip");
+  }
+  get isCIDR() {
+    return !!this._def.checks.find((ch) => ch.kind === "cidr");
+  }
+  get isBase64() {
+    return !!this._def.checks.find((ch) => ch.kind === "base64");
+  }
+  get isBase64url() {
+    return !!this._def.checks.find((ch) => ch.kind === "base64url");
+  }
+  get minLength() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxLength() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+}
+ZodString.create = (params) => {
+  return new ZodString({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodString,
+    coerce: params?.coerce ?? false,
+    ...processCreateParams(params)
+  });
+};
+function floatSafeRemainder(val, step) {
+  const valDecCount = (val.toString().split(".")[1] || "").length;
+  const stepDecCount = (step.toString().split(".")[1] || "").length;
+  const decCount = valDecCount > stepDecCount ? valDecCount : stepDecCount;
+  const valInt = Number.parseInt(val.toFixed(decCount).replace(".", ""));
+  const stepInt = Number.parseInt(step.toFixed(decCount).replace(".", ""));
+  return valInt % stepInt / 10 ** decCount;
+}
+
+class ZodNumber extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.min = this.gte;
+    this.max = this.lte;
+    this.step = this.multipleOf;
+  }
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = Number(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.number) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.number,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    let ctx = undefined;
+    const status = new ParseStatus;
+    for (const check of this._def.checks) {
+      if (check.kind === "int") {
+        if (!util.isInteger(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_type,
+            expected: "integer",
+            received: "float",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "min") {
+        const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
+        if (tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            minimum: check.value,
+            type: "number",
+            inclusive: check.inclusive,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
+        if (tooBig) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            maximum: check.value,
+            type: "number",
+            inclusive: check.inclusive,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "multipleOf") {
+        if (floatSafeRemainder(input.data, check.value) !== 0) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_multiple_of,
+            multipleOf: check.value,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "finite") {
+        if (!Number.isFinite(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_finite,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  gte(value, message) {
+    return this.setLimit("min", value, true, errorUtil.toString(message));
+  }
+  gt(value, message) {
+    return this.setLimit("min", value, false, errorUtil.toString(message));
+  }
+  lte(value, message) {
+    return this.setLimit("max", value, true, errorUtil.toString(message));
+  }
+  lt(value, message) {
+    return this.setLimit("max", value, false, errorUtil.toString(message));
+  }
+  setLimit(kind, value, inclusive, message) {
+    return new ZodNumber({
+      ...this._def,
+      checks: [
+        ...this._def.checks,
+        {
+          kind,
+          value,
+          inclusive,
+          message: errorUtil.toString(message)
+        }
+      ]
+    });
+  }
+  _addCheck(check) {
+    return new ZodNumber({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  int(message) {
+    return this._addCheck({
+      kind: "int",
+      message: errorUtil.toString(message)
+    });
+  }
+  positive(message) {
+    return this._addCheck({
+      kind: "min",
+      value: 0,
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  negative(message) {
+    return this._addCheck({
+      kind: "max",
+      value: 0,
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonpositive(message) {
+    return this._addCheck({
+      kind: "max",
+      value: 0,
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonnegative(message) {
+    return this._addCheck({
+      kind: "min",
+      value: 0,
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  multipleOf(value, message) {
+    return this._addCheck({
+      kind: "multipleOf",
+      value,
+      message: errorUtil.toString(message)
+    });
+  }
+  finite(message) {
+    return this._addCheck({
+      kind: "finite",
+      message: errorUtil.toString(message)
+    });
+  }
+  safe(message) {
+    return this._addCheck({
+      kind: "min",
+      inclusive: true,
+      value: Number.MIN_SAFE_INTEGER,
+      message: errorUtil.toString(message)
+    })._addCheck({
+      kind: "max",
+      inclusive: true,
+      value: Number.MAX_SAFE_INTEGER,
+      message: errorUtil.toString(message)
+    });
+  }
+  get minValue() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxValue() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+  get isInt() {
+    return !!this._def.checks.find((ch) => ch.kind === "int" || ch.kind === "multipleOf" && util.isInteger(ch.value));
+  }
+  get isFinite() {
+    let max = null;
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "finite" || ch.kind === "int" || ch.kind === "multipleOf") {
+        return true;
+      } else if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      } else if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return Number.isFinite(min) && Number.isFinite(max);
+  }
+}
+ZodNumber.create = (params) => {
+  return new ZodNumber({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodNumber,
+    coerce: params?.coerce || false,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodBigInt extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.min = this.gte;
+    this.max = this.lte;
+  }
+  _parse(input) {
+    if (this._def.coerce) {
+      try {
+        input.data = BigInt(input.data);
+      } catch {
+        return this._getInvalidInput(input);
+      }
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.bigint) {
+      return this._getInvalidInput(input);
+    }
+    let ctx = undefined;
+    const status = new ParseStatus;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
+        if (tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            type: "bigint",
+            minimum: check.value,
+            inclusive: check.inclusive,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
+        if (tooBig) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            type: "bigint",
+            maximum: check.value,
+            inclusive: check.inclusive,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "multipleOf") {
+        if (input.data % check.value !== BigInt(0)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_multiple_of,
+            multipleOf: check.value,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  _getInvalidInput(input) {
+    const ctx = this._getOrReturnCtx(input);
+    addIssueToContext(ctx, {
+      code: ZodIssueCode.invalid_type,
+      expected: ZodParsedType.bigint,
+      received: ctx.parsedType
+    });
+    return INVALID;
+  }
+  gte(value, message) {
+    return this.setLimit("min", value, true, errorUtil.toString(message));
+  }
+  gt(value, message) {
+    return this.setLimit("min", value, false, errorUtil.toString(message));
+  }
+  lte(value, message) {
+    return this.setLimit("max", value, true, errorUtil.toString(message));
+  }
+  lt(value, message) {
+    return this.setLimit("max", value, false, errorUtil.toString(message));
+  }
+  setLimit(kind, value, inclusive, message) {
+    return new ZodBigInt({
+      ...this._def,
+      checks: [
+        ...this._def.checks,
+        {
+          kind,
+          value,
+          inclusive,
+          message: errorUtil.toString(message)
+        }
+      ]
+    });
+  }
+  _addCheck(check) {
+    return new ZodBigInt({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  positive(message) {
+    return this._addCheck({
+      kind: "min",
+      value: BigInt(0),
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  negative(message) {
+    return this._addCheck({
+      kind: "max",
+      value: BigInt(0),
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonpositive(message) {
+    return this._addCheck({
+      kind: "max",
+      value: BigInt(0),
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonnegative(message) {
+    return this._addCheck({
+      kind: "min",
+      value: BigInt(0),
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  multipleOf(value, message) {
+    return this._addCheck({
+      kind: "multipleOf",
+      value,
+      message: errorUtil.toString(message)
+    });
+  }
+  get minValue() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxValue() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+}
+ZodBigInt.create = (params) => {
+  return new ZodBigInt({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodBigInt,
+    coerce: params?.coerce ?? false,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodBoolean extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = Boolean(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.boolean) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.boolean,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodBoolean.create = (params) => {
+  return new ZodBoolean({
+    typeName: ZodFirstPartyTypeKind.ZodBoolean,
+    coerce: params?.coerce || false,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodDate extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = new Date(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.date) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.date,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    if (Number.isNaN(input.data.getTime())) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_date
+      });
+      return INVALID;
+    }
+    const status = new ParseStatus;
+    let ctx = undefined;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        if (input.data.getTime() < check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            message: check.message,
+            inclusive: true,
+            exact: false,
+            minimum: check.value,
+            type: "date"
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        if (input.data.getTime() > check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            message: check.message,
+            inclusive: true,
+            exact: false,
+            maximum: check.value,
+            type: "date"
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return {
+      status: status.value,
+      value: new Date(input.data.getTime())
+    };
+  }
+  _addCheck(check) {
+    return new ZodDate({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  min(minDate, message) {
+    return this._addCheck({
+      kind: "min",
+      value: minDate.getTime(),
+      message: errorUtil.toString(message)
+    });
+  }
+  max(maxDate, message) {
+    return this._addCheck({
+      kind: "max",
+      value: maxDate.getTime(),
+      message: errorUtil.toString(message)
+    });
+  }
+  get minDate() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min != null ? new Date(min) : null;
+  }
+  get maxDate() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max != null ? new Date(max) : null;
+  }
+}
+ZodDate.create = (params) => {
+  return new ZodDate({
+    checks: [],
+    coerce: params?.coerce || false,
+    typeName: ZodFirstPartyTypeKind.ZodDate,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodSymbol extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.symbol) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.symbol,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodSymbol.create = (params) => {
+  return new ZodSymbol({
+    typeName: ZodFirstPartyTypeKind.ZodSymbol,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodUndefined extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.undefined) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.undefined,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodUndefined.create = (params) => {
+  return new ZodUndefined({
+    typeName: ZodFirstPartyTypeKind.ZodUndefined,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNull extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.null) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.null,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodNull.create = (params) => {
+  return new ZodNull({
+    typeName: ZodFirstPartyTypeKind.ZodNull,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodAny extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._any = true;
+  }
+  _parse(input) {
+    return OK(input.data);
+  }
+}
+ZodAny.create = (params) => {
+  return new ZodAny({
+    typeName: ZodFirstPartyTypeKind.ZodAny,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodUnknown extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._unknown = true;
+  }
+  _parse(input) {
+    return OK(input.data);
+  }
+}
+ZodUnknown.create = (params) => {
+  return new ZodUnknown({
+    typeName: ZodFirstPartyTypeKind.ZodUnknown,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNever extends ZodType {
+  _parse(input) {
+    const ctx = this._getOrReturnCtx(input);
+    addIssueToContext(ctx, {
+      code: ZodIssueCode.invalid_type,
+      expected: ZodParsedType.never,
+      received: ctx.parsedType
+    });
+    return INVALID;
+  }
+}
+ZodNever.create = (params) => {
+  return new ZodNever({
+    typeName: ZodFirstPartyTypeKind.ZodNever,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodVoid extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.undefined) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.void,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+}
+ZodVoid.create = (params) => {
+  return new ZodVoid({
+    typeName: ZodFirstPartyTypeKind.ZodVoid,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodArray extends ZodType {
+  _parse(input) {
+    const { ctx, status } = this._processInputParams(input);
+    const def = this._def;
+    if (ctx.parsedType !== ZodParsedType.array) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.array,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    if (def.exactLength !== null) {
+      const tooBig = ctx.data.length > def.exactLength.value;
+      const tooSmall = ctx.data.length < def.exactLength.value;
+      if (tooBig || tooSmall) {
+        addIssueToContext(ctx, {
+          code: tooBig ? ZodIssueCode.too_big : ZodIssueCode.too_small,
+          minimum: tooSmall ? def.exactLength.value : undefined,
+          maximum: tooBig ? def.exactLength.value : undefined,
+          type: "array",
+          inclusive: true,
+          exact: true,
+          message: def.exactLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.minLength !== null) {
+      if (ctx.data.length < def.minLength.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_small,
+          minimum: def.minLength.value,
+          type: "array",
+          inclusive: true,
+          exact: false,
+          message: def.minLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.maxLength !== null) {
+      if (ctx.data.length > def.maxLength.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_big,
+          maximum: def.maxLength.value,
+          type: "array",
+          inclusive: true,
+          exact: false,
+          message: def.maxLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (ctx.common.async) {
+      return Promise.all([...ctx.data].map((item, i) => {
+        return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+      })).then((result) => {
+        return ParseStatus.mergeArray(status, result);
+      });
+    }
+    const result = [...ctx.data].map((item, i) => {
+      return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+    });
+    return ParseStatus.mergeArray(status, result);
+  }
+  get element() {
+    return this._def.type;
+  }
+  min(minLength, message) {
+    return new ZodArray({
+      ...this._def,
+      minLength: { value: minLength, message: errorUtil.toString(message) }
+    });
+  }
+  max(maxLength, message) {
+    return new ZodArray({
+      ...this._def,
+      maxLength: { value: maxLength, message: errorUtil.toString(message) }
+    });
+  }
+  length(len, message) {
+    return new ZodArray({
+      ...this._def,
+      exactLength: { value: len, message: errorUtil.toString(message) }
+    });
+  }
+  nonempty(message) {
+    return this.min(1, message);
+  }
+}
+ZodArray.create = (schema, params) => {
+  return new ZodArray({
+    type: schema,
+    minLength: null,
+    maxLength: null,
+    exactLength: null,
+    typeName: ZodFirstPartyTypeKind.ZodArray,
+    ...processCreateParams(params)
+  });
+};
+function deepPartialify(schema) {
+  if (schema instanceof ZodObject) {
+    const newShape = {};
+    for (const key in schema.shape) {
+      const fieldSchema = schema.shape[key];
+      newShape[key] = ZodOptional.create(deepPartialify(fieldSchema));
+    }
+    return new ZodObject({
+      ...schema._def,
+      shape: () => newShape
+    });
+  } else if (schema instanceof ZodArray) {
+    return new ZodArray({
+      ...schema._def,
+      type: deepPartialify(schema.element)
+    });
+  } else if (schema instanceof ZodOptional) {
+    return ZodOptional.create(deepPartialify(schema.unwrap()));
+  } else if (schema instanceof ZodNullable) {
+    return ZodNullable.create(deepPartialify(schema.unwrap()));
+  } else if (schema instanceof ZodTuple) {
+    return ZodTuple.create(schema.items.map((item) => deepPartialify(item)));
+  } else {
+    return schema;
+  }
+}
+
+class ZodObject extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._cached = null;
+    this.nonstrict = this.passthrough;
+    this.augment = this.extend;
+  }
+  _getCached() {
+    if (this._cached !== null)
+      return this._cached;
+    const shape = this._def.shape();
+    const keys = util.objectKeys(shape);
+    this._cached = { shape, keys };
+    return this._cached;
+  }
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.object) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const { status, ctx } = this._processInputParams(input);
+    const { shape, keys: shapeKeys } = this._getCached();
+    const extraKeys = [];
+    if (!(this._def.catchall instanceof ZodNever && this._def.unknownKeys === "strip")) {
+      for (const key in ctx.data) {
+        if (!shapeKeys.includes(key)) {
+          extraKeys.push(key);
+        }
+      }
+    }
+    const pairs = [];
+    for (const key of shapeKeys) {
+      const keyValidator = shape[key];
+      const value = ctx.data[key];
+      pairs.push({
+        key: { status: "valid", value: key },
+        value: keyValidator._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
+        alwaysSet: key in ctx.data
+      });
+    }
+    if (this._def.catchall instanceof ZodNever) {
+      const unknownKeys = this._def.unknownKeys;
+      if (unknownKeys === "passthrough") {
+        for (const key of extraKeys) {
+          pairs.push({
+            key: { status: "valid", value: key },
+            value: { status: "valid", value: ctx.data[key] }
+          });
+        }
+      } else if (unknownKeys === "strict") {
+        if (extraKeys.length > 0) {
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.unrecognized_keys,
+            keys: extraKeys
+          });
+          status.dirty();
+        }
+      } else if (unknownKeys === "strip") {} else {
+        throw new Error(`Internal ZodObject error: invalid unknownKeys value.`);
+      }
+    } else {
+      const catchall = this._def.catchall;
+      for (const key of extraKeys) {
+        const value = ctx.data[key];
+        pairs.push({
+          key: { status: "valid", value: key },
+          value: catchall._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
+          alwaysSet: key in ctx.data
+        });
+      }
+    }
+    if (ctx.common.async) {
+      return Promise.resolve().then(async () => {
+        const syncPairs = [];
+        for (const pair of pairs) {
+          const key = await pair.key;
+          const value = await pair.value;
+          syncPairs.push({
+            key,
+            value,
+            alwaysSet: pair.alwaysSet
+          });
+        }
+        return syncPairs;
+      }).then((syncPairs) => {
+        return ParseStatus.mergeObjectSync(status, syncPairs);
+      });
+    } else {
+      return ParseStatus.mergeObjectSync(status, pairs);
+    }
+  }
+  get shape() {
+    return this._def.shape();
+  }
+  strict(message) {
+    errorUtil.errToObj;
+    return new ZodObject({
+      ...this._def,
+      unknownKeys: "strict",
+      ...message !== undefined ? {
+        errorMap: (issue, ctx) => {
+          const defaultError = this._def.errorMap?.(issue, ctx).message ?? ctx.defaultError;
+          if (issue.code === "unrecognized_keys")
+            return {
+              message: errorUtil.errToObj(message).message ?? defaultError
+            };
+          return {
+            message: defaultError
+          };
+        }
+      } : {}
+    });
+  }
+  strip() {
+    return new ZodObject({
+      ...this._def,
+      unknownKeys: "strip"
+    });
+  }
+  passthrough() {
+    return new ZodObject({
+      ...this._def,
+      unknownKeys: "passthrough"
+    });
+  }
+  extend(augmentation) {
+    return new ZodObject({
+      ...this._def,
+      shape: () => ({
+        ...this._def.shape(),
+        ...augmentation
+      })
+    });
+  }
+  merge(merging) {
+    const merged = new ZodObject({
+      unknownKeys: merging._def.unknownKeys,
+      catchall: merging._def.catchall,
+      shape: () => ({
+        ...this._def.shape(),
+        ...merging._def.shape()
+      }),
+      typeName: ZodFirstPartyTypeKind.ZodObject
+    });
+    return merged;
+  }
+  setKey(key, schema) {
+    return this.augment({ [key]: schema });
+  }
+  catchall(index) {
+    return new ZodObject({
+      ...this._def,
+      catchall: index
+    });
+  }
+  pick(mask) {
+    const shape = {};
+    for (const key of util.objectKeys(mask)) {
+      if (mask[key] && this.shape[key]) {
+        shape[key] = this.shape[key];
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => shape
+    });
+  }
+  omit(mask) {
+    const shape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      if (!mask[key]) {
+        shape[key] = this.shape[key];
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => shape
+    });
+  }
+  deepPartial() {
+    return deepPartialify(this);
+  }
+  partial(mask) {
+    const newShape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      const fieldSchema = this.shape[key];
+      if (mask && !mask[key]) {
+        newShape[key] = fieldSchema;
+      } else {
+        newShape[key] = fieldSchema.optional();
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => newShape
+    });
+  }
+  required(mask) {
+    const newShape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      if (mask && !mask[key]) {
+        newShape[key] = this.shape[key];
+      } else {
+        const fieldSchema = this.shape[key];
+        let newField = fieldSchema;
+        while (newField instanceof ZodOptional) {
+          newField = newField._def.innerType;
+        }
+        newShape[key] = newField;
+      }
+    }
+    return new ZodObject({
+      ...this._def,
+      shape: () => newShape
+    });
+  }
+  keyof() {
+    return createZodEnum(util.objectKeys(this.shape));
+  }
+}
+ZodObject.create = (shape, params) => {
+  return new ZodObject({
+    shape: () => shape,
+    unknownKeys: "strip",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+ZodObject.strictCreate = (shape, params) => {
+  return new ZodObject({
+    shape: () => shape,
+    unknownKeys: "strict",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+ZodObject.lazycreate = (shape, params) => {
+  return new ZodObject({
+    shape,
+    unknownKeys: "strip",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodUnion extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const options = this._def.options;
+    function handleResults(results) {
+      for (const result of results) {
+        if (result.result.status === "valid") {
+          return result.result;
+        }
+      }
+      for (const result of results) {
+        if (result.result.status === "dirty") {
+          ctx.common.issues.push(...result.ctx.common.issues);
+          return result.result;
+        }
+      }
+      const unionErrors = results.map((result) => new ZodError(result.ctx.common.issues));
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union,
+        unionErrors
+      });
+      return INVALID;
+    }
+    if (ctx.common.async) {
+      return Promise.all(options.map(async (option) => {
+        const childCtx = {
+          ...ctx,
+          common: {
+            ...ctx.common,
+            issues: []
+          },
+          parent: null
+        };
+        return {
+          result: await option._parseAsync({
+            data: ctx.data,
+            path: ctx.path,
+            parent: childCtx
+          }),
+          ctx: childCtx
+        };
+      })).then(handleResults);
+    } else {
+      let dirty = undefined;
+      const issues = [];
+      for (const option of options) {
+        const childCtx = {
+          ...ctx,
+          common: {
+            ...ctx.common,
+            issues: []
+          },
+          parent: null
+        };
+        const result = option._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: childCtx
+        });
+        if (result.status === "valid") {
+          return result;
+        } else if (result.status === "dirty" && !dirty) {
+          dirty = { result, ctx: childCtx };
+        }
+        if (childCtx.common.issues.length) {
+          issues.push(childCtx.common.issues);
+        }
+      }
+      if (dirty) {
+        ctx.common.issues.push(...dirty.ctx.common.issues);
+        return dirty.result;
+      }
+      const unionErrors = issues.map((issues) => new ZodError(issues));
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union,
+        unionErrors
+      });
+      return INVALID;
+    }
+  }
+  get options() {
+    return this._def.options;
+  }
+}
+ZodUnion.create = (types, params) => {
+  return new ZodUnion({
+    options: types,
+    typeName: ZodFirstPartyTypeKind.ZodUnion,
+    ...processCreateParams(params)
+  });
+};
+var getDiscriminator = (type) => {
+  if (type instanceof ZodLazy) {
+    return getDiscriminator(type.schema);
+  } else if (type instanceof ZodEffects) {
+    return getDiscriminator(type.innerType());
+  } else if (type instanceof ZodLiteral) {
+    return [type.value];
+  } else if (type instanceof ZodEnum) {
+    return type.options;
+  } else if (type instanceof ZodNativeEnum) {
+    return util.objectValues(type.enum);
+  } else if (type instanceof ZodDefault) {
+    return getDiscriminator(type._def.innerType);
+  } else if (type instanceof ZodUndefined) {
+    return [undefined];
+  } else if (type instanceof ZodNull) {
+    return [null];
+  } else if (type instanceof ZodOptional) {
+    return [undefined, ...getDiscriminator(type.unwrap())];
+  } else if (type instanceof ZodNullable) {
+    return [null, ...getDiscriminator(type.unwrap())];
+  } else if (type instanceof ZodBranded) {
+    return getDiscriminator(type.unwrap());
+  } else if (type instanceof ZodReadonly) {
+    return getDiscriminator(type.unwrap());
+  } else if (type instanceof ZodCatch) {
+    return getDiscriminator(type._def.innerType);
+  } else {
+    return [];
+  }
+};
+
+class ZodDiscriminatedUnion extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.object) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const discriminator = this.discriminator;
+    const discriminatorValue = ctx.data[discriminator];
+    const option = this.optionsMap.get(discriminatorValue);
+    if (!option) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union_discriminator,
+        options: Array.from(this.optionsMap.keys()),
+        path: [discriminator]
+      });
+      return INVALID;
+    }
+    if (ctx.common.async) {
+      return option._parseAsync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+    } else {
+      return option._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+    }
+  }
+  get discriminator() {
+    return this._def.discriminator;
+  }
+  get options() {
+    return this._def.options;
+  }
+  get optionsMap() {
+    return this._def.optionsMap;
+  }
+  static create(discriminator, options, params) {
+    const optionsMap = new Map;
+    for (const type of options) {
+      const discriminatorValues = getDiscriminator(type.shape[discriminator]);
+      if (!discriminatorValues.length) {
+        throw new Error(`A discriminator value for key \`${discriminator}\` could not be extracted from all schema options`);
+      }
+      for (const value of discriminatorValues) {
+        if (optionsMap.has(value)) {
+          throw new Error(`Discriminator property ${String(discriminator)} has duplicate value ${String(value)}`);
+        }
+        optionsMap.set(value, type);
+      }
+    }
+    return new ZodDiscriminatedUnion({
+      typeName: ZodFirstPartyTypeKind.ZodDiscriminatedUnion,
+      discriminator,
+      options,
+      optionsMap,
+      ...processCreateParams(params)
+    });
+  }
+}
+function mergeValues(a, b) {
+  const aType = getParsedType(a);
+  const bType = getParsedType(b);
+  if (a === b) {
+    return { valid: true, data: a };
+  } else if (aType === ZodParsedType.object && bType === ZodParsedType.object) {
+    const bKeys = util.objectKeys(b);
+    const sharedKeys = util.objectKeys(a).filter((key) => bKeys.indexOf(key) !== -1);
+    const newObj = { ...a, ...b };
+    for (const key of sharedKeys) {
+      const sharedValue = mergeValues(a[key], b[key]);
+      if (!sharedValue.valid) {
+        return { valid: false };
+      }
+      newObj[key] = sharedValue.data;
+    }
+    return { valid: true, data: newObj };
+  } else if (aType === ZodParsedType.array && bType === ZodParsedType.array) {
+    if (a.length !== b.length) {
+      return { valid: false };
+    }
+    const newArray = [];
+    for (let index = 0;index < a.length; index++) {
+      const itemA = a[index];
+      const itemB = b[index];
+      const sharedValue = mergeValues(itemA, itemB);
+      if (!sharedValue.valid) {
+        return { valid: false };
+      }
+      newArray.push(sharedValue.data);
+    }
+    return { valid: true, data: newArray };
+  } else if (aType === ZodParsedType.date && bType === ZodParsedType.date && +a === +b) {
+    return { valid: true, data: a };
+  } else {
+    return { valid: false };
+  }
+}
+
+class ZodIntersection extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    const handleParsed = (parsedLeft, parsedRight) => {
+      if (isAborted(parsedLeft) || isAborted(parsedRight)) {
+        return INVALID;
+      }
+      const merged = mergeValues(parsedLeft.value, parsedRight.value);
+      if (!merged.valid) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.invalid_intersection_types
+        });
+        return INVALID;
+      }
+      if (isDirty(parsedLeft) || isDirty(parsedRight)) {
+        status.dirty();
+      }
+      return { status: status.value, value: merged.data };
+    };
+    if (ctx.common.async) {
+      return Promise.all([
+        this._def.left._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        }),
+        this._def.right._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        })
+      ]).then(([left, right]) => handleParsed(left, right));
+    } else {
+      return handleParsed(this._def.left._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      }), this._def.right._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      }));
+    }
+  }
+}
+ZodIntersection.create = (left, right, params) => {
+  return new ZodIntersection({
+    left,
+    right,
+    typeName: ZodFirstPartyTypeKind.ZodIntersection,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodTuple extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.array) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.array,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    if (ctx.data.length < this._def.items.length) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.too_small,
+        minimum: this._def.items.length,
+        inclusive: true,
+        exact: false,
+        type: "array"
+      });
+      return INVALID;
+    }
+    const rest = this._def.rest;
+    if (!rest && ctx.data.length > this._def.items.length) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.too_big,
+        maximum: this._def.items.length,
+        inclusive: true,
+        exact: false,
+        type: "array"
+      });
+      status.dirty();
+    }
+    const items = [...ctx.data].map((item, itemIndex) => {
+      const schema = this._def.items[itemIndex] || this._def.rest;
+      if (!schema)
+        return null;
+      return schema._parse(new ParseInputLazyPath(ctx, item, ctx.path, itemIndex));
+    }).filter((x) => !!x);
+    if (ctx.common.async) {
+      return Promise.all(items).then((results) => {
+        return ParseStatus.mergeArray(status, results);
+      });
+    } else {
+      return ParseStatus.mergeArray(status, items);
+    }
+  }
+  get items() {
+    return this._def.items;
+  }
+  rest(rest) {
+    return new ZodTuple({
+      ...this._def,
+      rest
+    });
+  }
+}
+ZodTuple.create = (schemas, params) => {
+  if (!Array.isArray(schemas)) {
+    throw new Error("You must pass an array of schemas to z.tuple([ ... ])");
+  }
+  return new ZodTuple({
+    items: schemas,
+    typeName: ZodFirstPartyTypeKind.ZodTuple,
+    rest: null,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodRecord extends ZodType {
+  get keySchema() {
+    return this._def.keyType;
+  }
+  get valueSchema() {
+    return this._def.valueType;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.object) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const pairs = [];
+    const keyType = this._def.keyType;
+    const valueType = this._def.valueType;
+    for (const key in ctx.data) {
+      pairs.push({
+        key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, key)),
+        value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key], ctx.path, key)),
+        alwaysSet: key in ctx.data
+      });
+    }
+    if (ctx.common.async) {
+      return ParseStatus.mergeObjectAsync(status, pairs);
+    } else {
+      return ParseStatus.mergeObjectSync(status, pairs);
+    }
+  }
+  get element() {
+    return this._def.valueType;
+  }
+  static create(first, second, third) {
+    if (second instanceof ZodType) {
+      return new ZodRecord({
+        keyType: first,
+        valueType: second,
+        typeName: ZodFirstPartyTypeKind.ZodRecord,
+        ...processCreateParams(third)
+      });
+    }
+    return new ZodRecord({
+      keyType: ZodString.create(),
+      valueType: first,
+      typeName: ZodFirstPartyTypeKind.ZodRecord,
+      ...processCreateParams(second)
+    });
+  }
+}
+
+class ZodMap extends ZodType {
+  get keySchema() {
+    return this._def.keyType;
+  }
+  get valueSchema() {
+    return this._def.valueType;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.map) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.map,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const keyType = this._def.keyType;
+    const valueType = this._def.valueType;
+    const pairs = [...ctx.data.entries()].map(([key, value], index) => {
+      return {
+        key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, [index, "key"])),
+        value: valueType._parse(new ParseInputLazyPath(ctx, value, ctx.path, [index, "value"]))
+      };
+    });
+    if (ctx.common.async) {
+      const finalMap = new Map;
+      return Promise.resolve().then(async () => {
+        for (const pair of pairs) {
+          const key = await pair.key;
+          const value = await pair.value;
+          if (key.status === "aborted" || value.status === "aborted") {
+            return INVALID;
+          }
+          if (key.status === "dirty" || value.status === "dirty") {
+            status.dirty();
+          }
+          finalMap.set(key.value, value.value);
+        }
+        return { status: status.value, value: finalMap };
+      });
+    } else {
+      const finalMap = new Map;
+      for (const pair of pairs) {
+        const key = pair.key;
+        const value = pair.value;
+        if (key.status === "aborted" || value.status === "aborted") {
+          return INVALID;
+        }
+        if (key.status === "dirty" || value.status === "dirty") {
+          status.dirty();
+        }
+        finalMap.set(key.value, value.value);
+      }
+      return { status: status.value, value: finalMap };
+    }
+  }
+}
+ZodMap.create = (keyType, valueType, params) => {
+  return new ZodMap({
+    valueType,
+    keyType,
+    typeName: ZodFirstPartyTypeKind.ZodMap,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodSet extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.set) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.set,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const def = this._def;
+    if (def.minSize !== null) {
+      if (ctx.data.size < def.minSize.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_small,
+          minimum: def.minSize.value,
+          type: "set",
+          inclusive: true,
+          exact: false,
+          message: def.minSize.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.maxSize !== null) {
+      if (ctx.data.size > def.maxSize.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_big,
+          maximum: def.maxSize.value,
+          type: "set",
+          inclusive: true,
+          exact: false,
+          message: def.maxSize.message
+        });
+        status.dirty();
+      }
+    }
+    const valueType = this._def.valueType;
+    function finalizeSet(elements) {
+      const parsedSet = new Set;
+      for (const element of elements) {
+        if (element.status === "aborted")
+          return INVALID;
+        if (element.status === "dirty")
+          status.dirty();
+        parsedSet.add(element.value);
+      }
+      return { status: status.value, value: parsedSet };
+    }
+    const elements = [...ctx.data.values()].map((item, i) => valueType._parse(new ParseInputLazyPath(ctx, item, ctx.path, i)));
+    if (ctx.common.async) {
+      return Promise.all(elements).then((elements) => finalizeSet(elements));
+    } else {
+      return finalizeSet(elements);
+    }
+  }
+  min(minSize, message) {
+    return new ZodSet({
+      ...this._def,
+      minSize: { value: minSize, message: errorUtil.toString(message) }
+    });
+  }
+  max(maxSize, message) {
+    return new ZodSet({
+      ...this._def,
+      maxSize: { value: maxSize, message: errorUtil.toString(message) }
+    });
+  }
+  size(size, message) {
+    return this.min(size, message).max(size, message);
+  }
+  nonempty(message) {
+    return this.min(1, message);
+  }
+}
+ZodSet.create = (valueType, params) => {
+  return new ZodSet({
+    valueType,
+    minSize: null,
+    maxSize: null,
+    typeName: ZodFirstPartyTypeKind.ZodSet,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodFunction extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.validate = this.implement;
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.function) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.function,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    function makeArgsIssue(args, error) {
+      return makeIssue({
+        data: args,
+        path: ctx.path,
+        errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
+        issueData: {
+          code: ZodIssueCode.invalid_arguments,
+          argumentsError: error
+        }
+      });
+    }
+    function makeReturnsIssue(returns, error) {
+      return makeIssue({
+        data: returns,
+        path: ctx.path,
+        errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
+        issueData: {
+          code: ZodIssueCode.invalid_return_type,
+          returnTypeError: error
+        }
+      });
+    }
+    const params = { errorMap: ctx.common.contextualErrorMap };
+    const fn = ctx.data;
+    if (this._def.returns instanceof ZodPromise) {
+      const me = this;
+      return OK(async function(...args) {
+        const error = new ZodError([]);
+        const parsedArgs = await me._def.args.parseAsync(args, params).catch((e) => {
+          error.addIssue(makeArgsIssue(args, e));
+          throw error;
+        });
+        const result = await Reflect.apply(fn, this, parsedArgs);
+        const parsedReturns = await me._def.returns._def.type.parseAsync(result, params).catch((e) => {
+          error.addIssue(makeReturnsIssue(result, e));
+          throw error;
+        });
+        return parsedReturns;
+      });
+    } else {
+      const me = this;
+      return OK(function(...args) {
+        const parsedArgs = me._def.args.safeParse(args, params);
+        if (!parsedArgs.success) {
+          throw new ZodError([makeArgsIssue(args, parsedArgs.error)]);
+        }
+        const result = Reflect.apply(fn, this, parsedArgs.data);
+        const parsedReturns = me._def.returns.safeParse(result, params);
+        if (!parsedReturns.success) {
+          throw new ZodError([makeReturnsIssue(result, parsedReturns.error)]);
+        }
+        return parsedReturns.data;
+      });
+    }
+  }
+  parameters() {
+    return this._def.args;
+  }
+  returnType() {
+    return this._def.returns;
+  }
+  args(...items) {
+    return new ZodFunction({
+      ...this._def,
+      args: ZodTuple.create(items).rest(ZodUnknown.create())
+    });
+  }
+  returns(returnType) {
+    return new ZodFunction({
+      ...this._def,
+      returns: returnType
+    });
+  }
+  implement(func) {
+    const validatedFunc = this.parse(func);
+    return validatedFunc;
+  }
+  strictImplement(func) {
+    const validatedFunc = this.parse(func);
+    return validatedFunc;
+  }
+  static create(args, returns, params) {
+    return new ZodFunction({
+      args: args ? args : ZodTuple.create([]).rest(ZodUnknown.create()),
+      returns: returns || ZodUnknown.create(),
+      typeName: ZodFirstPartyTypeKind.ZodFunction,
+      ...processCreateParams(params)
+    });
+  }
+}
+
+class ZodLazy extends ZodType {
+  get schema() {
+    return this._def.getter();
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const lazySchema = this._def.getter();
+    return lazySchema._parse({ data: ctx.data, path: ctx.path, parent: ctx });
+  }
+}
+ZodLazy.create = (getter, params) => {
+  return new ZodLazy({
+    getter,
+    typeName: ZodFirstPartyTypeKind.ZodLazy,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodLiteral extends ZodType {
+  _parse(input) {
+    if (input.data !== this._def.value) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_literal,
+        expected: this._def.value
+      });
+      return INVALID;
+    }
+    return { status: "valid", value: input.data };
+  }
+  get value() {
+    return this._def.value;
+  }
+}
+ZodLiteral.create = (value, params) => {
+  return new ZodLiteral({
+    value,
+    typeName: ZodFirstPartyTypeKind.ZodLiteral,
+    ...processCreateParams(params)
+  });
+};
+function createZodEnum(values, params) {
+  return new ZodEnum({
+    values,
+    typeName: ZodFirstPartyTypeKind.ZodEnum,
+    ...processCreateParams(params)
+  });
+}
+
+class ZodEnum extends ZodType {
+  _parse(input) {
+    if (typeof input.data !== "string") {
+      const ctx = this._getOrReturnCtx(input);
+      const expectedValues = this._def.values;
+      addIssueToContext(ctx, {
+        expected: util.joinValues(expectedValues),
+        received: ctx.parsedType,
+        code: ZodIssueCode.invalid_type
+      });
+      return INVALID;
+    }
+    if (!this._cache) {
+      this._cache = new Set(this._def.values);
+    }
+    if (!this._cache.has(input.data)) {
+      const ctx = this._getOrReturnCtx(input);
+      const expectedValues = this._def.values;
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_enum_value,
+        options: expectedValues
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+  get options() {
+    return this._def.values;
+  }
+  get enum() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  get Values() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  get Enum() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  extract(values, newDef = this._def) {
+    return ZodEnum.create(values, {
+      ...this._def,
+      ...newDef
+    });
+  }
+  exclude(values, newDef = this._def) {
+    return ZodEnum.create(this.options.filter((opt) => !values.includes(opt)), {
+      ...this._def,
+      ...newDef
+    });
+  }
+}
+ZodEnum.create = createZodEnum;
+
+class ZodNativeEnum extends ZodType {
+  _parse(input) {
+    const nativeEnumValues = util.getValidEnumValues(this._def.values);
+    const ctx = this._getOrReturnCtx(input);
+    if (ctx.parsedType !== ZodParsedType.string && ctx.parsedType !== ZodParsedType.number) {
+      const expectedValues = util.objectValues(nativeEnumValues);
+      addIssueToContext(ctx, {
+        expected: util.joinValues(expectedValues),
+        received: ctx.parsedType,
+        code: ZodIssueCode.invalid_type
+      });
+      return INVALID;
+    }
+    if (!this._cache) {
+      this._cache = new Set(util.getValidEnumValues(this._def.values));
+    }
+    if (!this._cache.has(input.data)) {
+      const expectedValues = util.objectValues(nativeEnumValues);
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_enum_value,
+        options: expectedValues
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+  get enum() {
+    return this._def.values;
+  }
+}
+ZodNativeEnum.create = (values, params) => {
+  return new ZodNativeEnum({
+    values,
+    typeName: ZodFirstPartyTypeKind.ZodNativeEnum,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodPromise extends ZodType {
+  unwrap() {
+    return this._def.type;
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.promise && ctx.common.async === false) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.promise,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const promisified = ctx.parsedType === ZodParsedType.promise ? ctx.data : Promise.resolve(ctx.data);
+    return OK(promisified.then((data) => {
+      return this._def.type.parseAsync(data, {
+        path: ctx.path,
+        errorMap: ctx.common.contextualErrorMap
+      });
+    }));
+  }
+}
+ZodPromise.create = (schema, params) => {
+  return new ZodPromise({
+    type: schema,
+    typeName: ZodFirstPartyTypeKind.ZodPromise,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodEffects extends ZodType {
+  innerType() {
+    return this._def.schema;
+  }
+  sourceType() {
+    return this._def.schema._def.typeName === ZodFirstPartyTypeKind.ZodEffects ? this._def.schema.sourceType() : this._def.schema;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    const effect = this._def.effect || null;
+    const checkCtx = {
+      addIssue: (arg) => {
+        addIssueToContext(ctx, arg);
+        if (arg.fatal) {
+          status.abort();
+        } else {
+          status.dirty();
+        }
+      },
+      get path() {
+        return ctx.path;
+      }
+    };
+    checkCtx.addIssue = checkCtx.addIssue.bind(checkCtx);
+    if (effect.type === "preprocess") {
+      const processed = effect.transform(ctx.data, checkCtx);
+      if (ctx.common.async) {
+        return Promise.resolve(processed).then(async (processed) => {
+          if (status.value === "aborted")
+            return INVALID;
+          const result = await this._def.schema._parseAsync({
+            data: processed,
+            path: ctx.path,
+            parent: ctx
+          });
+          if (result.status === "aborted")
+            return INVALID;
+          if (result.status === "dirty")
+            return DIRTY(result.value);
+          if (status.value === "dirty")
+            return DIRTY(result.value);
+          return result;
+        });
+      } else {
+        if (status.value === "aborted")
+          return INVALID;
+        const result = this._def.schema._parseSync({
+          data: processed,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (result.status === "aborted")
+          return INVALID;
+        if (result.status === "dirty")
+          return DIRTY(result.value);
+        if (status.value === "dirty")
+          return DIRTY(result.value);
+        return result;
+      }
+    }
+    if (effect.type === "refinement") {
+      const executeRefinement = (acc) => {
+        const result = effect.refinement(acc, checkCtx);
+        if (ctx.common.async) {
+          return Promise.resolve(result);
+        }
+        if (result instanceof Promise) {
+          throw new Error("Async refinement encountered during synchronous parse operation. Use .parseAsync instead.");
+        }
+        return acc;
+      };
+      if (ctx.common.async === false) {
+        const inner = this._def.schema._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (inner.status === "aborted")
+          return INVALID;
+        if (inner.status === "dirty")
+          status.dirty();
+        executeRefinement(inner.value);
+        return { status: status.value, value: inner.value };
+      } else {
+        return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((inner) => {
+          if (inner.status === "aborted")
+            return INVALID;
+          if (inner.status === "dirty")
+            status.dirty();
+          return executeRefinement(inner.value).then(() => {
+            return { status: status.value, value: inner.value };
+          });
+        });
+      }
+    }
+    if (effect.type === "transform") {
+      if (ctx.common.async === false) {
+        const base = this._def.schema._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (!isValid(base))
+          return INVALID;
+        const result = effect.transform(base.value, checkCtx);
+        if (result instanceof Promise) {
+          throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
+        }
+        return { status: status.value, value: result };
+      } else {
+        return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((base) => {
+          if (!isValid(base))
+            return INVALID;
+          return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
+            status: status.value,
+            value: result
+          }));
+        });
+      }
+    }
+    util.assertNever(effect);
+  }
+}
+ZodEffects.create = (schema, effect, params) => {
+  return new ZodEffects({
+    schema,
+    typeName: ZodFirstPartyTypeKind.ZodEffects,
+    effect,
+    ...processCreateParams(params)
+  });
+};
+ZodEffects.createWithPreprocess = (preprocess, schema, params) => {
+  return new ZodEffects({
+    schema,
+    effect: { type: "preprocess", transform: preprocess },
+    typeName: ZodFirstPartyTypeKind.ZodEffects,
+    ...processCreateParams(params)
+  });
+};
+class ZodOptional extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType === ZodParsedType.undefined) {
+      return OK(undefined);
+    }
+    return this._def.innerType._parse(input);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+}
+ZodOptional.create = (type, params) => {
+  return new ZodOptional({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodOptional,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNullable extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType === ZodParsedType.null) {
+      return OK(null);
+    }
+    return this._def.innerType._parse(input);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+}
+ZodNullable.create = (type, params) => {
+  return new ZodNullable({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodNullable,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodDefault extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    let data = ctx.data;
+    if (ctx.parsedType === ZodParsedType.undefined) {
+      data = this._def.defaultValue();
+    }
+    return this._def.innerType._parse({
+      data,
+      path: ctx.path,
+      parent: ctx
+    });
+  }
+  removeDefault() {
+    return this._def.innerType;
+  }
+}
+ZodDefault.create = (type, params) => {
+  return new ZodDefault({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodDefault,
+    defaultValue: typeof params.default === "function" ? params.default : () => params.default,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodCatch extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const newCtx = {
+      ...ctx,
+      common: {
+        ...ctx.common,
+        issues: []
+      }
+    };
+    const result = this._def.innerType._parse({
+      data: newCtx.data,
+      path: newCtx.path,
+      parent: {
+        ...newCtx
+      }
+    });
+    if (isAsync(result)) {
+      return result.then((result) => {
+        return {
+          status: "valid",
+          value: result.status === "valid" ? result.value : this._def.catchValue({
+            get error() {
+              return new ZodError(newCtx.common.issues);
+            },
+            input: newCtx.data
+          })
+        };
+      });
+    } else {
+      return {
+        status: "valid",
+        value: result.status === "valid" ? result.value : this._def.catchValue({
+          get error() {
+            return new ZodError(newCtx.common.issues);
+          },
+          input: newCtx.data
+        })
+      };
+    }
+  }
+  removeCatch() {
+    return this._def.innerType;
+  }
+}
+ZodCatch.create = (type, params) => {
+  return new ZodCatch({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodCatch,
+    catchValue: typeof params.catch === "function" ? params.catch : () => params.catch,
+    ...processCreateParams(params)
+  });
+};
+
+class ZodNaN extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.nan) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.nan,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return { status: "valid", value: input.data };
+  }
+}
+ZodNaN.create = (params) => {
+  return new ZodNaN({
+    typeName: ZodFirstPartyTypeKind.ZodNaN,
+    ...processCreateParams(params)
+  });
+};
+var BRAND = Symbol("zod_brand");
+
+class ZodBranded extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const data = ctx.data;
+    return this._def.type._parse({
+      data,
+      path: ctx.path,
+      parent: ctx
+    });
+  }
+  unwrap() {
+    return this._def.type;
+  }
+}
+
+class ZodPipeline extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.common.async) {
+      const handleAsync = async () => {
+        const inResult = await this._def.in._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (inResult.status === "aborted")
+          return INVALID;
+        if (inResult.status === "dirty") {
+          status.dirty();
+          return DIRTY(inResult.value);
+        } else {
+          return this._def.out._parseAsync({
+            data: inResult.value,
+            path: ctx.path,
+            parent: ctx
+          });
+        }
+      };
+      return handleAsync();
+    } else {
+      const inResult = this._def.in._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+      if (inResult.status === "aborted")
+        return INVALID;
+      if (inResult.status === "dirty") {
+        status.dirty();
+        return {
+          status: "dirty",
+          value: inResult.value
+        };
+      } else {
+        return this._def.out._parseSync({
+          data: inResult.value,
+          path: ctx.path,
+          parent: ctx
+        });
+      }
+    }
+  }
+  static create(a, b) {
+    return new ZodPipeline({
+      in: a,
+      out: b,
+      typeName: ZodFirstPartyTypeKind.ZodPipeline
+    });
+  }
+}
+
+class ZodReadonly extends ZodType {
+  _parse(input) {
+    const result = this._def.innerType._parse(input);
+    const freeze = (data) => {
+      if (isValid(data)) {
+        data.value = Object.freeze(data.value);
+      }
+      return data;
+    };
+    return isAsync(result) ? result.then((data) => freeze(data)) : freeze(result);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+}
+ZodReadonly.create = (type, params) => {
+  return new ZodReadonly({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodReadonly,
+    ...processCreateParams(params)
+  });
+};
+var late = {
+  object: ZodObject.lazycreate
+};
+var ZodFirstPartyTypeKind;
+(function(ZodFirstPartyTypeKind) {
+  ZodFirstPartyTypeKind["ZodString"] = "ZodString";
+  ZodFirstPartyTypeKind["ZodNumber"] = "ZodNumber";
+  ZodFirstPartyTypeKind["ZodNaN"] = "ZodNaN";
+  ZodFirstPartyTypeKind["ZodBigInt"] = "ZodBigInt";
+  ZodFirstPartyTypeKind["ZodBoolean"] = "ZodBoolean";
+  ZodFirstPartyTypeKind["ZodDate"] = "ZodDate";
+  ZodFirstPartyTypeKind["ZodSymbol"] = "ZodSymbol";
+  ZodFirstPartyTypeKind["ZodUndefined"] = "ZodUndefined";
+  ZodFirstPartyTypeKind["ZodNull"] = "ZodNull";
+  ZodFirstPartyTypeKind["ZodAny"] = "ZodAny";
+  ZodFirstPartyTypeKind["ZodUnknown"] = "ZodUnknown";
+  ZodFirstPartyTypeKind["ZodNever"] = "ZodNever";
+  ZodFirstPartyTypeKind["ZodVoid"] = "ZodVoid";
+  ZodFirstPartyTypeKind["ZodArray"] = "ZodArray";
+  ZodFirstPartyTypeKind["ZodObject"] = "ZodObject";
+  ZodFirstPartyTypeKind["ZodUnion"] = "ZodUnion";
+  ZodFirstPartyTypeKind["ZodDiscriminatedUnion"] = "ZodDiscriminatedUnion";
+  ZodFirstPartyTypeKind["ZodIntersection"] = "ZodIntersection";
+  ZodFirstPartyTypeKind["ZodTuple"] = "ZodTuple";
+  ZodFirstPartyTypeKind["ZodRecord"] = "ZodRecord";
+  ZodFirstPartyTypeKind["ZodMap"] = "ZodMap";
+  ZodFirstPartyTypeKind["ZodSet"] = "ZodSet";
+  ZodFirstPartyTypeKind["ZodFunction"] = "ZodFunction";
+  ZodFirstPartyTypeKind["ZodLazy"] = "ZodLazy";
+  ZodFirstPartyTypeKind["ZodLiteral"] = "ZodLiteral";
+  ZodFirstPartyTypeKind["ZodEnum"] = "ZodEnum";
+  ZodFirstPartyTypeKind["ZodEffects"] = "ZodEffects";
+  ZodFirstPartyTypeKind["ZodNativeEnum"] = "ZodNativeEnum";
+  ZodFirstPartyTypeKind["ZodOptional"] = "ZodOptional";
+  ZodFirstPartyTypeKind["ZodNullable"] = "ZodNullable";
+  ZodFirstPartyTypeKind["ZodDefault"] = "ZodDefault";
+  ZodFirstPartyTypeKind["ZodCatch"] = "ZodCatch";
+  ZodFirstPartyTypeKind["ZodPromise"] = "ZodPromise";
+  ZodFirstPartyTypeKind["ZodBranded"] = "ZodBranded";
+  ZodFirstPartyTypeKind["ZodPipeline"] = "ZodPipeline";
+  ZodFirstPartyTypeKind["ZodReadonly"] = "ZodReadonly";
+})(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
+var stringType = ZodString.create;
+var numberType = ZodNumber.create;
+var nanType = ZodNaN.create;
+var bigIntType = ZodBigInt.create;
+var booleanType = ZodBoolean.create;
+var dateType = ZodDate.create;
+var symbolType = ZodSymbol.create;
+var undefinedType = ZodUndefined.create;
+var nullType = ZodNull.create;
+var anyType = ZodAny.create;
+var unknownType = ZodUnknown.create;
+var neverType = ZodNever.create;
+var voidType = ZodVoid.create;
+var arrayType = ZodArray.create;
+var objectType = ZodObject.create;
+var strictObjectType = ZodObject.strictCreate;
+var unionType = ZodUnion.create;
+var discriminatedUnionType = ZodDiscriminatedUnion.create;
+var intersectionType = ZodIntersection.create;
+var tupleType = ZodTuple.create;
+var recordType = ZodRecord.create;
+var mapType = ZodMap.create;
+var setType = ZodSet.create;
+var functionType = ZodFunction.create;
+var lazyType = ZodLazy.create;
+var literalType = ZodLiteral.create;
+var enumType = ZodEnum.create;
+var nativeEnumType = ZodNativeEnum.create;
+var promiseType = ZodPromise.create;
+var effectsType = ZodEffects.create;
+var optionalType = ZodOptional.create;
+var nullableType = ZodNullable.create;
+var preprocessType = ZodEffects.createWithPreprocess;
+var pipelineType = ZodPipeline.create;
+// src/core/cbs/catalog/schema.ts
+var stateReadKindSchema = enumType([
+  "none",
+  "localVars",
+  "globalVars",
+  "chatState",
+  "characterFields",
+  "time",
+  "rng",
+  "messages"
+]);
+var stateWriteKindSchema = enumType([
+  "none",
+  "localVars",
+  "globalVars",
+  "chatState",
+  "messages"
+]);
+var macroCategorySchema = enumType([
+  "identity",
+  "character_fields",
+  "chat_context",
+  "time",
+  "variables",
+  "math",
+  "logic",
+  "arrays",
+  "strings",
+  "random",
+  "tokenize",
+  "display",
+  "escape_markup",
+  "control_flow",
+  "metadata",
+  "flow_control",
+  "other"
+]);
+var lumiverseCollisionSchema = objectType({
+  name: stringType(),
+  compatible: booleanType(),
+  notes: stringType()
+});
+var macroCatalogEntrySchema = objectType({
+  name: stringType().min(1),
+  aliases: arrayType(stringType()),
+  category: macroCategorySchema,
+  argShape: stringType().min(1),
+  minArgs: numberType().int().min(0),
+  maxArgs: numberType().int().min(-1),
+  pure: booleanType(),
+  readsState: arrayType(stateReadKindSchema),
+  writesState: arrayType(stateWriteKindSchema),
+  lumiverseCollision: lumiverseCollisionSchema.nullable(),
+  risuFile: stringType(),
+  risuLine: numberType().int().min(1),
+  summary: stringType(),
+  notes: stringType()
+});
+var macroCatalogSchema = arrayType(macroCatalogEntrySchema);
+function isComplete(entry) {
+  if (entry.argShape === "UNCERTAIN")
+    return false;
+  if (entry.summary.trim().length === 0)
+    return false;
+  if (!entry.pure && entry.readsState.length === 0 && entry.writesState.length === 0)
+    return false;
+  return true;
+}
+// src/core/cbs/catalog/loader.ts
+class CatalogIndex {
+  entriesByCanonical = new Map;
+  entriesByLookup = new Map;
+  entries;
+  constructor(entries) {
+    this.entries = entries;
+    for (const e of entries) {
+      const canonical = stripBlockMarker(e.name);
+      if (this.entriesByCanonical.has(canonical)) {
+        throw new Error(`catalog: duplicate canonical name "${canonical}"`);
+      }
+      this.entriesByCanonical.set(canonical, e);
+      const canonicalNorm = normalizeMacroName(canonical);
+      this.entriesByLookup.set(canonicalNorm, e);
+      for (const alias of e.aliases) {
+        const norm = normalizeMacroName(stripBlockMarker(alias));
+        if (!this.entriesByLookup.has(norm))
+          this.entriesByLookup.set(norm, e);
+      }
+    }
+  }
+  find(name) {
+    const norm = normalizeMacroName(stripBlockMarker(name));
+    return this.entriesByLookup.get(norm) ?? null;
+  }
+  delegatesToLumiverse(name) {
+    const e = this.find(name);
+    return !!e && !!e.lumiverseCollision && e.lumiverseCollision.compatible;
+  }
+  needsRename(name) {
+    const e = this.find(name);
+    return !!e && !!e.lumiverseCollision && !e.lumiverseCollision.compatible;
+  }
+  incompatibleNames() {
+    const names = [];
+    for (const e of this.entries) {
+      if (!e.lumiverseCollision || e.lumiverseCollision.compatible)
+        continue;
+      names.push(e.name);
+      if (e.aliases)
+        names.push(...e.aliases);
+    }
+    return names;
+  }
+  handlerEntries() {
+    return this.entries.filter((e) => !e.lumiverseCollision || !e.lumiverseCollision.compatible);
+  }
+  completeEntries() {
+    return this.entries.filter(isComplete);
+  }
+  skeletonEntries() {
+    return this.entries.filter((e) => !isComplete(e));
+  }
+}
+function stripBlockMarker(name) {
+  if (name.startsWith("#") || name.startsWith(":"))
+    return name.slice(1);
+  return name;
+}
+function parseCatalog(raw) {
+  return macroCatalogSchema.parse(raw);
+}
+// src/core/cbs/catalog/risu-macros.json
+var risu_macros_default = [
+  {
+    name: "#each",
+    aliases: [
+      ":each"
+    ],
+    category: "control_flow",
+    argShape: "[::keep ]ARRAY as VAR + body",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1388,
+    summary: "Iterates over a JSON or §-delimited array, substituting {{slot::VAR}} inside the body per iteration.",
+    notes: "Known deviation: inner macros are not re-evaluated per iteration; remaining {{…}} in output appear literal."
+  },
+  {
+    name: "#code",
+    aliases: [
+      "#normalize"
+    ],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1486,
+    summary: "Normalizes a code body: trims, strips newlines and tabs, processes backslash escape sequences (\\n, \\r, \\t, \\uXXXX, \\x, etc).",
+    notes: "Often used to inline machine-generated JSON into a prompt."
+  },
+  {
+    name: "#ignore",
+    aliases: [],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1517,
+    summary: "Discards the block body and returns empty string. Inner macros are not evaluated.",
+    notes: "Typical use: disabling a section of a card without deleting it."
+  },
+  {
+    name: "#escape",
+    aliases: [],
+    category: "control_flow",
+    argShape: "[::keep] + body",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1514,
+    summary: "Replaces { } ( ) in the body with Private Use Area chars so they don't parse as macro/function syntax.",
+    notes: "Body is trimmed unless mode=keep. Inner macros are not evaluated (opaque block)."
+  },
+  {
+    name: "#if",
+    aliases: [],
+    category: "control_flow",
+    argShape: "cond + body",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1138,
+    summary: 'Conditional block. Returns body if condition is truthy ("true" or "1"), else empty (or {{:else}} branch if present).',
+    notes: "DEPRECATED. Use #when instead. Risu short-circuits body evaluation for the untaken branch; Lumiverse does not."
+  },
+  {
+    name: "#if_pure",
+    aliases: [],
+    category: "control_flow",
+    argShape: "cond + body",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1143,
+    summary: "Conditional block variant that preserves interior whitespace. DEPRECATED; use #when::keep::cond instead.",
+    notes: "DEPRECATED."
+  },
+  {
+    name: "#pure",
+    aliases: [],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1420,
+    summary: "Returns the block body as literal text without evaluating inner CBS macros.",
+    notes: "Body is trimmed. Inner macros are preserved verbatim (opaque block)."
+  },
+  {
+    name: "#puredisplay",
+    aliases: [
+      "pure_display",
+      "pure-display"
+    ],
+    category: "control_flow",
+    argShape: "body",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1722,
+    summary: "Returns the trimmed block body with {{ and }} backslash-escaped so downstream parsers leave them alone.",
+    notes: "Like #pure, but additionally escapes brace pairs to prevent any further macro parsing."
+  },
+  {
+    name: "#when",
+    aliases: [],
+    category: "control_flow",
+    argShape: "[op::]cond[::op::cond::…] + body",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "localVars",
+      "globalVars"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1150,
+    summary: "Conditional block with operator chain. Supports and/or/is/isnot/not/var/vis/visnot/toggle/tis/tisnot/>/</>=/<= plus whitespace modes keep and legacy.",
+    notes: "Known deviation: body eager-evaluates in Lumiverse regardless of condition; side effects in the untaken branch still fire."
+  },
+  {
+    name: "//",
+    aliases: [],
+    category: "other",
+    argShape: "TEXT",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2257,
+    summary: "Inline comment — always returns ''.",
+    notes: ""
+  },
+  {
+    name: ":else",
+    aliases: [],
+    category: "other",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2442,
+    summary: "Else statement for CBS. Must be used inside {{#when}}. if {{#when}} is multiline",
+    notes: ""
+  },
+  {
+    name: "?",
+    aliases: [],
+    category: "other",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2264,
+    summary: "Runs math operations on numbers. Supports +, -, *, /, %, ^ (exponentiation), % (",
+    notes: ""
+  },
+  {
+    name: "__",
+    aliases: [],
+    category: "other",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2271,
+    summary: "**INTERNAL FUNCTION - DO NOT USE**",
+    notes: ""
+  },
+  {
+    name: "abs",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "abs",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1128,
+    summary: "Returns the absolute value of a number.",
+    notes: ""
+  },
+  {
+    name: "addvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::DELTA",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: {
+      name: "addvar",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 810,
+    summary: "Adds DELTA to the current numeric value of NAME.",
+    notes: ""
+  },
+  {
+    name: "all",
+    aliases: [],
+    category: "other",
+    argShape: "ARR or F1::F2::…",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1667,
+    summary: "Returns '1' iff every value is the literal '1'. Accepts a JSON array or multiple args.",
+    notes: ""
+  },
+  {
+    name: "and",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "and",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 943,
+    summary: "Boolean AND: returns '1' iff both args are the literal '1'.",
+    notes: ""
+  },
+  {
+    name: "any",
+    aliases: [],
+    category: "other",
+    argShape: "ARR or F1::F2::…",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1680,
+    summary: "Returns '1' if any value is the literal '1'.",
+    notes: ""
+  },
+  {
+    name: "arrayassert",
+    aliases: [
+      "arrayassert"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::INDEX::VALUE",
+    minArgs: 3,
+    maxArgs: 3,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1280,
+    summary: "Sets arr[INDEX]=VALUE only if INDEX is out of bounds (extends the array).",
+    notes: ""
+  },
+  {
+    name: "arrayelement",
+    aliases: [
+      "arrayelement"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::INDEX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1178,
+    summary: "Returns arr[INDEX] (JSON-stringified if object). 'null' if OOB.",
+    notes: ""
+  },
+  {
+    name: "arraylength",
+    aliases: [
+      "arraylength"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1065,
+    summary: "Length of a JSON array.",
+    notes: ""
+  },
+  {
+    name: "arraypop",
+    aliases: [
+      "arraypop"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1247,
+    summary: "Removes and discards the last element.",
+    notes: ""
+  },
+  {
+    name: "arraypush",
+    aliases: [
+      "arraypush"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::ELEM",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1258,
+    summary: "Appends an element to the array.",
+    notes: ""
+  },
+  {
+    name: "arrayshift",
+    aliases: [
+      "arrayshift"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1236,
+    summary: "Removes and discards the first element; returns the modified JSON array.",
+    notes: ""
+  },
+  {
+    name: "arraysplice",
+    aliases: [
+      "arraysplice"
+    ],
+    category: "arrays",
+    argShape: "JSON_ARR::START::DELETE_COUNT::NEW_ELEM",
+    minArgs: 4,
+    maxArgs: 4,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1269,
+    summary: "Risu-style splice: (arr, start, deleteCount, newElement).",
+    notes: ""
+  },
+  {
+    name: "asset",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2282,
+    summary: "doc_only — stripped at prompt stage; rendered as character asset element at display.",
+    notes: "Shim returns '' at prompt stage. Display-time HTML injection belongs to a Lumiverse renderer extension."
+  },
+  {
+    name: "assetlist",
+    aliases: [],
+    category: "display",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1340,
+    summary: "JSON array of additional asset names. '' for group characters.",
+    notes: ""
+  },
+  {
+    name: "audio",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2296,
+    summary: "doc_only — audio asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "authornote",
+    aliases: [
+      "author_note"
+    ],
+    category: "logic",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 393,
+    summary: "Returns the author's note for the current chat.",
+    notes: ""
+  },
+  {
+    name: "average",
+    aliases: [],
+    category: "other",
+    argShape: "ARR or N1::N2::…",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1741,
+    summary: "Arithmetic mean. Returns NaN on empty input.",
+    notes: ""
+  },
+  {
+    name: "axmodel",
+    aliases: [],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 660,
+    summary: "Returns the id of the auxiliary model.",
+    notes: ""
+  },
+  {
+    name: "bg",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2303,
+    summary: "doc_only — background image NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "bgm",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2310,
+    summary: "doc_only — background music NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "bkspc",
+    aliases: [],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [
+      "chatState"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2179,
+    summary: "Risu rewinds the generated buffer by one word. No buffer in risu-compat — shim '' (deviation).",
+    notes: ""
+  },
+  {
+    name: "blank",
+    aliases: [
+      "none"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 435,
+    summary: "Returns an empty string.",
+    notes: ""
+  },
+  {
+    name: "bo",
+    aliases: [
+      "ddecbo",
+      "doubledisplayescapedcurlybracketopen"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1415,
+    summary: "Displays as {{ (two PUA sentinels).",
+    notes: ""
+  },
+  {
+    name: "br",
+    aliases: [
+      "newline"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 641,
+    summary: "Returns a literal newline character.",
+    notes: ""
+  },
+  {
+    name: "button",
+    aliases: [],
+    category: "other",
+    argShape: "LABEL::TRIGGER",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 869,
+    summary: 'HTML button with risu-trigger="TRIGGER" that fires the named manual trigger when clicked.',
+    notes: ""
+  },
+  {
+    name: "calc",
+    aliases: [],
+    category: "math",
+    argShape: "EXPR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars",
+      "globalVars"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "calc",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 801,
+    summary: "Evaluates a math expression. Supports +, -, *, /, ^, %, and comparisons. $var reads a local chat var; @var reads a global chat var.",
+    notes: ""
+  },
+  {
+    name: "capitalize",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "capitalize",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1092,
+    summary: "Uppercases only the first character of STR.",
+    notes: ""
+  },
+  {
+    name: "cbr",
+    aliases: [
+      "cnl",
+      "cnewline"
+    ],
+    category: "other",
+    argShape: "[N]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1386,
+    summary: "Emits literal '\\n' (backslash+n) without args. With N, repeats the raw macro payload, preserving its spelling.",
+    notes: "Risu uses String.repeat with counts below 1 clamped to 1; nonnumeric counts produce empty output."
+  },
+  {
+    name: "ceil",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "ceil",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1119,
+    summary: "Rounds toward positive infinity (ceil).",
+    notes: ""
+  },
+  {
+    name: "char",
+    aliases: [
+      "bot"
+    ],
+    category: "character_fields",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "char",
+      compatible: true,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 146,
+    summary: "Returns the name or nickname of the current character/bot. In consistent charact",
+    notes: ""
+  },
+  {
+    name: "chardisplayasset",
+    aliases: [],
+    category: "character_fields",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1487,
+    summary: "JSON array of display assets filtered by prebuiltAssetExclude. Empty when prebuiltAssetCommand is off.",
+    notes: ""
+  },
+  {
+    name: "charhistory",
+    aliases: [
+      "charmessages",
+      "char_history"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 354,
+    summary: "JSON array of all assistant/character messages. role normalized to Risu's 'char'.",
+    notes: ""
+  },
+  {
+    name: "chatindex",
+    aliases: [
+      "chat_index"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 415,
+    summary: "Index of the current message being processed. Empty string outside a message context.",
+    notes: ""
+  },
+  {
+    name: "codeblock",
+    aliases: [],
+    category: "other",
+    argShape: "[LANG::]CODE",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2159,
+    summary: "Emits <pre><code>...</code></pre> or a highlight-ready placeholder when LANG is provided.",
+    notes: ""
+  },
+  {
+    name: "comment",
+    aliases: [],
+    category: "other",
+    argShape: "TEXT",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "comment",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2129,
+    summary: "Emits '' in model prompt; renders as a <div> on display. Our runtime never hits display mode, so always returns ''.",
+    notes: ""
+  },
+  {
+    name: "contains",
+    aliases: [],
+    category: "other",
+    argShape: "STR::NEEDLE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1001,
+    summary: "Returns '1' if STR contains NEEDLE anywhere.",
+    notes: ""
+  },
+  {
+    name: "crypt",
+    aliases: [
+      "crypto",
+      "caesar",
+      "encrypt",
+      "decrypt"
+    ],
+    category: "other",
+    argShape: "STR[::SHIFT]",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1973,
+    summary: "Caesar-style Unicode shift cipher. Default SHIFT = 32768 (self-inverting over 16-bit code points).",
+    notes: ""
+  },
+  {
+    name: "date",
+    aliases: [
+      "datetimeformat"
+    ],
+    category: "time",
+    argShape: "[FMT[::UNIX_MS]]",
+    minArgs: 0,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "date",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1563,
+    summary: "No args → YYYY-M-D. First arg = format string. Second arg = unix ms.",
+    notes: ""
+  },
+  {
+    name: "decbo",
+    aliases: [
+      "displayescapedcurlybracketopen"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1397,
+    summary: "Displays as { without re-parsing (PUA sentinel \\uE9B8).",
+    notes: ""
+  },
+  {
+    name: "declare",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2249,
+    summary: "Sets a __declared_NAME__ marker in the optional parser caller variable map.",
+    notes: "Current callers do not supply that map. Risu retains the literal macro when the map is absent; this parser leaves it unhandled."
+  },
+  {
+    name: "description",
+    aliases: [
+      "chardesc"
+    ],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "description",
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 252,
+    summary: "Returns the description field of the current character. The text is processed th",
+    notes: ""
+  },
+  {
+    name: "dice",
+    aliases: [],
+    category: "random",
+    argShape: "NdS",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1826,
+    summary: "Dice roll via NdS notation. Both numbers required — returns NaN otherwise.",
+    notes: ""
+  },
+  {
+    name: "dictelement",
+    aliases: [
+      "dictelement",
+      "objectelement"
+    ],
+    category: "arrays",
+    argShape: "JSON_OBJ::KEY",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1188,
+    summary: "Returns dict[KEY] or 'null' if missing.",
+    notes: ""
+  },
+  {
+    name: "displayescapedanglebracketclose",
+    aliases: [
+      "deabc",
+      ">"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1460,
+    summary: "Displays as > (PUA \\uE9BD).",
+    notes: ""
+  },
+  {
+    name: "displayescapedanglebracketopen",
+    aliases: [
+      "deabo",
+      "<"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1451,
+    summary: "Displays as < (PUA \\uE9BC).",
+    notes: ""
+  },
+  {
+    name: "displayescapedbracketclose",
+    aliases: [
+      "debc",
+      ")"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1442,
+    summary: "Displays as ) (PUA \\uE9BB).",
+    notes: ""
+  },
+  {
+    name: "displayescapedbracketopen",
+    aliases: [
+      "debo",
+      "("
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1433,
+    summary: "Displays as ( (PUA \\uE9BA).",
+    notes: ""
+  },
+  {
+    name: "displayescapedcolon",
+    aliases: [
+      "dec",
+      ":"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1469,
+    summary: "Displays as : without being parsed as a CBS separator (PUA \\uE9BE).",
+    notes: ""
+  },
+  {
+    name: "displayescapedsemicolon",
+    aliases: [
+      ";"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1478,
+    summary: "Displays as ; (PUA \\uE9BF).",
+    notes: ""
+  },
+  {
+    name: "element",
+    aliases: [
+      "ele"
+    ],
+    category: "arrays",
+    argShape: "JSON::KEY1[::KEY2…]",
+    minArgs: 2,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1211,
+    summary: "Walks a JSON structure by successive keys/indices; returns 'null' if any step fails.",
+    notes: ""
+  },
+  {
+    name: "emotion",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2289,
+    summary: "doc_only — emotion image NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "emotionlist",
+    aliases: [],
+    category: "display",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1324,
+    summary: "JSON array of emotion image names for the current character.",
+    notes: ""
+  },
+  {
+    name: "endswith",
+    aliases: [],
+    category: "other",
+    argShape: "STR::SUFFIX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 992,
+    summary: "Returns '1' if STR ends with SUFFIX.",
+    notes: ""
+  },
+  {
+    name: "equal",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 889,
+    summary: "Returns '1' if A === B (string compare), else '0'.",
+    notes: ""
+  },
+  {
+    name: "erase",
+    aliases: [],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [
+      "chatState"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2211,
+    summary: "Risu rewinds the generated buffer by one sentence. Shim '' (deviation).",
+    notes: ""
+  },
+  {
+    name: "exampledialogue",
+    aliases: [
+      "examplemessage",
+      "example_dialogue"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 283,
+    summary: "Returns the example dialogue/message field of the current character.",
+    notes: ""
+  },
+  {
+    name: "file",
+    aliases: [],
+    category: "other",
+    argShape: "NAME::BASE64",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 970,
+    summary: "Decodes base64 file content to UTF-8 for inclusion in the model prompt. (Risu's display mode returns an HTML div; renderer-only — not ported.)",
+    notes: ""
+  },
+  {
+    name: "filter",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR::MODE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1639,
+    summary: "Filters a JSON array. MODE = 'all' (unique + non-empty), 'nonempty', or 'unique'.",
+    notes: ""
+  },
+  {
+    name: "firstmsgindex",
+    aliases: [
+      "firstmessageindex",
+      "first_msg_index"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 424,
+    summary: "Index of the selected first-message/alternate-greeting. Always '0' in our model.",
+    notes: ""
+  },
+  {
+    name: "fixnum",
+    aliases: [
+      "fixnum",
+      "fixnumber"
+    ],
+    category: "other",
+    argShape: "N::DIGITS",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1758,
+    summary: "Rounds N to DIGITS decimal places (via toFixed).",
+    notes: ""
+  },
+  {
+    name: "floor",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "floor",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1110,
+    summary: "Rounds toward negative infinity (floor).",
+    notes: ""
+  },
+  {
+    name: "fromhex",
+    aliases: [],
+    category: "escape_markup",
+    argShape: "HEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1845,
+    summary: "Converts a hex string to its decimal representation.",
+    notes: ""
+  },
+  {
+    name: "getglobalvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "globalVars"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 860,
+    summary: "Reads a global (cross-chat) variable.",
+    notes: ""
+  },
+  {
+    name: "getvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "getvar",
+      compatible: true,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 792,
+    summary: "Reads a chat-scoped variable. Empty string if unset.",
+    notes: ""
+  },
+  {
+    name: "globalnote",
+    aliases: [
+      "globalnote",
+      "systemnote",
+      "ujb"
+    ],
+    category: "logic",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 383,
+    summary: "Returns the global note / system note / ujb appended to prompts.",
+    notes: ""
+  },
+  {
+    name: "greater",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "greater",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 907,
+    summary: "Returns '1' if Number(A) > Number(B).",
+    notes: ""
+  },
+  {
+    name: "greaterequal",
+    aliases: [
+      "greater_equal"
+    ],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 925,
+    summary: "Returns '1' if Number(A) >= Number(B).",
+    notes: ""
+  },
+  {
+    name: "hash",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1803,
+    summary: "Deterministic 7-digit hash of the input string.",
+    notes: ""
+  },
+  {
+    name: "hiddenkey",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2111,
+    summary: "Activates lorebook entries by keyword but emits nothing — returns the empty string.",
+    notes: ""
+  },
+  {
+    name: "history",
+    aliases: [
+      "messages"
+    ],
+    category: "chat_context",
+    argShape: "[role]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "messages",
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1511,
+    summary: "No args → full JSON history with first-greeting prepended. Arg 'role' → array of 'role: data' strings.",
+    notes: ""
+  },
+  {
+    name: "idleduration",
+    aliases: [
+      "idle_duration"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 604,
+    summary: "HH:MM:SS since the last message.",
+    notes: ""
+  },
+  {
+    name: "image",
+    aliases: [],
+    category: "display",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2331,
+    summary: "doc_only — image asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "img",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2338,
+    summary: "doc_only — unstyled image asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "inlay",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2352,
+    summary: "doc_only — unstyled inlay NAME (not sent to model). Stripped at prompt.",
+    notes: ""
+  },
+  {
+    name: "inlayed",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2359,
+    summary: "doc_only — styled inlay NAME (not sent to model). Stripped at prompt.",
+    notes: ""
+  },
+  {
+    name: "inlayeddata",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2366,
+    summary: "doc_only — styled inlay NAME (included in model request). Stripped at prompt in risu-compat.",
+    notes: "Risu's implementation DOES include this in the model prompt. Our shim drops it; enable only when a display-adapter is wired."
+  },
+  {
+    name: "iserror",
+    aliases: [],
+    category: "logic",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1937,
+    summary: "Returns '1' if STR begins with 'error:' (case-insensitive).",
+    notes: ""
+  },
+  {
+    name: "isfirstmsg",
+    aliases: [
+      "isfirstmsg",
+      "isfirstmessage"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 690,
+    summary: "Returns 1 if the current context is the first greeting message, 0 otherwise.",
+    notes: ""
+  },
+  {
+    name: "isodate",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 536,
+    summary: "Returns the current UTC date in YYYY-M-D format (unpadded).",
+    notes: ""
+  },
+  {
+    name: "isotime",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 526,
+    summary: "Returns the current UTC time in H:M:S format.",
+    notes: ""
+  },
+  {
+    name: "jb",
+    aliases: [
+      "jailbreak"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 373,
+    summary: "Returns the jailbreak prompt text.",
+    notes: ""
+  },
+  {
+    name: "jbtoggled",
+    aliases: [],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 702,
+    summary: "'1' iff the global jailbreak toggle is on.",
+    notes: ""
+  },
+  {
+    name: "join",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR::DELIM",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "join",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1028,
+    summary: "Joins a JSON array with DELIM.",
+    notes: ""
+  },
+  {
+    name: "lastmessage",
+    aliases: [],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "lastmessage",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 722,
+    summary: "Content of the most recent message in the chat (any role). '' if empty.",
+    notes: ""
+  },
+  {
+    name: "lastmessageid",
+    aliases: [
+      "lastmessageindex"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "lastmessageid",
+      compatible: false,
+      notes: "Risu: chat.message[].length - 1 (greeting excluded) → -1 on greeting-only. Lumi: messages.length - 1 (greeting included as msg 0) → 0 on greeting-only. Card-level literal comparisons like {{equal::lastmessageid::-1}} require the compatibility evaluator's Risu-frame handler."
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 737,
+    summary: "Index of the last message (count-1) or '' if empty.",
+    notes: ""
+  },
+  {
+    name: "length",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "length",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1055,
+    summary: "Returns the character length of STR.",
+    notes: ""
+  },
+  {
+    name: "less",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 916,
+    summary: "Returns '1' if Number(A) < Number(B).",
+    notes: ""
+  },
+  {
+    name: "lessequal",
+    aliases: [
+      "less_equal"
+    ],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 934,
+    summary: "Returns '1' if Number(A) <= Number(B).",
+    notes: ""
+  },
+  {
+    name: "lorebook",
+    aliases: [
+      "worldinfo"
+    ],
+    category: "logic",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 317,
+    summary: "JSON array of all active lorebook entries (character + chat + module lore).",
+    notes: ""
+  },
+  {
+    name: "lower",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "lower",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1074,
+    summary: "Locale-aware lowercase.",
+    notes: ""
+  },
+  {
+    name: "mainprompt",
+    aliases: [
+      "systemprompt",
+      "main_prompt"
+    ],
+    category: "other",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 308,
+    summary: "Returns the system/main prompt for the current character.",
+    notes: ""
+  },
+  {
+    name: "makearray",
+    aliases: [
+      "array",
+      "a",
+      "makearray"
+    ],
+    category: "arrays",
+    argShape: "E1::E2::…",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1294,
+    summary: "Creates a JSON array from the given arguments.",
+    notes: ""
+  },
+  {
+    name: "makedict",
+    aliases: [
+      "dict",
+      "d",
+      "makedict",
+      "makeobject",
+      "object",
+      "o"
+    ],
+    category: "other",
+    argShape: "K1=V1[::K2=V2…]",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1303,
+    summary: "Creates a JSON object from key=value arguments, splitting each at its first equals sign.",
+    notes: "Arguments without an equals sign are ignored; later duplicate keys replace earlier values."
+  },
+  {
+    name: "max",
+    aliases: [],
+    category: "math",
+    argShape: "ARR or N1::N2::…",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "max",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1709,
+    summary: "Largest numeric value. Accepts a JSON array or multiple args.",
+    notes: ""
+  },
+  {
+    name: "maxcontext",
+    aliases: [],
+    category: "math",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 712,
+    summary: "Max context token limit for the active model, as a decimal string.",
+    notes: ""
+  },
+  {
+    name: "messagedate",
+    aliases: [
+      "message_date"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 469,
+    summary: "Local date the current message was sent.",
+    notes: ""
+  },
+  {
+    name: "messageidleduration",
+    aliases: [
+      "message_idle_duration"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 547,
+    summary: "HH:MM:SS between the current and previous user message.",
+    notes: ""
+  },
+  {
+    name: "messagetime",
+    aliases: [
+      "message_time"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 445,
+    summary: "Local time the current message was sent.",
+    notes: ""
+  },
+  {
+    name: "messageunixtimearray",
+    aliases: [
+      "message_unixtime_array"
+    ],
+    category: "chat_context",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 492,
+    summary: "JSON array of all message unix timestamps.",
+    notes: ""
+  },
+  {
+    name: "metadata",
+    aliases: [],
+    category: "other",
+    argShape: "KEY",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1863,
+    summary: "Host metadata. Supported: imateapot, mobile/local/node, risutype, modelname/modelshortname/modelinternalid, version, majorversion/majorver/major, maxcontext, language/locale/lang, browserlanguage/browserlocale/browserlang. Unsupported (still error): modelformat, modelprovider, modeltokenizer.",
+    notes: ""
+  },
+  {
+    name: "min",
+    aliases: [],
+    category: "math",
+    argShape: "ARR or N1::N2::…",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "min",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1693,
+    summary: "Smallest numeric value. Accepts a JSON array or multiple args; non-numeric values treated as 0.",
+    notes: ""
+  },
+  {
+    name: "model",
+    aliases: [],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "model",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 650,
+    summary: "Returns the id of the currently selected AI model.",
+    notes: ""
+  },
+  {
+    name: "moduleassetlist",
+    aliases: [
+      "module_assetlist"
+    ],
+    category: "display",
+    argShape: "NAMESPACE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1622,
+    summary: "JSON array of module asset names for NAMESPACE. Empty without module state.",
+    notes: ""
+  },
+  {
+    name: "moduleenabled",
+    aliases: [
+      "module_enabled"
+    ],
+    category: "other",
+    argShape: "NAMESPACE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1607,
+    summary: "Returns '1' if module NAMESPACE is loaded, else '0'. Our ctx has no module state — always '0'.",
+    notes: ""
+  },
+  {
+    name: "not",
+    aliases: [],
+    category: "logic",
+    argShape: "A",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "not",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 961,
+    summary: "Boolean NOT: '1' → '0'; any other value → '1'.",
+    notes: ""
+  },
+  {
+    name: "notequal",
+    aliases: [
+      "not_equal"
+    ],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 898,
+    summary: "Returns '1' if A !== B, else '0'.",
+    notes: ""
+  },
+  {
+    name: "objectassert",
+    aliases: [
+      "dictassert",
+      "object_assert"
+    ],
+    category: "other",
+    argShape: "JSON_OBJ::KEY::VALUE",
+    minArgs: 3,
+    maxArgs: 3,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1198,
+    summary: "Sets obj[KEY]=VALUE only if KEY is missing/falsy.",
+    notes: ""
+  },
+  {
+    name: "or",
+    aliases: [],
+    category: "logic",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 952,
+    summary: "Boolean OR: returns '1' if either arg is '1'.",
+    notes: ""
+  },
+  {
+    name: "path",
+    aliases: [
+      "raw"
+    ],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2345,
+    summary: "doc_only — asset URL lookup. Shim returns ''.",
+    notes: ""
+  },
+  {
+    name: "persona",
+    aliases: [
+      "userpersona"
+    ],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "persona",
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 298,
+    summary: "Returns the user persona prompt text. The text is processed through the chat par",
+    notes: ""
+  },
+  {
+    name: "personality",
+    aliases: [
+      "charpersona"
+    ],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "personality",
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 237,
+    summary: "Returns the personality field of the current character. The text is processed th",
+    notes: ""
+  },
+  {
+    name: "pick",
+    aliases: [],
+    category: "random",
+    argShape: "[ARR or E1::E2::…]",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "rng",
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2033,
+    summary: "Hash-deterministic pick seeded by message count + character name. Same inputs at same chat position return the same element.",
+    notes: ""
+  },
+  {
+    name: "position",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2497,
+    summary: "doc_only — @@position decorator marker. Shim returns ''.",
+    notes: ""
+  },
+  {
+    name: "pow",
+    aliases: [],
+    category: "math",
+    argShape: "BASE::EXP",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1169,
+    summary: "Returns BASE raised to EXP (Math.pow).",
+    notes: ""
+  },
+  {
+    name: "prefillsupported",
+    aliases: [
+      "prefill_supported",
+      "prefill"
+    ],
+    category: "logic",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1356,
+    summary: "'1' if the active model id starts with 'claude', else '0'.",
+    notes: ""
+  },
+  {
+    name: "previouscharchat",
+    aliases: [
+      "previouscharchat",
+      "lastcharmessage"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 194,
+    summary: "Last assistant message prior to currentMessageIndex; first-greeting fallback.",
+    notes: ""
+  },
+  {
+    name: "previouschatlog",
+    aliases: [
+      "previous_chat_log"
+    ],
+    category: "chat_context",
+    argShape: "INDEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1146,
+    summary: "Returns message[INDEX].content or 'Out of range' if invalid.",
+    notes: ""
+  },
+  {
+    name: "previoususerchat",
+    aliases: [
+      "previoususerchat",
+      "lastusermessage"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages",
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 213,
+    summary: "Last user message prior to currentMessageIndex. '' if currentMessageIndex=null.",
+    notes: ""
+  },
+  {
+    name: "randint",
+    aliases: [],
+    category: "logic",
+    argShape: "MIN::MAX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1812,
+    summary: "Uniform random integer in [MIN, MAX] inclusive.",
+    notes: ""
+  },
+  {
+    name: "random",
+    aliases: [],
+    category: "logic",
+    argShape: "[ARR or E1::E2::…]",
+    minArgs: 0,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "random",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2024,
+    summary: "No args → random [0,1). One array arg → picks a random element. Multiple args → picks one.",
+    notes: ""
+  },
+  {
+    name: "range",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1544,
+    summary: "Creates a range. [N] → [0..N-1]. [A,B] → [A..B-1]. [A,B,S] → step S.",
+    notes: ""
+  },
+  {
+    name: "remaind",
+    aliases: [],
+    category: "other",
+    argShape: "A::B",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1137,
+    summary: "Returns A mod B (JavaScript % operator).",
+    notes: ""
+  },
+  {
+    name: "replace",
+    aliases: [],
+    category: "strings",
+    argShape: "STR::NEEDLE::REPL",
+    minArgs: 3,
+    maxArgs: 3,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "replace",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1010,
+    summary: "Replaces all occurrences of NEEDLE in STR with REPL (case-sensitive, global).",
+    notes: ""
+  },
+  {
+    name: "return",
+    aliases: [],
+    category: "flow_control",
+    argShape: "VALUE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 778,
+    summary: "Risu sets __force_return__ to halt parsing and returns VALUE. Our port emits VALUE in place; known deviation.",
+    notes: ""
+  },
+  {
+    name: "reverse",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2120,
+    summary: "Reverses a string (code-point safe via spread/join).",
+    notes: ""
+  },
+  {
+    name: "risu",
+    aliases: [],
+    category: "other",
+    argShape: "[SIZE]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 878,
+    summary: "Embeds the RisuAI logo <img> at SIZE px (default 45).",
+    notes: ""
+  },
+  {
+    name: "role",
+    aliases: [],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 670,
+    summary: "Returns the role of the current message (user, char, system), or literal null when unknown.",
+    notes: ""
+  },
+  {
+    name: "roll",
+    aliases: [],
+    category: "random",
+    argShape: "[NdS|S]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "rng"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "roll",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2047,
+    summary: "Dice roll. 'XdY' syntax; default 1d6 when no arg. Returns NaN on invalid notation.",
+    notes: ""
+  },
+  {
+    name: "rollp",
+    aliases: [
+      "rollpick"
+    ],
+    category: "random",
+    argShape: "[NdS|S]",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "rng",
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2076,
+    summary: "Hash-deterministic dice roll. Same chat position returns the same outcome.",
+    notes: ""
+  },
+  {
+    name: "round",
+    aliases: [],
+    category: "math",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "round",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1101,
+    summary: "Rounds a decimal number to the nearest integer (half-up).",
+    notes: ""
+  },
+  {
+    name: "ruby",
+    aliases: [
+      "furigana"
+    ],
+    category: "other",
+    argShape: "BASE::READING",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2150,
+    summary: "Emits <ruby>...<rt>...</rt></ruby> furigana HTML.",
+    notes: ""
+  },
+  {
+    name: "scenario",
+    aliases: [],
+    category: "character_fields",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "characterFields"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "scenario",
+      compatible: true,
+      notes: "Both return the equivalent character field; semantics match."
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 267,
+    summary: "Returns the scenario field of the current character. The text is processed throu",
+    notes: ""
+  },
+  {
+    name: "screenheight",
+    aliases: [
+      "screen_height"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1375,
+    summary: "Window height in pixels. No host introspection — always '0'.",
+    notes: ""
+  },
+  {
+    name: "screenwidth",
+    aliases: [
+      "screen_width"
+    ],
+    category: "other",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1366,
+    summary: "Window width in pixels. No host introspection in risu-compat — always '0' (known deviation).",
+    notes: ""
+  },
+  {
+    name: "setdefaultvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 842,
+    summary: "Sets NAME=VALUE only if NAME is currently unset or empty.",
+    notes: ""
+  },
+  {
+    name: "settempvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 765,
+    summary: "Sets a per-evaluation temporary variable.",
+    notes: ""
+  },
+  {
+    name: "setvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: {
+      name: "setvar",
+      compatible: true,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 826,
+    summary: "Sets a chat-scoped variable.",
+    notes: ""
+  },
+  {
+    name: "slot",
+    aliases: [],
+    category: "other",
+    argShape: "VAR",
+    minArgs: 0,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2490,
+    summary: "Iteration/func slot reference. Resolved inside each/call block handlers via string substitution.",
+    notes: ""
+  },
+  {
+    name: "source",
+    aliases: [],
+    category: "other",
+    argShape: "user|char",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2373,
+    summary: "doc_only — avatar URL for 'user' or 'char'. Shim returns ''.",
+    notes: ""
+  },
+  {
+    name: "split",
+    aliases: [],
+    category: "other",
+    argShape: "STR::DELIM",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "split",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1019,
+    summary: "Splits STR by DELIM; returns a JSON array.",
+    notes: ""
+  },
+  {
+    name: "spread",
+    aliases: [],
+    category: "other",
+    argShape: "JSON_ARR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1037,
+    summary: "Joins a JSON array with '::' (CBS argument separator).",
+    notes: ""
+  },
+  {
+    name: "startswith",
+    aliases: [],
+    category: "other",
+    argShape: "STR::PREFIX",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 983,
+    summary: "Returns '1' if STR starts with PREFIX (case-sensitive).",
+    notes: ""
+  },
+  {
+    name: "sum",
+    aliases: [],
+    category: "math",
+    argShape: "ARR or N1::N2::…",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1725,
+    summary: "Sum of numeric values. Accepts a JSON array or multiple args.",
+    notes: ""
+  },
+  {
+    name: "tempvar",
+    aliases: [
+      "gettempvar"
+    ],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 753,
+    summary: "Reads a per-evaluation temporary variable.",
+    notes: "Risu stores temp vars in a `vars` dict that lives for a single parser pass. Our context implements them as the 'temp' scope of ctx.vars."
+  },
+  {
+    name: "tex",
+    aliases: [
+      "latex",
+      "katex"
+    ],
+    category: "other",
+    argShape: "EXPR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2141,
+    summary: "Wraps EXPR in $$...$$ for KaTeX rendering.",
+    notes: ""
+  },
+  {
+    name: "time",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "time",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 516,
+    summary: "Returns the current local time in H:M:S format (unpadded).",
+    notes: ""
+  },
+  {
+    name: "tohex",
+    aliases: [],
+    category: "escape_markup",
+    argShape: "N",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1854,
+    summary: "Converts a decimal number to a hex string.",
+    notes: ""
+  },
+  {
+    name: "tonumber",
+    aliases: [],
+    category: "other",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1158,
+    summary: "Extracts digits and decimal points from a string (drops everything else).",
+    notes: ""
+  },
+  {
+    name: "trigger_id",
+    aliases: [
+      "triggerid"
+    ],
+    category: "identity",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 184,
+    summary: "Returns the ID value from the risu-id attribute of the clicked element that trig",
+    notes: ""
+  },
+  {
+    name: "trim",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1046,
+    summary: "Removes leading and trailing whitespace.",
+    notes: ""
+  },
+  {
+    name: "u",
+    aliases: [
+      "unicodedecodefromhex"
+    ],
+    category: "other",
+    argShape: "HEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1785,
+    summary: "Returns the character for a hex Unicode code point.",
+    notes: ""
+  },
+  {
+    name: "ue",
+    aliases: [
+      "unicodeencodefromhex"
+    ],
+    category: "other",
+    argShape: "HEX",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1794,
+    summary: "Alias of {{u}}.",
+    notes: ""
+  },
+  {
+    name: "unicodedecode",
+    aliases: [
+      "unicode_decode"
+    ],
+    category: "escape_markup",
+    argShape: "CODE",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1776,
+    summary: "Converts a decimal Unicode code point to its character.",
+    notes: ""
+  },
+  {
+    name: "unicodeencode",
+    aliases: [
+      "unicode_encode"
+    ],
+    category: "escape_markup",
+    argShape: "STR[::INDEX]",
+    minArgs: 1,
+    maxArgs: 2,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1767,
+    summary: "Returns the Unicode code point of STR[INDEX] (default 0) as decimal.",
+    notes: ""
+  },
+  {
+    name: "unixtime",
+    aliases: [],
+    category: "time",
+    argShape: "no args",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "time"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 506,
+    summary: "Returns the current unix timestamp in seconds.",
+    notes: ""
+  },
+  {
+    name: "upper",
+    aliases: [],
+    category: "strings",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "upper",
+      compatible: false,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1083,
+    summary: "Locale-aware uppercase.",
+    notes: ""
+  },
+  {
+    name: "user",
+    aliases: [],
+    category: "identity",
+    argShape: "UNCERTAIN",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: {
+      name: "user",
+      compatible: true,
+      notes: ""
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 172,
+    summary: "Returns the current user\\",
+    notes: ""
+  },
+  {
+    name: "userhistory",
+    aliases: [
+      "usermessages",
+      "user_history"
+    ],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 336,
+    summary: "JSON array of all user messages with role='user'.",
+    notes: ""
+  },
+  {
+    name: "video",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2317,
+    summary: "doc_only — video asset NAME. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "video-img",
+    aliases: [],
+    category: "other",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 2324,
+    summary: "doc_only — video rendered as image. Stripped at prompt stage.",
+    notes: ""
+  },
+  {
+    name: "xor",
+    aliases: [
+      "xorencrypt",
+      "xorencode",
+      "xore"
+    ],
+    category: "logic",
+    argShape: "STR",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1947,
+    summary: "XOR-encrypts STR with 0xFF and base64-encodes the result.",
+    notes: ""
+  },
+  {
+    name: "xordecrypt",
+    aliases: [
+      "xordecode",
+      "xord"
+    ],
+    category: "logic",
+    argShape: "B64",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1960,
+    summary: "Inverse of {{xor}} — decodes base64 + XOR with 0xFF.",
+    notes: ""
+  },
+  {
+    name: "#func",
+    aliases: [
+      "#function"
+    ],
+    category: "control_flow",
+    argShape: "funcName arg0 arg1 ... + body",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "chatState"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1400,
+    summary: "Defines a named function. The body is stored and invoked later via {{call::funcName::…}}.",
+    notes: "Deviation: function table is Lumiscript-session scoped, not per-evaluation pass like Risu."
+  },
+  {
+    name: "call",
+    aliases: [],
+    category: "flow_control",
+    argShape: "funcName::arg0::arg1::…",
+    minArgs: 1,
+    maxArgs: -1,
+    pure: false,
+    readsState: [
+      "chatState"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1737,
+    summary: "Invokes a function previously defined by #func. Arguments are passed as additional :: tokens; referenced inside the function body as {{arg::0}}, {{arg::1}}, etc.",
+    notes: "Known deviation: inner macros in the function body are not re-evaluated after substitution."
+  },
+  {
+    name: "legacy",
+    aliases: [],
+    category: "control_flow",
+    argShape: `{#if cond
+content#} expression`,
+    minArgs: 1,
+    maxArgs: 1,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/parser/parser.svelte.ts",
+    risuLine: 1082,
+    summary: `Legacy {#if cond
+content#} form. Returns trimmed content if cond is not the empty string, 0, or -1.`,
+    notes: "Deprecated Risu form; preserved for compatibility."
+  },
+  {
+    name: "deletevar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/process/triggers.ts",
+    risuLine: 1,
+    summary: "Deletes a chat-scoped variable. Exposed via Risu's editCharVar trigger op — shim in risu-compat.",
+    notes: "Not a cbs.ts registerFunction; exists as a trigger effect in Risu. Added so triggers that compile into {{deletevar::X}} macro calls survive the discipline gate."
+  },
+  {
+    name: "flushvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: null,
+    risuFile: "src/ts/process/triggers.ts",
+    risuLine: 1,
+    summary: "Alias of deletevar. Name matches older Risu trigger-compiler output.",
+    notes: "Synthetic alias; see deletevar."
+  },
+  {
+    name: "getchatvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME",
+    minArgs: 1,
+    maxArgs: 1,
+    pure: false,
+    readsState: [
+      "localVars"
+    ],
+    writesState: [],
+    lumiverseCollision: {
+      name: "getchatvar",
+      compatible: false,
+      notes: "Lumiverse getchatvar uses a distinct chat scope; Risu only has one chat scope so our shim aliases to local."
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 792,
+    summary: "Reads a chat-scoped variable. Aliased to getvar in Risu's single-chat-scope model.",
+    notes: "Synthetic; Risu has no separate chat-scope. Provided for parity with Lumiverse's getchatvar."
+  },
+  {
+    name: "setchatvar",
+    aliases: [],
+    category: "variables",
+    argShape: "NAME::VALUE",
+    minArgs: 2,
+    maxArgs: 2,
+    pure: false,
+    readsState: [],
+    writesState: [
+      "localVars"
+    ],
+    lumiverseCollision: {
+      name: "setchatvar",
+      compatible: false,
+      notes: "See getchatvar."
+    },
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 826,
+    summary: "Sets a chat-scoped variable. Aliased to setvar.",
+    notes: "Synthetic; see getchatvar."
+  },
+  {
+    name: "bc",
+    aliases: [
+      "ddecbc",
+      "doubledisplayescapedcurlybracketclose"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1424,
+    summary: "Displays as }} without being re-parsed (two PUA sentinels).",
+    notes: ""
+  },
+  {
+    name: "decbc",
+    aliases: [
+      "displayescapedcurlybracketclose"
+    ],
+    category: "escape_markup",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: true,
+    readsState: [],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1406,
+    summary: "Displays as } without being re-parsed (PUA \\uE9B9).",
+    notes: ""
+  },
+  {
+    name: "messagecount",
+    aliases: [],
+    category: "chat_context",
+    argShape: "(no args)",
+    minArgs: 0,
+    maxArgs: 0,
+    pure: false,
+    readsState: [
+      "messages"
+    ],
+    writesState: [],
+    lumiverseCollision: null,
+    risuFile: "src/ts/cbs.ts",
+    risuLine: 1,
+    summary: "Total number of messages in the chat as a string. Frequently synthesized in CBS templates.",
+    notes: "Not registered in Risu's cbs.ts as a named function; many cards use it via script."
+  }
+];
+
+// src/interpreter/evaluator/builtins.ts
+function registerBuiltins(register) {
+  register("bot", (ctx) => ctx.identity.charName, false);
+  register("user", (ctx) => ctx.identity.userName, false);
+  register("char", (ctx) => ctx.identity.charName, false);
+  register("charname", (ctx) => ctx.identity.charName, false);
+  register("notchar", (ctx) => ctx.identity.userName, false);
+  register("nl", () => `
+`, false);
+  register("n", () => `
+`, false);
+  register("space", () => " ", false);
+  register("noop", () => "", false);
+  register("note", () => "", false);
+  register("uppercase", (_ctx, a) => (a[0] ?? "").toUpperCase(), false);
+  register("toupper", (_ctx, a) => (a[0] ?? "").toUpperCase(), false);
+  register("lowercase", (_ctx, a) => (a[0] ?? "").toLowerCase(), false);
+  register("tolower", (_ctx, a) => (a[0] ?? "").toLowerCase(), false);
+  register("charjailbreak", (ctx) => ctx.character.jailbreakPrompt ?? "", false);
+}
+
+// src/interpreter/evaluator/dispatch.ts
+var table = new Map;
+var initialised = false;
+function strip(name) {
+  return normalizeMacroName(name);
+}
+function registerInto(name, handler, scoped) {
+  const key = strip(name);
+  if (!key)
+    return;
+  if (!table.has(key)) {
+    table.set(key, { handler, scoped, name });
+  }
+}
+function init() {
+  if (initialised)
+    return;
+  initialised = true;
+  for (const reg of registry.entries()) {
+    registerInto(reg.name, reg.handler, reg.scoped);
+  }
+  try {
+    const catalog = new CatalogIndex(parseCatalog(risu_macros_default));
+    for (const entry of catalog.entries) {
+      if (!entry.aliases || entry.aliases.length === 0)
+        continue;
+      const canonicalKey = strip(entry.name);
+      const primary = table.get(canonicalKey);
+      if (!primary)
+        continue;
+      for (const alias of entry.aliases) {
+        if (typeof alias !== "string" || alias.length === 0)
+          continue;
+        registerInto(alias, primary.handler, primary.scoped);
+      }
+    }
+  } catch {}
+  registerBuiltins((name, handler, scoped) => {
+    registerInto(name, handler, scoped);
+  });
+}
+function lookup(name) {
+  if (!initialised)
+    init();
+  return table.get(strip(name)) ?? null;
+}
+
+// src/interpreter/evaluator/scanner.ts
+var CALL_STACK_LIMIT = 20;
+function splitMacroArgs(payload) {
+  const colon = payload.indexOf(":");
+  let parts;
+  if (colon !== -1 && payload[colon + 1] === ":") {
+    parts = payload.split("::");
+  } else {
+    parts = payload.split(":");
+  }
+  return { name: parts[0] ?? "", args: parts.slice(1) };
+}
+function tryCalcShortcut(payload, ctx) {
+  if (!payload.startsWith("? "))
+    return null;
+  const expr = payload.substring(2);
+  const entry = lookup("calc");
+  if (!entry)
+    return null;
+  try {
+    return entry.handler(ctx, [expr], "calc::" + expr);
+  } catch {
+    return null;
+  }
+}
+function dispatchLeaf(payload, ctx, callStack) {
+  const calc = tryCalcShortcut(payload, ctx);
+  if (calc !== null)
+    return calc;
+  const { name, args } = splitMacroArgs(payload);
+  const resolved = ctx.resolveLeaf?.(name, args, payload);
+  if (resolved) {
+    return !resolved.terminal && resolved.text.includes("{{") && resolved.text !== `{{${payload}}}` ? evaluate(resolved.text, ctx, { callStack }) : resolved.text;
+  }
+  const entry = lookup(name);
+  if (!entry)
+    return null;
+  try {
+    const result = entry.handler(ctx, args, payload);
+    if (ctx.reparseMacroResults === true && typeof result === "string" && result.includes("{{") && result !== `{{${payload}}}`) {
+      return evaluate(result, ctx, { callStack });
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+function rewindLastWord(root) {
+  if (!root)
+    return root;
+  const trimmed = root.trimEnd();
+  let trimPointer = trimmed.length - 1;
+  for (;trimPointer >= 0; trimPointer--) {
+    const char = trimmed[trimPointer];
+    if (trimPointer === 0 || char === " " || char === `
+` || char === "\t")
+      break;
+  }
+  if (trimPointer === -1)
+    trimPointer = 0;
+  return trimmed.substring(0, trimPointer).trimEnd();
+}
+function rewindLastSentence(root) {
+  if (!root)
+    return root;
+  const trimmed = root.trimEnd();
+  let trimPointer = trimmed.length - 1;
+  let sentenceEndFound = false;
+  for (;trimPointer >= 0; trimPointer--) {
+    const char = trimmed[trimPointer];
+    if (char === "." || char === "!" || char === "?" || char === `
+`) {
+      sentenceEndFound = true;
+      break;
+    }
+    if (trimPointer === 0)
+      break;
+  }
+  if (trimPointer === -1)
+    trimPointer = 0;
+  else if (sentenceEndFound)
+    trimPointer += 1;
+  return trimmed.substring(0, trimPointer).trimEnd();
+}
+function evaluate(template, ctx, opts = {}) {
+  const callStack = (opts.callStack ?? ctx.callStack ?? 0) + 1;
+  if (callStack > CALL_STACK_LIMIT) {
+    return "ERROR: Call stack limit reached";
+  }
+  const tempVars = {};
+  const innerCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx) ?? null), ctx, {
+    callStack,
+    tempVars
+  });
+  let da = template.replace(/<(user|char|bot)>/gi, "{{$1}}");
+  let pointer = 0;
+  const nested = [""];
+  const stackType = new Array(512).fill(0);
+  const pureModeNest = new Map;
+  const blockNestType = new Map;
+  const isPureMode = () => pureModeNest.size > 0;
+  while (pointer < da.length) {
+    const ch = da[pointer];
+    switch (ch) {
+      case "{": {
+        if (da[pointer + 1] !== "{" && da[pointer + 1] !== "#") {
+          nested[0] += ch;
+          break;
+        }
+        pointer++;
+        nested.unshift("");
+        stackType[nested.length] = 1;
+        break;
+      }
+      case "#": {
+        if (da[pointer + 1] !== "}" || nested.length === 1 || stackType[nested.length] !== 1) {
+          nested[0] += ch;
+          break;
+        }
+        pointer++;
+        const dat = nested.shift();
+        const mc = legacyBlockMatcher(dat);
+        nested[0] += mc ?? `{#${dat}#}`;
+        break;
+      }
+      case "}": {
+        if (da[pointer + 1] !== "}" || nested.length === 1 || stackType[nested.length] !== 1) {
+          nested[0] += ch;
+          break;
+        }
+        pointer++;
+        const dat = nested.shift();
+        if (dat.startsWith("#") || dat.startsWith(":")) {
+          if (isPureMode()) {
+            nested[0] += `{{${dat}}}`;
+            if (dat !== ":else") {
+              nested.unshift("");
+              stackType[nested.length] = 6;
+            }
+            break;
+          }
+          const matchResult = blockStartMatcher(dat, innerCtx);
+          if (matchResult.type === "nothing") {
+            nested[0] += `{{${dat}}}`;
+            break;
+          }
+          nested.unshift("");
+          stackType[nested.length] = 5;
+          blockNestType.set(nested.length, matchResult);
+          if (matchResult.type === "ignore" || matchResult.type === "pure" || matchResult.type === "each" || matchResult.type === "function" || matchResult.type === "pure-display" || matchResult.type === "escape") {
+            pureModeNest.set(nested.length, true);
+          }
+          break;
+        }
+        if (dat.startsWith("/") && !dat.startsWith("//")) {
+          if (stackType[nested.length] === 5) {
+            const blockType = blockNestType.get(nested.length);
+            if (blockType.type === "ignore" || blockType.type === "pure" || blockType.type === "each" || blockType.type === "function" || blockType.type === "pure-display" || blockType.type === "escape") {
+              pureModeNest.delete(nested.length);
+            }
+            blockNestType.delete(nested.length);
+            const body = nested.shift();
+            const matchResult = blockEndMatcher(body, blockType);
+            if (blockType.type === "each") {
+              const type2 = blockType.type2 ?? "";
+              const asIndex = type2.lastIndexOf(" as ");
+              let sub;
+              let array;
+              if (asIndex === -1) {
+                const subind = type2.lastIndexOf(" ");
+                if (subind === -1) {
+                  break;
+                }
+                sub = type2.substring(subind + 1);
+                array = parseArray(type2.substring(0, subind));
+              } else {
+                sub = type2.substring(asIndex + 4).trim();
+                array = parseArray(type2.substring(0, asIndex));
+              }
+              let added = "";
+              for (let i = 0;i < array.length; i++) {
+                const v = array[i];
+                const valueStr = typeof v === "string" ? v : JSON.stringify(v);
+                added += matchResult.replaceAll(`{{slot::${sub}}}`, valueStr);
+              }
+              const toInsert = blockType.mode === "keep" ? added : added.trim();
+              da = da.substring(0, pointer + 1) + toInsert + da.substring(pointer + 1);
+              break;
+            }
+            if (blockType.type === "function") {
+              const funcArg = blockType.funcArg ?? [];
+              innerCtx.functions.define(funcArg[0] ?? "", matchResult, funcArg.slice(1));
+              break;
+            }
+            if (blockType.type === "ignore") {
+              break;
+            }
+            if (blockType.type === "pure-display") {
+              nested[0] += matchResult.replaceAll("{{", "\\{\\{").replaceAll("}}", "\\}\\}");
+              break;
+            }
+            if (matchResult === "")
+              break;
+            nested[0] += matchResult;
+            break;
+          }
+          if (stackType[nested.length] === 6) {
+            const sft = nested.shift();
+            nested[0] += sft + `{{${dat}}}`;
+            break;
+          }
+        }
+        if (dat.startsWith("call::")) {
+          if (callStack > CALL_STACK_LIMIT) {
+            nested[0] += "ERROR: Call stack limit reached";
+            break;
+          }
+          const argData = dat.split("::").slice(1);
+          const funcName = argData[0] ?? "";
+          const func = innerCtx.functions.get(funcName);
+          if (func) {
+            let data = func.body;
+            for (let i = 0;i < argData.length; i++) {
+              data = data.replaceAll(`{{arg::${i}}}`, argData[i] ?? "");
+            }
+            nested[0] += evaluate(data, innerCtx, { callStack });
+            break;
+          }
+        }
+        const leafName = normalizeMacroName(splitMacroArgs(dat).name);
+        if (!isPureMode() && leafName === "bkspc") {
+          nested[0] = rewindLastWord(nested[0] ?? "");
+          break;
+        }
+        if (!isPureMode() && leafName === "erase") {
+          nested[0] = rewindLastSentence(nested[0] ?? "");
+          break;
+        }
+        const mc = isPureMode() ? null : dispatchLeaf(dat, innerCtx, callStack);
+        if (mc == null) {
+          nested[0] += `{{${dat}}}`;
+        } else {
+          nested[0] += mc;
+        }
+        if (tempVars.__force_return__)
+          return tempVars.__return__ ?? "null";
+        break;
+      }
+      default:
+        nested[0] += ch;
+    }
+    pointer++;
+  }
+  if (nested.length === 1) {
+    return nested[0];
+  }
+  let result = "";
+  while (nested.length > 1) {
+    const dat = (stackType[nested.length] === 1 ? "{{" : "<") + nested.shift();
+    result = dat + result;
+  }
+  return nested[0] + result;
+}
 
 // src/interpreter/current-trigger-id.ts
 var currentTriggerId = null;
@@ -15367,7 +15247,6 @@ function freshParserContext(base) {
       return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0)
       return text;
-    init_scanner();
     const nested = out.visualize === true ? { ...out, visualize: false } : out;
     return evaluate(text, nested, out.callStack !== undefined ? { callStack: out.callStack } : {});
   };
@@ -15410,7 +15289,7 @@ function runPipeline(input, opts) {
   return evaluate(input.template, ctx);
 }
 
-// src/display/regex-apply.ts
+// src/core/regex/regex-apply.ts
 function isRisuRegexScript(script) {
   const source = script.metadata?.["_risu"];
   return source !== null && typeof source === "object" && !Array.isArray(source);
@@ -15465,7 +15344,7 @@ function applyTrimStrings(result, trims) {
   return out;
 }
 
-// src/display/regex-core.ts
+// src/core/regex/regex-core.ts
 var LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
 function hasCbsSyntax(s) {
   return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
@@ -15712,7 +15591,7 @@ function fnv1a(s) {
   return h >>> 0;
 }
 
-// src/util/lua-message-data.ts
+// src/interpreter/lua-message-data.ts
 var textStamp = (text) => `${text.length}:${fnv1a(text)}`;
 function luaMessageData(message) {
   return message.luaData ? message.luaData.value : message.content;
@@ -15973,7 +15852,7 @@ function redact(input, category) {
   return out;
 }
 
-// src/util/safe-log.ts
+// src/log/safe-log.ts
 function getSpindle() {
   try {
     return globalThis.spindle;
@@ -17054,22 +16933,7 @@ function createNativeVariableMacros(vars, touched, preset) {
   };
 }
 
-// src/frontend-lua/protocol.ts
-class FrontendLuaUnavailableError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "FrontendLuaUnavailableError";
-  }
-}
-
-class FrontendLuaExecutionError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "FrontendLuaExecutionError";
-  }
-}
-
-// src/payload/codec.ts
+// src/core/errors.ts
 class RisuCompatUnsupportedError extends Error {
   feature;
   reason;
@@ -17080,13 +16944,14 @@ class RisuCompatUnsupportedError extends Error {
     this.reason = reason;
   }
 }
-var SUPPORTED_HOST_FEATURES = new Set([
-  "alertSelect"
-]);
-var DEGRADED_HOST_FEATURES = new Set([
-  "utilityBot",
-  "displayTriggerSemantics"
-]);
+
+class FrontendLuaUnavailableError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "FrontendLuaUnavailableError";
+  }
+}
+
 // src/util/sha256.ts
 var K = /* @__PURE__ */ new Uint32Array([
   1116352408,
@@ -18183,6 +18048,7 @@ function runCollectionEffect(vars, effect) {
     }
   }
 }
+
 // src/interpreter/runtime/unsupported.ts
 function unsupported(feature, reason) {
   throw new RisuCompatUnsupportedError(feature, reason);
@@ -18629,362 +18495,12 @@ function makeLorebookApi(api, lorebook, afterCharacterSave) {
   };
 }
 
-// src/interpreter/runtime/display-state.ts
-function makeDisplayStateApi(initialDisplayState = "", initialRequestState = []) {
-  const displayState = { text: toStr(initialDisplayState) };
-  const requestState = initialRequestState.map((message) => ({
-    role: toStr(message.role),
-    content: toStr(message.content)
-  }));
-  return {
-    getDisplayState() {
-      return displayState.text;
-    },
-    setDisplayState(v) {
-      displayState.text = toStr(v);
-    },
-    getRequestState(i) {
-      return requestState[Number(i)]?.content ?? "null";
-    },
-    setRequestState(i, v) {
-      const n = Number(i);
-      if (!requestState[n])
-        throw new RangeError(`request state index out of range: ${n}`);
-      requestState[n] = { ...requestState[n], content: toStr(v) };
-    },
-    getRequestStateRole(i) {
-      return requestState[Number(i)]?.role ?? "null";
-    },
-    setRequestStateRole(i, v) {
-      const n = Number(i);
-      if (!requestState[n])
-        throw new RangeError(`request state index out of range: ${n}`);
-      const role = toStr(v);
-      if (role !== "user" && role !== "assistant" && role !== "system")
-        return;
-      requestState[n] = { ...requestState[n], role };
-    },
-    getRequestStateLength() {
-      return requestState.length;
-    },
-    getRequestStateMessages: () => requestState.map((message) => ({ ...message }))
-  };
-}
-
-// src/interpreter/runtime/request.ts
-var _logRequest = makeSafeLogger("runtime.lua.request");
-var REQUEST_URL_MAX_LENGTH = 120;
-var REQUEST_RATE_LIMIT = 5;
-var REQUEST_RATE_WINDOW_MS = 60000;
-var REQUEST_BANNED_PREFIXES = [
-  "https://realm.risuai.net",
-  "https://risuai.net",
-  "https://risuai.xyz"
-];
-var _requestsInWindow = 0;
-var _windowStartMs = 0;
-var _clock = Date.now;
-function payload(status, data) {
-  return JSON.stringify({ status, data });
-}
-function makeLuaRequest(deps) {
-  let warnedNoTransport = false;
-  return async function luaRequest(urlVal) {
-    const nowMs = _clock();
-    if (_windowStartMs + REQUEST_RATE_WINDOW_MS < nowMs) {
-      _requestsInWindow = 0;
-      _windowStartMs = nowMs;
-    }
-    if (_requestsInWindow > REQUEST_RATE_LIMIT) {
-      return payload(429, "Too many requests. you can request 5 times per minute");
-    }
-    _requestsInWindow += 1;
-    const url = toStr(urlVal);
-    if (url.length > REQUEST_URL_MAX_LENGTH) {
-      return payload(413, "URL to large. max is 120 characters");
-    }
-    if (!url.startsWith("https://")) {
-      return payload(400, "Only https requests are allowed");
-    }
-    for (const banned of REQUEST_BANNED_PREFIXES) {
-      if (url.startsWith(banned)) {
-        return payload(400, "request to " + url + " is not allowed");
-      }
-    }
-    const corsFetch = deps.corsFetch;
-    if (!corsFetch) {
-      if (!warnedNoTransport) {
-        warnedNoTransport = true;
-        _logRequest.warn('corsFetch missing on HostApi — lua.request resolves {"status":400,"data":"internal error"}');
-      }
-      return payload(400, "internal error");
-    }
-    try {
-      const res = await corsFetch(url, { method: "GET" });
-      const status = typeof res?.status === "number" ? res.status : 200;
-      const text = res && typeof res.text === "function" ? await res.text() : typeof res?.body === "string" ? res.body : toStr(res?.body);
-      _logRequest.info(`GET ${url.slice(0, 120)} -> ${status} len=${text.length}`);
-      return payload(status, text);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      _logRequest.warn(`GET ${url.slice(0, 120)} failed: ${msg}`);
-      return payload(400, "internal error");
-    }
-  };
-}
-
-// src/interpreter/runtime/nai-characters.ts
-var position = (value) => typeof value === "number" && Number.isFinite(value) ? Math.min(0.9, Math.max(0, value)) : 0;
-var emphasis = (text) => text.replace(/\\([()])|[()]/g, (token, escaped) => escaped ?? (token === "(" ? "{" : "}"));
-function isNaiCharacterList(value) {
-  return value === undefined || Array.isArray(value) || typeof value === "object" && value !== null && Object.keys(value).length === 0;
-}
-function naiCharacterRequest(options) {
-  const characters = Array.isArray(options.characters) ? options.characters : [];
-  if (characters.length === 0)
-    return;
-  const rows = characters.map((character) => ({
-    prompt: emphasis(character?.prompt ?? ""),
-    negative: character?.negative ?? "",
-    center: { x: position(character?.x), y: position(character?.y) }
-  }));
-  const useCoords = typeof options.use_coords === "boolean" ? options.use_coords : rows.some(({ center }) => center.x !== 0 || center.y !== 0);
-  return { parameters: {
-    use_coords: useCoords,
-    characterPrompts: rows.map(({ prompt, negative, center }) => ({ prompt, uc: negative, center, enabled: true })),
-    v4_prompt: { caption: { char_captions: rows.map(({ prompt, center }) => ({ char_caption: prompt, centers: [center] })) }, use_coords: useCoords },
-    v4_negative_prompt: { caption: { char_captions: rows.map(({ negative, center }) => ({ char_caption: negative, centers: [center] })) } }
-  } };
-}
-function orientResolution(resolution, orientation) {
-  const edges = typeof resolution === "string" ? /^(\d+)x(\d+)$/.exec(resolution.trim()) : null;
-  if (!edges)
-    return resolution;
-  const [short, long] = [Number(edges[1]), Number(edges[2])].sort((a, b) => a - b);
-  return orientation === "landscape" ? `${long}x${short}` : `${short}x${long}`;
-}
-
-// src/interpreter/runtime/llm.ts
-var _log2 = makeSafeLogger("runtime.runLLM");
-async function runLLM(api, routing, value, model, _streaming) {
-  if (!api.llm)
-    return "Error: api.llm not available";
-  const useSubmodel = model === "submodel";
-  const connId = useSubmodel ? routing.submodelConnectionId : null;
-  const modelOverride = useSubmodel ? routing.submodelModelOverride : null;
-  const paramsWire = useSubmodel ? routing.submodelParamsWire : null;
-  const prefillCompat = useSubmodel ? routing.submodelPrefillCompat : routing.auxPrefillCompat;
-  const req = {
-    messages: [{ role: "user", content: toStr(value) }],
-    ...connId ? { connectionId: connId } : {},
-    ...modelOverride ? { model: modelOverride } : {},
-    ...paramsWire ? { parameters: paramsWire } : {},
-    ...prefillCompat ? { prefillCompat: true } : {}
-  };
-  _log2.info(`channel=${model} useSubmodel=${useSubmodel} ` + `submodelConn=${routing.submodelConnectionId ?? "<inherit-aux>"} ` + `submodelModel=${routing.submodelModelOverride ?? "<connection>"}`);
-  const captureChannel = useSubmodel ? "submodel" : null;
-  const tStart = Date.now();
-  if (captureChannel && routing.auxDebugCapture) {
-    try {
-      routing.auxDebugCapture({
-        kind: "request",
-        channel: captureChannel,
-        auxConnectionId: connId,
-        auxModelOverride: modelOverride,
-        elapsedMs: null,
-        payload: req
-      });
-    } catch {}
-  }
-  try {
-    const result = await api.llm.generate(req);
-    const content = toStr(result && result.content);
-    if (captureChannel && routing.auxDebugCapture) {
-      try {
-        routing.auxDebugCapture({
-          kind: "response",
-          channel: captureChannel,
-          auxConnectionId: connId,
-          auxModelOverride: modelOverride,
-          elapsedMs: Date.now() - tStart,
-          payload: { content }
-        });
-      } catch {}
-    }
-    return content;
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    if (captureChannel && routing.auxDebugCapture) {
-      try {
-        routing.auxDebugCapture({
-          kind: "error",
-          channel: captureChannel,
-          auxConnectionId: connId,
-          auxModelOverride: modelOverride,
-          elapsedMs: Date.now() - tStart,
-          payload: { message }
-        });
-      } catch {}
-    }
-    return "Error: " + message;
-  }
-}
-var AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
-function axLLMMode(optionsStr) {
-  let options;
-  try {
-    options = JSON.parse(toStr(optionsStr));
-  } catch {}
-  return options?.mode ?? "otherAx";
-}
-function parseLuaPromptArg(promptStr) {
-  let parsed;
-  try {
-    parsed = JSON.parse(toStr(promptStr));
-  } catch {
-    parsed = toStr(promptStr);
-  }
-  if (typeof parsed === "string") {
-    return [{ role: "user", content: parsed }];
-  }
-  if (Array.isArray(parsed)) {
-    return parsed.map((m) => {
-      const o = m;
-      return {
-        role: typeof o.role === "string" ? o.role : "user",
-        content: typeof o.content === "string" ? o.content : ""
-      };
-    });
-  }
-  return [{ role: "user", content: JSON.stringify(parsed) }];
-}
-
-// src/interpreter/runtime/strings-regex.ts
-function formatResult(template, capture) {
-  return template.replace(/\$[0-9]+/g, (token) => capture(Number(token.slice(1)))).replace(/\$&/g, capture(0)).replace(/\$\$/g, "$");
-}
-function extractRegex(value, regex, flags, result, v1 = false) {
-  const match = new RegExp(toStr(regex), toStr(flags)).exec(toStr(value));
-  return formatResult(toStr(typeof result === "function" ? result() : result), (index) => v1 ? match[index] : match?.[index] || "");
-}
-function regexTest(value, regex, flags) {
-  return new RegExp(toStr(regex), toStr(flags)).test(toStr(value));
-}
-function replaceString(source, regex, result, replacement, flags) {
-  const reg = new RegExp(toStr(regex), toStr(flags));
-  const str = toStr(source);
-  const format = toStr(result);
-  return str.replace(reg, (...args) => {
-    const match = args[0];
-    const groups = args.slice(1, -2);
-    const target = format.match(/^\$(\d+)$/);
-    if (target) {
-      const index = Number(target[1]);
-      if (index === 0)
-        return toStr(replacement);
-      if (groups[index - 1])
-        return match.replace(groups[index - 1], toStr(replacement));
-    }
-    return formatResult(format, (index) => index === 0 ? match : groups[index - 1] || "");
-  });
-}
-function runRegexEffect(vars, effect) {
-  const e = effect;
-  const value = (key) => vars.resolve(e[key], e[key + "Type"] === "value" ? "value" : "var");
-  const output = () => vars.resolve(e.outputVar, "value");
-  try {
-    const result = effect.type === "v2RegexTest" ? regexTest(value("value"), value("regex"), value("flags")) ? "1" : "0" : replaceString(value("source"), value("regex"), value("result"), value("replacement"), value("flags"));
-    vars.setVar(output(), result);
-  } catch {
-    const result = effect.type === "v2RegexTest" ? "0" : value("source");
-    vars.setVar(output(), result);
-  }
-}
-function random(min, max) {
-  const a = Number(min);
-  const b = Number(max);
-  return Math.floor(Math.random() * (b - a + 1) + a);
-}
-function setCharAt(source, index, value) {
-  const chars = [...toStr(source)];
-  chars[Number(index)] = toStr(value);
-  return chars.join("");
-}
-function splitString(source, delimiter, kind) {
-  let d = toStr(delimiter);
-  if (kind === "regex") {
-    try {
-      const literal = d.match(/^\/(.+)\/([gimuy]*)$/);
-      d = literal ? new RegExp(literal[1], literal[2]) : new RegExp(d);
-    } catch {
-      return [toStr(source)];
-    }
-  }
-  return toStr(source).split(d);
-}
-
-// src/state/settings-store.ts
-var SAMPLER_KEYS = [
-  "temperature",
-  "maxTokens",
-  "contextSize",
-  "topP",
-  "minP",
-  "topK",
-  "frequencyPenalty",
-  "presencePenalty",
-  "repetitionPenalty"
-];
-var DEFAULT_NAI_SETTINGS = {
-  model: null,
-  resolution: "832x1216",
-  sampler: "k_euler_ancestral",
-  steps: 28,
-  guidance: 5,
-  negativePrompt: null,
-  smea: false,
-  smeaDyn: false,
-  seed: null,
-  qualityToggle: true,
-  ucPreset: 0
-};
-
-// src/util/samplers-wire.ts
-var SAMPLER_WIRE_KEYS = {
-  temperature: "temperature",
-  maxTokens: "max_tokens",
-  contextSize: "max_context_length",
-  topP: "top_p",
-  minP: "min_p",
-  topK: "top_k",
-  frequencyPenalty: "frequency_penalty",
-  presencePenalty: "presence_penalty",
-  repetitionPenalty: "repetition_penalty"
-};
-function samplersToWire(samplers) {
-  if (!samplers)
-    return null;
-  const out = {};
-  for (const k of SAMPLER_KEYS) {
-    const v = samplers[k];
-    if (v !== null)
-      out[SAMPLER_WIRE_KEYS[k]] = v;
-  }
-  return Object.keys(out).length === 0 ? null : out;
-}
-var ALL_SAMPLER_WIRE_KEYS = new Set(Object.values(SAMPLER_WIRE_KEYS));
-var BASE_SAMPLER_KEYS = new Set([
-  "temperature",
-  "max_tokens",
-  "max_context_length",
-  "top_p",
-  "top_k"
-]);
 // src/interpreter/runtime/dispatch-context.ts
 var dispatchAls = createAls();
 function getDispatchContext() {
   return dispatchAls.getStore() ?? null;
 }
+
 // src/state/recent-flush-cache.ts
 var MAX_CHATS = 100;
 var cache2 = new Map;
@@ -19305,7 +18821,6 @@ async function commitInvocation(state, chatId, injectPrompts = false, adoptLocal
 }
 
 // src/interpreter/runtime/calc.ts
-init_risu_helpers();
 function calculate(vars, readGlobal, expression, expressionType, outputVar) {
   try {
     const resolved = vars.resolve(expression, expressionType === "value" ? "value" : "var").replace(/\$([a-zA-Z0-9_]+)/g, (_, name) => {
@@ -19398,6 +18913,358 @@ function compareTriggerCondition(source, target, operator) {
       return true;
   }
 }
+
+// src/interpreter/runtime/display-state.ts
+function makeDisplayStateApi(initialDisplayState = "", initialRequestState = []) {
+  const displayState = { text: toStr(initialDisplayState) };
+  const requestState = initialRequestState.map((message) => ({
+    role: toStr(message.role),
+    content: toStr(message.content)
+  }));
+  return {
+    getDisplayState() {
+      return displayState.text;
+    },
+    setDisplayState(v) {
+      displayState.text = toStr(v);
+    },
+    getRequestState(i) {
+      return requestState[Number(i)]?.content ?? "null";
+    },
+    setRequestState(i, v) {
+      const n = Number(i);
+      if (!requestState[n])
+        throw new RangeError(`request state index out of range: ${n}`);
+      requestState[n] = { ...requestState[n], content: toStr(v) };
+    },
+    getRequestStateRole(i) {
+      return requestState[Number(i)]?.role ?? "null";
+    },
+    setRequestStateRole(i, v) {
+      const n = Number(i);
+      if (!requestState[n])
+        throw new RangeError(`request state index out of range: ${n}`);
+      const role = toStr(v);
+      if (role !== "user" && role !== "assistant" && role !== "system")
+        return;
+      requestState[n] = { ...requestState[n], role };
+    },
+    getRequestStateLength() {
+      return requestState.length;
+    },
+    getRequestStateMessages: () => requestState.map((message) => ({ ...message }))
+  };
+}
+
+// src/interpreter/runtime/request.ts
+var _logRequest = makeSafeLogger("runtime.lua.request");
+var REQUEST_URL_MAX_LENGTH = 120;
+var REQUEST_RATE_LIMIT = 5;
+var REQUEST_RATE_WINDOW_MS = 60000;
+var REQUEST_BANNED_PREFIXES = [
+  "https://realm.risuai.net",
+  "https://risuai.net",
+  "https://risuai.xyz"
+];
+var _requestsInWindow = 0;
+var _windowStartMs = 0;
+var _clock = Date.now;
+function payload(status, data) {
+  return JSON.stringify({ status, data });
+}
+function makeLuaRequest(deps) {
+  let warnedNoTransport = false;
+  return async function luaRequest(urlVal) {
+    const nowMs = _clock();
+    if (_windowStartMs + REQUEST_RATE_WINDOW_MS < nowMs) {
+      _requestsInWindow = 0;
+      _windowStartMs = nowMs;
+    }
+    if (_requestsInWindow > REQUEST_RATE_LIMIT) {
+      return payload(429, "Too many requests. you can request 5 times per minute");
+    }
+    _requestsInWindow += 1;
+    const url = toStr(urlVal);
+    if (url.length > REQUEST_URL_MAX_LENGTH) {
+      return payload(413, "URL to large. max is 120 characters");
+    }
+    if (!url.startsWith("https://")) {
+      return payload(400, "Only https requests are allowed");
+    }
+    for (const banned of REQUEST_BANNED_PREFIXES) {
+      if (url.startsWith(banned)) {
+        return payload(400, "request to " + url + " is not allowed");
+      }
+    }
+    const corsFetch = deps.corsFetch;
+    if (!corsFetch) {
+      if (!warnedNoTransport) {
+        warnedNoTransport = true;
+        _logRequest.warn('corsFetch missing on HostApi — lua.request resolves {"status":400,"data":"internal error"}');
+      }
+      return payload(400, "internal error");
+    }
+    try {
+      const res = await corsFetch(url, { method: "GET" });
+      const status = typeof res?.status === "number" ? res.status : 200;
+      const text = res && typeof res.text === "function" ? await res.text() : typeof res?.body === "string" ? res.body : toStr(res?.body);
+      _logRequest.info(`GET ${url.slice(0, 120)} -> ${status} len=${text.length}`);
+      return payload(status, text);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      _logRequest.warn(`GET ${url.slice(0, 120)} failed: ${msg}`);
+      return payload(400, "internal error");
+    }
+  };
+}
+
+// src/interpreter/runtime/nai-characters.ts
+var position = (value) => typeof value === "number" && Number.isFinite(value) ? Math.min(0.9, Math.max(0, value)) : 0;
+var emphasis = (text) => text.replace(/\\([()])|[()]/g, (token, escaped) => escaped ?? (token === "(" ? "{" : "}"));
+function isNaiCharacterList(value) {
+  return value === undefined || Array.isArray(value) || typeof value === "object" && value !== null && Object.keys(value).length === 0;
+}
+function naiCharacterRequest(options) {
+  const characters = Array.isArray(options.characters) ? options.characters : [];
+  if (characters.length === 0)
+    return;
+  const rows = characters.map((character) => ({
+    prompt: emphasis(character?.prompt ?? ""),
+    negative: character?.negative ?? "",
+    center: { x: position(character?.x), y: position(character?.y) }
+  }));
+  const useCoords = typeof options.use_coords === "boolean" ? options.use_coords : rows.some(({ center }) => center.x !== 0 || center.y !== 0);
+  return { parameters: {
+    use_coords: useCoords,
+    characterPrompts: rows.map(({ prompt, negative, center }) => ({ prompt, uc: negative, center, enabled: true })),
+    v4_prompt: { caption: { char_captions: rows.map(({ prompt, center }) => ({ char_caption: prompt, centers: [center] })) }, use_coords: useCoords },
+    v4_negative_prompt: { caption: { char_captions: rows.map(({ negative, center }) => ({ char_caption: negative, centers: [center] })) } }
+  } };
+}
+function orientResolution(resolution, orientation) {
+  const edges = typeof resolution === "string" ? /^(\d+)x(\d+)$/.exec(resolution.trim()) : null;
+  if (!edges)
+    return resolution;
+  const [short, long] = [Number(edges[1]), Number(edges[2])].sort((a, b) => a - b);
+  return orientation === "landscape" ? `${long}x${short}` : `${short}x${long}`;
+}
+
+// src/interpreter/runtime/llm.ts
+var _log2 = makeSafeLogger("runtime.runLLM");
+async function runLLM(api, routing, value, model, _streaming) {
+  if (!api.llm)
+    return "Error: api.llm not available";
+  const useSubmodel = model === "submodel";
+  const connId = useSubmodel ? routing.submodelConnectionId : null;
+  const modelOverride = useSubmodel ? routing.submodelModelOverride : null;
+  const paramsWire = useSubmodel ? routing.submodelParamsWire : null;
+  const prefillCompat = useSubmodel ? routing.submodelPrefillCompat : routing.auxPrefillCompat;
+  const req = {
+    messages: [{ role: "user", content: toStr(value) }],
+    ...connId ? { connectionId: connId } : {},
+    ...modelOverride ? { model: modelOverride } : {},
+    ...paramsWire ? { parameters: paramsWire } : {},
+    ...prefillCompat ? { prefillCompat: true } : {}
+  };
+  _log2.info(`channel=${model} useSubmodel=${useSubmodel} ` + `submodelConn=${routing.submodelConnectionId ?? "<inherit-aux>"} ` + `submodelModel=${routing.submodelModelOverride ?? "<connection>"}`);
+  const captureChannel = useSubmodel ? "submodel" : null;
+  const tStart = Date.now();
+  if (captureChannel && routing.auxDebugCapture) {
+    try {
+      routing.auxDebugCapture({
+        kind: "request",
+        channel: captureChannel,
+        auxConnectionId: connId,
+        auxModelOverride: modelOverride,
+        elapsedMs: null,
+        payload: req
+      });
+    } catch {}
+  }
+  try {
+    const result = await api.llm.generate(req);
+    const content = toStr(result && result.content);
+    if (captureChannel && routing.auxDebugCapture) {
+      try {
+        routing.auxDebugCapture({
+          kind: "response",
+          channel: captureChannel,
+          auxConnectionId: connId,
+          auxModelOverride: modelOverride,
+          elapsedMs: Date.now() - tStart,
+          payload: { content }
+        });
+      } catch {}
+    }
+    return content;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (captureChannel && routing.auxDebugCapture) {
+      try {
+        routing.auxDebugCapture({
+          kind: "error",
+          channel: captureChannel,
+          auxConnectionId: connId,
+          auxModelOverride: modelOverride,
+          elapsedMs: Date.now() - tStart,
+          payload: { message }
+        });
+      } catch {}
+    }
+    return "Error: " + message;
+  }
+}
+var AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
+function axLLMMode(optionsStr) {
+  let options;
+  try {
+    options = JSON.parse(toStr(optionsStr));
+  } catch {}
+  return options?.mode ?? "otherAx";
+}
+function parseLuaPromptArg(promptStr) {
+  let parsed;
+  try {
+    parsed = JSON.parse(toStr(promptStr));
+  } catch {
+    parsed = toStr(promptStr);
+  }
+  if (typeof parsed === "string") {
+    return [{ role: "user", content: parsed }];
+  }
+  if (Array.isArray(parsed)) {
+    return parsed.map((m) => {
+      const o = m;
+      return {
+        role: typeof o.role === "string" ? o.role : "user",
+        content: typeof o.content === "string" ? o.content : ""
+      };
+    });
+  }
+  return [{ role: "user", content: JSON.stringify(parsed) }];
+}
+
+// src/interpreter/runtime/strings-regex.ts
+function formatResult(template, capture) {
+  return template.replace(/\$[0-9]+/g, (token) => capture(Number(token.slice(1)))).replace(/\$&/g, capture(0)).replace(/\$\$/g, "$");
+}
+function extractRegex(value, regex, flags, result, v1 = false) {
+  const match = new RegExp(toStr(regex), toStr(flags)).exec(toStr(value));
+  return formatResult(toStr(typeof result === "function" ? result() : result), (index) => v1 ? match[index] : match?.[index] || "");
+}
+function regexTest(value, regex, flags) {
+  return new RegExp(toStr(regex), toStr(flags)).test(toStr(value));
+}
+function replaceString(source, regex, result, replacement, flags) {
+  const reg = new RegExp(toStr(regex), toStr(flags));
+  const str = toStr(source);
+  const format = toStr(result);
+  return str.replace(reg, (...args) => {
+    const match = args[0];
+    const groups = args.slice(1, -2);
+    const target = format.match(/^\$(\d+)$/);
+    if (target) {
+      const index = Number(target[1]);
+      if (index === 0)
+        return toStr(replacement);
+      if (groups[index - 1])
+        return match.replace(groups[index - 1], toStr(replacement));
+    }
+    return formatResult(format, (index) => index === 0 ? match : groups[index - 1] || "");
+  });
+}
+function runRegexEffect(vars, effect) {
+  const e = effect;
+  const value = (key) => vars.resolve(e[key], e[key + "Type"] === "value" ? "value" : "var");
+  const output = () => vars.resolve(e.outputVar, "value");
+  try {
+    const result = effect.type === "v2RegexTest" ? regexTest(value("value"), value("regex"), value("flags")) ? "1" : "0" : replaceString(value("source"), value("regex"), value("result"), value("replacement"), value("flags"));
+    vars.setVar(output(), result);
+  } catch {
+    const result = effect.type === "v2RegexTest" ? "0" : value("source");
+    vars.setVar(output(), result);
+  }
+}
+function random(min, max) {
+  const a = Number(min);
+  const b = Number(max);
+  return Math.floor(Math.random() * (b - a + 1) + a);
+}
+function setCharAt(source, index, value) {
+  const chars = [...toStr(source)];
+  chars[Number(index)] = toStr(value);
+  return chars.join("");
+}
+function splitString(source, delimiter, kind) {
+  let d = toStr(delimiter);
+  if (kind === "regex") {
+    try {
+      const literal = d.match(/^\/(.+)\/([gimuy]*)$/);
+      d = literal ? new RegExp(literal[1], literal[2]) : new RegExp(d);
+    } catch {
+      return [toStr(source)];
+    }
+  }
+  return toStr(source).split(d);
+}
+
+// src/state/settings-store.ts
+var SAMPLER_KEYS = [
+  "temperature",
+  "maxTokens",
+  "contextSize",
+  "topP",
+  "minP",
+  "topK",
+  "frequencyPenalty",
+  "presencePenalty",
+  "repetitionPenalty"
+];
+var DEFAULT_NAI_SETTINGS = {
+  model: null,
+  resolution: "832x1216",
+  sampler: "k_euler_ancestral",
+  steps: 28,
+  guidance: 5,
+  negativePrompt: null,
+  smea: false,
+  smeaDyn: false,
+  seed: null,
+  qualityToggle: true,
+  ucPreset: 0
+};
+
+// src/interpreter/runtime/samplers-wire.ts
+var SAMPLER_WIRE_KEYS = {
+  temperature: "temperature",
+  maxTokens: "max_tokens",
+  contextSize: "max_context_length",
+  topP: "top_p",
+  minP: "min_p",
+  topK: "top_k",
+  frequencyPenalty: "frequency_penalty",
+  presencePenalty: "presence_penalty",
+  repetitionPenalty: "repetition_penalty"
+};
+function samplersToWire(samplers) {
+  if (!samplers)
+    return null;
+  const out = {};
+  for (const k of SAMPLER_KEYS) {
+    const v = samplers[k];
+    if (v !== null)
+      out[SAMPLER_WIRE_KEYS[k]] = v;
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+var ALL_SAMPLER_WIRE_KEYS = new Set(Object.values(SAMPLER_WIRE_KEYS));
+var BASE_SAMPLER_KEYS = new Set([
+  "temperature",
+  "max_tokens",
+  "max_context_length",
+  "top_p",
+  "top_k"
+]);
 
 // src/interpreter/runtime.ts
 var _logStateChanged = makeSafeLogger("runtime.stateChanged");
@@ -22245,6 +22112,14 @@ var executor = createLuaExecutor(() => factory ??= (async () => {
 }));
 var executeWasmoon = (code, globals, opts) => executor.execute(code, globals, { ...opts, mode: opts.mode ?? opts.wasmoonKey });
 
+// src/frontend-lua/protocol.ts
+class FrontendLuaExecutionError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "FrontendLuaExecutionError";
+  }
+}
+
 // src/util/llm-message-content.ts
 function projectLlmText(content) {
   if (typeof content === "string")
@@ -22796,9 +22671,6 @@ function isAtActionPhase(value) {
 }
 
 // src/display/caller-parser.ts
-init_scanner();
-init_dispatch();
-init_cbs();
 var assetTypes = "raw|path|img|image|video|audio|bgm|bg|emotion|asset|video-img|source";
 var assetPattern = new RegExp(`{{(${assetTypes})::(.+?)}}`, "gms");
 var additionalAssets = new Set(assetTypes.split("|").map(normalizeMacroName));
@@ -22839,9 +22711,6 @@ function parseDisplayCaller(input, recorder) {
   const body = evaluate(input.template, context);
   return replaceAssets(body, () => context);
 }
-
-// src/display/resolver.ts
-init_scanner();
 
 // src/bghtml/strip-imports.ts
 var IMPORT_RULE_RE = /@import\s+(?:url\(\s*["']?[^)"']*["']?\s*\)|["'][^"']*["'])[^;]*;/gi;
@@ -31509,7 +31378,7 @@ var NUMBER_PARAMS = new Set(["end", "start"]);
 var TOKEN_PARAMS = new Set(["si"]);
 var ALLOWED_QUERY_PARAMS = new Set([...BOOL_PARAMS, ...NUMBER_PARAMS, ...TOKEN_PARAMS]);
 
-// src/bghtml/rewriter.ts
+// src/core/mappers/html-classes.ts
 var CLASS_PREFIX = "x-risu-";
 function shouldSkipHtmlClassToken(tok) {
   return tok.startsWith("hljs") || tok.startsWith(CLASS_PREFIX);

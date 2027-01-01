@@ -1,6 +1,7 @@
 import { describe, test, expect, afterEach } from 'bun:test';
 import { runListenEditChain, type ListenEditTrigger } from '../../src/interpreter/listen-edit.js';
-import type { HostApi, ScriptNS, DispatchData, HostMessage } from '../../src/interpreter/host.js';
+import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
+import type { ScriptNS, DispatchData } from '../../src/interpreter/runtime/types.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
 import { logStore } from '../../src/log/store.js';

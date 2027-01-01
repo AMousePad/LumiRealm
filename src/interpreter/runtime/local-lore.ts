@@ -1,5 +1,5 @@
 import type { LoreBook } from '../../core/schemas/lorebook.js';
-import { RisuCompatUnsupportedError } from '../host.js';
+import { RisuCompatUnsupportedError } from '../../core/errors.js';
 
 export const LOCAL_LORE_KEY = 'lumirealm_local_lore';
 

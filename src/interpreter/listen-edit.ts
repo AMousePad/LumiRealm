@@ -1,10 +1,11 @@
 // Risu scriptings.ts runLuaEditTrigger.
 // Iterates all triggerlua triggers, threading data through each in sequence.
 
-import type { HostApi, DispatchData, ScriptNS, TriggerRuntimeOpts, TriggerRuntimePreloaded } from "./host.js";
+import type { HostApi } from "./host.js";
+import type { DispatchData, ScriptNS, TriggerRuntimeOpts, TriggerRuntimePreloaded } from "./runtime/types.js";
 import { makeRisuTriggerRuntime } from "./runtime.js";
 import { errMsg } from "../util/coerce.js";
-import { makeSafeLogger } from "../util/safe-log.js";
+import { makeSafeLogger } from "../log/safe-log.js";
 import { preloadForListenEditChain } from "./listenedit-preload.js";
 import { LuaChunkError } from './lua-engine.js';
 import { commitInvocation, type TriggerInvocationState } from './runtime/invocation.js';

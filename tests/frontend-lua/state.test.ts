@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { luaMessageFields } from '../../src/util/lua-message-data.js';
+import { luaMessageFields } from '../../src/interpreter/lua-message-data.js';
 import { OrderedRuntimeState } from '../../src/frontend-lua/ordered-state.js';
 import { FrontendRuntimeState } from '../../src/frontend-lua/state.js';
 import type { RuntimeStateDto, RuntimeStateWrite } from '../../src/frontend-lua/state-contract.js';

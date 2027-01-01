@@ -1,6 +1,7 @@
 // Builds EvaluatorCtx directly for in-worker pipeline runs. Var writes fire a
 // best-effort Spindle writeback for cross-pass visibility.
 
+import { evaluate } from "./scanner.js";
 import { getCurrentTriggerId } from '../current-trigger-id.js';
 import type {
   FunctionRegistry,
@@ -443,12 +444,9 @@ export function freshParserContext(base: Omit<EvaluatorCtx, 'functions' | 'tempV
   };
   const out: EvaluatorCtx = { ...base, vars, tempVars: {}, functions: makeFunctionRegistry() };
   // Risu field/history reparses receive matcherArg.displaying, not visualize.
-  // Lazy require dodges the circular dependency through dispatch and handlers.
   (out as { evaluate?: (text: string) => string }).evaluate = (text: string) => {
     if (typeof text !== "string" || text.length === 0) return "";
     if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0) return text;
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { evaluate } = require("./scanner.js") as typeof import("./scanner.js");
     const nested = out.visualize === true ? { ...out, visualize: false } : out;
     return evaluate(text, nested, out.callStack !== undefined ? { callStack: out.callStack } : {});
   };

@@ -4,7 +4,8 @@ import { clearLuaEngines, execute } from '../helpers/lua-bridge.js';
 import { observeLuaHostState, prepareLuaHostState } from '../../src/interpreter/runtime/lua-state.js';
 import { makeLuaDivergenceHost, divergenceLuaScriptNS } from '../helpers/lua-risu-divergence.js';
 import { basicTriggerContext } from '../helpers/trigger-runtime.js';
-import type { HostApi, ScriptNS } from '../../src/interpreter/host.js';
+import type { HostApi } from '../../src/interpreter/host.js';
+import type { ScriptNS } from '../../src/interpreter/runtime/types.js';
 import type { ExecuteOpts } from '../../src/interpreter/lua-engine.js';
 
 afterEach(() => clearLuaEngines());

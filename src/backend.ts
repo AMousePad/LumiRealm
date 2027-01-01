@@ -184,7 +184,7 @@ import { decodeModuleCharx } from './core/charx/index.js';
 import { decodeRisum } from './core/risum/index.js';
 import { openRisumUpload, type UploadChunk } from './core/risum/upload-reader.js';
 import { risuModuleSchema } from './core/schemas/module.js';
-import { guessMimeType, sniffImageMime } from './payload/import.js';
+import { guessMimeType, sniffImageMime } from './payload/image-mime.js';
 import {
   type ModuleEnvelope,
   deleteModule as deleteModuleFromStore,

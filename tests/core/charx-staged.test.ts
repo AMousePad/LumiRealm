@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { zipSync } from 'fflate';
-import { withStagedCard } from '../../src/core/charx/staged-reader.js';
+import { withStagedCard } from '../../src/payload/staged-reader.js';
 import { stageBytes } from '../../src/host-services/files.js';
 import { stagedHost } from '../helpers/staged-host.js';
 import { buildStagedArchive } from '../../src/export/staged-archive.js';
-import { crc32 } from '../../src/realm/import-formats/crc32.js';
-import { PNG_SIGNATURE } from '../../src/realm/import-formats/png-chunks.js';
+import { crc32 } from '../../src/core/import-formats/crc32.js';
+import { PNG_SIGNATURE } from '../../src/core/import-formats/png-chunks.js';
 
 const card = new TextEncoder().encode(JSON.stringify({ spec: 'chara_card_v3', spec_version: '3.0', data: { name: 'Example' } }));
 test('PNG cards larger than 64 MiB retain embedded assets', async () => {

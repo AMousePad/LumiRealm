@@ -6,7 +6,7 @@ import {
   type DisplaySnapshot,
 } from '../../src/display/snapshot.js';
 import { setWasmoonEnabled } from '../helpers/wasmoon-mode.js';
-import type { FeRegexScript } from '../../src/display/regex-apply.js';
+import type { FeRegexScript } from '../../src/core/regex/regex-apply.js';
 import { createActivationPatternCache } from '../../src/display/activation-patterns.js';
 
 function displayRule(overrides: Partial<FeRegexScript> = {}): FeRegexScript {

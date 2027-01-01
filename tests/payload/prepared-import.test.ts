@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { zipSync } from 'fflate';
 import { importCard, type SpindleImportApi } from '../../src/payload/import.js';
-import { withStagedCard } from '../../src/core/charx/staged-reader.js';
+import { withStagedCard } from '../../src/payload/staged-reader.js';
 import { stageBytes } from '../../src/host-services/files.js';
 import { stagedHost } from '../helpers/staged-host.js';
 import type { UserStorageLike } from '../../src/payload/installer.js';

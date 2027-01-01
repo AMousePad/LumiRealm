@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { HostApi, InjectOpts, ScriptNS } from '../../src/interpreter/host.js';
+import type { HostApi, InjectOpts } from '../../src/interpreter/host.js';
+import type { ScriptNS } from '../../src/interpreter/runtime/types.js';
 import {
   preloadForListenEditChain,
   resetListenEditPreloadCache,

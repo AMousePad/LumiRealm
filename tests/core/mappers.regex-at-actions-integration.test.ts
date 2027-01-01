@@ -3,7 +3,7 @@ import { mapRegex } from "../../src/core/mappers/regex.js";
 import {
   applyRegexScriptsCore,
   type RegexCoreScript,
-} from "../../src/display/regex-core.js";
+} from "../../src/core/regex/regex-core.js";
 import type { CustomScript } from "../../src/core/schemas/customscript.js";
 import type { LumiRegexScript } from "../../src/core/lumiverse/types.js";
 

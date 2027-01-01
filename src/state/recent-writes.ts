@@ -3,7 +3,7 @@
 // `extra.spindle_metadata` across later updateMessage calls, making it row-scoped
 // instead of event-scoped. Content-hash is one-shot.
 
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 const log = makeSafeLogger('recent-writes');
 

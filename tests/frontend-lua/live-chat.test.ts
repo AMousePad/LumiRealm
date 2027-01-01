@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
-import type { HostApi, HostMessage, TriggerRuntimeOpts } from '../../src/interpreter/host.js';
+import type { HostApi, HostMessage } from '../../src/interpreter/host.js';
+import type { TriggerRuntimeOpts } from '../../src/interpreter/runtime/types.js';
 import { makeDispatcherScriptNS } from '../../src/interpreter/dispatcher.js';
 import { runListenEditChain } from '../../src/interpreter/listen-edit.js';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';

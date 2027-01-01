@@ -13,7 +13,7 @@ import { collectLegacyGlobals, mergeEffectiveGlobals, readTogglePreferences } fr
 import { baseToggleValues, toggleDefinitionDefaults } from '../state/preset-toggle-values.js';
 import { pinnedToggleValues } from '../state/local-toggles.js';
 import { readChatAuthorsNote } from '../state/authors-note-cache.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 const log = makeSafeLogger('spindle-macros');
 

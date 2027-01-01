@@ -6,16 +6,6 @@ import type {
   StoredRegexScript,
 } from '../core/payload/types.js';
 
-export class RisuCompatUnsupportedError extends Error {
-  override readonly name = 'RisuCompatUnsupportedError';
-  constructor(
-    readonly feature: string,
-    readonly reason: string,
-  ) {
-    super(`risu-compat: ${feature} is unsupported (${reason})`);
-  }
-}
-
 export class RisuCompatVersionError extends Error {
   override readonly name = 'RisuCompatVersionError';
   constructor(

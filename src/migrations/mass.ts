@@ -1,7 +1,7 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import type { LumirealmCharacterData } from '../core/payload/types.js';
-import type { ModuleEnvelope, ModuleIndexEntry, UserStorageLike as ModuleStorageLike } from '../state/modules-store.js';
+import type { ModuleEnvelope, ModuleIndexEntry } from '../state/modules-store.js';
 import {
   readMigrationState,
   writeMigrationState,

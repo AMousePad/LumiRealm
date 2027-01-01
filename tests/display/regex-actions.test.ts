@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { decorateNativeRegexActions, type NativeRegexAction } from '../../src/display/regex-actions.js';
-import { applyRegexScriptsCore, type RegexCoreScript } from '../../src/display/regex-core.js';
+import { decorateNativeRegexActions } from '../../src/display/regex-actions.js';
+import type { NativeRegexAction } from '../../src/core/regex/regex-apply.js';
+import { applyRegexScriptsCore, type RegexCoreScript } from '../../src/core/regex/regex-core.js';
 
 function action(overrides: Partial<NativeRegexAction> = {}): NativeRegexAction {
   return {

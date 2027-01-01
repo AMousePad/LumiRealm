@@ -1,5 +1,5 @@
 import type { HostApi, HostMessage } from '../host.js';
-import { luaMessageEdit } from '../../util/lua-message-data.js';
+import { luaMessageEdit } from '../lua-message-data.js';
 import { saveVars } from './chat-state.js';
 import { createLocalLoreFrame, characterLocalLore, publishLocalLoreFrame, type LocalLoreAccess, type LocalLoreFrame } from './local-lore.js';
 

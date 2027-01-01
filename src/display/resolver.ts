@@ -17,7 +17,7 @@ import {
   getRuntimeAtActionDependencies,
   isRowlessAtAction,
 } from '../interpreter/at-actions-runtime.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 import { fnv1a } from '../state/macro-interceptor-cache.js';
 import {
   getDisplaySnapshot,
@@ -25,11 +25,11 @@ import {
   waitForSnapshot,
   type DisplaySnapshot,
 } from './snapshot.js';
-import { isRisuRegexScript, risuRuleFields, type FeRegexScript, type FeRegexMatch } from './regex-apply.js';
+import { isRisuRegexScript, risuRuleFields, type FeRegexScript, type FeRegexMatch } from '../core/regex/regex-apply.js';
 import { ActivationPatternError, createActivationPatternCache, type ActivationPatternCache } from './activation-patterns.js';
 import { preserveRisuForms } from './risu-form.js';
 import { messageReloadDepKey } from './risu-button-click.js';
-import { applyRegexScriptsCore, evaluateScriptText, formatRuleTimings, type RegexCoreScript } from './regex-core.js';
+import { applyRegexScriptsCore, evaluateScriptText, formatRuleTimings, type RegexCoreScript } from '../core/regex/regex-core.js';
 import { logStore } from '../log/store.js';
 import { decorateNativeRegexActions } from './regex-actions.js';
 import { createNativeVariableMacros, type NativePresetVariables } from './native-variable-macros.js';

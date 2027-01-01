@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
-import { luaMessageFields } from '../../src/util/lua-message-data.js';
+import { luaMessageFields } from '../../src/interpreter/lua-message-data.js';
 import { setupFrontendLua } from '../../src/frontend-lua/frontend.js';
 import { snapshot, context } from '../helpers/display-lua-fixture.js';
 import { createDisplayResolver } from '../../src/display/resolver.js';

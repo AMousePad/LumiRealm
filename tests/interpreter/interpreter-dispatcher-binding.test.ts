@@ -15,7 +15,7 @@ import {
   type CompiledTriggerEntry,
 } from '../../src/interpreter/dispatcher.js';
 import type { TriggerScript } from '../../src/core/schemas/triggerscript.js';
-import type { RisuBinding } from '../../src/interpreter/runtime.js';
+import type { RisuBinding } from '../../src/interpreter/runtime/types.js';
 
 function entry(spec: {
   name?: string;

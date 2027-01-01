@@ -1,7 +1,7 @@
 // Risu parity: Risu's processScriptCache. Identical templates
 // fire 3+ times per chat-open on module-heavy cards.
 
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 import { fnv1a } from '../util/fnv1a.js';
 
 const log = makeSafeLogger('macro-interceptor-cache');

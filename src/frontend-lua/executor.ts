@@ -1,7 +1,9 @@
 import type { FrontendLuaOperation } from './protocol.js';
-import { FrontendLuaExecutionError, FrontendLuaUnavailableError } from './protocol.js';
+import { FrontendLuaExecutionError } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
-import type { DispatchData, HostApi, TriggerRuntimeOpts } from '../interpreter/host.js';
+import type { HostApi } from '../interpreter/host.js';
+import type { DispatchData, TriggerRuntimeOpts } from '../interpreter/runtime/types.js';
 import { dispatchBinding, dispatchByManualName, makeDispatcherScriptNS, registerManualTriggers, type CompiledTriggerEntry } from '../interpreter/dispatcher.js';
 import { executeWasmoon } from '../interpreter/lua-wasmoon.js';
 import { makeRisuTriggerRuntime } from '../interpreter/runtime.js';

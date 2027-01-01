@@ -2,6 +2,8 @@
 // Tests inject MockHostApi; production uses spindle-host.ts.
 // Throws RisuCompatUnsupportedError when a needed surface is absent.
 
+import type { LoreBook } from '../core/schemas/lorebook.js';
+
 export interface HostMessage {
   readonly id: string;
   readonly content: string;
@@ -89,8 +91,8 @@ export interface HostApi {
     deleteMessage(id: string): Promise<void>;
     getMetadata(key: string): Promise<unknown>;
     setMetadata(key: string, value: unknown): Promise<void>;
-    upsertLocalLore?(entry: import('../core/schemas/lorebook.js').LoreBook): Promise<void>;
-    replaceLocalLore?(entries: readonly import('../core/schemas/lorebook.js').LoreBook[]): Promise<void>;
+    upsertLocalLore?(entry: LoreBook): Promise<void>;
+    replaceLocalLore?(entries: readonly LoreBook[]): Promise<void>;
     inject(id: string, content: string, opts?: InjectOpts): Promise<void>;
     setExpression?(name: string): Promise<void>;
   };
@@ -187,121 +189,3 @@ export interface HostApi {
     };
   };
 }
-
-/**
- * Pre-fetched snapshot of chat-state data the runtime would otherwise pull
- * via Spindle IPC. Used by `runListenEditChain` to share one snapshot across
- * all triggers in the same chain (Risu invariant: "fresh Lua state per
- * trigger" still holds; only the *data* it sees is shared).
- *
- * Each field is independently optional , pass only what you've fetched.
- * Unfilled fields fall through to the per-runtime IPC path as before.
- */
-export interface TriggerRuntimePreloaded {
-  /** Output of `loadVars(api)` — `$`-prefixed internal key shape. */
-  readonly varsCache?: Record<string, string | null>;
-  /** Risu's application-global chat variables (Lumiverse macro_variables.global). */
-  readonly globalVars?: Readonly<Record<string, string | null>>;
-  readonly scriptstateDefaults?: Readonly<Record<string, string>>;
-  /** Output of `api.chat.getMessages()` — pre-Risu-frame-shift. Same shape
-   *  the runtime would receive from Spindle directly. */
-  readonly messagesRaw?: readonly HostMessage[];
-  /** Pre-built lorebook cache — { entries, primaryBookId }. */
-  readonly lorebook?: import('./runtime/lorebook.js').LorebookCache;
-  readonly luaState?: import('./runtime/lua-state.js').LuaHostState;
-}
-
-export interface TriggerRuntimeOpts {
-  readonly localLore?: import('./runtime/local-lore.js').LocalLoreAccess;
-  readonly copyCharacter?: boolean;
-  readonly luaSignal?: AbortSignal;
-  /** runScripted shares its chat across modes; runTrigger supplies a copied invocation instead. */
-  readonly luaChat?: {
-    readonly messages: HostMessage[];
-    readonly firstMessage?: string | undefined;
-    enqueue?: (operation: () => Promise<void>) => Promise<void>;
-    persistence?: Pick<HostApi['chat'], 'sendMessage' | 'editMessage' | 'deleteMessage'>;
-  };
-  readonly invocationState?: import('./runtime/invocation.js').TriggerInvocationState;
-  readonly displayMode?: boolean;
-  readonly displayData?: string;
-  readonly requestData?: readonly {
-    readonly role: string;
-    readonly content: string;
-  }[];
-  readonly lowLevelAccess?: boolean;
-  readonly characterId?: string | null;
-  readonly binding?: string;
-  readonly chatId?: string;
-  /** Pre-fetched chat-state snapshot — see `TriggerRuntimePreloaded`. */
-  readonly preloaded?: TriggerRuntimePreloaded;
-  /** Frontend display hooks use live chat state, as in Risu's runScripted. */
-  readonly luaVariables?: {
-    get(name: string, scope: 'chat' | 'global'): string;
-    set(name: string, value: string): boolean | void;
-    flush(): void | Promise<void>;
-  };
-  readonly localState?: import('./runtime/vars.js').TriggerLocalState;
-  readonly moduleLorebooks?: readonly unknown[];
-  // Backend uses this to filter MESSAGE_EDITED self-echoes from Lua setChat.
-  readonly rememberOurWrite?: (chatId: string, msgId: string, content: string) => void;
-  readonly stateChanged?: (source?: string, index?: unknown) => void;
-  readonly auxConnectionId?: string | null;
-  readonly auxModelOverride?: string | null;
-  readonly auxSamplers?: {
-    readonly temperature: number | null;
-    readonly maxTokens: number | null;
-    readonly contextSize: number | null;
-    readonly topP: number | null;
-    readonly minP: number | null;
-    readonly topK: number | null;
-    readonly frequencyPenalty: number | null;
-    readonly presencePenalty: number | null;
-    readonly repetitionPenalty: number | null;
-  };
-  readonly submodelConnectionId?: string | null;
-  readonly submodelModelOverride?: string | null;
-  readonly submodelSamplers?: {
-    readonly temperature: number | null;
-    readonly maxTokens: number | null;
-    readonly contextSize: number | null;
-    readonly topP: number | null;
-    readonly minP: number | null;
-    readonly topK: number | null;
-    readonly frequencyPenalty: number | null;
-    readonly presencePenalty: number | null;
-    readonly repetitionPenalty: number | null;
-  };
-  readonly auxPrefillCompat?: boolean;
-  readonly submodelPrefillCompat?: boolean;
-  readonly imageConnectionId?: string | null;
-  readonly imageModelOverride?: string | null;
-  readonly naiSettings?: import('../state/settings-store.js').NaiSettings;
-  readonly auxDebugCapture?: (event: import("./runtime.js").AuxDebugCaptureEvent) => void;
-  /** Backs Lua `cbs(value)`. Used by listenEdit chains that don't run
-   *  inside a dispatch-context window. */
-  readonly resolveTemplate?: (text: string) => Promise<string>;
-  readonly templateContext?: import('./runtime/template.js').TriggerTemplateContext;
-  readonly luaTemplate?: (text: string) => string;
-  /** FE display dep recording: reports Lua-side var reads (getChatVar/getState/
-   *  getGlobalVar) that the CBS recorder cannot see. */
-  readonly onVarRead?: (name: string, scope: 'chat' | 'global') => void;
-  readonly onMessageRead?: () => void;
-}
-
-export interface DispatchData {
-  content?: string;
-  message?: string;
-  text?: string;
-  characterId?: string;
-  characterName?: string;
-  userName?: string;
-  [k: string]: unknown;
-}
-
-
-export interface ScriptNS {
-  require(name: string): Promise<unknown>;
-}
-
-export { RisuCompatUnsupportedError } from '../payload/codec.js';

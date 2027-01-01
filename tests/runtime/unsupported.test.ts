@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { unsupported } from '../../src/interpreter/runtime/unsupported.js';
-import { RisuCompatUnsupportedError } from '../../src/interpreter/host.js';
+import { RisuCompatUnsupportedError } from '../../src/core/errors.js';
 
 describe('unsupported', () => {
   test('throws RisuCompatUnsupportedError', () => {

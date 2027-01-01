@@ -4,8 +4,8 @@ import {
   rewriteHtmlClasses,
   rewriteCss,
   splitAndRewriteBgBundle,
-} from "../../src/bghtml/rewriter.js";
-import { BG_CSS_SCOPE } from "../../src/bghtml/mount.js";
+} from "../../../src/core/mappers/html-classes.js";
+import { BG_CSS_SCOPE } from "../../../src/bghtml/mount.js";
 
 // Evidence for the expected shape of every case below is cited against
 // Risu's parser.svelte.ts.

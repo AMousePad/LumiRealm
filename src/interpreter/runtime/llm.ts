@@ -1,7 +1,7 @@
 // Risu triggers.ts, scriptings.ts. V2 runLLM opcode + Lua prompt-arg parser.
 
 import { toStr } from '../../util/coerce.js';
-import { makeSafeLogger } from '../../util/safe-log.js';
+import { makeSafeLogger } from '../../log/safe-log.js';
 import type { HostApi } from '../host.js';
 import type { AuxDebugCaptureEvent } from './dispatch-context.js';
 

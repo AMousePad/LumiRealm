@@ -18,3 +18,17 @@ export class TranslationError extends Error {
     });
   }
 }
+
+export class RisuCompatUnsupportedError extends Error {
+  override readonly name = 'RisuCompatUnsupportedError';
+  constructor(
+    readonly feature: string,
+    readonly reason: string,
+  ) {
+    super(`risu-compat: ${feature} is unsupported (${reason})`);
+  }
+}
+
+export class FrontendLuaUnavailableError extends Error {
+  constructor(message: string) { super(message); this.name = 'FrontendLuaUnavailableError'; }
+}

@@ -62,8 +62,8 @@ import {
   listLivePromptRegexScripts,
 } from './prompt-regex-apply.js';
 import type { RunnerDispatchResult } from './prompt-regex-runner-client.js';
-import { evaluateScriptText, formatRuleTimings } from '../display/regex-core.js';
-import { risuRuleFields } from '../display/regex-apply.js';
+import { evaluateScriptText, formatRuleTimings } from '../core/regex/regex-core.js';
+import { risuRuleFields } from '../core/regex/regex-apply.js';
 import { applyRisuChatRanges } from './risu-chat-ranges.js';
 
 export interface CreateLumiInterceptorsDeps {
@@ -74,7 +74,7 @@ export interface CreateLumiInterceptorsDeps {
   readonly isPromptRegexAuthoritative: (chatId: string) => boolean;
   readonly dispatchPromptRegex: (
     prebuilt: import('./prompt-regex-apply.js').PrebuiltPipelineInput,
-    scripts: readonly import('../display/regex-core.js').RegexCoreScript[],
+    scripts: readonly import('../core/regex/regex-core.js').RegexCoreScript[],
     messages: LlmMessage[],
     userId: string | undefined,
   ) => Promise<RunnerDispatchResult>;

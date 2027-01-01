@@ -1,7 +1,8 @@
 import { describe, test, expect } from 'bun:test';
 import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 import { execute as luaExecute } from '../helpers/lua-bridge.js';
-import type { HostApi, ScriptNS, DispatchData } from '../../src/interpreter/host.js';
+import type { HostApi } from '../../src/interpreter/host.js';
+import type { ScriptNS, DispatchData } from '../../src/interpreter/runtime/types.js';
 
 // Risu's `setAuthorNote(value)` / `getAuthorNote()` Lua API maps to Lumi's
 // `chat.metadata.authors_note: {content, depth, role, position}` slot

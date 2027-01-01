@@ -1,5 +1,5 @@
 import type { SpindleFrontendContext } from "lumiverse-spindle-types";
-import { splitAndRewriteBgBundle, unprefixCssClassSelectors } from "./rewriter.js";
+import { splitAndRewriteBgBundle, unprefixCssClassSelectors } from "../core/mappers/html-classes.js";
 import { BG_CSS_SCOPE, mountBgHost, type BgMountHandle } from "./mount.js";
 import { stripCssImports, splitCssImports } from "./strip-imports.js";
 import { setupIslandStyles } from "./island-styles.js";

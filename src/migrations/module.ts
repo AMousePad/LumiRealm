@@ -2,7 +2,7 @@
 // after each apply for resumability.
 
 import type { ModuleEnvelope } from '../state/modules-store.js';
-import { unprefixCssInStyleBlocks } from '../bghtml/rewriter.js';
+import { unprefixCssInStyleBlocks } from '../core/mappers/html-classes.js';
 import { replaceStringHasPerMessageMacro } from '../core/mappers/regex.js';
 import { projectModuleLorebookForCreate } from '../state/world-book-ops.js';
 import { normalizeModuleDisplayReplaceString, projectModuleRegexEntries } from '../state/module-artifact-project.js';

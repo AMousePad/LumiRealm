@@ -9,7 +9,7 @@ import { pinnedToggleValues } from './local-toggles.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { StoredRisuCard } from '../core/payload/types.js';
 import { runPipeline } from '../interpreter/evaluator/pipeline.js';
-import { hasCbsSyntax } from '../display/regex-core.js';
+import { hasCbsSyntax } from '../core/regex/regex-core.js';
 import { buildEvaluatorContext, type BuildEvaluatorCtxInput } from '../interpreter/evaluator/context.js';
 import { evaluate } from '../interpreter/evaluator/scanner.js';
 import { stripSetvarSpans, hasSetvarFamily } from '../interpreter/evaluator/strip-setvar.js';

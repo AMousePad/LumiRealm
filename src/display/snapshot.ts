@@ -5,7 +5,7 @@ import type { RuntimeAtAtAction } from '../interpreter/at-actions-runtime.js';
 import type { CompiledTriggerEntry } from '../interpreter/dispatcher.js';
 import type { TriggerScript } from '../core/schemas/triggerscript.js';
 import { sameStateValue } from '../frontend-lua/ordered-state.js';
-import { luaMessageData } from '../util/lua-message-data.js';
+import { luaMessageData } from '../interpreter/lua-message-data.js';
 import type { CardOnboarding } from '../core/onboarding.js';
 
 export interface DisplayLuaTrigger {

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Window } from 'happy-dom';
 import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import { createFrontendLuaUi } from '../../src/frontend-lua/ui';
-import { FrontendLuaUnavailableError } from '../../src/frontend-lua/protocol';
+import { FrontendLuaUnavailableError } from '../../src/core/errors';
 
 test('Lua modals retain their styling and independent cancellation', async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');

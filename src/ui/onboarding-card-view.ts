@@ -1,5 +1,5 @@
 import type { SpindleDOMHelper } from 'lumiverse-spindle-types';
-import { rewriteCss, unprefixCssClassSelectors, unprefixHtmlClasses } from '../bghtml/rewriter.js';
+import { rewriteCss, unprefixCssClassSelectors, unprefixHtmlClasses } from '../core/mappers/html-classes.js';
 import { splitCssImports } from '../bghtml/strip-imports.js';
 import { extractGlobalFontDeclarations } from '../core/mappers/font-hoist.js';
 

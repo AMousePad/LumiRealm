@@ -1,6 +1,6 @@
 import type { BackendToFrontend } from '../types/messages.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
-import type { RisuBinding } from '../interpreter/runtime.js';
+import type { RisuBinding } from '../interpreter/runtime/types.js';
 import type { OrphanDetectDeps } from '../state/orphan-detect.js';
 import type { JournalStorage, ImageJournalFile } from '../state/image-journal.js';
 import { invalidateRecentFlush } from '../state/recent-flush-cache.js';

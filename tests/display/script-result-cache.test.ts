@@ -3,7 +3,7 @@ import { mapRegex } from '../../src/core/mappers/regex.js';
 import { createDisplayResolver } from '../helpers/snapshot-display.js';
 import { createDisplayResolver as baseCreateDisplayResolver } from '../../src/display/resolver.js';
 import { clearDisplaySnapshot, setDisplaySnapshot } from '../../src/display/snapshot.js';
-import type { FeRegexScript } from '../../src/display/regex-apply.js';
+import type { FeRegexScript } from '../../src/core/regex/regex-apply.js';
 import { snapshot, context } from '../helpers/display-lua-fixture.js';
 import { frontendRuntime } from '../helpers/frontend-runtime.js';
 

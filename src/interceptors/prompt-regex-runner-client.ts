@@ -1,6 +1,6 @@
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
-import type { RegexCoreScript } from '../display/regex-core.js';
+import type { RegexCoreScript } from '../core/regex/regex-core.js';
 import type { PrebuiltPipelineInput } from './prompt-regex-apply.js';
 import type { LlmMessage } from '../adapters/spindle-extras.js';
 import type { RegexRunnerReply } from '../regex-runner.js';

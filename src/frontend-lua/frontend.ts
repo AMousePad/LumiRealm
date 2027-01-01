@@ -12,7 +12,8 @@ import { createFrontendLuaUi } from './ui.js';
 import { runtimeDisplaySnapshot } from './snapshot.js';
 import { runFrontendLuaOperation } from './executor.js';
 import { setDisplayLuaEnvironment } from '../display/lua-runner.js';
-import { FrontendLuaUnavailableError, type FrontendLuaCall, type FrontendLuaOperation } from './protocol.js';
+import type { FrontendLuaCall, FrontendLuaOperation } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 import type { DisplayUpdate, RuntimeBootstrap, RuntimeConfig, RuntimeSettings, RuntimeStateDto, RuntimeStatePatch } from './state-contract.js';
 import { sameStateValue, type StateRevision } from './ordered-state.js';
 import { ONBOARDING_DONE_KEY } from '../core/onboarding.js';
@@ -26,7 +27,7 @@ function displayConfiguration(snapshot: DisplaySnapshot) {
 }
 
 export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatId: string, keys: string[], resetScripts?: boolean, reload?: { readonly messageId?: string }) => void, report: (error: unknown) => void,
-  capture?: (chatId: string, event: import('../interpreter/runtime.js').AuxDebugCaptureEvent) => void) {
+  capture?: (chatId: string, event: import('../interpreter/runtime/dispatch-context.js').AuxDebugCaptureEvent) => void) {
   const sessionId = (ctx as SpindleFrontendContext & { frontendSessionId?: string }).frontendSessionId;
   if (!sessionId) throw new FrontendLuaUnavailableError('Frontend Lua requires Lumiverse browser session routing');
   const services = createRuntimeServices(request => ctx.sendToBackend(request));
@@ -259,7 +260,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       call: request => services.call(chatId, characterId, request), ui: ui.api(signal),
       expression: async label => { const imageId = entry.config.character.emotionImages[label]?.imageIds[0]; if (imageId) ctx.display!.setExpression({ chatId, characterId, label, imageId }); },
       invalidate: (source, index) => reloadRequested(entry, source, index, true), synchronize: () => entry.updates,
-      ...(capture ? { capture: (event: import('../interpreter/runtime.js').AuxDebugCaptureEvent) => capture(chatId, event) } : {}),
+      ...(capture ? { capture: (event: import('../interpreter/runtime/dispatch-context.js').AuxDebugCaptureEvent) => capture(chatId, event) } : {}),
     }, entry.config.attachedModuleWorldBookIds);
   }
   async function synchronize(chatId: string): Promise<void> {

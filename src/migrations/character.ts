@@ -4,7 +4,7 @@
 import { translateFromStoredSource } from '../core/pipeline/translate.js';
 import { RisuConsentRequiredError } from '../payload/codec.js';
 import { prepareBackgroundHtmlForRuntime } from '../core/mappers/background-html.js';
-import { unprefixCssInStyleBlocks } from '../bghtml/rewriter.js';
+import { unprefixCssInStyleBlocks } from '../core/mappers/html-classes.js';
 import { replaceStringHasPerMessageMacro } from '../core/mappers/regex.js';
 import { stripLegacyIslandWrappers } from '../core/mappers/island-merge.js';
 import { regexRowTargetsDisplay } from './regex-row.js';
@@ -18,7 +18,7 @@ import {
   type LumirealmCharacterData,
   type StoredRegexScript,
 } from '../core/payload/types.js';
-import { buildAssetIndexes } from '../payload/import.js';
+import { buildAssetIndexes } from '../payload/asset-index.js';
 import {
   neutralizeUncompilableRegex,
   type ProjectedCharacterRegexScript,

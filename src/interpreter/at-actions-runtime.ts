@@ -2,11 +2,11 @@
 // the corresponding live host row remains authoritative for editable fields.
 // Risu source: process/scripts.ts.
 
-import { evaluateScriptText } from '../display/regex-core.js';
-import { luaPlainTextEditOptions } from '../util/lua-message-data.js';
+import { evaluateScriptText } from '../core/regex/regex-core.js';
+import { luaPlainTextEditOptions } from './lua-message-data.js';
 import type { HostApi, HostMessage } from './host.js';
 import { errMsg } from '../util/coerce.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 const log = makeSafeLogger('atActions.runForPhase');
 

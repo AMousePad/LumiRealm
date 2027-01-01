@@ -1,5 +1,5 @@
 import type { LlmMessage } from '../adapters/spindle-extras.js';
-import type { RisuBinding } from '../interpreter/runtime.js';
+import type { RisuBinding } from '../interpreter/runtime/types.js';
 
 export type FrontendLuaOperation =
   | { readonly kind: 'intercept'; readonly messages: readonly LlmMessage[]; readonly generationType: string }
@@ -24,10 +24,6 @@ export type FrontendLuaReply = {
   readonly sessionId: string;
   readonly requestId: string;
 } & ({ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: string });
-
-export class FrontendLuaUnavailableError extends Error {
-  constructor(message: string) { super(message); this.name = 'FrontendLuaUnavailableError'; }
-}
 
 export class FrontendLuaExecutionError extends Error {
   constructor(message: string) { super(message); this.name = 'FrontendLuaExecutionError'; }

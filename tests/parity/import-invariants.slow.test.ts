@@ -28,7 +28,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { translateCharx } from "../../src/core/pipeline/translate.js";
 import { readCharx, type CharxBundle } from "../../src/core/charx/reader.js";
-import { buildAssetIndexes } from "../../src/payload/import.js";
+import { buildAssetIndexes } from "../../src/payload/asset-index.js";
 import { parseScriptstateDefaults } from "../../src/core/pipeline/risu-payload.js";
 import { extractGlobalFontDeclarations } from "../../src/core/mappers/font-hoist.js";
 import type { LumiBundle } from "../../src/core/pipeline/types.js";

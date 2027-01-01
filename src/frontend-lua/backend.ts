@@ -1,6 +1,7 @@
 import type { SpindleAPI } from 'lumiverse-spindle-types';
 import { createFrontendLuaRpc } from './rpc.js';
-import { FrontendLuaUnavailableError, type FrontendLuaOperation, type FrontendLuaReply } from './protocol.js';
+import type { FrontendLuaOperation, FrontendLuaReply } from './protocol.js';
+import { FrontendLuaUnavailableError } from '../core/errors.js';
 import type { RuntimeBootstrap, RuntimeStateCommand, RuntimeStateDto, RuntimeStateWrite } from './state-contract.js';
 import type { RuntimeServiceCall, RuntimeServiceReply } from './services.js';
 import { makeSpindleHost } from '../interpreter/spindle-host.js';

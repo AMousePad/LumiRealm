@@ -6,13 +6,14 @@
 //
 // Lua engines live per mode, while frontend variable accessors read live state.
 
-import type { HostApi, HostMessage, TriggerRuntimePreloaded } from './host.js';
+import type { HostApi, HostMessage } from './host.js';
+import type { TriggerRuntimePreloaded } from './runtime/types.js';
 import {
   sortLorebookEntriesBySourceOrder,
   type LorebookCache,
 } from './runtime/lorebook.js';
 import { loadGlobalVars, loadVars } from './runtime/chat-state.js';
-import { makeSafeLogger } from '../util/safe-log.js';
+import { makeSafeLogger } from '../log/safe-log.js';
 
 const log = makeSafeLogger('listenEdit.preload');
 

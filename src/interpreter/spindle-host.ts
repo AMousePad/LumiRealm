@@ -15,7 +15,7 @@ import type {
   InjectOpts,
   HostCorsResponse,
 } from './host.js';
-import { RisuCompatUnsupportedError } from './host.js';
+import { RisuCompatUnsupportedError } from '../core/errors.js';
 import { readEffectiveGlobals } from '../state/toggle-preferences.js';
 import { createCharacterLoreEntry } from '../state/character-lorebook.js';
 import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/local-lore.js';
@@ -24,14 +24,14 @@ import { pinnedToggleValues } from '../state/local-toggles.js';
 import { toStr } from '../util/coerce.js';
 import { expectChatChange } from '../state/own-chat-change.js';
 import { expectCharacterEdit } from '../state/own-character-edit.js';
-import { makeSafeLogger } from '../util/safe-log.js';
-import { filterSamplerParamsForProvider } from '../util/samplers-wire.js';
+import { makeSafeLogger } from '../log/safe-log.js';
+import { filterSamplerParamsForProvider } from './runtime/samplers-wire.js';
 import { awaitAlertDismissal } from './alert-bridge.js';
 import { awaitPickResolution } from './pick-bridge.js';
 import { withSavedOverride } from './runtime/nai-characters.js';
 import { backendLuaStateScope, hostCharacterState } from './runtime/lua-state.js';
 import { hostMessageTime } from '../util/message-time.js';
-import { hostLuaMessageData, luaOwnMetadata } from '../util/lua-message-data.js';
+import { hostLuaMessageData, luaOwnMetadata } from './lua-message-data.js';
 import type { RuntimeStateCommand } from '../frontend-lua/state-contract.js';
 
 const log = makeSafeLogger('spindle-host.llm.generate');

@@ -1,5 +1,5 @@
 import type { TriggerScript, TriggerEffect } from '../core/schemas/triggerscript.js';
-import type { RisuTriggerRuntime } from './runtime.js';
+import type { RisuTriggerRuntime } from './runtime/types.js';
 import { triggerNeedsTemplates } from '../core/triggers/templates.js';
 
 export interface InterpConsole {

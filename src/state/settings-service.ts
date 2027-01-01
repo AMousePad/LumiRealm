@@ -1,5 +1,5 @@
 import type { BackendToFrontend } from '../types/messages.js';
-import type { AuxDebugCaptureEvent } from '../interpreter/runtime.js';
+import type { AuxDebugCaptureEvent } from '../interpreter/runtime/dispatch-context.js';
 import type { UserStorageLike } from '../payload/installer.js';
 import {
   DEFAULT_SETTINGS,

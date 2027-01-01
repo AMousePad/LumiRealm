@@ -1,5 +1,5 @@
 import type { LumirealmCharacterData, StoredRisuCard } from '../core/payload/types.js';
-import type { RisuBinding } from './runtime.js';
+import type { RisuBinding } from './runtime/types.js';
 
 export const GENERATION_ENDED_BINDINGS: readonly RisuBinding[] = [
   'output',

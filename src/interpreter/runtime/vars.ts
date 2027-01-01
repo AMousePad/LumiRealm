@@ -3,7 +3,7 @@
 
 import { toStr } from '../../util/coerce.js';
 import { getScriptstateDefaultsByCharacter } from '../defaults-cache.js';
-import { makeSafeLogger } from '../../util/safe-log.js';
+import { makeSafeLogger } from '../../log/safe-log.js';
 
 const _log = makeSafeLogger('runtime.setVar');
 

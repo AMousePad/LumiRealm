@@ -1,20 +1,6 @@
-import { substituteRegexCaptures, type FeRegexMatch } from './regex-apply.js';
+import type { NativeRegexAction } from '../core/regex/regex-apply.js';
+import { substituteRegexCaptures, type FeRegexMatch } from '../core/regex/regex-apply.js';
 
-export interface NativeRegexAction {
-  readonly id: string;
-  readonly type: 'send' | 'append' | 'effects';
-  readonly multi_select: boolean;
-  readonly cost: string;
-  readonly limit: string;
-  readonly title: string;
-  readonly subtitle: string;
-  readonly content: string;
-  readonly effects?: readonly (
-    | { readonly type: 'set_state'; readonly key: string; readonly value: string }
-    | { readonly type: 'draft'; readonly content: string; readonly mode: 'replace' | 'append' }
-    | { readonly type: 'fork' }
-  )[];
-}
 
 const ACTION_ATTR_RE = /\b(?:data-regex-action|id)\s*=\s*(["'])(.*?)\1/i;
 const OPEN_TAG_RE = /<([A-Za-z][\w:-]*)(\s[^<>]*?)?\s*\/?>/g;

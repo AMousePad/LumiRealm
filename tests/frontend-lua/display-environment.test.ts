@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { getDisplayLuaEnvironment, setDisplayLuaEnvironment, runEditDisplayChain } from '../../src/display/lua-runner.js';
-import { FrontendLuaUnavailableError } from '../../src/frontend-lua/protocol.js';
+import { FrontendLuaUnavailableError } from '../../src/core/errors.js';
 import { snapshot, context } from '../helpers/display-lua-fixture.js';
 
 afterEach(() => setDisplayLuaEnvironment(undefined));
