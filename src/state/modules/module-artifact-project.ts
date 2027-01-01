@@ -303,7 +303,7 @@ export function projectModuleRegexEntries(
           phase: ruleType,
           source_index: sourceIndex,
           source_row_index: sortBase,
-          ...(target === 'display' && unicodeFlags !== flags ? { unicode_flags: unicodeFlags } : {}),
+          ...(target !== 'response' && unicodeFlags !== flags ? { unicode_flags: unicodeFlags } : {}),
           ...(normalisedFlag.order !== undefined ? { order_flag: normalisedFlag.order } : {}),
           ...(normalisedFlag.actions.length > 0
             ? { flag_actions: normalisedFlag.actions }

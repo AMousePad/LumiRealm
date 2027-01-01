@@ -282,7 +282,7 @@ export function mapRegex(
         order_index: i,
         has_meta: normalised.actions.length > 0,
         // Preserve execution flags while the host validates unresolved CBS without u.
-        ...(effectivePhase.target === "display" && unicodeFlags !== baseFlags ? { unicode_flags: unicodeFlags } : {}),
+        ...(effectivePhase.target !== "response" && unicodeFlags !== baseFlags ? { unicode_flags: unicodeFlags } : {}),
         ...(normalised.order !== undefined ? { order_flag: normalised.order } : {}),
         ...(action ? { at_action: action } : {}),
         ...(normalised.actions.length > 0 ? { flag_actions: normalised.actions } : {}),

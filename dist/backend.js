@@ -9604,7 +9604,7 @@ function mapRegex(scripts, opts) {
         origin,
         order_index: i,
         has_meta: normalised.actions.length > 0,
-        ...effectivePhase.target === "display" && unicodeFlags !== baseFlags ? { unicode_flags: unicodeFlags } : {},
+        ...effectivePhase.target !== "response" && unicodeFlags !== baseFlags ? { unicode_flags: unicodeFlags } : {},
         ...normalised.order !== undefined ? { order_flag: normalised.order } : {},
         ...action ? { at_action: action } : {},
         ...normalised.actions.length > 0 ? { flag_actions: normalised.actions } : {}
@@ -29646,7 +29646,7 @@ function projectModuleRegexEntries(moduleId, moduleName, characterId, raw, idGen
           phase: ruleType,
           source_index: sourceIndex,
           source_row_index: sortBase,
-          ...target === "display" && unicodeFlags !== flags ? { unicode_flags: unicodeFlags } : {},
+          ...target !== "response" && unicodeFlags !== flags ? { unicode_flags: unicodeFlags } : {},
           ...normalisedFlag.order !== undefined ? { order_flag: normalisedFlag.order } : {},
           ...normalisedFlag.actions.length > 0 ? { flag_actions: normalisedFlag.actions } : {},
           ...directAction ? { at_action: directAction } : {}
