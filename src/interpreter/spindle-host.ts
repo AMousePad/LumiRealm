@@ -466,7 +466,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
         if (opts?.novelAiRequest) {
           const connections = await spindle.imageGen.listConnections(uid);
           const connection = connections.find(row => opts.connectionId ? row.id === opts.connectionId : row.is_default);
-          if (connection?.provider === 'novelai') parameters = { ...parameters, rawRequestOverride: withSavedOverride(opts.novelAiRequest, connection.default_parameters?.rawRequestOverride) };
+          if (connection?.provider === 'novelai') parameters = { ...parameters, rawRequestOverride: withSavedOverride(opts.novelAiRequest, parameters?.['rawRequestOverride'] ?? connection.default_parameters?.rawRequestOverride) };
         }
         const input: Record<string, unknown> = {
           prompt,

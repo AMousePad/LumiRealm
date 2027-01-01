@@ -28600,7 +28600,7 @@ ${instruction}` }
           const connections = await spindle.imageGen.listConnections(uid);
           const connection = connections.find((row) => opts.connectionId ? row.id === opts.connectionId : row.is_default);
           if (connection?.provider === "novelai")
-            parameters = { ...parameters, rawRequestOverride: withSavedOverride(opts.novelAiRequest, connection.default_parameters?.rawRequestOverride) };
+            parameters = { ...parameters, rawRequestOverride: withSavedOverride(opts.novelAiRequest, parameters?.["rawRequestOverride"] ?? connection.default_parameters?.rawRequestOverride) };
         }
         const input = {
           prompt,
