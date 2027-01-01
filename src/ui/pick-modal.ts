@@ -1,10 +1,11 @@
-import type { SpindleFrontendContext, SpindleModalHandle } from 'lumiverse-spindle-types';
+import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js';
-import type { FrontendLog } from './drawer.js';
+import type { FrontendLogger } from '../log/frontend-log.js';
+import { button } from './kit/elements.js';
+import { dialogContent, openOwnedModal, optionList } from './owned-modal.js';
 
-// Owned select-from-list modal. Backend sends `request_pick`; we mount via
-// ctx.ui.showModal with a real list of buttons and reply with `pick_resolved`
-// when the user picks one (or null when dismissed).
+// The backend stops waiting after 120 seconds.
+const WAIT_MS = 115_000;
 
 export interface PickModalHandle {
   handleBackendMessage(msg: BackendToFrontend): void;
@@ -14,74 +15,37 @@ export interface PickModalHandle {
 export function setupPickModal(opts: {
   ctx: SpindleFrontendContext;
   sendToBackend: (msg: FrontendToBackend) => void;
-  log: FrontendLog;
+  log: FrontendLogger;
 }): PickModalHandle {
   const { ctx, sendToBackend, log } = opts;
-  const open = new Map<string, SpindleModalHandle>();
+  const open = new Map<string, () => void>();
 
-  function show(msg: Extract<BackendToFrontend, { type: 'request_pick' }>): void {
-    let modal: SpindleModalHandle;
-    try {
-      modal = ctx.ui.showModal({ title: msg.title || '', width: 420 });
-    } catch (err) {
-      log.error('pick-modal: showModal failed', err);
-      sendToBackend({ type: 'pick_resolved', requestId: msg.requestId, value: null });
-      return;
-    }
-    open.set(msg.requestId, modal);
-
+  function show({ requestId, title, options }: Extract<BackendToFrontend, { type: 'request_pick' }>): void {
     let chosen: string | null = null;
-
-    const root = modal.root;
-    root.classList.add('lr-pick-modal');
-
-    const list = document.createElement('div');
-    list.className = 'lr-pick-list';
-    for (const [index, opt] of msg.options.entries()) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'lr-pick-option';
-      btn.textContent = opt;
-      btn.addEventListener('click', () => {
-        chosen = String(index);
-        try { modal.dismiss(); } catch { /* */ }
-      });
-      list.appendChild(btn);
-    }
-    root.appendChild(list);
-
-    const actions = document.createElement('div');
-    actions.className = 'lr-pick-actions';
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'lr-pick-cancel';
-    cancel.textContent = 'Cancel';
-    cancel.addEventListener('click', () => {
-      chosen = null;
-      try { modal.dismiss(); } catch { /* */ }
+    let closed = false;
+    const close = openOwnedModal({
+      ctx, log, name: 'pick-modal', waitMs: WAIT_MS,
+      options: { title: title || '', width: 420 },
+      label: title || 'Choose an option',
+      failure: 'A card asked you to choose an option, but the dialog could not open. Nothing was chosen.',
+      build(dismiss) {
+        const list = optionList(options, index => { chosen = String(index); dismiss(); });
+        return {
+          content: dialogContent([options.length ? list : null], [button('Cancel', dismiss)]),
+          focus: list.querySelector('button'),
+        };
+      },
+      onClosed() {
+        closed = true;
+        open.delete(requestId);
+        sendToBackend({ type: 'pick_resolved', requestId, value: chosen });
+      },
     });
-    actions.appendChild(cancel);
-    root.appendChild(actions);
-
-    modal.onDismiss(() => {
-      open.delete(msg.requestId);
-      sendToBackend({ type: 'pick_resolved', requestId: msg.requestId, value: chosen });
-    });
-
-    queueMicrotask(() => {
-      try { (list.firstElementChild as HTMLButtonElement | null)?.focus(); } catch { /* */ }
-    });
+    if (!closed) open.set(requestId, close);
   }
 
   return {
-    handleBackendMessage(msg: BackendToFrontend): void {
-      if (msg.type === 'request_pick') show(msg);
-    },
-    destroy(): void {
-      for (const m of open.values()) {
-        try { m.dismiss(); } catch { /* */ }
-      }
-      open.clear();
-    },
+    handleBackendMessage(msg) { if (msg.type === 'request_pick') show(msg); },
+    destroy() { for (const close of [...open.values()]) close(); },
   };
 }

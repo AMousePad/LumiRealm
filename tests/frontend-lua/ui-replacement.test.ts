@@ -35,8 +35,8 @@ test('notices replace each other before a picker without exceeding the host limi
   expect(roots).toHaveLength(1);
   expect(roots[0]!.textContent).toBe('AB');
   expect(roots[0]!.dataset.title).toBe('Choose');
-  expect(roots[0]!.classList.contains('lr-pick-modal')).toBe(true);
-  expect(roots[0]!.classList.contains('lr-alert-modal')).toBe(false);
+  expect(roots[0]!.querySelectorAll('[role=dialog]')).toHaveLength(1);
+  expect(roots[0]!.querySelector('[role=dialog]')!.getAttribute('aria-label')).toBe('Choose');
   roots[0]!.querySelectorAll('button')[1]!.click();
   expect(await selected).toBe('1');
   expect(await Promise.all(notices)).toEqual([undefined, undefined, undefined]);

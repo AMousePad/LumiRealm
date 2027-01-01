@@ -69,21 +69,3 @@ export async function downloadRealmCard(id: string, userId: string): Promise<Rea
   const fileName = `realm-${id}.${ext}`;
   return { file, contentType: ct, fileName };
 }
-
-export function extractRealmId(input: string): string | null {
-  const trimmed = input.trim();
-  if (trimmed.length === 0) return null;
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const url = new URL(trimmed);
-      const realm = url.searchParams.get('realm') ?? url.searchParams.get('code');
-      if (realm) return realm;
-      const last = trimmed.split(/[/?#]/).filter(Boolean).pop();
-      return last ?? null;
-    } catch {
-      return null;
-    }
-  }
-  const tail = trimmed.split('?').pop();
-  return tail && tail.length > 0 ? tail : trimmed;
-}

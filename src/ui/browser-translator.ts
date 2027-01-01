@@ -1,7 +1,4 @@
 import { hostCall } from '../host-services/client.js';
-// Wraps Chrome 138+ Built-in AI APIs (Translator + LanguageDetector).
-// Display-only, never persisted from here.
-
 import { makeFrontendLogger } from '../log/frontend-log.js';
 
 const flog = makeFrontendLogger('translator');
@@ -29,10 +26,20 @@ interface ChromeLanguageDetectorCtor {
   availability?(): Promise<'available' | 'downloadable' | 'downloading' | 'unavailable'>;
 }
 
-let translatorByPair: Map<string, Promise<{ translate(t: string): Promise<string> } | null>> | null = null;
+type PairTranslator = { translate(t: string): Promise<string> };
+const translatorByPair = new Map<string, Promise<PairTranslator | null>>();
+const missingPairs = new Set<string>();
 let detectorPromise: Promise<{ detect(t: string): Promise<Array<{ detectedLanguage: string }>> } | null> | null = null;
 const resultCache = new Map<string, string>();
+// Kept so a repaint does not repeat a request that just failed.
+const failedKeys = new Set<string>();
 let unavailableLogged = false;
+
+export function forgetFailedTranslations(): void {
+  failedKeys.clear();
+  for (const pair of missingPairs) translatorByPair.delete(pair);
+  missingPairs.clear();
+}
 
 let fallbackDisabled = false;
 const fallbackDisabledSubscribers = new Set<(reason: string) => void>();
@@ -47,7 +54,7 @@ function disableFallback(reason: string): void {
   fallbackDisabled = true;
   flog.warn(`google-translate fallback disabled: ${reason}`);
   for (const cb of fallbackDisabledSubscribers) {
-    try { cb(reason); } catch { /* swallow */ }
+    try { cb(reason); } catch (err) { flog.error('fallback-disabled subscriber threw:', err); }
   }
 }
 
@@ -76,7 +83,8 @@ async function getDetector(): Promise<{ detect(t: string): Promise<Array<{ detec
       const avail = ctor.availability ? await ctor.availability() : 'available';
       if (avail === 'unavailable') return null;
       return await ctor.create();
-    } catch {
+    } catch (err) {
+      flog.warn('language detector create failed:', err);
       return null;
     }
   })();
@@ -86,8 +94,7 @@ async function getDetector(): Promise<{ detect(t: string): Promise<Array<{ detec
 async function getTranslatorForPair(
   src: string,
   tgt: string,
-): Promise<{ translate(t: string): Promise<string> } | null> {
-  if (!translatorByPair) translatorByPair = new Map();
+): Promise<PairTranslator | null> {
   const key = `${src}|${tgt}`;
   const existing = translatorByPair.get(key);
   if (existing) return existing;
@@ -111,11 +118,18 @@ async function getTranslatorForPair(
     }
   })();
   translatorByPair.set(key, promise);
-  return promise;
+  const translator = await promise;
+  if (translator === null) missingPairs.add(key);
+  return translator;
 }
 
 export function isTranslationAvailable(): boolean {
   if (chromeTranslator() !== null) return true;
+  return !fallbackDisabled;
+}
+
+/** Whether text can leave the browser, which also happens for languages its own translator lacks. */
+export function canUseFallback(): boolean {
   return !fallbackDisabled;
 }
 
@@ -143,10 +157,14 @@ async function googleTranslateFallback(text: string, src: string): Promise<strin
   let data: unknown;
   try {
     data = JSON.parse(res.body);
-  } catch {
+  } catch (err) {
+    flog.warn('google-translate reply was not JSON:', err);
     return null;
   }
-  if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+  if (!Array.isArray(data) || !Array.isArray(data[0])) {
+    flog.warn('google-translate reply had an unexpected shape');
+    return null;
+  }
   let out = '';
   for (const seg of data[0] as unknown[]) {
     if (Array.isArray(seg) && typeof seg[0] === 'string') out += seg[0];
@@ -172,6 +190,7 @@ export function getTranslator(): TranslatorHandle | null {
       const cacheKey = `${src}|${TARGET}|${text}`;
       const cached = resultCache.get(cacheKey);
       if (cached !== undefined) return cached;
+      if (failedKeys.has(cacheKey)) return text;
       if (haveLocal) {
         const tr = await getTranslatorForPair(src, TARGET);
         if (tr) {
@@ -179,18 +198,14 @@ export function getTranslator(): TranslatorHandle | null {
             const out = await tr.translate(text);
             resultCache.set(cacheKey, out);
             return out;
-          } catch {
-            // Translate threw, fall through to remote fallback.
+          } catch (err) {
+            flog.warn(`translator ${src}->${TARGET} failed, trying the fallback:`, err);
           }
         }
       }
-      if (fallbackDisabled) {
-        resultCache.set(cacheKey, text);
-        return text;
-      }
-      const out = await googleTranslateFallback(text, src);
+      const out = fallbackDisabled ? null : await googleTranslateFallback(text, src);
       if (out === null) {
-        resultCache.set(cacheKey, text);
+        failedKeys.add(cacheKey);
         return text;
       }
       resultCache.set(cacheKey, out);
@@ -208,9 +223,9 @@ async function detectLang(text: string): Promise<string | null> {
     const results = await det.detect(text);
     if (results.length === 0) return null;
     const best = results[0]!.detectedLanguage;
-    if (best === 'und' || best === 'unknown' || best === TARGET) return null;
-    return best;
-  } catch {
+    return best === 'und' || best === 'unknown' ? null : best;
+  } catch (err) {
+    flog.warn('language detection failed:', err);
     return null;
   }
 }

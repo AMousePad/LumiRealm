@@ -1,6 +1,8 @@
-import type { SpindleFrontendContext, SpindleModalHandle } from 'lumiverse-spindle-types';
+import type { SpindleFrontendContext } from 'lumiverse-spindle-types';
 import type { BackendToFrontend, FrontendToBackend } from '../types/messages.js';
-import type { FrontendLog } from './drawer.js';
+import type { FrontendLogger } from '../log/frontend-log.js';
+import { button, el, notice } from './kit/elements.js';
+import { dialogContent, openOwnedModal } from './owned-modal.js';
 
 export interface PermissionsModalHandle {
   handleBackendMessage(msg: BackendToFrontend): void;
@@ -10,111 +12,55 @@ export interface PermissionsModalHandle {
 export function setupPermissionsModal(opts: {
   ctx: SpindleFrontendContext;
   sendToBackend: (msg: FrontendToBackend) => void;
-  log: FrontendLog;
+  log: FrontendLogger;
 }): PermissionsModalHandle {
   const { ctx, log } = opts;
-  void opts.sendToBackend;
-  let current: SpindleModalHandle | null = null;
-  let lastShownKey: string | null = null;
+  let current: { readonly key: string; readonly close: () => void } | null = null;
+  let shownKey: string | null = null;
 
-  function show(
-    msg: Extract<BackendToFrontend, { type: 'notify_missing_permissions' }>,
-  ): void {
-    if (msg.missing.length === 0) {
-      if (current) {
-        try { current.dismiss(); } catch { /* */ }
-        current = null;
-      }
-      lastShownKey = null;
+  function closeCurrent(): void {
+    const previous = current;
+    current = null;
+    previous?.close();
+  }
+
+  function show({ missing, purposes }: Extract<BackendToFrontend, { type: 'notify_missing_permissions' }>): void {
+    if (missing.length === 0) {
+      closeCurrent();
+      shownKey = null;
       return;
     }
-    const key = [...msg.missing].sort().join(',');
-    if (key === lastShownKey) return;
-    lastShownKey = key;
-    if (current) {
-      try { current.dismiss(); } catch { /* */ }
-      current = null;
-    }
-
-    let modal: SpindleModalHandle;
-    try {
-      modal = ctx.ui.showModal({ title: 'LumiRealm: missing permissions', width: 520 });
-    } catch (err) {
-      log.error('permissions-modal: showModal failed', err);
-      return;
-    }
-    current = modal;
-
-    const root = modal.root;
-    root.classList.add('lr-alert-modal');
-
-    const lead = document.createElement('p');
-    lead.className = 'lr-alert-lead';
-    lead.textContent = msg.missing.length === 1
-      ? 'LumiRealm needs one permission that hasn\'t been granted.'
-      : `LumiRealm needs ${msg.missing.length} permissions that haven\'t been granted.`;
-    root.appendChild(lead);
-
-    const list = document.createElement('ul');
-    list.className = 'lr-alert-perm-list';
-    for (const perm of msg.missing) {
-      const li = document.createElement('li');
-      const name = document.createElement('span');
-      name.className = 'lr-alert-card-name';
-      name.textContent = perm;
-      li.appendChild(name);
-      const purpose = msg.purposes[perm];
-      if (purpose) {
-        li.appendChild(document.createTextNode(`: ${purpose}`));
-      }
-      list.appendChild(li);
-    }
-    root.appendChild(list);
-
-    const note = document.createElement('div');
-    note.className = 'lr-alert-note';
-    const noteLabel = document.createElement('span');
-    noteLabel.className = 'lr-alert-note-label';
-    noteLabel.textContent = '⚠️';
-    note.appendChild(noteLabel);
-    note.appendChild(document.createTextNode(
-      ' Grant them, then toggle LumiRealm ',
-    ));
-    const emphasis = document.createElement('span');
-    emphasis.className = 'lr-alert-emphasize';
-    emphasis.textContent = 'off and back on';
-    note.appendChild(emphasis);
-    note.appendChild(document.createTextNode(' in the Extensions panel.'));
-    root.appendChild(note);
-
-    const actions = document.createElement('div');
-    actions.className = 'lr-alert-actions';
-    const okBtn = document.createElement('button');
-    okBtn.type = 'button';
-    okBtn.className = 'lr-alert-ok';
-    okBtn.textContent = 'Got it';
-    okBtn.addEventListener('click', () => {
-      try { modal.dismiss(); } catch { /* */ }
+    const key = [...missing].sort().join(',');
+    if (key === (current?.key ?? shownKey)) return;
+    closeCurrent();
+    let closed = false;
+    const close = openOwnedModal({
+      ctx, log, name: 'permissions-modal',
+      options: { title: 'LumiRealm: missing permissions', width: 520 },
+      label: 'LumiRealm: missing permissions',
+      failure: `LumiRealm is missing permissions: ${missing.join(', ')}. Grant them in the Extensions panel.`,
+      build(dismiss) {
+        const ok = button('Got it', dismiss, { variant: 'primary' });
+        return {
+          content: dialogContent([
+            el('p', 'lr-dialog-lead', missing.length === 1
+              ? 'LumiRealm needs one permission that hasn\'t been granted.'
+              : `LumiRealm needs ${missing.length} permissions that haven't been granted.`),
+            el('ul', 'lr-list lr-dialog-permissions', ...missing.map(permission =>
+              el('li', '', el('strong', '', permission), purposes[permission] ? `: ${purposes[permission]}` : null))),
+            notice(el('span', '', 'Grant them, then toggle LumiRealm ', el('strong', '', 'off and back on'), ' in the Extensions panel.'), { tone: 'warn' }),
+          ], [ok]),
+          focus: ok,
+        };
+      },
+      onShown() { shownKey = key; },
+      onClosed() { closed = true; if (current?.key === key) current = null; },
     });
-    actions.appendChild(okBtn);
-    root.appendChild(actions);
-
-    modal.onDismiss(() => {
-      if (current === modal) current = null;
-    });
-
-    queueMicrotask(() => { try { okBtn.focus(); } catch { /* */ } });
+    if (!closed) current = { key, close };
   }
 
   return {
-    handleBackendMessage(msg: BackendToFrontend): void {
-      if (msg.type === 'notify_missing_permissions') show(msg);
-    },
-    destroy(): void {
-      if (current) {
-        try { current.dismiss(); } catch { /* */ }
-        current = null;
-      }
-    },
+    handleBackendMessage(msg) { if (msg.type === 'notify_missing_permissions') show(msg); },
+    destroy: closeCurrent,
   };
 }

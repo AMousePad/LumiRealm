@@ -1,0 +1,32 @@
+.lr-library-errors:empty { display: none; }
+.lr-library-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.lr-library-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.lr-library-attach { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.lr-library-attach > .lr-field { flex: 1; }
+.lr-library-attach > .lr-button { flex: none; }
+.lr-chip > .lr-icon-button.lr-busy::before { width: 11px; height: 11px; }
+
+.lr-library-description { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.lr-library-description > div { display: grid; gap: 8px; min-width: 0; }
+.lr-library-description :is(h1, h2, h3, h4, h5, h6) { margin: 0; font-size: 13px; font-weight: 600; }
+.lr-library-description :is(ul, ol) { margin: 0; padding-left: 20px; list-style: revert; }
+.lr-library-description :is(img, video) { max-width: 100%; height: auto; border-radius: 9px; }
+.lr-library-description a { color: var(--lr-accent); text-decoration: underline; text-underline-offset: 2px; }
+.lr-library-description pre { margin: 0; max-width: 100%; overflow-x: auto; font: 11px/1.6 var(--lr-mono); }
+.lr-library-description table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 11px; }
+.lr-library-description :is(th, td) { padding: 5px 9px; border: 1px solid var(--lr-line); text-align: left; }
+.lr-library-description blockquote { margin: 0; padding-left: 10px; border-left: 2px solid var(--lr-line); color: var(--lr-muted); }
+.lr-library-description summary { display: list-item; list-style: disclosure-closed inside; }
+.lr-library-description [open] > summary { list-style-type: disclosure-open; }
+.lr-library-file { overflow-wrap: anywhere; }
+
+.lr-library-import-head { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.lr-library-import-head > .lr-icon { width: 20px; height: 20px; color: var(--lr-accent); }
+.lr-library-import-head > .lr-group-head { flex: 1; min-width: 0; gap: 1px; }
+.lr-library-import-head > .lr-button { flex: none; }
+.lr-library-status { overflow-wrap: anywhere; }
+/* An empty status stays in the layout so screen readers hear its first text. */
+.lr-group > .lr-library-status:empty { margin-top: -12px; }
+.lr-library-count:empty { margin-left: -8px; }
+.lr-library-status[data-tone=good] { color: var(--lr-good-text); }
+.lr-library-status[data-tone=bad] { color: var(--lr-bad-text); }

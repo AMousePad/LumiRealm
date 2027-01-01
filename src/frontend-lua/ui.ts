@@ -1,5 +1,7 @@
 import type { SpindleFrontendContext, SpindleModalHandle } from 'lumiverse-spindle-types';
 import type { HostApi } from '../interpreter/host.js';
+import { button, el } from '../ui/kit/elements.js';
+import { dialogContent, optionList } from '../ui/owned-modal.js';
 import { FrontendLuaUnavailableError } from './protocol.js';
 
 type AlertMode = 'alert' | 'input' | 'select' | 'confirm';
@@ -41,34 +43,24 @@ export function createFrontendLuaUi(ctx: SpindleFrontendContext) {
       if (current?.mode === 'alert') current.resolve('');
       current = waiter;
       value = null;
-      modal.root.replaceChildren();
-      modal.root.classList.remove('lr-pick-modal', 'lr-alert-modal');
-      modal.root.classList.add(mode === 'select' ? 'lr-pick-modal' : 'lr-alert-modal');
-      const description = document.createElement('p');
-      description.className = 'lr-alert-message';
-      description.textContent = message;
-      modal.root.appendChild(description);
+      const choose = (index: number) => {
+        if (current !== waiter) return;
+        value = mode === 'select' ? String(index) : mode === 'input' ? field!.value : mode === 'confirm' ? (index === 0 ? 'yes' : 'no') : '';
+        modal!.dismiss();
+      };
       let field: HTMLInputElement | undefined;
       if (input !== undefined) {
-        field = document.createElement('input');
+        field = el('input', 'lr-input');
         field.value = input;
-        modal.root.appendChild(field);
+        field.setAttribute('aria-label', message || title || 'Answer');
       }
-      const actions = document.createElement('div');
-      actions.className = mode === 'select' ? 'lr-pick-list' : 'lr-alert-actions';
-      modal.root.appendChild(actions);
-      for (const [index, choice] of choices.entries()) {
-        const button = document.createElement('button');
-        button.className = mode === 'select' ? 'lr-pick-option' : 'lr-alert-ok';
-        button.type = 'button';
-        button.textContent = choice;
-        button.addEventListener('click', () => {
-          if (current !== waiter) return;
-          value = mode === 'select' ? String(index) : mode === 'input' ? field!.value : mode === 'confirm' ? (index === 0 ? 'yes' : 'no') : '';
-          modal!.dismiss();
-        });
-        actions.appendChild(button);
-      }
+      const body = [message ? el('p', 'lr-dialog-message', message) : null, field, mode === 'select' ? optionList(choices, choose) : null];
+      const actions = mode === 'select' ? [] : choices.map((choice, index) =>
+        button(choice, () => choose(index), index === 0 ? { variant: 'primary' } : {}));
+      const content = dialogContent(body, actions);
+      content.setAttribute('role', 'dialog');
+      content.setAttribute('aria-label', title || 'Message from this card');
+      modal.root.replaceChildren(content);
       field?.focus();
       if (mode !== 'alert') void (async () => {
         // Match waitAlert polling so a synchronous replacement after dismissal remains pending.

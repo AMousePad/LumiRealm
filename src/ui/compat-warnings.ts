@@ -1,3 +1,5 @@
+import { notice } from './kit/elements.js';
+
 const FONT_SCALE_VAR = '--lumiverse-font-scale';
 
 export function isGeckoBrowser(userAgent: string): boolean {
@@ -17,33 +19,25 @@ export function compatWarnings(fontScale: string, userAgent: string): string[] {
   return warnings;
 }
 
-export function mountCompatWarnings(parent: HTMLElement, before: Node | null): () => void {
-  const list = document.createElement('div');
-  list.className = 'lr-compat-warnings';
-  list.setAttribute('role', 'status');
-  parent.insertBefore(list, before);
-  let shown = '';
+export function mountCompatWarnings(parent: HTMLElement): () => void {
+  let shown: HTMLElement[] = [];
+  let key = '';
   const refresh = (): void => {
     const fontScale = getComputedStyle(document.documentElement).getPropertyValue(FONT_SCALE_VAR);
     const warnings = compatWarnings(fontScale, navigator.userAgent);
     const next = warnings.join('\n');
-    if (next === shown) return;
-    shown = next;
-    list.replaceChildren(...warnings.map((text) => {
-      const item = document.createElement('div');
-      item.className = 'lr-compat-warning';
-      item.textContent = text;
-      return item;
-    }));
-    list.hidden = warnings.length === 0;
+    if (next === key) return;
+    key = next;
+    for (const node of shown) node.remove();
+    shown = warnings.map(text => notice(text, { tone: 'warn' }));
+    parent.prepend(...shown);
   };
-  list.hidden = true;
   refresh();
   // The host writes theme variables as inline styles on the root element.
   const observer = new MutationObserver(refresh);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
   return () => {
     observer.disconnect();
-    list.remove();
+    for (const node of shown) node.remove();
   };
 }
