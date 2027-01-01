@@ -38,6 +38,8 @@ function call(
     global?: Record<string, string>;
     local?: Record<string, string>;
     promptVariables?: Record<string, unknown>;
+    promptVariableDefaults?: Record<string, unknown>;
+    presetId?: string;
     userId?: string;
     chatId?: string;
     chat?: { id: string };
@@ -54,6 +56,8 @@ function call(
       extra: {
         ...(env.userId !== undefined ? { userId: env.userId } : {}),
         ...(env.promptVariables !== undefined ? { promptVariables: env.promptVariables } : {}),
+        ...(env.promptVariableDefaults ? { promptVariableDefaults: env.promptVariableDefaults } : {}),
+        ...(env.presetId ? { presetId: env.presetId } : {}),
       },
     },
   })) as Promise<string>;
@@ -172,6 +176,19 @@ test('the no-userId path keeps reading the snapshot as before', async () => {
   const { handlers } = install({ user: { toggle_x: '0' } });
   expect(await call(handlers, 'risuglobalvar', 'toggle_x', { promptVariables: { toggle_x: 1 } })).toBe('1');
   expect(await call(handlers, 'risuglobalvar', 'toggle_missing', { promptVariables: { toggle_x: 1 } })).toBe('null');
+});
+
+test('a preset edit applies until another preset is used in this chat', async () => {
+  const { handlers } = install({ user: { toggle_x: '0' } });
+  const env = { chatId: 'chat', userId: 'user' };
+  recordPresetToggleValues('chat', 'user', 'a', { toggle_x: 1, toggle_y: 1 }, { toggle_x: 0, toggle_y: 0 });
+  const read = (extra: Record<string, unknown>, key = 'toggle_x') =>
+    call(handlers, 'risuglobalvar', key, { ...env, ...extra });
+  expect(await read({ presetId: 'b', promptVariables: { toggle_x: 0 }, promptVariableDefaults: { toggle_x: 0 } })).toBe('0');
+  expect(await read({ presetId: 'b' }, 'toggle_y')).toBe('null');
+  expect(await read({})).toBe('1');
+  expect(await read({ presetId: 'b', promptVariables: { toggle_x: 1 }, promptVariableDefaults: { toggle_x: 0 } })).toBe('1');
+  expect(await read({ presetId: 'a' })).toBe('1');
 });
 
 test('the snapshot on env.extra wins over the recorded chat snapshot', async () => {

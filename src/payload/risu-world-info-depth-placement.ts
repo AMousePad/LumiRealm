@@ -1,11 +1,13 @@
 import type {
   WorldInfoInterceptorEntryDTO,
   WorldInfoInterceptorPlacementDTO,
-  WorldInfoInterceptorRoleDTO,
 } from 'lumiverse-spindle-types';
 
 import { convertCharacterBook } from '../core/charx/module.js';
-import { mapLoreBook } from '../core/mappers/lorebook.js';
+import type { LumiWorldBookEntry } from '../core/lumiverse/types.js';
+import { releasedLoreRows } from '../core/mappers/released-lorebook.js';
+import { readLoreDecorators } from '../core/mappers/lorebook-decorators.js';
+import { mapLoreBook, withLegacyProbability } from '../core/mappers/lorebook.js';
 import {
   LEGACY_ENTRY_HASH_FIELDS_V1,
   computeEntrySourceHash,
@@ -23,9 +25,32 @@ interface RuntimeModuleIdentity {
   readonly aliases: ReadonlySet<string>;
 }
 
+export type RisuPresetPlacement = {
+  readonly type: 'preset_block';
+  readonly marker: 'char_description' | 'world_info_before' | 'postEverything';
+  readonly side: 'before' | 'after';
+  readonly prepend?: true;
+  readonly last?: true;
+  readonly shared?: true;
+};
+
+export function descriptionPlacement(side: 'before' | 'after'): RisuPresetPlacement {
+  return { type: 'preset_block', marker: 'char_description', side, ...(side === 'before' ? { prepend: true } : {}) };
+}
+
+export function postEverythingPlacement(role: unknown): RisuPresetPlacement {
+  return {
+    type: 'preset_block', marker: 'postEverything', side: 'before', shared: true,
+    ...(role === 'assistant' ? { last: true } : {}),
+  };
+}
+
+type Placement = WorldInfoInterceptorPlacementDTO | RisuPresetPlacement;
+
 interface RuntimeSourceRow {
-  readonly placement: WorldInfoInterceptorPlacementDTO;
+  readonly placement: Placement | null;
   readonly sourceHashes: ReadonlySet<string>;
+  readonly legacyProjection?: LumiWorldBookEntry;
 }
 
 interface RuntimeSourcePlan {
@@ -71,148 +96,39 @@ function moduleIdOf(entry: WorldInfoInterceptorEntryDTO): string | null {
 function matchesRuntimeSource(
   entry: WorldInfoInterceptorEntryDTO,
   sourceRow: RuntimeSourceRow,
+  ownsPreset: boolean,
 ): boolean {
   const stored = entry.extensions['_risu_source_hash'];
   if (typeof stored !== 'string') return false;
   if (!sourceRow.sourceHashes.has(stored)) return false;
   const source = entry as unknown as Record<string, unknown>;
-  return stored === computeEntrySourceHash(source) ||
-    stored === computeEntrySourceHashWithFields(
-      source,
-      LEGACY_ENTRY_HASH_FIELDS_V1,
-    );
+  if (stored === computeEntrySourceHash(source) ||
+      stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1)) return true;
+  // Older hosts omitted exclude_greeting on insert, after the importer stamped it as true.
+  return ownsPreset && source['exclude_greeting'] === false &&
+    stored === computeEntrySourceHash({ ...source, exclude_greeting: true });
 }
 
 function migrateLegacyLoreContent(lore: LoreBook): string {
   const version = lore.bookVersion ?? 1;
   if (version >= 2) return lore.content;
-  let content = lore.content;
-  if (lore.activationPercent) {
-    content = `@@probability ${String(lore.activationPercent)}\n${content}`;
-  }
-  return content
+  return withLegacyProbability(lore)
     .replace(/@@@?end/g, '@@depth 0')
     .replace(/\<(char|bot)\>/g, '{{char}}')
     .replace(/\<(user)\>/g, '{{user}}');
 }
 
-type DecoratorHook = (
-  name: string,
-  args: readonly string[],
-) => false | void;
-
-function parseRisuDecorators(data: string, hook: DecoratorHook): void {
-  const lines = data.trim().split('\n');
-  let suspended = false;
-  for (let index = 0; index < lines.length; index++) {
-    let line = (lines[index] ?? '').trim();
-    if (line === '@@@end') line = '@@end';
-    if (!line.startsWith('@@')) return;
-    if (line.startsWith('@@@') && !suspended) continue;
-    let spaceIndex = line.indexOf(' ');
-    if (spaceIndex === -1) spaceIndex = line.length;
-    const name = line.slice(
-      line.startsWith('@@@') ? 3 : 2,
-      spaceIndex,
-    );
-    const args = line
-      .slice(spaceIndex)
-      .split(',')
-      .map((arg) => arg.trim())
-      .filter((arg) => arg !== '');
-    suspended = name !== '' ? hook(name, args) === false : false;
-  }
-}
-
-// Port of Risu's lorebook placement callback. Its return value controls whether an @@@ fallback runs.
 export function resolveRisuChatDepthPlacement(
   content: string,
-): WorldInfoInterceptorPlacementDTO | null {
-  let position = '';
-  let depth = 0;
-  let role: WorldInfoInterceptorRoleDTO = 'system';
+  includePresetBlocks = false,
+): Placement | null {
+  const { position, depth, role } = readLoreDecorators(content);
 
-  parseRisuDecorators(content, (name, args) => {
-    switch (name) {
-      case 'end':
-        position = 'depth';
-        depth = 0;
-        return;
-      case 'activate_only_after':
-      case 'activate_only_every':
-      case 'is_greeting':
-        return Number.isNaN(parseInt(args[0] as string)) ? false : undefined;
-      case 'keep_activate_after_match':
-      case 'dont_activate_after_match':
-      case 'instruct_depth':
-      case 'reverse_instruct_depth':
-      case 'instruct_scan_depth':
-      case 'is_user_icon':
-        return false;
-      case 'depth':
-      case 'reverse_depth': {
-        const parsed = parseInt(args[0] as string);
-        if (Number.isNaN(parsed)) return false;
-        depth = parsed;
-        position = name;
-        return;
-      }
-      case 'role':
-        if (
-          args[0] === 'user' ||
-          args[0] === 'assistant' ||
-          args[0] === 'system'
-        ) {
-          role = args[0];
-          return;
-        }
-        return false;
-      case 'position': {
-        const value = args[0];
-        if (
-          value !== undefined &&
-          (
-            value.startsWith('pt_') ||
-            value === 'after_desc' ||
-            value === 'before_desc' ||
-            value === 'personality' ||
-            value === 'scenario'
-          )
-        ) {
-          position = value;
-          return;
-        }
-        return false;
-      }
-      case 'disable_ui_prompt':
-        return args[0] === 'post_history_instructions' ||
-          args[0] === 'system_prompt'
-          ? undefined
-          : false;
-      case 'scan_depth':
-      case 'inject_lore':
-      case 'inject_at':
-      case 'inject_replace':
-      case 'inject_prepend':
-      case 'ignore_on_max_context':
-      case 'additional_keys':
-      case 'exclude_keys':
-      case 'exclude_keys_all':
-      case 'match_full_word':
-      case 'match_partial_word':
-      case 'activate':
-      case 'dont_activate':
-      case 'probability':
-      case 'priority':
-      case 'unrecursive':
-      case 'recursive':
-      case 'no_recursive_search':
-        return;
-      default:
-        return false;
-    }
-  });
-
+  if (includePresetBlocks) {
+    if (position === 'depth' && depth === 0) return postEverythingPlacement(role);
+    if (position === 'before_desc') return descriptionPlacement('before');
+    if (position === 'after_desc' || position === 'personality' || position === 'scenario') return descriptionPlacement('after');
+  }
   if (position === 'depth' && depth > 0 && Number.isFinite(depth)) {
     return {
       type: 'chat_depth',
@@ -242,12 +158,38 @@ export function resolveRisuChatDepthPlacement(
   return null;
 }
 
+function rowHashes(row: Record<string, unknown>): string[] {
+  return [
+    computeEntrySourceHash(row),
+    computeEntrySourceHashWithFields(row, LEGACY_ENTRY_HASH_FIELDS_V1),
+  ];
+}
+
+function releasedHashes(lore: LoreBook, groupName: string): string[] {
+  return releasedLoreRows(lore, groupName).flatMap((row) => rowHashes({ ...row }));
+}
+
+// The direct card importer ignored the options kept in an entry's extensions.
+function directCardLore(lore: LoreBook, original: Readonly<Record<string, unknown>>): LoreBook {
+  return loreBookSchema.parse({
+    key: lore.key, secondkey: lore.secondkey, insertorder: lore.insertorder,
+    id: typeof original['id'] === 'string' ? original['id'] : undefined,
+    content: typeof original['content'] === 'string' ? original['content'] : '',
+    comment: typeof original['comment'] === 'string' ? original['comment'] : lore.comment,
+    mode: original['constant'] === true ? 'constant' : 'normal',
+    alwaysActive: original['constant'] === true, selective: original['selective'] === true,
+    extentions: typeof original['case_sensitive'] === 'boolean' ? { risu_case_sensitive: original['case_sensitive'] } : undefined,
+  });
+}
+
 function buildModuleRows(
   rawRows: readonly unknown[],
   dropEmpty: boolean,
+  originalEntries?: readonly unknown[],
 ): ReadonlyMap<number, RuntimeSourceRow> {
   const loreRows: LoreBook[] = [];
-  for (const raw of rawRows) {
+  const originals: (Record<string, unknown> | undefined)[] = [];
+  for (const [index, raw] of rawRows.entries()) {
     const parsed = loreBookSchema.safeParse(raw);
     if (!parsed.success) continue;
     const lore = parsed.data;
@@ -255,13 +197,12 @@ function buildModuleRows(
       continue;
     }
     loreRows.push(lore);
+    if (originalEntries) originals.push(record(originalEntries[index]) ?? undefined);
   }
 
   const placements = loreRows.map((lore) =>
-    resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore))
+    resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true)
   );
-  if (!placements.some((placement) => placement !== null)) return new Map();
-
   const projected = mapLoreBook(loreRows, {
     worldBookId: 'runtime-source',
     now: () => 0,
@@ -269,18 +210,20 @@ function buildModuleRows(
   });
   const rows = new Map<number, RuntimeSourceRow>();
   for (let index = 0; index < loreRows.length; index++) {
-    const placement = placements[index];
-    if (!placement) continue;
-    const projectedRow = projected[index] as unknown as Record<string, unknown>;
+    const placement = placements[index] ?? null;
+    const row = projected[index]!;
+    const lore = loreRows[index]!;
+    const original = originals[index];
+    const current = new Set(rowHashes({ ...row }));
+    const released = [
+      ...releasedHashes(lore, row.group_name),
+      ...(original ? releasedHashes(directCardLore(lore, original), row.group_name) : []),
+    ].filter((hash) => !current.has(hash));
+    if (!placement && released.length === 0) continue;
     rows.set(index, {
       placement,
-      sourceHashes: new Set([
-        computeEntrySourceHash(projectedRow),
-        computeEntrySourceHashWithFields(
-          projectedRow,
-          LEGACY_ENTRY_HASH_FIELDS_V1,
-        ),
-      ]),
+      sourceHashes: new Set([...current, ...released]),
+      ...(released.length ? { legacyProjection: row } : {}),
     });
   }
   return rows;
@@ -294,7 +237,7 @@ function buildCharacterBookRows(
   const validEntries = rawEntries.filter((entry) => record(entry) !== null);
   return buildModuleRows(
     convertCharacterBook({ entries: validEntries }),
-    false,
+    false, validEntries,
   );
 }
 
@@ -408,13 +351,15 @@ function resolveModuleRows(
   return plan.moduleRows.get(matches[0]!.resolvedId) ?? null;
 }
 
-export function buildRisuWorldInfoChatPlacements(
+export function buildRisuWorldInfoOverrides(
   active: ActiveCard,
   entries: readonly WorldInfoInterceptorEntryDTO[],
   localLore: readonly unknown[] = [],
-): ReadonlyMap<string, WorldInfoInterceptorPlacementDTO> {
+  ownsPreset = false,
+) {
   const plan = sourcePlan(active);
-  const placements = new Map<string, WorldInfoInterceptorPlacementDTO>();
+  const recovered = new Map<string, LumiWorldBookEntry>();
+  const placements = new Map<string, Placement>();
   const localRows = buildModuleRows(localLore, false);
 
   for (const entry of entries) {
@@ -435,10 +380,15 @@ export function buildRisuWorldInfoChatPlacements(
     } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
       sourceRow = plan.baseRows.get(index);
     }
-    if (sourceRow && matchesRuntimeSource(entry, sourceRow)) {
+    if (!sourceRow || !matchesRuntimeSource(entry, sourceRow, ownsPreset)) continue;
+    if (sourceRow.placement && (ownsPreset || sourceRow.placement.type === 'chat_depth')) {
       placements.set(entry.id, sourceRow.placement);
+    }
+    const projection = sourceRow.legacyProjection;
+    if (ownsPreset && projection && entry.extensions['_risu_source_hash'] !== projection.extensions['_risu_source_hash']) {
+      recovered.set(entry.id, projection);
     }
   }
 
-  return placements;
+  return { placements, recovered };
 }

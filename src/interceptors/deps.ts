@@ -39,7 +39,7 @@ export interface CreateLumiInterceptorsDeps {
     chatId: string,
     characterId: string,
     userId: string | undefined,
-    opts?: { cbsContext?: boolean; rmVar?: boolean },
+    opts?: import('../state/chat/readonly-resolver.js').LoreResolutionOptions,
   ) => Promise<readonly string[]>;
   readonly runMessageVarPass: (chatId: string, characterId: string, userId: string) => Promise<void>;
   readonly runBinding: (

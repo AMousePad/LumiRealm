@@ -187,6 +187,8 @@ describe("mapLoreBookEntry — field mapping", () => {
       parseLoreBook({
         ...baseEntry,
         key: "apple",
+        secondkey: "",
+        selective: false,
         content:
           "@@position after_desc\n" +
           "@@role assistant\n" +
@@ -201,6 +203,18 @@ describe("mapLoreBookEntry — field mapping", () => {
     expect(out.key).toEqual(["apple"]);
     expect(out.content).toBe("@@additional_keys cherry, durian\n@@is_greeting 0\nactual entry body here\nsecond line");
     expect(out.extensions["_risu_decorators"]).toBeUndefined();
+
+    const withExistingSecondary = mapLoreBookEntry(
+      parseLoreBook({
+        ...baseEntry,
+        key: "apple",
+        content: "@@additional_keys cherry, durian\nbody",
+      }),
+      "wb", new Map(), fakeNow(), fakeUuid,
+    );
+    expect(withExistingSecondary.key).toEqual(["apple"]);
+    expect(withExistingSecondary.keysecondary).toEqual(["fruit"]);
+    expect(withExistingSecondary.extensions["_risu_additional_keys"]).toEqual([["cherry", "durian"]]);
   });
 
   test("entry with NO decorators leaves content + extensions untouched by decorator pass", () => {

@@ -13,7 +13,8 @@ const bytes = presetBytes([]);
 let receive: (raw: unknown, userId: string, sessionId: string) => Promise<void> = async () => {};
 (globalThis as { spindle?: unknown }).spindle = hostApi({
   host: { lumiverseVersion: '9', capabilities: { 'account-scoped-rpc-pool-v1': 1, 'frontend-session-routing-v1': 1,
-    'runtime-state-v1': 1, 'required-context-handlers-v1': 1, 'required-interceptors-v1': 1 } },
+    'runtime-state-v1': 1, 'required-context-handlers-v1': 1, 'required-interceptors-v1': 1,
+    'owned-preset-evaluation-v1': 2, 'presets-preserve-block-links-v1': 1 } },
   contracts: { runtimeMessageMutations: 1, worldInfoAdditionalEntries: 1 },
   manifest: { version: '1', minimum_lumiverse_version: '1' },
   permissions: { getGranted: async () => [], onChanged: () => {} },

@@ -19,8 +19,8 @@ import { invalidateMacroInterceptorForChat } from '../chat/macro-interceptor-cac
 import type { VariableStateStore } from './variables-state.js';
 import type { ToggleStateStore } from './toggle-state.js';
 import { initializeTogglePreferences, readEffectiveGlobals, writeTogglePreference } from './toggle-preferences.js';
-import { presetToggleValues } from './preset-toggle-values.js';
-import { LOCAL_TOGGLES_KEY, loadLocalToggles, localToggles, pinnedToggleValues, recordLocalToggles, withoutPin, type LocalToggles } from './local-toggles.js';
+import { clearPresetToggleOverride, presetToggleValues } from './preset-toggle-values.js';
+import { LOCAL_TOGGLES_KEY, loadLocalToggles, localToggles, overridingToggleValues, pinnedToggleValues, recordLocalToggles, withoutPin, type LocalToggles } from './local-toggles.js';
 import { runChatMetadataExclusive } from '../chat/chat-metadata-queue.js';
 
 function sanitizeVarMap(raw: unknown): Record<string, string | null> {
@@ -213,7 +213,7 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     }
     const scopes = {
       local: sanitizeVarMap(meta.chat_variables),
-      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), overridingToggleValues(chatId, userId)),
       chat: sanitizeVarMap(undefined),
     };
     const cardSide = active.card.risuPayload.scriptstate_defaults ?? {};
@@ -440,6 +440,7 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
       const chat = (await spindle.chats.get(deps.visibleChatForUser?.(userId) ?? chatId, userId)) as { metadata?: { macro_variables?: { global?: unknown } } } | null;
       // Saved before the pin goes, so a failure cannot leave the chat on an older shared value.
       await writeTogglePreference(userId, storeKey, value, sanitizeVarMap(chat?.metadata?.macro_variables?.global));
+      clearPresetToggleOverride(userId, storeKey);
       shared = true;
       return withoutPin(current, storeKey);
     });

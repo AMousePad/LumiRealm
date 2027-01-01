@@ -162,7 +162,8 @@ describe("lastmessage / lastmessageid (cbs.ts:722, 737)", () => {
     expect(call("lastmessageid", [], ctx)).toBe("1");
   });
   test("empty chat", () => {
-    expect(call("lastmessage")).toBe("");
+    expect(call("lastmessage")).toBe("{{lastmessage}}");
+    expect(registry.get("lastmessage")!.handler(makeMockContext(), [], "Last_Message")).toBe("{{Last_Message}}");
     expect(call("lastmessageid")).toBe("-1");
   });
 });

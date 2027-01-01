@@ -29,6 +29,23 @@ describe('preset regex import failures', () => {
     expect(progress.at(-1)!.phase).toBe('error');
   });
 
+  test('a source write failure rolls back the new preset and any partial archive before adding rules', async () => {
+    const store = makeRegexStore();
+    const removed: string[] = [];
+    const { backend, presetIds, deletedPresetIds, progress } = makePresetBackend(store, {
+      presetSourceStorage: {
+        async setJson() { throw new Error('out of space'); },
+        async getJson() { throw new Error('unexpected read'); },
+        async delete(path, userId) { removed.push(userId + '/' + path); },
+      },
+    });
+    await expect(backend.importAnyFormat(presetBytes(), 'synthetic.risup', USER)).rejects.toThrow(/out of space/);
+    expect(deletedPresetIds).toEqual(presetIds);
+    expect(removed).toEqual([`${USER}/lumirealm/presets/${presetIds[0]}.json`]);
+    expect(store.calls.create).toBe(0);
+    expect(progress.at(-1)!.phase).toBe('error');
+  });
+
   test('a rule the host rejects rolls back the preset and the rules created before it', async () => {
     const store = makeRegexStore({
       beforeCreate: (input) => {

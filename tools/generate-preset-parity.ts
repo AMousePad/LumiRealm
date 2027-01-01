@@ -383,6 +383,7 @@ test('generate tier2 goldens', async () => {
         maxThoughtTagDepth: -1,
         customChainOfThought: false,
         trimStartNewChat: false,
+        ...c.promptSettings,
       },
       promptPreprocess: false,
       descriptionPrefix: '',

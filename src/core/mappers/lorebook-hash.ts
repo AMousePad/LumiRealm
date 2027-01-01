@@ -38,6 +38,7 @@ const SYSTEM_MANAGED_EXTENSION_KEYS: readonly string[] = [
   '_risu_source_hash',
   '_risu_module_id',
   '_risu_array_index',
+  '_risu_description_side',
   '_risu_chat_local',
   '_risu_state_id',
 ];

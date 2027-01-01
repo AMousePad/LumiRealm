@@ -73,8 +73,8 @@ describe("hiddenkey / comment / // (cbs.ts:2111, 2129, 2257)", () => {
   test("comment returns '' in model mode", () => {
     expect(call("comment", ["some comment"])).toBe("");
   });
-  test("// returns ''", () => {
-    expect(call("//", ["ignored comment"])).toBe("");
+  test("doc-only // is not evaluated", () => {
+    expect(registry.get("//")).toBeNull();
   });
 });
 

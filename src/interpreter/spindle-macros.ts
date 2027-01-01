@@ -6,7 +6,7 @@ import { buildEvaluatorContext } from './evaluator/context.js';
 import { getActiveScriptstateDefaults } from './defaults-cache.js';
 import { calcString, parseArray } from '../risu-compat/risu-helpers.js';
 import { collectLegacyGlobals, mergeEffectiveGlobals, readTogglePreferences } from '../state/variables/toggle-preferences.js';
-import { baseToggleValues, toggleDefinitionDefaults } from '../state/variables/preset-toggle-values.js';
+import { recordPresetToggleValues, toggleDefinitionDefaults } from '../state/variables/preset-toggle-values.js';
 import { pinnedToggleValues } from '../state/variables/local-toggles.js';
 import { readChatAuthorsNote } from '../state/chat/authors-note-cache.js';
 import { makeSafeLogger } from '../log/safe-log.js';
@@ -83,18 +83,6 @@ function varRecord(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
-// Preset blocks skip the macro interceptor that records the snapshot, so prefer the one the host resolved for
-// this evaluation.
-function presetToggleLayer(
-  ctx: unknown,
-  promptVariables: Record<string, unknown> | null,
-  userId: string,
-): Record<string, string> {
-  const chatId = readChatId(ctx);
-  if (promptVariables) return { ...toggleDefinitionDefaults(chatId, userId), ...collectLegacyGlobals({ promptVariables }) };
-  return chatId ? baseToggleValues(chatId, userId) : {};
-}
-
 function readChatId(ctx: unknown): string {
   const c = ctx as { chatId?: unknown; env?: { chat?: { id?: unknown } } };
   for (const candidate of [c?.env?.chat?.id, c?.chatId]) {
@@ -114,8 +102,14 @@ async function effectiveGlobals(ctx: unknown, caller: string): Promise<Record<st
   const userId = typeof env?.extra?.['userId'] === 'string' ? (env.extra['userId'] as string) : '';
   if (!userId) return legacy;
   try {
-    const presetToggles = presetToggleLayer(ctx, promptVariables, userId);
-    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles, pinnedToggleValues(readChatId(ctx), userId));
+    const chatId = readChatId(ctx);
+    const presetId = env?.extra?.['presetId'];
+    const snapshot = recordPresetToggleValues(
+      chatId, userId, presetId, promptVariables, env?.extra?.['promptVariableDefaults'], false,
+    );
+    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId),
+      { ...toggleDefinitionDefaults(chatId, userId), ...snapshot?.values },
+      { ...snapshot?.overrides, ...pinnedToggleValues(chatId, userId) });
   } catch (err) {
     log.warn(
       `${caller}: toggle preference read failed, using chat globals: ` +

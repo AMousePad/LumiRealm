@@ -71,20 +71,20 @@ export function collectLegacyGlobals(sources: {
   return out;
 }
 
-// Lowest precedence first: preset variables, chat globals, saved preferences. Preferences also hide older
-// values, so deleting a toggle cannot bring one back.
+// Lowest precedence first: preset variables, chat globals, saved preferences, then preset edits and chat pins.
+// Preferences also hide older values, so deleting a toggle cannot bring one back.
 export function mergeEffectiveGlobals<T extends string | null>(
   legacy: Record<string, T>,
   preferences: Record<string, string> | null,
   presetToggles: Readonly<Record<string, string>> = {},
-  pinned: Readonly<Record<string, string>> = {},
+  overriding: Readonly<Record<string, string>> = {},
 ): Record<string, T | string> {
-  if (preferences === null) return { ...presetToggles, ...legacy, ...pinned };
+  if (preferences === null) return { ...presetToggles, ...legacy, ...overriding };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith('toggle_'))),
     ...preferences,
-    ...pinned,
+    ...overriding,
   };
 }
 
@@ -96,9 +96,9 @@ export async function readEffectiveGlobals<T extends string | null>(
   userId: string,
   legacy: Record<string, T>,
   presetToggles: Readonly<Record<string, string>> = {},
-  pinned: Readonly<Record<string, string>> = {},
+  overriding: Readonly<Record<string, string>> = {},
 ): Promise<Record<string, T | string>> {
-  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles, pinned));
+  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles, overriding));
 }
 
 export async function writeTogglePreference(userId: string, key: string, value: string | null, legacy: Record<string, string | null>): Promise<void> {

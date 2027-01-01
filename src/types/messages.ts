@@ -153,6 +153,13 @@ export type FrontendToBackend =
       height: number;
     }
   | { type: 'active_preset'; presetId: string | null }
+  | { type: 'request_risu_presets' }
+  | {
+      type: 'upgrade_preset_from_upload';
+      presetId: string;
+      uploadId: string;
+      fileName: string;
+    }
   | {
       type: 'request_variables_snapshot';
       chatId: string;
@@ -402,6 +409,13 @@ export type BackendToFrontend =
       characterId: string;
       characterName: string;
     }
+  | {
+      type: 'notify_legacy_preset_needs_upgrade';
+      presetId: string;
+      presetName: string;
+    }
+  /** Presets that an earlier version translated at import, which only their original file can upgrade. */
+  | { type: 'risu_presets_pushed'; legacy: readonly { readonly id: string; readonly name: string }[] }
   | {
       type: 'notify_missing_permissions';
       missing: readonly string[];

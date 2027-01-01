@@ -7,9 +7,13 @@ import { mapLoreBookEntry } from '../../src/core/mappers/lorebook.js';
 import { computeEntrySourceHash } from '../../src/core/mappers/lorebook-hash.js';
 import { loreBookSchema } from '../../src/core/schemas/lorebook.js';
 import {
-  buildRisuWorldInfoChatPlacements,
+  buildRisuWorldInfoOverrides,
   resolveRisuChatDepthPlacement,
 } from '../../src/payload/risu-world-info-depth-placement.js';
+
+function buildRisuWorldInfoChatPlacements(...args: Parameters<typeof buildRisuWorldInfoOverrides>) {
+  return buildRisuWorldInfoOverrides(...args).placements;
+}
 
 describe('Risu world-info depth placement', () => {
   test('ports depth direction, role, and last-decorator behavior', () => {
@@ -30,6 +34,12 @@ describe('Risu world-info depth placement', () => {
       direction: 'from_start',
     });
     expect(resolveRisuChatDepthPlacement('@@depth 0\nbody')).toBeNull();
+    expect(resolveRisuChatDepthPlacement('@@depth 0\nbody', true)).toMatchObject({
+      type: 'preset_block', marker: 'postEverything', side: 'before',
+    });
+    expect(resolveRisuChatDepthPlacement('@@reverse_depth 3\n@@end\n@@role assistant\nbody', true)).toMatchObject({
+      type: 'preset_block', marker: 'postEverything', side: 'before', last: true,
+    });
     expect(resolveRisuChatDepthPlacement(
       '@@reverse_depth -4\nbody',
     )).toEqual({
@@ -161,6 +171,30 @@ describe('Risu world-info depth placement', () => {
       },
     };
     expect(buildRisuWorldInfoChatPlacements(active, [unrelated]).size).toBe(0);
+  });
+
+  test('recovers description placement from archived source for unedited legacy rows only on owned presets', () => {
+    const lore = loreBookSchema.parse({
+      key: '', secondkey: '', insertorder: 1, comment: 'Title', content: '@@position before_desc\nIntro',
+      mode: 'normal', alwaysActive: true, selective: false,
+    });
+    const active = {
+      lumirealm: { source: { module: { lorebook: [lore] } }, user_overrides: {} },
+      card: { risuPayload: { extra: {} } },
+    } as unknown as ActiveCard;
+    const mapped = mapLoreBookEntry(lore, 'book', new Map(), 0, () => 'id');
+    const extensions = { ...mapped.extensions };
+    delete extensions['_risu_description_side'];
+    const entry = { ...mapped, extensions, book_source: 'character' } as unknown as WorldInfoInterceptorEntryDTO;
+    expect(buildRisuWorldInfoChatPlacements(active, [entry]).size).toBe(0);
+    expect(buildRisuWorldInfoChatPlacements(active, [entry], [], true).get('id'))
+      .toEqual({ type: 'preset_block', marker: 'char_description', side: 'before', prepend: true });
+    expect(buildRisuWorldInfoChatPlacements(active, [{ ...entry, content: 'Edited' }], [], true).size).toBe(0);
+    const persisted = { ...entry, exclude_greeting: false };
+    expect(buildRisuWorldInfoChatPlacements(active, [persisted], [], true).get('id'))
+      .toEqual({ type: 'preset_block', marker: 'char_description', side: 'before', prepend: true });
+    expect(buildRisuWorldInfoChatPlacements(active, [{ ...persisted, key: ['user-key'] }], [], true).size).toBe(0);
+    expect(buildRisuWorldInfoChatPlacements(active, [persisted]).size).toBe(0);
   });
 
   test('uses the imported CharacterBook depth fields', () => {

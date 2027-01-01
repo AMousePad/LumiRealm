@@ -93,6 +93,29 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
     onPick: () => void presetFlow.pick(),
   });
 
+  let upgraded = false;
+  let legacyPresets: readonly { readonly id: string; readonly name: string }[] = [];
+  const legacyPreset = createSearchableSelect({
+    items: [], placeholder: 'Select a preset', searchPlaceholder: 'Search presets…', emptyMessage: 'No matching presets', onChange: render,
+  });
+  const upgradeFlow = createUploadFlow({
+    name: 'preset upgrade',
+    accept: ['.risup', '.risupreset', '.json'],
+    serverCancel: false,
+    silence: NO_ANSWER,
+    request(uploadId, fileName) {
+      upgraded = true;
+      return { type: 'upgrade_preset_from_upload', presetId: legacyPreset.getValue()!, uploadId, fileName };
+    },
+  }, { ...flowDeps(() => upgradeBlock), onImportStart: hooks.onModuleImportStart });
+  const upgradeBlock = createImportBlock({
+    icon: 'preset', title: 'Upgrade an older preset', hint: 'For presets imported before 1.0. Needs the original file. Your old version is kept as a copy.',
+    buttonLabel: 'Pick original file', busyLabel: 'Upgrading…',
+    buttonTitle: 'Pick the .risup file this preset was imported from.',
+    options: [selectField('Preset', null, legacyPreset)],
+    onPick: () => { if (legacyPreset.getValue() !== null) void upgradeFlow.pick(); },
+  });
+
   const lorebook = createTextImport('lorebook', { ...deps, setStatus: (text, tone) => lorebookBlock.setStatus(text, tone), characterId: () => null });
   const lorebookBlock = createImportBlock({
     icon: 'book', title: 'Lorebook', hint: '.json or .lorebook. You attach the new world book in Lumiverse.',
@@ -114,7 +137,7 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
     onPick: () => void regex.pick(),
   });
 
-  const root = el('div', 'lr-stack lr-columns', cardBlock.root, moduleBlock.root, presetBlock.root, lorebookBlock.root, regexBlock.root);
+  const root = el('div', 'lr-stack lr-columns', cardBlock.root, moduleBlock.root, presetBlock.root, upgradeBlock.root, lorebookBlock.root, regexBlock.root);
 
   function renderTranslation(): void {
     const usable = !!connections?.length;
@@ -125,6 +148,14 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
     connectionNote.hidden = usable;
     connectionNote.textContent = connectionsError ? `Connections could not be loaded: ${connectionsError}`
       : connections === null ? 'Loading connections…' : 'No connections. Set one up in Lumi to translate labels.';
+  }
+
+  function renderLegacyPresets(): void {
+    const selected = legacyPreset.getValue();
+    legacyPreset.setItems(legacyPresets.map(({ id, name }) => ({ value: id, label: name })));
+    if (!legacyPresets.some(({ id }) => id === selected)) legacyPreset.setValue(legacyPresets[0]?.id ?? null);
+    // The result of the last upgrade stays readable after the list becomes empty.
+    upgradeBlock.root.hidden = legacyPresets.length === 0 && !upgraded;
   }
 
   function renderTargets(): void {
@@ -140,6 +171,8 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
     cardBlock.render(cardFlow.isRunning());
     moduleBlock.render(moduleFlow.isRunning());
     presetBlock.render(presetFlow.isRunning());
+    upgradeBlock.render(upgradeFlow.isRunning());
+    legacyPreset.setDisabled(upgradeFlow.isRunning());
     lorebookBlock.render(lorebook.isRunning());
     regexBlock.render(regex.isRunning());
     renderTargets();
@@ -161,17 +194,19 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
   }
 
   renderTranslation();
+  renderLegacyPresets();
   return {
     root,
     render,
     opened() {
       if (connections === null) ctx.sendToBackend({ type: 'request_connections_list' });
+      ctx.sendToBackend({ type: 'request_risu_presets' });
     },
     onLockChange() {
-      for (const flow of [cardFlow, moduleFlow, presetFlow]) flow.onLockChange();
+      for (const flow of [cardFlow, moduleFlow, presetFlow, upgradeFlow]) flow.onLockChange();
     },
     handleBackendMessage(msg) {
-      for (const flow of [cardFlow, moduleFlow, presetFlow]) flow.handleBackendMessage(msg);
+      for (const flow of [cardFlow, moduleFlow, presetFlow, upgradeFlow]) flow.handleBackendMessage(msg);
       if (msg.type === 'connections_list_pushed') {
         connectionsError = msg.error ?? null;
         if (msg.error) { renderTranslation(); return; }
@@ -179,6 +214,9 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
         connection.setItems(connections.map(item => ({ value: item.id, label: item.name, ...(item.model ? { secondary: item.model } : {}) })));
         if (connection.getValue() === null) connection.setValue((connections.find(item => item.is_default) ?? connections[0])?.id ?? null);
         renderTranslation();
+      } else if (msg.type === 'risu_presets_pushed') {
+        legacyPresets = msg.legacy;
+        renderLegacyPresets();
       } else if (msg.type === 'lorebook_import_result' && msg.characterId === null) {
         lorebook.finish(lorebookResult(msg), msg.ok);
       } else if (msg.type === 'standalone_regex_install') {
@@ -187,7 +225,7 @@ export function mountImports(ctx: LibraryContext, hooks: ImportHooks): ImportsSe
     },
     destroy() {
       abort.abort();
-      for (const part of [cardFlow, moduleFlow, presetFlow, lorebook, regex, connection, target]) part.destroy();
+      for (const part of [cardFlow, moduleFlow, presetFlow, upgradeFlow, lorebook, regex, connection, legacyPreset, target]) part.destroy();
     },
   };
 }

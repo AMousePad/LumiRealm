@@ -53,7 +53,8 @@ register("axmodel", (ctx) => ctx.axModel,
   "Returns the id of the auxiliary/secondary model.");
 
 register("role", (ctx) => {
-  if (ctx.role !== null) return lumiRoleToRisu(ctx.role);
+  if (ctx.promptBlockRole !== undefined) return ctx.promptBlockRole;
+  if (ctx.role !== null) return ctx.role === "system" ? "system" : lumiRoleToRisu(ctx.role);
   if (ctx.cbsContext) return "null";
   // Risu's editprocess never sets the first-message condition, so the greeting resolves "null" here and not
   // "char".

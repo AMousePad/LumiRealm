@@ -10,12 +10,13 @@ import {
   setDecoratorBuffers,
   clearDecoratorBuffers as clearDecoratorBuffer,
 } from '../interpreter/decorator-buffers.js';
-import { buildRisuWorldInfoChatPlacements } from '../payload/risu-world-info-depth-placement.js';
+import { buildRisuWorldInfoOverrides } from '../payload/risu-world-info-depth-placement.js';
 import { withMaybeUser, type CreateLumiInterceptorsDeps } from './deps.js';
+import { interceptOwnedWorldInfo, type OwnedWorldInfoCtx, type OwnedWorldInfoResult } from './owned-world-info.js';
 
 type HostApi = import('lumiverse-spindle-types').SpindleAPI;
 declare const spindle: Omit<HostApi, 'registerWorldInfoInterceptor'> & {
-  registerWorldInfoInterceptor(handler: (ctx: import('lumiverse-spindle-types').WorldInfoInterceptorCtxDTO) => Promise<(import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO & { additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[] }) | void>, priority: number): void;
+  registerWorldInfoInterceptor(handler: (ctx: import('lumiverse-spindle-types').WorldInfoInterceptorCtxDTO) => Promise<(import('lumiverse-spindle-types').WorldInfoInterceptorResultDTO & { additionalEntries?: readonly import('lumiverse-spindle-types').WorldInfoInterceptorEntryDTO[] }) | OwnedWorldInfoResult | void>, priority: number): void;
 };
 
 function cardDisablesRecursiveWorldInfo(active: ActiveCard): boolean {
@@ -32,12 +33,40 @@ function cardDisablesRecursiveWorldInfo(active: ActiveCard): boolean {
   }
   return (characterBook as Record<string, unknown>)['recursive_scanning'] === false;
 }
+
+async function persistSticky(
+  { log }: CreateLumiInterceptorsDeps, chatId: string, userId: string, names: readonly string[], value: '1' | 'true',
+): Promise<void> {
+  await runChatMetadataExclusive(chatId, async () => {
+    const chat = await spindle.chats.get(chatId, userId);
+    const metadata = (chat?.metadata ?? {}) as Record<string, unknown>;
+    const stored = metadata['chat_variables'];
+    const variables: Record<string, unknown> = stored && typeof stored === 'object' ? { ...stored } : {};
+    const changed = names.filter((name) => variables[name] !== value);
+    if (changed.length === 0) return;
+    for (const name of changed) variables[name] = value;
+    expectChatChange(chatId);
+    await spindle.chats.update(chatId, { metadata: { ...metadata, chat_variables: variables } as never }, userId);
+    invalidateRecentFlush(chatId);
+    log.info(`[decorators] sticky_writes chat=${chatId} count=${changed.length}/${names.length} keys=[${changed.slice(0, 3).join(',')}]`);
+  });
+}
+
 export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): void {
   const { log, errMsg, activeCardByChat } = deps;
 
   log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
   spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
-    const isQuery = (ctx as typeof ctx & { purpose?: string }).purpose === 'query';
+    const readOnly = ctx.purpose === 'query' || ('dryRun' in ctx && ctx.dryRun === true);
+    const { ownsPreset, matchedTags } = ctx as OwnedWorldInfoCtx;
+    if (ownsPreset && matchedTags) {
+      if (readOnly) return;
+      if (!ctx.userId || !matchedTags.every((tag) => /^__internal_(ka|da)_/.test(tag))) {
+        throw new Error('Invalid world info activation receipt');
+      }
+      await persistSticky(deps, ctx.chatId, ctx.userId, matchedTags, 'true');
+      return;
+    }
     const active = activeCardByChat.get(ctx.chatId)
       ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
     if (active && ctx.userId && active.ownerUserId !== ctx.userId) return;
@@ -50,6 +79,10 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
           extensions: { ...mapped.extensions, _risu_chat_local: true, _risu_state_id: stateId } };
       }) : [];
     ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
+    if (ownsPreset) {
+      return interceptOwnedWorldInfo(deps, ctx as OwnedWorldInfoCtx, active, additionalEntries, readOnly,
+        (names) => persistSticky(deps, ctx.chatId, ctx.userId!, names, '1'));
+    }
     const hasDecoratorEntries = ctx.entries.some((e) => {
       const stash = e.extensions?.['_risu_decorators'];
       return Array.isArray(stash) && stash.length > 0;
@@ -65,7 +98,7 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
       ? { disableRecursion: true as const }
       : undefined;
     const runtimePlacements = active
-      ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata))
+      ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata)).placements
       : new Map();
     log.info(
       `[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`,
@@ -163,41 +196,16 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
       );
     }
 
-    const stickyUserId = ctx.userId;
-    if (outcome.stickyWrites.length > 0 && stickyUserId) {
+    const userId = ctx.userId;
+    if (!readOnly && outcome.stickyWrites.length > 0 && userId) {
       try {
-        await runChatMetadataExclusive(ctx.chatId, async () => {
-          const chat = await spindle.chats.get(ctx.chatId, stickyUserId);
-          const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
-          const cv = (meta['chat_variables'] && typeof meta['chat_variables'] === 'object'
-            ? { ...(meta['chat_variables'] as Record<string, unknown>) }
-            : {}) as Record<string, unknown>;
-          let changed = 0;
-          for (const w of outcome.stickyWrites) {
-            if (cv[w.varName] === w.value) continue;
-            cv[w.varName] = w.value;
-            changed += 1;
-          }
-          if (changed > 0) {
-            expectChatChange(ctx.chatId);
-            await spindle.chats.update(
-              ctx.chatId,
-              { metadata: { ...meta, chat_variables: cv } as never },
-              stickyUserId,
-            );
-            invalidateRecentFlush(ctx.chatId);
-            log.info(
-              `[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} ` +
-                `keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(',')}${outcome.stickyWrites.length > 3 ? ',…' : ''}]`,
-            );
-          }
-        });
+        await persistSticky(deps, ctx.chatId, userId, outcome.stickyWrites.map((write) => write.varName), '1');
       } catch (err) {
         log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
       }
     }
 
-    if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
+    if (!readOnly && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
       const positionPt: Record<string, string> = {};
       for (const p of outcome.positionPt) positionPt[p.name] = p.content;
       setDecoratorBuffers(ctx.chatId, {
@@ -209,7 +217,7 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
           `injectAt=${outcome.injectAt.length} ` +
           `positionPt=${outcome.positionPt.length}`,
       );
-    } else if (!isQuery) {
+    } else if (!readOnly) {
       // No Tier 3 plans this turn. Drop stale buffer so post-assembly doesn't apply ghosts.
       clearDecoratorBuffer(ctx.chatId);
     }

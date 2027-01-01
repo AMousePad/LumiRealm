@@ -110,9 +110,9 @@ test('owned regex rules resolve macros returned by macros, owned preset text doe
   const sourceOwner = { extensionIdentifier: 'lumirealm' };
   const nested = '{{getglobalvar::outer}}';
   const preset = { sourceOwner, sourceHint: 'prompt_source:preset_block' };
-  expect((await resolve(nested, 'user', preset)).text).toBe('{{getglobalvar::other}}');
+  expect(await resolve(nested, 'user', preset) as unknown).toBe('{{getglobalvar::other}}');
   expect((await resolve(nested, 'user', { sourceOwner })).text).toBe('k');
-  expect((await resolve(nested, 'user', preset)).text).toBe('{{getglobalvar::other}}');
+  expect(await resolve(nested, 'user', preset) as unknown).toBe('{{getglobalvar::other}}');
 
 });
 

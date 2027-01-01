@@ -1,3 +1,4 @@
+
 import type { LumiWorldBookEntry } from "../lumiverse/types.js";
 
 export interface ParsedDecorator {
@@ -8,6 +9,7 @@ export interface ParsedDecorator {
 }
 
 export interface DecoratorParseResult {
+  /** Decorators in source order, before @@@ suspension is resolved. */
   readonly decorators: readonly ParsedDecorator[];
   readonly remainingContent: string;
 }
@@ -64,7 +66,7 @@ const TIER1_DECORATOR_NAMES: ReadonlySet<string> = new Set([
   "end",
 ]);
 
-interface DroppedDecorator {
+export interface DroppedDecorator {
   readonly decorator: ParsedDecorator;
   readonly reason: string;
 }
@@ -82,8 +84,7 @@ interface MutableState {
   role?: string;
   scan_depth?: number | null;
   priority?: number;
-  probability?: number;
-  use_probability?: boolean;
+  probabilities: number[];
   match_whole_words?: boolean;
   prevent_recursion?: boolean;
   exclude_recursion?: boolean;
@@ -92,34 +93,162 @@ interface MutableState {
   reverse_depth_seen: boolean;
 }
 
+export interface DecoratorRecord {
+  readonly name: string;
+  readonly args: readonly string[];
+  readonly isFallback?: boolean;
+  readonly fallback?: boolean;
+}
+
+// The return value of each loadLoreBookV3Prompt handler controls whether the next @@@ runs.
+export function resolveLoreDecorators<T extends DecoratorRecord>(lines: readonly T[]) {
+  let position = "";
+  let depth = 0;
+  let role: "system" | "assistant" | "user" = "system";
+  const active: T[] = [];
+  let suspended = false;
+
+  function visit({ name, args }: T): false | void {
+    switch (name) {
+      case "end":
+        position = "depth";
+        depth = 0;
+        return;
+      case "activate_only_after":
+      case "activate_only_every":
+      case "is_greeting":
+        return Number.isNaN(parseInt(args[0] as string)) ? false : undefined;
+      case "keep_activate_after_match":
+      case "dont_activate_after_match":
+      case "instruct_depth":
+      case "reverse_instruct_depth":
+      case "instruct_scan_depth":
+      case "is_user_icon":
+        return false;
+      case "depth":
+      case "reverse_depth": {
+        const parsed = parseInt(args[0] as string);
+        if (Number.isNaN(parsed)) return false;
+        depth = parsed;
+        position = name;
+        return;
+      }
+      case "role":
+        if (
+          args[0] === "user" ||
+          args[0] === "assistant" ||
+          args[0] === "system"
+        ) {
+          role = args[0];
+          return;
+        }
+        return false;
+      case "position": {
+        const value = args[0];
+        if (
+          value !== undefined &&
+          (
+            value.startsWith("pt_") ||
+            value === "after_desc" ||
+            value === "before_desc" ||
+            value === "personality" ||
+            value === "scenario"
+          )
+        ) {
+          position = value;
+          return;
+        }
+        return false;
+      }
+      case "disable_ui_prompt":
+        return args[0] === "post_history_instructions" ||
+          args[0] === "system_prompt"
+          ? undefined
+          : false;
+      case "scan_depth":
+      case "inject_lore":
+      case "inject_at":
+      case "inject_replace":
+      case "inject_prepend":
+      case "ignore_on_max_context":
+      case "additional_keys":
+      case "exclude_keys":
+      case "exclude_keys_all":
+      case "match_full_word":
+      case "match_partial_word":
+      case "activate":
+      case "dont_activate":
+      case "probability":
+      case "priority":
+      case "unrecursive":
+      case "recursive":
+      case "no_recursive_search":
+        return;
+      default:
+        return false;
+    }
+  }
+
+  for (const line of lines) {
+    if ((line.isFallback || line.fallback) && !suspended) continue;
+    active.push(line);
+    suspended = visit(line) === false;
+  }
+  return { position, depth, role, active };
+}
+
+export function readLoreDecorators(content: string, stash?: unknown) {
+  if (Array.isArray(stash) && stash.length > 0) {
+    const lines: DecoratorRecord[] = [];
+    for (const d of stash) {
+      if (!d || typeof d.name !== "string") continue;
+      const args = Array.isArray(d.args) ? d.args.filter((a: unknown) => typeof a === "string") : [];
+      lines.push({ name: d.name, args, fallback: d.fallback === true || d.isFallback === true });
+    }
+    return { ...resolveLoreDecorators(lines), remainingContent: content };
+  }
+  const { decorators, remainingContent } = content.trimStart().startsWith("@@")
+    ? parseDecorators(content)
+    : { decorators: [], remainingContent: content };
+  return { ...resolveLoreDecorators(decorators), remainingContent };
+}
+
+export function applyInjectMerge(
+  targetContent: string,
+  injectorContent: string,
+  operation: "append" | "prepend" | "replace",
+  param: string,
+): string {
+  switch (operation) {
+    case "append":
+      return `${targetContent} ${injectorContent}`;
+    case "prepend":
+      return `${injectorContent} ${targetContent}`;
+    case "replace":
+      return targetContent.replace(param, injectorContent);
+  }
+}
+
 export function applyDecoratorsToEntry(
-  entry: Pick<LumiWorldBookEntry, "key" | "extensions">,
+  entry: Pick<LumiWorldBookEntry, "key" | "extensions"> ,
   decorators: readonly ParsedDecorator[],
 ): ApplyDecoratorsResult {
   const state: MutableState = {
+    probabilities: [],
     reverse_depth_seen: false,
   };
   const applied: ParsedDecorator[] = [];
   const stashed: ParsedDecorator[] = [];
   const dropped: DroppedDecorator[] = [];
 
-  let suspended = false;
-
-  for (const dec of decorators) {
-    if (dec.isFallback && !suspended) {
-      continue;
-    }
-    suspended = false;
-
+  for (const dec of resolveLoreDecorators(decorators).active) {
     const outcome = applyOne(dec, state);
     if (outcome.kind === "applied") {
       applied.push(dec);
     } else if (outcome.kind === "stashed") {
       stashed.push(dec);
-      suspended = suspendsInRisu(dec);
     } else {
       dropped.push({ decorator: dec, reason: outcome.reason });
-      suspended = true;
     }
   }
 
@@ -129,8 +258,8 @@ export function applyDecoratorsToEntry(
   if (state.role !== undefined) patch.role = state.role;
   if (state.scan_depth !== undefined) patch.scan_depth = state.scan_depth;
   if (state.priority !== undefined) patch.priority = state.priority;
-  if (state.probability !== undefined) {
-    patch.probability = state.probability;
+  if (state.probabilities.length) {
+    patch.probability = state.probabilities[state.probabilities.length - 1]!;
     patch.use_probability = true;
   }
   if (state.match_whole_words !== undefined) patch.match_whole_words = state.match_whole_words;
@@ -139,38 +268,35 @@ export function applyDecoratorsToEntry(
   if (state.constant !== undefined) patch.constant = state.constant;
   if (state.disabled !== undefined) patch.disabled = state.disabled;
 
-  if (state.reverse_depth_seen) {
-    const ext = { ...entry.extensions };
-    ext["_risu_reverse_depth_note"] =
-      "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
-    patch.extensions = ext;
+  let extOut: Record<string, unknown> | null = null;
+  const ensureExt = (): Record<string, unknown> => {
+    if (!extOut) extOut = { ...entry.extensions };
+    return extOut;
+  };
+
+  if (state.probabilities.length > 1) ensureExt()["_risu_prior_probabilities"] = state.probabilities.slice(0, -1);
+  // A stored false alone cannot distinguish an explicit override from the card default.
+  if (state.match_whole_words === false) ensureExt()["_risu_match_partial_word"] = true;
+  if (state.prevent_recursion === false) ensureExt()["_risu_recursive"] = true;
+  if (state.constant === true) ensureExt()["_risu_force_activate"] = true;
+
+  // Position 0 alone cannot distinguish before_desc from ordinary lore.
+  if (state.position === 0 || state.position === 1) {
+    ensureExt()["_risu_description_side"] = state.position === 0 ? "before" : "after";
+  }
+
+  if (state.position === 4) {
+    ensureExt()["_risu_depth_direction"] = state.reverse_depth_seen ? "from_end" : "from_start";
+    if (state.reverse_depth_seen) ensureExt()["_risu_reverse_depth_note"] = "reverse_depth counts from the end of chat history.";
+  }
+
+  if (extOut) {
+    patch.extensions = extOut;
   }
 
   return { patch, applied, stashed, dropped };
 }
 
-
-const SUSPENDING_DECORATORS: ReadonlySet<string> = new Set([
-  "keep_activate_after_match",
-  "dont_activate_after_match",
-  "instruct_depth",
-  "reverse_instruct_depth",
-  "instruct_scan_depth",
-  "is_user_icon",
-]);
-
-function suspendsInRisu({ name, args }: ParsedDecorator): boolean {
-  switch (name) {
-    case "is_greeting":
-    case "activate_only_after":
-    case "activate_only_every":
-      return Number.isNaN(parseInt(args[0] ?? "", 10));
-    case "disable_ui_prompt":
-      return args[0] !== "post_history_instructions" && args[0] !== "system_prompt";
-    default:
-      return SUSPENDING_DECORATORS.has(name);
-  }
-}
 
 type ApplyOutcome =
   | { kind: "applied" }
@@ -203,6 +329,7 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
       if (Number.isNaN(n)) return { kind: "dropped", reason: `depth NaN: ${intArg}` };
       state.position = 4;
       state.depth = n;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     case "reverse_depth": {
@@ -246,10 +373,9 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
     case "probability": {
       const intArg = args[0];
       if (intArg === undefined) return { kind: "dropped", reason: "missing probability arg" };
-      const n = parseInt(intArg, 10);
+      const n = parseInt(intArg);
       if (Number.isNaN(n)) return { kind: "dropped", reason: `probability NaN: ${intArg}` };
-      state.probability = n;
-      state.use_probability = true;
+      state.probabilities.push(Math.max(0, Math.min(100, n)));
       return { kind: "applied" };
     }
     case "match_full_word": {
@@ -274,15 +400,19 @@ function applyOne(dec: ParsedDecorator, state: MutableState): ApplyOutcome {
     }
     case "activate": {
       state.constant = true;
+      delete state.disabled;
       return { kind: "applied" };
     }
     case "dont_activate": {
       state.disabled = true;
+      delete state.constant;
       return { kind: "applied" };
     }
     case "end": {
+      // Risu sends forward depth zero to postEverything, even after @@reverse_depth.
       state.position = 4;
       state.depth = 0;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     default: {

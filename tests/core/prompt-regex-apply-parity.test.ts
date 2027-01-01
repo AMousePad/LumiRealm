@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { applyPromptRegexToArray } from "../../src/interceptors/prompt-regex-apply.js";
+import { applyPromptRegexToArray, listLivePromptRegexScripts } from "../../src/interceptors/prompt-regex-apply.js";
 import type { RegexCoreScript } from "../../src/core/regex/regex-core.js";
 import type { LlmMessage } from "../../src/adapters/spindle-extras.js";
 import type { PrebuiltPipelineInput } from "../../src/interceptors/prompt-regex-apply.js";
@@ -30,6 +30,33 @@ const PREBUILT = {} as unknown as PrebuiltPipelineInput;
 function msg(role: LlmMessage["role"], content: string): LlmMessage {
   return { role, content };
 }
+
+test("processScriptFull runs a per-chat preset before character and chat rules", async () => {
+  const env = globalThis as Record<string, unknown>;
+  const previous = env.spindle;
+  const row = (scope: string, from: string, to: string, sort_order: number, created_at = 1) => ({
+    ...editprocess({ find_regex: from, replace_string: to }), scope, id: from, sort_order, created_at,
+  });
+  env.spindle = { regex_scripts: {
+    getActive: async () => [
+      row("global", "B", "C", 5, 2), row("global", "C", "D", 6),
+      row("character", "D", "E", 0), row("chat", "E", "F", 0),
+    ],
+    list: async () => ({ data: [{
+      ...row("global", "A", "B", 5), disabled: true, preset_id: "chat-preset",
+      metadata: { lumirealm_preset_inactive: true },
+    }] }),
+  } };
+  try {
+    const scripts = await listLivePromptRegexScripts("char", "chat", "user", "chat-preset");
+    const messages = [msg("user", "A")];
+    await applyPromptRegexToArray(messages, PREBUILT, scripts);
+    expect(messages[0]!.content).toBe("F");
+  } finally {
+    if (previous === undefined) delete env.spindle;
+    else env.spindle = previous;
+  }
+});
 
 describe("applyPromptRegexToArray — editinput depth gating (max_depth:0)", () => {
   test("applies only to the trailing user message", async () => {

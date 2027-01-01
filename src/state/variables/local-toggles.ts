@@ -1,3 +1,5 @@
+import { presetToggleOverrides } from './preset-toggle-values.js';
+
 declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 export const LOCAL_TOGGLES_KEY = 'lumirealm_local_toggles';
@@ -40,6 +42,11 @@ export function withoutPin(toggles: LocalToggles, key: string): LocalToggles {
   if (!Object.hasOwn(toggles.values, key)) return toggles;
   const { [key]: _removed, ...values } = toggles.values;
   return { ...toggles, values };
+}
+
+// A pin belongs to one chat, so it also wins over an edit made in the preset.
+export function overridingToggleValues(chatId: string, userId: string): Record<string, string> {
+  return { ...presetToggleOverrides(chatId, userId), ...pinnedToggleValues(chatId, userId) };
 }
 
 export function pinnedToggleValues(chatId: string, userId: string): Record<string, string> {

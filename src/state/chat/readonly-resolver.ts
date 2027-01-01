@@ -4,8 +4,8 @@ import { readEffectiveGlobals, TogglePreferencesError } from '../variables/toggl
 import { getActiveLorebook } from '../lorebook/lorebook-cache.js';
 import { lumiEntryToRisuLore } from '../lorebook/lorebook-fetch.js';
 import { readLocalLore } from '../../interpreter/runtime/local-lore.js';
-import { baseToggleValues } from '../variables/preset-toggle-values.js';
-import { pinnedToggleValues } from '../variables/local-toggles.js';
+import { baseToggleValues, toggleDefinitionDefaults } from '../variables/preset-toggle-values.js';
+import { overridingToggleValues, pinnedToggleValues } from '../variables/local-toggles.js';
 import type { ActiveCard } from '../../interpreter/dispatch.js';
 import type { StoredRisuCard } from '../../core/payload/types.js';
 import { runPipeline } from '../../interpreter/evaluator/pipeline.js';
@@ -47,6 +47,23 @@ export interface ReadonlyResolverDeps {
   readonly errMsg: (e: unknown) => string;
 }
 
+export interface LoreResolutionOptions {
+  cbsContext?: boolean;
+  rmVar?: boolean;
+  ownedPreset?: {
+    toggles: Readonly<Record<string, string>>;
+    overrides: Readonly<Record<string, string>>;
+    defaults: Readonly<Record<string, string>>;
+    jailbreakToggle?: boolean;
+    userName?: string;
+    charName?: string;
+    personaText?: string;
+    model?: string;
+    authorsNote?: string;
+    frame?: { messages: readonly Message[]; variables: Readonly<Record<string, string>> };
+  };
+}
+
 export interface ReadonlyResolver {
   readonly prepareTriggerContext: (
     chatId: string, characterId: string, userId: string | undefined,
@@ -63,7 +80,7 @@ export interface ReadonlyResolver {
     chatId: string,
     characterId: string,
     userId: string | undefined,
-    opts?: { cbsContext?: boolean; rmVar?: boolean },
+    opts?: LoreResolutionOptions,
   ) => Promise<readonly string[]>;
   readonly resolveInWorker: (
     template: string,
@@ -112,6 +129,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
     userId: string,
     messages: readonly ChatMessage[],
     cbsContext: boolean,
+    ownedPreset?: LoreResolutionOptions['ownedPreset'],
   ): Promise<Omit<BuildEvaluatorCtxInput, 'commit'>> {
     const [chat, character, persona] = await Promise.all([
       spindle.chats.get(chatId, userId),
@@ -133,7 +151,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
     const chatVars = metadata.chat_variables;
 
     const view = buildRisuChatView({ messages });
-    const risuMessages: Message[] = view.messages.map((m) => ({
+    const risuMessages = ownedPreset?.frame?.messages ?? view.messages.map((m): Message => ({
       role: m.role === 'system' ? 'system' : m.role === 'user' ? 'user' : 'assistant',
       content: m.content,
       createdAt: m.createdAt ?? 0,
@@ -159,13 +177,19 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       ...(userId !== undefined ? { userId } : {}),
       characterId,
       ...(cbsContext ? { cbsContext: true, currentMessageIndexOverride: -1 } : {}),
+      ...(ownedPreset ? {
+        presetDefaultVariables: ownedPreset.defaults,
+        system: { model: ownedPreset.model ?? "" },
+        jailbreakToggle: ownedPreset.jailbreakToggle === true,
+        visualize: false,
+      } : {}),
       ...(scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0
         ? { scriptstateDefaults }
         : {}),
       ...(screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {}),
-      userName: persona?.name ?? '',
-      charName: character?.name ?? '',
-      ...(persona?.description ? { personaText: persona.description } : {}),
+      userName: ownedPreset?.userName ?? persona?.name ?? '',
+      charName: ownedPreset?.charName ?? character?.name ?? '',
+      personaText: ownedPreset?.personaText ?? persona?.description ?? '',
       ...(personaImageUrl ? { personaImage: personaImageUrl } : {}),
       character: {
         description: character?.description ?? '',
@@ -175,6 +199,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
         mainPrompt: character?.system_prompt ?? '',
         postHistoryInstructions: character?.post_history_instructions ?? '',
         creatorNotes: character?.creator_notes ?? '',
+        ...(ownedPreset ? { authorsNote: ownedPreset.authorsNote ?? '' } : {}),
         firstMessage: character?.first_mes ?? '',
         alternateGreetings: character?.alternate_greetings ?? [],
         selectedAlternateGreetingIndex: toRisuFirstMessageIndex(
@@ -199,8 +224,11 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       },
       variables: {
         ...(mv.local ? { local: mv.local } : {}),
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
-        ...(chatVars ? { chat: chatVars } : {}),
+        global: await readEffectiveGlobals(userId, mv.global ?? {},
+          ownedPreset ? { ...toggleDefinitionDefaults(chatId, userId), ...ownedPreset.toggles } : baseToggleValues(chatId, userId),
+          ownedPreset ? { ...ownedPreset.overrides, ...pinnedToggleValues(chatId, userId) } : overridingToggleValues(chatId, userId)),
+        ...(ownedPreset?.frame ? { chat: { ...chatVars, ...ownedPreset.frame.variables } }
+          : chatVars ? { chat: chatVars } : {}),
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
       lorebook,
@@ -234,7 +262,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
     chatId: string,
     characterId: string,
     userId: string | undefined,
-    opts?: { cbsContext?: boolean; rmVar?: boolean },
+    opts?: LoreResolutionOptions,
   ): Promise<readonly string[]> {
     if (templates.length === 0) return [];
     if (userId === undefined) {
@@ -253,6 +281,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
         userId,
         messages,
         opts?.cbsContext === true,
+        opts?.ownedPreset,
       );
       const built = Date.now();
       const resolved = templates.map((template) =>
@@ -272,7 +301,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       );
       return resolved;
     } catch (err) {
-      if (err instanceof TogglePreferencesError) throw err;
+      if (opts?.ownedPreset || err instanceof TogglePreferencesError) throw err;
       log.error(
         `resolveReadonlyMany: worker-eval threw chat=${chatId}: ${(err as Error).message}. ` +
           `Returning templates verbatim (no Lumi-native fallback).`,

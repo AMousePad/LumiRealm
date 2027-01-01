@@ -9,7 +9,6 @@ import {
   evaluatePreActivationGates,
   runWorldInfoInterceptor,
   parseInjectPlan,
-  applyInjectMerge,
   readPositionPtName,
   computeInjectAndPositionPlans,
   applyInjectAtToMessages,
@@ -18,6 +17,7 @@ import {
   type InjectAtPlan,
   type ApplyInjectAtMessage,
 } from "../../src/payload/lorebook-decorator-runtime.js";
+import { applyInjectMerge } from "../../src/core/mappers/lorebook-decorators.js";
 import type { WorldInfoEntryView } from "../../src/payload/world-info-entry.js";
 
 function ctx(input: Partial<WorldInfoCtx> = {}): WorldInfoCtx {
@@ -157,8 +157,8 @@ describe("activateOnlyEveryPredicate", () => {
     expect(r.reason).toContain("3%2!=0");
   });
 
-  test("zero or negative every → no-op (keep)", () => {
-    expect(activateOnlyEveryPredicate(["0"], ctx({ messages: [{ role: "user", content: "u" }] })).keep).toBe(true);
+  test("zero never activates, a negative every counts like its absolute value", () => {
+    expect(activateOnlyEveryPredicate(["0"], ctx({ messages: [{ role: "user", content: "u" }] })).keep).toBe(false);
     expect(activateOnlyEveryPredicate(["-1"], ctx({ messages: [{ role: "user", content: "u" }] })).keep).toBe(true);
   });
 });
@@ -736,13 +736,20 @@ describe("readPositionPtName", () => {
     expect(readPositionPtName([{ name: "is_greeting", args: ["0"] }])).toBeNull();
   });
 
-  test("multiple decorators — first pt_* wins", () => {
+  test("loadLoreBookV3Prompt uses the last valid position", () => {
     expect(readPositionPtName([
       { name: "depth", args: ["3"] },
       { name: "position", args: ["pt_FIRST"] },
       { name: "position", args: ["pt_SECOND"] },
-    ])).toBe("FIRST");
+    ])).toBe("SECOND");
   });
+
+  test("a later depth clears pt while an invalid depth leaves it intact", () => {
+    const slot = { name: "position", args: ["pt_here"] };
+    expect(readPositionPtName([slot, { name: "depth", args: ["2"] }])).toBeNull();
+    expect(readPositionPtName([slot, { name: "depth", args: ["bad"] }])).toBe("here");
+  });
+
 });
 
 describe("computeInjectAndPositionPlans — inject_lore (entry-to-entry merge)", () => {

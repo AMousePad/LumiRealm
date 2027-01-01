@@ -8,6 +8,7 @@ import {
 } from "../../src/core/mappers/lorebook-decorators.js";
 import { mapLoreBookEntryWithStats, mapLoreBook } from "../../src/core/mappers/lorebook.js";
 import { loreBookSchema } from "../../src/core/schemas/lorebook.js";
+import { extractCharacterBookEntries } from "../../src/core/pipeline/translate.js";
 import type { LumiWorldBookEntry } from "../../src/core/lumiverse/types.js";
 
 function draftEntry(overrides: Partial<LumiWorldBookEntry> = {}): Pick<LumiWorldBookEntry, "key" | "extensions"> {
@@ -116,6 +117,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@position before_desc → Lumi position=0 (before)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@position before_desc\nbody").decorators);
     expect(r.patch.position).toBe(0);
+    expect(r.patch.extensions?._risu_description_side).toBe("before");
     expect(r.applied).toHaveLength(1);
     expect(r.dropped).toHaveLength(0);
     expect(r.stashed).toHaveLength(0);
@@ -124,6 +126,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@position after_desc → Lumi position=1 (after)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@position after_desc\nbody").decorators);
     expect(r.patch.position).toBe(1);
+    expect(r.patch.extensions?._risu_description_side).toBe("after");
     expect(r.applied).toHaveLength(1);
   });
 
@@ -157,6 +160,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@depth 5\nbody").decorators);
     expect(r.patch.position).toBe(4);
     expect(r.patch.depth).toBe(5);
+    expect(r.patch.extensions?._risu_depth_direction).toBe("from_start");
   });
 
   test("@@depth NaN → DROPPED (Risu: if(NaN) return false)", () => {
@@ -169,6 +173,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@reverse_depth 3\nbody").decorators);
     expect(r.patch.position).toBe(4);
     expect(r.patch.depth).toBe(3);
+    expect(r.patch.extensions?._risu_depth_direction).toBe("from_end");
     expect(typeof r.patch.extensions?._risu_reverse_depth_note).toBe("string");
   });
 
@@ -219,6 +224,16 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.patch.priority).toBe(-1000);
   });
 
+  // ─── @@probability ──────────────────────────────────────────────────
+
+  test("@@activate overrides @@probability in either order", () => {
+    for (const source of ["@@probability 0\n@@activate", "@@activate\n@@probability 0"]) {
+      const r = applyDecoratorsToEntry(draftEntry(), parseDecorators(source + "\nbody").decorators);
+      expect(r.patch.extensions?.["_risu_force_activate"]).toBe(true);
+      expect(r.patch.constant).toBe(true);
+    }
+  });
+
   test("@@probability 50 → probability=50, use_probability=true", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@probability 50\nbody").decorators);
     expect(r.patch.probability).toBe(50);
@@ -260,6 +275,7 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@recursive → prevent_recursion=false", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@recursive\nbody").decorators);
     expect(r.patch.prevent_recursion).toBe(false);
+    expect(r.patch.extensions?.["_risu_recursive"]).toBe(true);
     expect(r.patch.exclude_recursion).toBeUndefined();
   });
 
@@ -288,6 +304,13 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
   test("@@activate → constant=true (Lumi 'always-active' equivalent)", () => {
     const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@activate\nbody").decorators);
     expect(r.patch.constant).toBe(true);
+    expect(r.patch.extensions?.["_risu_force_activate"]).toBe(true);
+  });
+
+  test("loadLoreBookV3Prompt uses the last explicit switch", () => {
+    const apply = (source: string) => applyDecoratorsToEntry(draftEntry(), parseDecorators(source).decorators).patch;
+    expect(apply("@@dont_activate\n@@activate\nbody").disabled).not.toBe(true);
+    expect(apply("@@activate\n@@dont_activate\nbody").disabled).toBe(true);
   });
 
   test("@@dont_activate → disabled=true", () => {
@@ -300,6 +323,12 @@ describe("applyDecoratorsToEntry — Tier 1 mappings", () => {
     expect(r.patch.position).toBe(4);
     expect(r.patch.depth).toBe(0);
     expect(r.applied).toHaveLength(1);
+  });
+
+  test("@@end overrides reverse depth for standalone entries", () => {
+    const r = applyDecoratorsToEntry(draftEntry(), parseDecorators("@@reverse_depth 1\n@@end\nbody").decorators);
+    expect(r.patch.depth).toBe(0);
+    expect(r.patch.extensions?._risu_depth_direction).toBe("from_start");
   });
 
   test("@@@end is rewritten to @@end by parser → same effect", () => {
@@ -325,6 +354,13 @@ describe("applyDecoratorsToEntry — @@@ fallback chain semantics", () => {
     expect(r.dropped).toHaveLength(1);
     expect(r.applied).toHaveLength(1);
     expect(r.patch.position).toBe(0);
+  });
+
+  test("loadLoreBookV3Prompt suspends on invalid gates and sticky decorators", () => {
+    for (const gate of ["is_greeting invalid", "keep_activate_after_match", "instruct_depth 1"]) {
+      const parsed = parseDecorators("@@" + gate + "\n@@@position before_desc\nBody");
+      expect(applyDecoratorsToEntry(draftEntry(), parsed.decorators).patch.position).toBe(0);
+    }
   });
 
   test("suspend chain: @@x bad → @@@y good clears suspend → @@@z skipped", () => {
@@ -492,6 +528,82 @@ describe("mapLoreBookEntryWithStats — Tier 2/3 stays inline in content", () =>
     let n = 0;
     return () => `id-${++n}`;
   })();
+
+  test("CCardLib ignores initial whitespace but ends the command block on an internal blank line", () => {
+    const input = " \r\n\n @@position pt_secret\n@@additional_keys moon\n@@probability 0\nFound";
+    const { entry } = mapLoreBookEntryWithStats(rb(input), "wb", folders, now, uuid);
+    expect(entry).toMatchObject({
+      key: ["x"], keysecondary: [], selective: false, use_probability: true, probability: 0,
+      content: "@@position pt_secret\n@@additional_keys moon\nFound",
+    });
+    const split = "@@probability 100\n\n@@position pt_secret\nFound";
+    expect(mapLoreBookEntryWithStats(rb(split), "wb", folders, now, uuid).entry.content).toBe(split);
+    const plain = " \r\n\n Plain";
+    expect(mapLoreBookEntryWithStats(rb(plain), "wb", folders, now, uuid).entry.content).toBe(plain);
+  });
+
+  test("loadLoreBookV3Prompt retains each active probability gate before the editable last one", () => {
+    const map = (content: string) => mapLoreBookEntryWithStats(rb(content), "wb", folders, now, uuid).entry;
+    const row = map("@@probability 20\n@@@probability 0\n@@probability 60\n@@probability 100\nFound");
+    expect(row.extensions["_risu_prior_probabilities"]).toEqual([20, 60]);
+    expect(row.probability).toBe(100);
+    expect(map("@@probability 20\nFound").extensions).not.toHaveProperty("_risu_prior_probabilities");
+    expect(map("@@unknown\n@@@probability 20\n@@probability 50\nFound")
+      .extensions["_risu_prior_probabilities"]).toEqual([20]);
+    const old = { ...rb("@@probability 100\nFound"), activationPercent: 15 };
+    expect(mapLoreBookEntryWithStats(old, "wb", folders, now, uuid).entry.extensions["_risu_prior_probabilities"])
+      .toEqual([15]);
+  });
+
+  test("updateLorebooks prepends a legacy percentage only to older entries with a nonzero value", () => {
+    const map = (activationPercent: number, bookVersion: number) => mapLoreBookEntryWithStats(
+      { ...rb("Found"), activationPercent, bookVersion }, "wb", folders, now, uuid).entry;
+    expect(map(15, 1)).toMatchObject({ probability: 15, use_probability: true });
+    expect(map(0, 1).use_probability).toBe(false);
+    expect(map(15, 2).use_probability).toBe(false);
+  });
+
+  test("loadLoreBookV3Prompt separates literal and regex keys only at commas", () => {
+    const source = { keys: ["/[.!?;]$/", "/moon/i"], use_regex: true, secondary_keys: ["/day;night/", "/castle/"],
+      selective: true, content: "@@position pt_secret\nFound" };
+    const rows = extractCharacterBookEntries({ entries: [source, { ...source, keys: ["one;two", "three"] }] }, []);
+    const [pattern, literal] = mapLoreBook(rows, { worldBookId: "wb", uuid });
+    expect(pattern).toMatchObject({ key: source.keys, keysecondary: source.secondary_keys, use_regex: true });
+    expect(literal).toMatchObject({ key: ["one;two", "three"], use_regex: false });
+  });
+
+  test("loadLoreBookV3Prompt uses the card constant flag even when the editor mode is stale", () => {
+    const source = { keys: ["dragon"], mode: "constant", constant: false, content: "@@position pt_secret\nFound" };
+    const rows = extractCharacterBookEntries({ entries: [
+      source, { ...source, keys: [] }, { ...source, constant: undefined },
+      { ...source, mode: "normal", constant: true }, { ...source, content: "@@activate\n" + source.content },
+    ] }, []);
+    const entries = mapLoreBook(rows, { worldBookId: "wb", uuid });
+    expect(entries.map(e => e.constant)).toEqual([false, false, false, true, true]);
+    expect(entries[0]?.key).toEqual(["dragon"]);
+    expect(entries[4]?.extensions["_risu_force_activate"]).toBe(true);
+    expect(source.mode).toBe("constant");
+  });
+
+  test("direct card imports run convertCharbook before projecting commands", () => {
+    const source = { id: "card-row", keys: [], constant: true, name: "Event", case_sensitive: false,
+      extensions: { useProbability: true, probability: 20 },
+      content: "@@position pt_secret\n@@probability 100\nFound" };
+    const issues: { path: string; message: string }[] = [];
+    const rows = extractCharacterBookEntries({ entries: [null, source] }, issues);
+    expect(issues).toHaveLength(1);
+    const [row] = mapLoreBook(rows, { worldBookId: "wb", uuid });
+    expect(row).toMatchObject({ uid: "card-row", constant: true, comment: "Event", probability: 100,
+      extensions: { _risu_prior_probabilities: [20] } });
+    expect(source.extensions.useProbability).toBe(true);
+  });
+
+  test("keeps the final depth together with any earlier slot position", () => {
+    const lore = rb("@@position pt_earlier\n@@depth 2\nBody");
+    const { entry } = mapLoreBookEntryWithStats(lore, "wb", folders, now, uuid);
+    expect(entry.position).toBe(4);
+    expect(entry.content).toBe(lore.content);
+  });
 
   test("Tier 1 stripped, Tier 2/3 kept inline", () => {
     const lb = rb("@@unrecursive\n@@is_greeting 0\n@@depth 0\n<body>");

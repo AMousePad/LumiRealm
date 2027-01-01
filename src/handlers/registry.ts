@@ -11,6 +11,7 @@ import { createLogHandlers, type LogHandlerDeps } from './log.js';
 import { createLorebookHandlers, type LorebookHandlerDeps } from './lorebook.js';
 import { createModuleHandlers, type ModuleHandlerDeps } from './module.js';
 import { createOrphanHandlers, type OrphanHandlerDeps } from './orphan.js';
+import { createPresetsHandlers, type PresetsHandlerDeps } from './presets.js';
 import { createRegexHandlers, type RegexHandlerDeps } from './regex.js';
 import { createRepairHandlers, type RepairHandlerDeps } from './repair.js';
 import { createScreenHandlers, type ScreenHandlerDeps } from './screen.js';
@@ -41,7 +42,7 @@ export type HandlerDeps =
   & TranslationsHandlerDeps
   & VariablesHandlerDeps
   & ViewerHandlerDeps
-  & { readonly applyActivePreset: (userId: string, presetId: string | null) => Promise<void> };
+  & PresetsHandlerDeps;
 
 export function createHandlerRegistry(deps: HandlerDeps): HandlerRegistry {
   return {
@@ -58,6 +59,7 @@ export function createHandlerRegistry(deps: HandlerDeps): HandlerRegistry {
     ...createAssetsHandlers(deps),
     ...createViewerHandlers(deps),
     ...createLorebookHandlers(deps),
+    ...createPresetsHandlers(deps),
     ...createRegexHandlers(deps),
     ...createImportTextHandlers(deps),
     ...createScreenHandlers(deps),
@@ -76,9 +78,6 @@ export function createHandlerRegistry(deps: HandlerDeps): HandlerRegistry {
         ok: msg.ok,
         deleted: msg.deleted,
       });
-    },
-    active_preset: async (msg, ctx) => {
-      await deps.applyActivePreset(ctx.userId, msg.presetId);
     },
   };
 }

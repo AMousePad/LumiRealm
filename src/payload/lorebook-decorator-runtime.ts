@@ -1,4 +1,4 @@
-import { applyDecoratorsToEntry } from '../core/mappers/lorebook-decorators.js';
+import { applyDecoratorsToEntry, applyInjectMerge, resolveLoreDecorators } from '../core/mappers/lorebook-decorators.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
 import { createLoreMatcher, type ActivatableEntry, type KeyQuery } from './lorebook-key-match.js';
 import type { WorldInfoEntryView } from './world-info-entry.js';
@@ -18,6 +18,8 @@ export interface WorldInfoCtx {
   readonly chatMetadata: Readonly<Record<string, unknown>>;
   readonly defaultScanDepth?: number | null;
   readonly maxRecursionPasses?: number;
+  /** Risu counts and indexes the greeting even when it has no text, so the host omits it from `messages`. */
+  readonly ownsPreset?: boolean;
 }
 
 const RISU_FALLBACK_SCAN_DEPTH = 4;
@@ -75,7 +77,7 @@ export interface InterceptorOutcome {
   readonly positionPt: readonly PositionPtEntry[];
 }
 
-interface StickyWrite {
+export interface StickyWrite {
   readonly entryId: string;
   readonly varName: string;
   readonly value: '1';
@@ -220,7 +222,7 @@ function getStickyState(
   return v === 'true' || v === '1' || v === true;
 }
 
-function buildScanWindow(
+export function buildScanWindow(
   messages: readonly WorldInfoMessageView[],
   scanDepth?: number | null,
 ): readonly string[] {
@@ -237,7 +239,7 @@ function shortChatSkip(length: number, depth: number): number {
   return start >= 0 ? start : Math.max(0, length + start);
 }
 
-function scanKeysMatch(windowMessages: readonly string[], keys: readonly string[]): boolean {
+export function scanKeysMatch(windowMessages: readonly string[], keys: readonly string[]): boolean {
   const packed = (text: string) => text.toLocaleLowerCase().replace(/ /g, '');
   const wanted = keys.filter((key) => key.trim()).map((key) => packed(key.trim()));
   return wanted.length > 0 && windowMessages.some((message) => {
@@ -246,7 +248,8 @@ function scanKeysMatch(windowMessages: readonly string[], keys: readonly string[
   });
 }
 
-function chatLengthRisuFrame(messages: readonly WorldInfoMessageView[]): number {
+function chatLengthRisuFrame({ messages, ownsPreset }: WorldInfoCtx): number {
+  if (ownsPreset) return messages.filter((message) => !message.is_greeting).length + 1;
   const first = messages[0];
   const firstIsGreeting = first !== undefined
     && (first.is_greeting === true || (first.is_greeting === undefined && first.role !== 'user'));
@@ -262,7 +265,8 @@ export function isGreetingPredicate(
   const want = parseInt(wantRaw, 10);
   if (!Number.isFinite(want)) return { keep: true };
   const greeting = ctx.messages.find((m) => m.is_greeting === true);
-  if (!greeting) {
+  const unreportedIndex = ctx.chatMetadata.activeGreetingIndex;
+  if (!greeting && !ctx.ownsPreset) {
     const first = ctx.messages[0];
     const fallbackIsGreetingTurn =
       ctx.messages.length === 1 && first !== undefined && first.role !== 'user';
@@ -270,7 +274,7 @@ export function isGreetingPredicate(
     if (want === 0) return { keep: true };
     return { keep: false, reason: `is_greeting:swipe_unknown(want=${want})` };
   }
-  const idx = greeting.greeting_index ?? 0;
+  const idx = greeting?.greeting_index ?? (ctx.ownsPreset && typeof unreportedIndex === 'number' ? unreportedIndex : 0);
   if (idx === want) return { keep: true };
   return { keep: false, reason: `is_greeting:greeting_index=${idx}!=${want}` };
 }
@@ -283,7 +287,7 @@ export function activateOnlyAfterPredicate(
   if (minRaw === undefined) return { keep: true };
   const min = parseInt(minRaw, 10);
   if (!Number.isFinite(min)) return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  const len = chatLengthRisuFrame(ctx);
   if (len >= min) return { keep: true };
   return { keep: false, reason: `activate_only_after:${len}<${min}` };
 }
@@ -295,8 +299,8 @@ export function activateOnlyEveryPredicate(
   const everyRaw = args[0];
   if (everyRaw === undefined) return { keep: true };
   const every = parseInt(everyRaw, 10);
-  if (!Number.isFinite(every) || every <= 0) return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  if (!Number.isFinite(every)) return { keep: true };
+  const len = chatLengthRisuFrame(ctx);
   if (len % every === 0) return { keep: true };
   return { keep: false, reason: `activate_only_every:${len}%${every}!=0` };
 }
@@ -333,7 +337,7 @@ export function entryMatchedScanWindow(
   return scanKeysMatch(win, allKeys);
 }
 
-function stickyIdentity(entry: WorldInfoEntryView): string {
+export function stickyIdentity(entry: WorldInfoEntryView): string {
   const sourceId = entry.extensions?._risu_state_id;
   return entry.extensions?._risu_chat_local === true && typeof sourceId === 'string' ? sourceId : entry.id;
 }
@@ -350,6 +354,8 @@ export function evaluatePreActivationGates(
     (dec.name === 'keep_activate_after_match' && getStickyState(ctx.chatMetadata, 'ka', stickyIdentity(entry)))
     || (dec.name === 'dont_activate_after_match' && getStickyState(ctx.chatMetadata, 'da', stickyIdentity(entry)))).at(-1);
   if (latch) {
+    const later = decorators.slice(decorators.indexOf(latch) + 1).filter((dec) => dec.name === 'activate' || dec.name === 'dont_activate').at(-1);
+    if (later) return later.name === 'activate' ? { keep: true, force: true, reason: later.name } : { keep: false, reason: later.name };
     return latch.name === 'keep_activate_after_match'
       ? keepActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry))
       : dontActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry));
@@ -384,9 +390,10 @@ export function evaluatePreActivationGates(
   return { keep: true };
 }
 
-function computeStickyWrites(
+export function computeStickyWrites(
   entry: WorldInfoEntryView,
   ctx: WorldInfoCtx,
+  hostDecidesMatch = false,
 ): readonly StickyWrite[] {
   const decorators = readDecorators(entry);
   if (decorators.length === 0) return [];
@@ -399,7 +406,7 @@ function computeStickyWrites(
   const daSet = wantsDa ? getStickyState(ctx.chatMetadata, 'da', stateId) : true;
   if (kaSet && daSet) return [];
 
-  if (entry.constant !== true && !entryMatchedScanWindow(entry, ctx)) return [];
+  if (!hostDecidesMatch && entry.constant !== true && !entryMatchedScanWindow(entry, ctx)) return [];
 
   const out: StickyWrite[] = [];
   if (wantsKa && !kaSet) {
@@ -453,31 +460,9 @@ export function parseInjectPlan(decorators: readonly DecoratorRecord[]): InjectP
   return { operation, location, param, lore };
 }
 
-export function applyInjectMerge(
-  targetContent: string,
-  injectorContent: string,
-  operation: 'append' | 'prepend' | 'replace',
-  param: string,
-): string {
-  switch (operation) {
-    case 'append':
-      return `${targetContent} ${injectorContent}`;
-    case 'prepend':
-      return `${injectorContent} ${targetContent}`;
-    case 'replace':
-      return targetContent.replace(param, injectorContent);
-  }
-}
-
 export function readPositionPtName(decorators: readonly DecoratorRecord[]): string | null {
-  for (const dec of decorators) {
-    if (dec.name !== 'position') continue;
-    const v = dec.args[0];
-    if (typeof v === 'string' && v.startsWith('pt_')) {
-      return v.slice('pt_'.length);
-    }
-  }
-  return null;
+  const { position } = resolveLoreDecorators(decorators);
+  return position.startsWith('pt_') ? position.slice(3) : null;
 }
 
 export function computeInjectAndPositionPlans(

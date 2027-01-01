@@ -60,6 +60,7 @@ export interface ParityPromptItemInput {
     | 'chat'
     | 'memory'
     | 'postEverything'
+    | 'chatML'
     | 'cache';
   readonly type2?: 'normal' | 'globalNote' | 'main';
   readonly role?: 'system' | 'user' | 'bot' | 'all';
@@ -98,6 +99,7 @@ export interface Tier2ParityInput {
   readonly globalVars?: Readonly<Record<string, string>>;
   readonly templateDefaultVariables?: string;
   readonly postEndInnerFormat?: string;
+  readonly promptSettings?: { readonly sendChatAsSystem?: boolean };
   readonly jailbreakToggle?: boolean;
 }
 
@@ -987,5 +989,40 @@ export const tier2Cases: readonly Tier2ParityInput[] = [
       { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
     ],
     messages: [{ role: 'user', content: 'Start' }],
+  },
+  {
+    id: 'systemize_split',
+    category: 'message-frame',
+    description: 'Systemize the first slice, join the next system block and keep the last turn as a user',
+    risuRef: 'sendChat, systemizeChat, pushPrompts',
+    character: { name: 'Aria', desc: 'Base' },
+    promptSettings: { sendChatAsSystem: true },
+    promptTemplate: [
+      { type: 'plain', type2: 'normal', role: 'system', text: 'Setup' },
+      { type: 'chat', rangeStart: 0, rangeEnd: -1 },
+      { type: 'plain', type2: 'normal', role: 'system', text: 'Between' },
+      { type: 'chat', rangeStart: -1, rangeEnd: 'end', chatAsOriginalOnSystem: true },
+    ],
+    messages: [
+      { role: 'user', content: 'Question' }, { role: 'assistant', content: 'Answer' }, { role: 'user', content: 'Again' },
+    ],
+  },
+  {
+    id: 'chatml_basic',
+    category: 'message-frame',
+    description: 'ChatML carries three roles with explicit, newline and space separators',
+    risuRef: 'sendChat, parseChatML',
+    character: { name: 'Aria', desc: 'Base' },
+    promptTemplate: [
+      {
+        type: 'chatML',
+        text: '<|im_start|>system<|im_sep|> System {{char}}<|im_end|>\n' +
+          '<|im_start|>user\n Hello {{user}}<|im_end|>\n<|im_start|>assistant Reply {{? 2 + 3}}<|im_end|>',
+      },
+      { type: 'chat', rangeStart: 0, rangeEnd: 'end' },
+    ],
+    messages: [
+      { role: 'user', content: 'Question' }, { role: 'assistant', content: 'Answer' }, { role: 'user', content: 'Again' },
+    ],
   },
 ];

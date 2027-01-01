@@ -504,6 +504,8 @@ describe('Preset import via Realm backend', () => {
       log: { info: () => {}, warn: () => {}, error: () => {} },
       importCardFromBytes: async () => {},
       importPreparedCard: async () => {},
+      supportsOwnedPresets: () => true,
+      presetSourceStorage: { delete: async () => {}, getJson: async () => null as never, setJson: async () => {} },
       createPreset: async (input) => {
         createdPresetInput = input;
         return {

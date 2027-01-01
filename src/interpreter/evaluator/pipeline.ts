@@ -1,5 +1,6 @@
 
 import { evaluate } from "./scanner.js";
+import { resolvePositionSlots } from "../../core/preset/position-slots.js";
 import {
   buildEvaluatorContext,
   type BuildEvaluatorCtxInput,
@@ -35,6 +36,7 @@ export function runPipeline(input: RunPipelineInput, opts?: RunPipelineOptions):
     chat: input.chat,
     variables: input.variables,
     ...(input.scriptstateDefaults ? { scriptstateDefaults: input.scriptstateDefaults } : {}),
+    ...(input.presetDefaultVariables ? { presetDefaultVariables: input.presetDefaultVariables } : {}),
     ...(input.system ? { system: input.system } : {}),
     ...(input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {}),
     ...(input.screenHeight !== undefined ? { screenHeight: input.screenHeight } : {}),
@@ -44,6 +46,8 @@ export function runPipeline(input: RunPipelineInput, opts?: RunPipelineOptions):
     ...(input.currentMessageRoleOverride !== undefined
       ? { currentMessageRoleOverride: input.currentMessageRoleOverride }
       : {}),
+    ...(input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {}),
+    ...(input.jailbreakToggle !== undefined ? { jailbreakToggle: input.jailbreakToggle } : {}),
     ...(input.legacyMediaFindings !== undefined
       ? { legacyMediaFindings: input.legacyMediaFindings }
       : {}),
@@ -54,9 +58,14 @@ export function runPipeline(input: RunPipelineInput, opts?: RunPipelineOptions):
     ...(input.visualize !== undefined ? { visualize: input.visualize } : {}),
     ...(input.rmVar ? { rmVar: true } : {}),
     ...(input.runVar ? { runVar: true } : {}),
+    ...(input.localVarSink ? { localVarSink: input.localVarSink } : {}),
     ...(input.suppressVarPersist ? { suppressVarPersist: true } : {}),
     commit,
   });
 
-  return evaluate(input.template, ctx);
+  const prepared = input.positionPt && !input.cbsContext
+    ? resolvePositionSlots(input.template, input.positionPt, 5)
+    : input.template;
+
+  return evaluate(prepared, ctx);
 }

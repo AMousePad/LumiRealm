@@ -134,6 +134,7 @@ test('account handlers isolate failures, recovery and request identity', async (
     registerLumiagentPhoneline(spindle, user, () => { throw new Error('Unexpected storage read'); },
       () => {}, undefined, {}, status => notices.push(user + '/' + status.offline));
   }
+  expect(handlers).toHaveLength(2);
   failure = inherited('characters');
   await expect(Promise.resolve().then(() => handlers[1]!(context))).rejects.toThrow('characters');
   failure = null;

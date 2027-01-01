@@ -10,12 +10,13 @@ import type { InjectAtPlan } from '../payload/lorebook-decorator-runtime.js';
 import { buildBackendPipelineInput, listLivePromptRegexScripts } from './prompt-regex-apply.js';
 import { formatRuleTimings } from '../core/regex/regex-core.js';
 import { applyRisuChatRanges } from './risu-chat-ranges.js';
+import { isOwnedVerbatimPreset } from '../core/preset/owned-metadata.js';
 import type { CreateLumiInterceptorsDeps } from './deps.js';
 
 type HostApi = import('lumiverse-spindle-types').SpindleAPI;
 type InterceptHandler = import('lumiverse-spindle-types').InterceptorHandler;
 declare const spindle: Omit<HostApi, 'registerInterceptor'> & {
-  registerInterceptor(handler: (messages: Parameters<InterceptHandler>[0], context: Parameters<InterceptHandler>[1] & { frontendSessionId?: string }, signal?: AbortSignal) => ReturnType<InterceptHandler>, priority: number, options: { required: boolean }): unknown;
+  registerInterceptor(handler: (messages: Parameters<InterceptHandler>[0], context: Parameters<InterceptHandler>[1] & { frontendSessionId?: string; presetId?: string | null }, signal?: AbortSignal) => ReturnType<InterceptHandler>, priority: number, options: { required: boolean }): unknown;
 };
 
 // Past its time budget the host keeps the original messages, which silently
@@ -71,14 +72,18 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
     return userIdAls.run(userId, async () => {
       let out: LlmMessage[] = messages;
       const stage = createStageTimer();
+      const dryRun = ctx.isDryRun === true || ('dryRun' in ctx && ctx.dryRun === true);
+      const ownsPreset = isOwnedVerbatimPreset({ lumirealm: ctx.presetMetadata });
 
       try {
-        await deps.runMessageVarPass(chatId, active.card.character_id, userId);
+        if (!dryRun) await deps.runMessageVarPass(chatId, active.card.character_id, userId);
       } catch (err) {
         log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
       }
       stage.mark('messageVarPass');
       out = out.map((m) => {
+        // Risu runs variable writes on chat.message, excluding the separate firstMessage and prompt blocks.
+        if (ownsPreset && (!m.__isChatHistory || ('__isHistoryGreeting' in m && m.__isHistoryGreeting === true))) return m;
         if (typeof m.content === 'string') {
           if (!hasSetvarFamily(m.content)) return m;
           return { ...m, content: stripSetvarSpans(m.content, () => '').text };
@@ -96,7 +101,7 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
       if (deps.isPromptRegexAuthoritative(chatId)) {
         try {
           const regexStart = Date.now();
-          const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId);
+          const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId, ctx.presetId);
           if (scripts.length > 0) {
             const listed = Date.now();
             const prebuilt = await buildBackendPipelineInput(
@@ -141,7 +146,8 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
       // Risu slices its chat list after prompt regex and before editRequest triggers see the request.
       out = applyRisuChatRanges(out, ctx.presetMetadata);
 
-      const buffers = readDecoratorBuffers(chatId);
+      // An owned block already applied its selected inject_at entries before its macros ran.
+      const buffers = dryRun || ownsPreset ? undefined : readDecoratorBuffers(chatId);
       if (buffers && buffers.injectAt.length > 0) {
         const character = await spindle.characters
           .get(active.card.character_id, userId)
@@ -210,7 +216,7 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
       }
       stage.mark('injectAt');
 
-      if (active.card.risuPayload.triggers.length > 0) {
+      if (!dryRun && active.card.risuPayload.triggers.length > 0) {
         out = await deps.executeFrontend<LlmMessage[]>(chatId, active.card.character_id,
           { kind: 'intercept', messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
       }

@@ -9,6 +9,9 @@ var definitionDefaults = new Map;
 // src/state/variables/local-toggles.ts
 var chats = new Map;
 
+// src/state/regex/preset-regex-activation.ts
+var chains2 = new Map;
+
 // src/interpreter/evaluator/scoped.ts
 function isTruthy(s) {
   return s === "true" || s === "1";
@@ -593,8 +596,10 @@ register("authornote", (ctx) => recurse(ctx, ctx.character.authorsNote), "Return
 register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
 register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
 register("role", (ctx) => {
+  if (ctx.promptBlockRole !== undefined)
+    return ctx.promptBlockRole;
   if (ctx.role !== null)
-    return lumiRoleToRisu(ctx.role);
+    return ctx.role === "system" ? "system" : lumiRoleToRisu(ctx.role);
   if (ctx.cbsContext)
     return "null";
   if (ctx.promptRegexLiteralVars)
@@ -1174,13 +1179,6 @@ register8("comment", (ctx, a) => {
     return "";
   return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
 }, "Comment macro. Shown only when the parser caller enables visualization.");
-registry.register({
-  name: "//",
-  handler: () => "",
-  description: "Inline comment. Returns empty string.",
-  category: "Risu / Misc",
-  scoped: false
-});
 register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
 register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
 register8("codeblock", (_c, a) => {
@@ -1360,9 +1358,8 @@ register9("previoususerchat", (ctx) => {
   }
   return selectedGreeting(ctx);
 }, "Last user message before the current index; index -1 or no index returns empty.");
-register9("lastmessage", (ctx) => {
-  const last = ctx.messages.last();
-  return last?.content ?? "";
+register9("lastmessage", (ctx, _args, raw) => {
+  return ctx.messages.last()?.content ?? `{{${raw || "lastmessage"}}}`;
 }, "Content of the most recent message, regardless of role.");
 register9("lastmessageid", (ctx) => {
   const n = ctx.messages.count();
@@ -1392,19 +1389,6 @@ register10("cbr", (_c, a, raw) => {
   const n = Math.max(1, Number(a[0] ?? "1"));
   return raw.repeat(n);
 }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
-register10("position", (ctx, args, raw) => {
-  if (ctx.cbsContext) {
-    const source = raw || `position::${args.join("::")}`;
-    return `{{${source}}}`;
-  }
-  const name = args[0];
-  if (typeof name !== "string" || name.length === 0)
-    return "";
-  const map = ctx.positionPt;
-  if (!map)
-    return "";
-  return map[name] ?? "";
-}, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
 register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
 register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
 
@@ -9422,6 +9406,24 @@ function evaluate(template, ctx, opts = {}) {
   return nested[0] + result;
 }
 
+// src/core/preset/position-slots.ts
+var POSITION_MACRO_RE = /\{\{position::(.+?)\}\}/g;
+function resolvePositionSlots(text, positionPt, maxDepth = 5) {
+  if (!text || !text.includes("{{position::"))
+    return text;
+  let current = text;
+  for (let i = 0;i < maxDepth; i++) {
+    let replaced = false;
+    current = current.replace(POSITION_MACRO_RE, (_match, rawName) => {
+      replaced = true;
+      return Object.prototype.hasOwnProperty.call(positionPt, rawName) ? positionPt[rawName] : "";
+    });
+    if (!replaced)
+      break;
+  }
+  return current.replace(POSITION_MACRO_RE, "");
+}
+
 // src/interpreter/current-trigger-id.ts
 var currentTriggerId = null;
 var getCurrentTriggerId = () => currentTriggerId;
@@ -9554,6 +9556,7 @@ function buildEvaluatorContext(input) {
   const envGlobal = variables.global ?? {};
   const envChat = variables.chat ?? {};
   const defaults = input.scriptstateDefaults ?? {};
+  const presetDefaults = input.presetDefaultVariables ?? {};
   const recorder = input.recorder;
   const recordMessagesDep = () => {
     if (recorder)
@@ -9589,9 +9592,16 @@ function buildEvaluatorContext(input) {
       const fromLocal = envLocal[name];
       if (fromLocal != null)
         return fromLocal;
-      const fromDefaults = defaults[name];
-      if (fromDefaults !== undefined)
-        return fromDefaults;
+      if (Object.prototype.hasOwnProperty.call(defaults, name)) {
+        const fromDefaults = defaults[name];
+        if (fromDefaults !== undefined)
+          return fromDefaults;
+      }
+      if (Object.prototype.hasOwnProperty.call(presetDefaults, name)) {
+        const fromPreset = presetDefaults[name];
+        if (fromPreset !== undefined)
+          return fromPreset;
+      }
       return "null";
     },
     set(scope, name, value) {
@@ -9626,7 +9636,7 @@ function buildEvaluatorContext(input) {
       }
       if (scope === "global")
         return Object.prototype.hasOwnProperty.call(envGlobal, name);
-      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name);
+      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name) || Object.prototype.hasOwnProperty.call(presetDefaults, name);
     },
     delete(scope, name) {
       if (!commit)
@@ -9745,12 +9755,13 @@ function buildEvaluatorContext(input) {
     clock,
     triggerId: getCurrentTriggerId(),
     role: input.currentMessageRoleOverride ? normalizeRoleToLumi(input.currentMessageRoleOverride) : null,
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
     aiModel: input.system?.model ?? "",
     axModel: "",
     isFirstMessage: Number(chat.messageCount ?? 0) <= 1,
     currentMessageIndex: input.currentMessageIndexOverride !== undefined ? input.currentMessageIndexOverride : chat.lastMessageId != null ? Math.max(-1, chat.lastMessageId - 1) : null,
     lorebook,
-    jailbreakToggle: false,
+    jailbreakToggle: input.jailbreakToggle === true,
     maxContext: Number(input.system?.maxContext ?? 0),
     language: RISU_LANGUAGE,
     appVersion: RISU_APP_VERSION,
@@ -9828,11 +9839,14 @@ function runPipeline(input, opts) {
     chat: input.chat,
     variables: input.variables,
     ...input.scriptstateDefaults ? { scriptstateDefaults: input.scriptstateDefaults } : {},
+    ...input.presetDefaultVariables ? { presetDefaultVariables: input.presetDefaultVariables } : {},
     ...input.system ? { system: input.system } : {},
     ...input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {},
     ...input.screenHeight !== undefined ? { screenHeight: input.screenHeight } : {},
     ...input.currentMessageIndexOverride !== undefined ? { currentMessageIndexOverride: input.currentMessageIndexOverride } : {},
     ...input.currentMessageRoleOverride !== undefined ? { currentMessageRoleOverride: input.currentMessageRoleOverride } : {},
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
+    ...input.jailbreakToggle !== undefined ? { jailbreakToggle: input.jailbreakToggle } : {},
     ...input.legacyMediaFindings !== undefined ? { legacyMediaFindings: input.legacyMediaFindings } : {},
     ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
     ...input.lorebook ? { lorebook: input.lorebook } : {},
@@ -9841,10 +9855,12 @@ function runPipeline(input, opts) {
     ...input.visualize !== undefined ? { visualize: input.visualize } : {},
     ...input.rmVar ? { rmVar: true } : {},
     ...input.runVar ? { runVar: true } : {},
+    ...input.localVarSink ? { localVarSink: input.localVarSink } : {},
     ...input.suppressVarPersist ? { suppressVarPersist: true } : {},
     commit
   });
-  return evaluate(input.template, ctx);
+  const prepared = input.positionPt && !input.cbsContext ? resolvePositionSlots(input.template, input.positionPt, 5) : input.template;
+  return evaluate(prepared, ctx);
 }
 
 // src/core/regex/regex-apply.ts

@@ -33,6 +33,7 @@ import { createApplySvgRasterIndex } from './boot/svg-raster-apply.js';
 import { decodeModuleCharx } from './core/charx/index.js';
 import { mapLoreBook } from './core/mappers/lorebook.js';
 import { mapRegex } from './core/mappers/regex.js';
+import { hasOwnedPresetCapability } from './core/preset/owned-metadata.js';
 import { translatePresetLabels } from './core/preset/preset-labels.js';
 import { decodeRisum } from './core/risum/index.js';
 import { openRisumUpload } from './core/risum/upload-reader.js';
@@ -114,6 +115,7 @@ import { createModulePushes } from './state/modules/module-pushes.js';
 import { createModuleUploader } from './state/modules/module-upload.js';
 import { pairModuleAssetsForUpload } from './state/modules/modules-store.js';
 import { installCurrentCharacterRegexScripts } from './state/regex/character-regex-install.js';
+import { deletePresetSource } from './state/presets/preset-source-store.js';
 import { applyActivePreset } from './state/regex/preset-regex-activation.js';
 import { createRegexImporter } from './state/regex/regex-import.js';
 import { createConsentApi, makeDeleteCardByChar } from './state/settings/consent-modals.js';
@@ -898,6 +900,11 @@ spindle.on('WORLD_BOOK_CHANGED', userScoped(lifecycle.WORLD_BOOK_CHANGED));
 spindle.on('WORLD_BOOK_DELETED', userScoped(lifecycle.WORLD_BOOK_DELETED));
 spindle.on('WORLD_BOOK_ENTRY_CHANGED', userScoped(lifecycle.WORLD_BOOK_ENTRY_CHANGED));
 spindle.on('WORLD_BOOK_ENTRY_DELETED', userScoped(lifecycle.WORLD_BOOK_ENTRY_DELETED));
+(spindle.on as (event: string, handler: ReturnType<typeof userScoped>) => void)('PRESET_DELETED', userScoped(async (raw, userId) => {
+  const payload = raw as { id?: string; presetId?: string; preset?: { id?: string } };
+  const presetId = payload.presetId ?? payload.id ?? payload.preset?.id;
+  if (presetId && userId) await deletePresetSource(spindle.userStorage, userId, presetId);
+}));
 
 const realm = setupRealmBackend({
   importPreparedCard,
@@ -908,6 +915,8 @@ const realm = setupRealmBackend({
   deletePreset: (presetId, uid) => spindle.presets.delete(presetId, uid),
   translatePresetLabels: (preset, opts) => translatePresetLabels(preset, opts, { generate: generatePresetLabels }),
   regexApi: spindle.regex_scripts,
+  supportsOwnedPresets: () => hasOwnedPresetCapability(spindle.host),
+  presetSourceStorage: spindle.userStorage,
   notifyImportProgress: (progress, uid) => send(progress as never, uid),
   toast: (msg, kind, userId) => toastFor(userId, kind, msg),
 });
@@ -983,6 +992,9 @@ const handlers = createHandlerRegistry({
   },
   setScreenDims,
   applyActivePreset: (userId, presetId) => applyActivePreset(spindle.regex_scripts, userId, presetId),
+  presetMigration: { presetsApi: spindle.presets, storage: spindle.userStorage },
+  presetWarningStorage: spindle.userStorage,
+  presetRegexApi: spindle.regex_scripts,
 
   worldBookIdsByCharacter,
   setGlobalModules,

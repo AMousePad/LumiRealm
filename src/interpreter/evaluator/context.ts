@@ -137,6 +137,7 @@ export interface BuildEvaluatorCtxInput {
     readonly chat?: Readonly<Record<string, string | null>>;
   };
   readonly scriptstateDefaults?: Readonly<Record<string, string>>;
+  readonly presetDefaultVariables?: Readonly<Record<string, string>>;
   readonly system?: {
     readonly model?: string;
     readonly maxContext?: number;
@@ -145,6 +146,8 @@ export interface BuildEvaluatorCtxInput {
   readonly screenHeight?: number;
   readonly currentMessageIndexOverride?: number;
   readonly currentMessageRoleOverride?: string;
+  readonly promptBlockRole?: "system" | "user" | "bot";
+  readonly jailbreakToggle?: boolean;
   readonly commit: boolean;
   readonly suppressVarPersist?: boolean;
   readonly legacyMediaFindings?: boolean;
@@ -191,6 +194,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
   const envGlobal = variables.global ?? {};
   const envChat = variables.chat ?? {};
   const defaults = input.scriptstateDefaults ?? {};
+  const presetDefaults = input.presetDefaultVariables ?? {};
 
   const recorder = input.recorder;
   const recordMessagesDep = (): void => { if (recorder) recorder.touched.add(MSG_DEP_KEY); };
@@ -220,8 +224,14 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
       if (fromChat != null) return fromChat;
       const fromLocal = envLocal[name];
       if (fromLocal != null) return fromLocal;
-      const fromDefaults = defaults[name];
-      if (fromDefaults !== undefined) return fromDefaults;
+      if (Object.prototype.hasOwnProperty.call(defaults, name)) {
+        const fromDefaults = defaults[name];
+        if (fromDefaults !== undefined) return fromDefaults;
+      }
+      if (Object.prototype.hasOwnProperty.call(presetDefaults, name)) {
+        const fromPreset = presetDefaults[name];
+        if (fromPreset !== undefined) return fromPreset;
+      }
       return "null";
     },
     set(scope: VarScope, name: string, value: string): void {
@@ -253,7 +263,8 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
       if (scope === "global") return Object.prototype.hasOwnProperty.call(envGlobal, name);
       return Object.prototype.hasOwnProperty.call(envChat, name)
         || Object.prototype.hasOwnProperty.call(envLocal, name)
-        || Object.prototype.hasOwnProperty.call(defaults, name);
+        || Object.prototype.hasOwnProperty.call(defaults, name)
+        || Object.prototype.hasOwnProperty.call(presetDefaults, name);
     },
     delete(scope: VarScope, name: string): void {
       if (!commit) return;
@@ -363,6 +374,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
     role: input.currentMessageRoleOverride
       ? normalizeRoleToLumi(input.currentMessageRoleOverride)
       : null,
+    ...(input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {}),
     aiModel: input.system?.model ?? "",
     axModel: "",
     isFirstMessage: Number(chat.messageCount ?? 0) <= 1,
@@ -372,7 +384,7 @@ export function buildEvaluatorContext(input: BuildEvaluatorCtxInput): EvaluatorC
         ? Math.max(-1, chat.lastMessageId - 1)
         : null),
     lorebook,
-    jailbreakToggle: false,
+    jailbreakToggle: input.jailbreakToggle === true,
     maxContext: Number(input.system?.maxContext ?? 0),
     language: RISU_LANGUAGE,
     appVersion: RISU_APP_VERSION,

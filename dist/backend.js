@@ -3814,19 +3814,19 @@ ${content}`;
 ${content}`;
       delete extensions["match_whole_words"];
     }
+    if (typeof source["case_sensitive"] === "boolean")
+      extensions["risu_case_sensitive"] = source["case_sensitive"];
     lorebook.push({
+      ...typeof source["id"] === "string" ? { id: source["id"] } : {},
       key: keys.join(", "),
       secondkey: secondaryKeys.join(", "),
       insertorder: typeof source["insertion_order"] === "number" ? source["insertion_order"] : 0,
       comment: typeof source["name"] === "string" ? source["name"] : source["name"] ?? source["comment"] ?? "",
       content,
-      mode: source["mode"] ?? "normal",
+      mode: source["mode"] === "constant" && !source["constant"] ? "normal" : source["mode"] ?? "normal",
       alwaysActive: source["constant"] ?? false,
       selective,
-      extentions: {
-        ...extensions,
-        risu_case_sensitive: source["case_sensitive"] ?? undefined
-      },
+      ...Object.keys(extensions).length ? { extentions: extensions } : {},
       activationPercent: extensions["risu_activationPercent"],
       loreCache: extensions["risu_loreCache"] ?? null,
       useRegex,
@@ -8427,28 +8427,125 @@ function serializeDecorator(d) {
     return `${prefix}${d.name}`;
   return `${prefix}${d.name} ${d.args.join(", ")}`;
 }
+function resolveLoreDecorators(lines) {
+  let position = "";
+  let depth = 0;
+  let role = "system";
+  const active = [];
+  let suspended = false;
+  function visit({ name, args }) {
+    switch (name) {
+      case "end":
+        position = "depth";
+        depth = 0;
+        return;
+      case "activate_only_after":
+      case "activate_only_every":
+      case "is_greeting":
+        return Number.isNaN(parseInt(args[0])) ? false : undefined;
+      case "keep_activate_after_match":
+      case "dont_activate_after_match":
+      case "instruct_depth":
+      case "reverse_instruct_depth":
+      case "instruct_scan_depth":
+      case "is_user_icon":
+        return false;
+      case "depth":
+      case "reverse_depth": {
+        const parsed = parseInt(args[0]);
+        if (Number.isNaN(parsed))
+          return false;
+        depth = parsed;
+        position = name;
+        return;
+      }
+      case "role":
+        if (args[0] === "user" || args[0] === "assistant" || args[0] === "system") {
+          role = args[0];
+          return;
+        }
+        return false;
+      case "position": {
+        const value = args[0];
+        if (value !== undefined && (value.startsWith("pt_") || value === "after_desc" || value === "before_desc" || value === "personality" || value === "scenario")) {
+          position = value;
+          return;
+        }
+        return false;
+      }
+      case "disable_ui_prompt":
+        return args[0] === "post_history_instructions" || args[0] === "system_prompt" ? undefined : false;
+      case "scan_depth":
+      case "inject_lore":
+      case "inject_at":
+      case "inject_replace":
+      case "inject_prepend":
+      case "ignore_on_max_context":
+      case "additional_keys":
+      case "exclude_keys":
+      case "exclude_keys_all":
+      case "match_full_word":
+      case "match_partial_word":
+      case "activate":
+      case "dont_activate":
+      case "probability":
+      case "priority":
+      case "unrecursive":
+      case "recursive":
+      case "no_recursive_search":
+        return;
+      default:
+        return false;
+    }
+  }
+  for (const line of lines) {
+    if ((line.isFallback || line.fallback) && !suspended)
+      continue;
+    active.push(line);
+    suspended = visit(line) === false;
+  }
+  return { position, depth, role, active };
+}
+function readLoreDecorators(content, stash) {
+  if (Array.isArray(stash) && stash.length > 0) {
+    const lines = [];
+    for (const d of stash) {
+      if (!d || typeof d.name !== "string")
+        continue;
+      const args = Array.isArray(d.args) ? d.args.filter((a) => typeof a === "string") : [];
+      lines.push({ name: d.name, args, fallback: d.fallback === true || d.isFallback === true });
+    }
+    return { ...resolveLoreDecorators(lines), remainingContent: content };
+  }
+  const { decorators, remainingContent } = content.trimStart().startsWith("@@") ? parseDecorators(content) : { decorators: [], remainingContent: content };
+  return { ...resolveLoreDecorators(decorators), remainingContent };
+}
+function applyInjectMerge(targetContent, injectorContent, operation, param) {
+  switch (operation) {
+    case "append":
+      return `${targetContent} ${injectorContent}`;
+    case "prepend":
+      return `${injectorContent} ${targetContent}`;
+    case "replace":
+      return targetContent.replace(param, injectorContent);
+  }
+}
 function applyDecoratorsToEntry(entry, decorators) {
   const state = {
+    probabilities: [],
     reverse_depth_seen: false
   };
   const applied = [];
   const stashed = [];
   const dropped = [];
-  let suspended = false;
-  for (const dec of decorators) {
-    if (dec.isFallback && !suspended) {
-      continue;
-    }
-    suspended = false;
+  for (const dec of resolveLoreDecorators(decorators).active) {
     const outcome = applyOne(dec, state);
     if (outcome.kind === "applied") {
       applied.push(dec);
     } else if (outcome.kind === "stashed") {
       stashed.push(dec);
-      suspended = suspendsInRisu(dec);
     } else {
       dropped.push({ decorator: dec, reason: outcome.reason });
-      suspended = true;
     }
   }
   const patch = {};
@@ -8462,8 +8559,8 @@ function applyDecoratorsToEntry(entry, decorators) {
     patch.scan_depth = state.scan_depth;
   if (state.priority !== undefined)
     patch.priority = state.priority;
-  if (state.probability !== undefined) {
-    patch.probability = state.probability;
+  if (state.probabilities.length) {
+    patch.probability = state.probabilities[state.probabilities.length - 1];
     patch.use_probability = true;
   }
   if (state.match_whole_words !== undefined)
@@ -8476,24 +8573,32 @@ function applyDecoratorsToEntry(entry, decorators) {
     patch.constant = state.constant;
   if (state.disabled !== undefined)
     patch.disabled = state.disabled;
-  if (state.reverse_depth_seen) {
-    const ext = { ...entry.extensions };
-    ext["_risu_reverse_depth_note"] = "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.";
-    patch.extensions = ext;
+  let extOut = null;
+  const ensureExt = () => {
+    if (!extOut)
+      extOut = { ...entry.extensions };
+    return extOut;
+  };
+  if (state.probabilities.length > 1)
+    ensureExt()["_risu_prior_probabilities"] = state.probabilities.slice(0, -1);
+  if (state.match_whole_words === false)
+    ensureExt()["_risu_match_partial_word"] = true;
+  if (state.prevent_recursion === false)
+    ensureExt()["_risu_recursive"] = true;
+  if (state.constant === true)
+    ensureExt()["_risu_force_activate"] = true;
+  if (state.position === 0 || state.position === 1) {
+    ensureExt()["_risu_description_side"] = state.position === 0 ? "before" : "after";
+  }
+  if (state.position === 4) {
+    ensureExt()["_risu_depth_direction"] = state.reverse_depth_seen ? "from_end" : "from_start";
+    if (state.reverse_depth_seen)
+      ensureExt()["_risu_reverse_depth_note"] = "reverse_depth counts from the end of chat history.";
+  }
+  if (extOut) {
+    patch.extensions = extOut;
   }
   return { patch, applied, stashed, dropped };
-}
-function suspendsInRisu({ name, args }) {
-  switch (name) {
-    case "is_greeting":
-    case "activate_only_after":
-    case "activate_only_every":
-      return Number.isNaN(parseInt(args[0] ?? "", 10));
-    case "disable_ui_prompt":
-      return args[0] !== "post_history_instructions" && args[0] !== "system_prompt";
-    default:
-      return SUSPENDING_DECORATORS.has(name);
-  }
 }
 function applyOne(dec, state) {
   const { name, args } = dec;
@@ -8524,6 +8629,7 @@ function applyOne(dec, state) {
         return { kind: "dropped", reason: `depth NaN: ${intArg}` };
       state.position = 4;
       state.depth = n;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     case "reverse_depth": {
@@ -8574,11 +8680,10 @@ function applyOne(dec, state) {
       const intArg = args[0];
       if (intArg === undefined)
         return { kind: "dropped", reason: "missing probability arg" };
-      const n = parseInt(intArg, 10);
+      const n = parseInt(intArg);
       if (Number.isNaN(n))
         return { kind: "dropped", reason: `probability NaN: ${intArg}` };
-      state.probability = n;
-      state.use_probability = true;
+      state.probabilities.push(Math.max(0, Math.min(100, n)));
       return { kind: "applied" };
     }
     case "match_full_word": {
@@ -8603,15 +8708,18 @@ function applyOne(dec, state) {
     }
     case "activate": {
       state.constant = true;
+      delete state.disabled;
       return { kind: "applied" };
     }
     case "dont_activate": {
       state.disabled = true;
+      delete state.constant;
       return { kind: "applied" };
     }
     case "end": {
       state.position = 4;
       state.depth = 0;
+      state.reverse_depth_seen = false;
       return { kind: "applied" };
     }
     default: {
@@ -8622,7 +8730,7 @@ function applyOne(dec, state) {
     }
   }
 }
-var TIER1_DECORATOR_NAMES, SUSPENDING_DECORATORS, TIER2_DECORATOR_NAMES;
+var TIER1_DECORATOR_NAMES, TIER2_DECORATOR_NAMES;
 var init_lorebook_decorators = __esm(() => {
   TIER1_DECORATOR_NAMES = new Set([
     "position",
@@ -8641,14 +8749,6 @@ var init_lorebook_decorators = __esm(() => {
     "activate",
     "dont_activate",
     "end"
-  ]);
-  SUSPENDING_DECORATORS = new Set([
-    "keep_activate_after_match",
-    "dont_activate_after_match",
-    "instruct_depth",
-    "reverse_instruct_depth",
-    "instruct_scan_depth",
-    "is_user_icon"
   ]);
   TIER2_DECORATOR_NAMES = new Set([
     "is_greeting",
@@ -8748,12 +8848,16 @@ var init_lorebook_hash = __esm(() => {
     "_risu_source_hash",
     "_risu_module_id",
     "_risu_array_index",
+    "_risu_description_side",
     "_risu_chat_local",
     "_risu_state_id"
   ];
 });
 
 // src/core/mappers/lorebook.ts
+function splitRisuKeys(value) {
+  return value.split(",").map((key) => key.trim()).filter(Boolean);
+}
 function buildFolderIndex(entries) {
   const byId = new Map;
   for (const e of entries) {
@@ -8795,34 +8899,27 @@ function buildExtensions2(e, idx) {
   ext["_risu_array_index"] = idx;
   return ext;
 }
-function rebuildContentWithStashedDecorators(rawContent, decorators, applied) {
+function rebuildContentWithStashedDecorators(rawContent, { decorators, remainingContent }, applied) {
   if (decorators.length === 0)
     return rawContent;
   const hasFallback = decorators.some((d) => d.isFallback);
-  if (hasFallback)
-    return rawContent;
+  const lastPlacement = [...applied].reverse().find((d) => ["position", "depth", "reverse_depth", "end"].includes(d.name));
+  if (hasFallback || remainingContent.startsWith("@@") || lastPlacement && decorators.some((d) => d.name === "position" && d.lineIndex < lastPlacement.lineIndex && !applied.includes(d)))
+    return rawContent.trimStart();
   const appliedSet = new Set(applied);
-  const kept = decorators.filter((d) => !appliedSet.has(d));
-  const lines = rawContent.trim().split(`
-`);
-  let cutoff = 0;
-  for (let i = 0;i < lines.length; i++) {
-    const line = (lines[i] ?? "").trim();
-    if (!line.startsWith("@@")) {
-      cutoff = i;
-      break;
-    }
-    cutoff = i + 1;
-  }
-  const remaining = lines.slice(cutoff).join(`
-`).trim();
+  const hasSticky = decorators.some((d) => d.name === "dont_activate_after_match" || d.name === "keep_activate_after_match");
+  const kept = decorators.filter((d) => !appliedSet.has(d) || hasSticky && d.name === "activate");
   if (kept.length === 0)
-    return remaining;
+    return remainingContent;
   const keptLines = kept.map(serializeDecorator);
-  return remaining.length === 0 ? keptLines.join(`
+  return remainingContent.length === 0 ? keptLines.join(`
 `) : keptLines.join(`
 `) + `
-` + remaining;
+` + remainingContent;
+}
+function withLegacyProbability(entry) {
+  return (entry.bookVersion ?? 1) < 2 && entry.activationPercent ? `@@probability ${String(entry.activationPercent)}
+${entry.content}` : entry.content;
 }
 function mapLoreBookEntry(entry, worldBookId, folders, now, uuid, idx = 0) {
   return mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx).entry;
@@ -8830,28 +8927,31 @@ function mapLoreBookEntry(entry, worldBookId, folders, now, uuid, idx = 0) {
 function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx = 0) {
   const { constant, disabled, position } = mapMode(entry);
   const groupName = resolveFolderName(entry, folders);
-  const probability = entry.activationPercent !== undefined && entry.activationPercent !== null ? entry.activationPercent : 100;
   const caseSensitive = entry.extentions?.risu_case_sensitive === true;
-  const parsed = parseDecorators(entry.content);
-  const draftKey = splitKeywords(entry.key);
+  const content = withLegacyProbability(entry);
+  const parsed = parseDecorators(content);
+  const draftKey = splitRisuKeys(entry.key);
+  const draftSecondary = splitRisuKeys(entry.secondkey);
   const draftExt = buildExtensions2(entry, idx);
   const applied = applyDecoratorsToEntry({ key: draftKey, extensions: draftExt }, parsed.decorators);
   const finalKey = applied.patch.key ?? draftKey;
   const finalExtensions = applied.patch.extensions ?? draftExt;
-  const finalContent = rebuildContentWithStashedDecorators(entry.content, parsed.decorators, applied.applied);
+  if (finalExtensions["_risu_force_activate"] && !entry.key && !entry.alwaysActive) {
+    finalExtensions["_risu_force_activate"] = false;
+  }
+  const finalContent = rebuildContentWithStashedDecorators(content, parsed, applied.applied);
   const stats = {
     decoratorsSeen: parsed.decorators.length,
     mapped: applied.applied.length,
     stashed: applied.stashed.length,
     dropped: applied.dropped.length
   };
-  const secondaryKeys = splitKeywords(entry.secondkey);
   const built = {
     id: uuid(),
     world_book_id: worldBookId,
     uid: entry.id ?? uuid(),
     key: finalKey,
-    keysecondary: secondaryKeys,
+    keysecondary: draftSecondary,
     content: finalContent,
     comment: entry.comment,
     position: applied.patch.position ?? position,
@@ -8864,7 +8964,7 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     group_name: groupName,
     group_override: false,
     group_weight: 1,
-    probability: applied.patch.probability ?? probability,
+    probability: applied.patch.probability ?? 100,
     scan_depth: applied.patch.scan_depth ?? null,
     exclude_greeting: true,
     case_sensitive: caseSensitive,
@@ -8878,8 +8978,8 @@ function mapLoreBookEntryWithStats(entry, worldBookId, folders, now, uuid, idx =
     sticky: 0,
     cooldown: 0,
     delay: 0,
-    selective_logic: entry.selective && secondaryKeys.length > 0 ? ANY_SECONDARY_KEY : 0,
-    use_probability: applied.patch.use_probability ?? (entry.activationPercent !== undefined && entry.activationPercent !== null),
+    selective_logic: entry.selective && draftSecondary.length > 0 ? ANY_SECONDARY_KEY : 0,
+    use_probability: applied.patch.use_probability ?? false,
     vectorized: false,
     vector_index_status: "not_enabled",
     vector_indexed_at: null,
@@ -13588,6 +13688,187 @@ var init_charx = __esm(() => {
   init_module();
 });
 
+// src/util/sha256.ts
+function sha256Hex(input) {
+  const paddedLength = Math.ceil((input.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLength);
+  padded.set(input);
+  padded[input.length] = 128;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLength - 8, Math.floor(input.length / 536870912));
+  view.setUint32(paddedLength - 4, input.length * 8 >>> 0);
+  const w = new Uint32Array(64);
+  let h0 = 1779033703, h1 = 3144134277, h2 = 1013904242, h3 = 2773480762;
+  let h4 = 1359893119, h5 = 2600822924, h6 = 528734635, h7 = 1541459225;
+  for (let block = 0;block < paddedLength; block += 64) {
+    for (let t = 0;t < 16; t++)
+      w[t] = view.getUint32(block + t * 4);
+    for (let t = 16;t < 64; t++) {
+      const a = w[t - 15];
+      const b = w[t - 2];
+      const s0 = rotr(a, 7) ^ rotr(a, 18) ^ a >>> 3;
+      const s1 = rotr(b, 17) ^ rotr(b, 19) ^ b >>> 10;
+      w[t] = w[t - 16] + s0 + w[t - 7] + s1 | 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let t = 0;t < 64; t++) {
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = e & f ^ ~e & g;
+      const t1 = h + s1 + ch + K[t] + w[t] | 0;
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = a & b ^ a & c ^ b & c;
+      const t2 = s0 + maj | 0;
+      h = g;
+      g = f;
+      f = e;
+      e = d + t1 | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = t1 + t2 | 0;
+    }
+    h0 = h0 + a | 0;
+    h1 = h1 + b | 0;
+    h2 = h2 + c | 0;
+    h3 = h3 + d | 0;
+    h4 = h4 + e | 0;
+    h5 = h5 + f | 0;
+    h6 = h6 + g | 0;
+    h7 = h7 + h | 0;
+  }
+  let hex = "";
+  for (const word of [h0, h1, h2, h3, h4, h5, h6, h7])
+    hex += (word >>> 0).toString(16).padStart(8, "0");
+  return hex;
+}
+var K, rotr = (x, n) => x >>> n | x << 32 - n;
+var init_sha256 = __esm(() => {
+  K = /* @__PURE__ */ new Uint32Array([
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+  ]);
+});
+
+// src/core/preset/owned-metadata.ts
+function hasOwnedPresetCapability(host) {
+  const cap = host?.capabilities?.[OWNED_PRESET_CAPABILITY];
+  return typeof cap === "number" && cap >= 2;
+}
+function hashBlockContent(content) {
+  return sha256Hex(textEncoder.encode(content));
+}
+function hashRawPreset(raw) {
+  return sha256Hex(textEncoder.encode(JSON.stringify(raw)));
+}
+function readLumirealmPresetMeta(metadata) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata))
+    return null;
+  const root = metadata;
+  const ns = root["lumirealm"];
+  if (!ns || typeof ns !== "object" || Array.isArray(ns))
+    return null;
+  return ns;
+}
+function isOwnedVerbatimPreset(metadata) {
+  const ns = readLumirealmPresetMeta(metadata);
+  return ns?.prompt_owner === true && ns?.mode === "owned-verbatim";
+}
+function isLegacyRisuPreset(metadata) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata))
+    return false;
+  if (isOwnedVerbatimPreset(metadata))
+    return false;
+  const ns = readLumirealmPresetMeta(metadata);
+  if (ns?.upgradeBackup)
+    return false;
+  if (ns?.mode === "legacy-translated")
+    return true;
+  const root = metadata;
+  return root["source"] === "risupreset" || typeof root["risuPresetName"] === "string";
+}
+function parseRisuDefaultVariables(raw) {
+  const out = Object.create(null);
+  if (typeof raw !== "string" || raw.length === 0)
+    return out;
+  for (const line of raw.split(`
+`)) {
+    const parts = line.split("=");
+    const key = parts[0];
+    const value = parts[1];
+    if (key && value && !Object.prototype.hasOwnProperty.call(out, key)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+var OWNED_PRESET_CAPABILITY = "owned-preset-evaluation-v1", PRESET_METADATA_SCHEMA_VERSION = 1, DEFAULT_COT_INSTRUCTION = "<instruction> - before respond everything, Think step by step as a ai assistant how would you respond inside <Thoughts> xml tag. this must be less than 5 paragraphs.</instruction>", textEncoder;
+var init_owned_metadata = __esm(() => {
+  init_sha256();
+  textEncoder = new TextEncoder;
+});
+
 // src/core/preset/preset-labels.ts
 function needsTranslation(text) {
   for (const ch of text) {
@@ -15181,21 +15462,21 @@ function collectLegacyGlobals(sources) {
   copy(sources.promptVariables, true);
   return out;
 }
-function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}, pinned = {}) {
+function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}, overriding = {}) {
   if (preferences === null)
-    return { ...presetToggles, ...legacy, ...pinned };
+    return { ...presetToggles, ...legacy, ...overriding };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith("toggle_"))),
     ...preferences,
-    ...pinned
+    ...overriding
   };
 }
 async function readTogglePreferences(userId) {
   return exclusive(userId, () => read(userId));
 }
-async function readEffectiveGlobals(userId, legacy, presetToggles = {}, pinned = {}) {
-  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles, pinned));
+async function readEffectiveGlobals(userId, legacy, presetToggles = {}, overriding = {}) {
+  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles, overriding));
 }
 async function writeTogglePreference(userId, key, value, legacy) {
   if (!key.startsWith("toggle_"))
@@ -15321,6 +15602,8 @@ function lookupMacroInterceptor(chatId, template, commit, ctxKey) {
   return { result: entry.result, touchedVars: entry.touchedVars, volatile: entry.volatile };
 }
 function cacheMacroInterceptor(chatId, template, commit, ctxKey, result, touchedVars, volatile) {
+  if (volatile)
+    return;
   const now = Date.now();
   evictIfNeeded(now);
   cache4.set(key(chatId, template, commit, ctxKey), { result, touchedVars, volatile, ts: now });
@@ -15404,7 +15687,7 @@ var init_local_lore2 = __esm(() => {
 });
 
 // src/state/variables/preset-toggle-values.ts
-function toggleValues(promptVariables) {
+function extractToggleValues(promptVariables) {
   if (!promptVariables || typeof promptVariables !== "object" || Array.isArray(promptVariables)) {
     return null;
   }
@@ -15418,15 +15701,36 @@ function toggleValues(promptVariables) {
   }
   return out;
 }
-function recordPresetToggleValues(chatId, userId, presetId, promptVariables) {
+function recordPresetToggleValues(chatId, userId, presetId, promptVariables, promptVariableDefaults, commit = true) {
   const id = typeof presetId === "string" && presetId.length > 0 ? presetId : null;
-  const values = toggleValues(promptVariables);
+  const values = extractToggleValues(promptVariables);
+  const defaults = extractToggleValues(promptVariableDefaults);
   const current = snapshots.get(chatId);
   if (id === null && values === null)
-    return;
+    return userId && current?.ownerUserId === userId ? current : undefined;
   if (values === null && current?.ownerUserId === userId && current.presetId === id)
-    return;
-  snapshots.set(chatId, { ownerUserId: userId, presetId: id, values: values ?? {} });
+    return current;
+  const nextValues = values ?? {};
+  const samePreset = current?.ownerUserId === userId && current.presetId === id;
+  const overrides = samePreset ? { ...current.overrides } : {};
+  for (const [key, val] of Object.entries(nextValues)) {
+    if (defaults !== null && Object.prototype.hasOwnProperty.call(defaults, key) && defaults[key] !== val) {
+      overrides[key] = val;
+    } else if (samePreset && Object.prototype.hasOwnProperty.call(current.values, key) && current.values[key] !== val) {
+      overrides[key] = val;
+    } else if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+      overrides[key] = val;
+    }
+  }
+  for (const key of Object.keys(overrides)) {
+    if (!Object.prototype.hasOwnProperty.call(nextValues, key)) {
+      delete overrides[key];
+    }
+  }
+  const snapshot = { ownerUserId: userId, presetId: id, values: nextValues, overrides };
+  if (commit && userId)
+    snapshots.set(chatId, snapshot);
+  return snapshot;
 }
 function recordToggleDefaults(chatId, userId, values = {}) {
   definitionDefaults.set(chatId, { ownerUserId: userId, values });
@@ -15443,6 +15747,21 @@ function presetToggleValues(chatId, userId) {
   if (!hit || !userId || hit.ownerUserId !== userId)
     return {};
   return hit.values;
+}
+function presetToggleOverrides(chatId, userId) {
+  const hit = snapshots.get(chatId);
+  if (!hit || !userId || hit.ownerUserId !== userId)
+    return {};
+  return hit.overrides;
+}
+function clearPresetToggleOverride(userId, key) {
+  if (!userId)
+    return;
+  for (const snap of snapshots.values()) {
+    if (snap.ownerUserId === userId && Object.prototype.hasOwnProperty.call(snap.overrides, key)) {
+      delete snap.overrides[key];
+    }
+  }
 }
 var snapshots, definitionDefaults;
 var init_preset_toggle_values = __esm(() => {
@@ -15483,11 +15802,15 @@ function withoutPin(toggles, key) {
   const { [key]: _removed, ...values } = toggles.values;
   return { ...toggles, values };
 }
+function overridingToggleValues(chatId, userId) {
+  return { ...presetToggleOverrides(chatId, userId), ...pinnedToggleValues(chatId, userId) };
+}
 function pinnedToggleValues(chatId, userId) {
   return Object.fromEntries(Object.entries(localToggles(chatId, userId).values).filter(([, value]) => value !== "" && value !== "null"));
 }
 var LOCAL_TOGGLES_KEY = "lumirealm_local_toggles", NONE, chats;
 var init_local_toggles = __esm(() => {
+  init_preset_toggle_values();
   NONE = { enabled: false, values: {} };
   chats = new Map;
 });
@@ -16086,7 +16409,7 @@ function makeSpindleHost(ctx) {
       const raw = await getMetadata("macro_variables");
       const global = raw?.global;
       const legacy = global && typeof global === "object" ? Object.fromEntries(Object.entries(global).map(([key, value]) => [key, toStr(value)])) : {};
-      return readEffectiveGlobals(uid, legacy, baseToggleValues(chatId, uid), pinnedToggleValues(chatId, uid));
+      return readEffectiveGlobals(uid, legacy, baseToggleValues(chatId, uid), overridingToggleValues(chatId, uid));
     },
     chat: {
       upsertLocalLore: async (entry) => {
@@ -17009,7 +17332,7 @@ function createFrontendLuaBackend(host, bootstrap, onConfigFailure) {
   const rpc = createFrontendLuaRpc(send);
   async function readState(chatId, characterId, userId) {
     const state = await host.runtimeState.read(chatId, characterId, userId);
-    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)) };
+    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, baseToggleValues(chatId, userId), overridingToggleValues(chatId, userId)) };
   }
   return {
     async call(chatId, characterId, operation, userId, sessionId, signal) {
@@ -18850,6 +19173,3548 @@ var init_orphan = __esm(() => {
   };
 });
 
+// node_modules/diff/libesm/diff/base.js
+class Diff {
+  diff(oldStr, newStr, options = {}) {
+    let callback;
+    if (typeof options === "function") {
+      callback = options;
+      options = {};
+    } else if ("callback" in options) {
+      callback = options.callback;
+    }
+    const oldString = this.castInput(oldStr, options);
+    const newString = this.castInput(newStr, options);
+    const oldTokens = this.removeEmpty(this.tokenize(oldString, options));
+    const newTokens = this.removeEmpty(this.tokenize(newString, options));
+    return this.diffWithOptionsObj(oldTokens, newTokens, options, callback);
+  }
+  diffWithOptionsObj(oldTokens, newTokens, options, callback) {
+    var _a;
+    const done = (value) => {
+      value = this.postProcess(value, options);
+      if (callback) {
+        setTimeout(function() {
+          callback(value);
+        }, 0);
+        return;
+      } else {
+        return value;
+      }
+    };
+    const newLen = newTokens.length, oldLen = oldTokens.length;
+    let editLength = 1;
+    let maxEditLength = newLen + oldLen;
+    if (options.maxEditLength != null) {
+      maxEditLength = Math.min(maxEditLength, options.maxEditLength);
+    }
+    const maxExecutionTime = (_a = options.timeout) !== null && _a !== undefined ? _a : Infinity;
+    const abortAfterTimestamp = Date.now() + maxExecutionTime;
+    const bestPath = [{ oldPos: -1, lastComponent: undefined }];
+    let newPos = this.extractCommon(bestPath[0], newTokens, oldTokens, 0, options);
+    if (bestPath[0].oldPos + 1 >= oldLen && newPos + 1 >= newLen) {
+      return done(this.buildValues(bestPath[0].lastComponent, newTokens, oldTokens));
+    }
+    let minDiagonalToConsider = -Infinity, maxDiagonalToConsider = Infinity;
+    const execEditLength = () => {
+      for (let diagonalPath = Math.max(minDiagonalToConsider, -editLength);diagonalPath <= Math.min(maxDiagonalToConsider, editLength); diagonalPath += 2) {
+        let basePath;
+        const removePath = bestPath[diagonalPath - 1], addPath = bestPath[diagonalPath + 1];
+        if (removePath) {
+          bestPath[diagonalPath - 1] = undefined;
+        }
+        let canAdd = false;
+        if (addPath) {
+          const addPathNewPos = addPath.oldPos - diagonalPath;
+          canAdd = addPath && 0 <= addPathNewPos && addPathNewPos < newLen;
+        }
+        const canRemove = removePath && removePath.oldPos + 1 < oldLen;
+        if (!canAdd && !canRemove) {
+          bestPath[diagonalPath] = undefined;
+          continue;
+        }
+        if (!canRemove || canAdd && removePath.oldPos < addPath.oldPos) {
+          basePath = this.addToPath(addPath, true, false, 0, options);
+        } else {
+          basePath = this.addToPath(removePath, false, true, 1, options);
+        }
+        newPos = this.extractCommon(basePath, newTokens, oldTokens, diagonalPath, options);
+        if (basePath.oldPos + 1 >= oldLen && newPos + 1 >= newLen) {
+          return done(this.buildValues(basePath.lastComponent, newTokens, oldTokens)) || true;
+        } else {
+          bestPath[diagonalPath] = basePath;
+          if (basePath.oldPos + 1 >= oldLen) {
+            maxDiagonalToConsider = Math.min(maxDiagonalToConsider, diagonalPath - 1);
+          }
+          if (newPos + 1 >= newLen) {
+            minDiagonalToConsider = Math.max(minDiagonalToConsider, diagonalPath + 1);
+          }
+        }
+      }
+      editLength++;
+    };
+    if (callback) {
+      (function exec() {
+        setTimeout(function() {
+          if (editLength > maxEditLength || Date.now() > abortAfterTimestamp) {
+            return callback(undefined);
+          }
+          if (!execEditLength()) {
+            exec();
+          }
+        }, 0);
+      })();
+    } else {
+      while (editLength <= maxEditLength && Date.now() <= abortAfterTimestamp) {
+        const ret = execEditLength();
+        if (ret) {
+          return ret;
+        }
+      }
+    }
+  }
+  addToPath(path, added, removed, oldPosInc, options) {
+    const last = path.lastComponent;
+    if (last && !options.oneChangePerToken && last.added === added && last.removed === removed) {
+      return {
+        oldPos: path.oldPos + oldPosInc,
+        lastComponent: { count: last.count + 1, added, removed, previousComponent: last.previousComponent }
+      };
+    } else {
+      return {
+        oldPos: path.oldPos + oldPosInc,
+        lastComponent: { count: 1, added, removed, previousComponent: last }
+      };
+    }
+  }
+  extractCommon(basePath, newTokens, oldTokens, diagonalPath, options) {
+    const newLen = newTokens.length, oldLen = oldTokens.length;
+    let oldPos = basePath.oldPos, newPos = oldPos - diagonalPath, commonCount = 0;
+    while (newPos + 1 < newLen && oldPos + 1 < oldLen && this.equals(oldTokens[oldPos + 1], newTokens[newPos + 1], options)) {
+      newPos++;
+      oldPos++;
+      commonCount++;
+      if (options.oneChangePerToken) {
+        basePath.lastComponent = { count: 1, previousComponent: basePath.lastComponent, added: false, removed: false };
+      }
+    }
+    if (commonCount && !options.oneChangePerToken) {
+      basePath.lastComponent = { count: commonCount, previousComponent: basePath.lastComponent, added: false, removed: false };
+    }
+    basePath.oldPos = oldPos;
+    return newPos;
+  }
+  equals(left, right, options) {
+    if (options.comparator) {
+      return options.comparator(left, right);
+    } else {
+      return left === right || !!options.ignoreCase && left.toLowerCase() === right.toLowerCase();
+    }
+  }
+  removeEmpty(array) {
+    const ret = [];
+    for (let i = 0;i < array.length; i++) {
+      if (array[i]) {
+        ret.push(array[i]);
+      }
+    }
+    return ret;
+  }
+  castInput(value, options) {
+    return value;
+  }
+  tokenize(value, options) {
+    return Array.from(value);
+  }
+  join(chars) {
+    return chars.join("");
+  }
+  postProcess(changeObjects, options) {
+    return changeObjects;
+  }
+  get useLongestToken() {
+    return false;
+  }
+  buildValues(lastComponent, newTokens, oldTokens) {
+    const components = [];
+    let nextComponent;
+    while (lastComponent) {
+      components.push(lastComponent);
+      nextComponent = lastComponent.previousComponent;
+      delete lastComponent.previousComponent;
+      lastComponent = nextComponent;
+    }
+    components.reverse();
+    const componentLen = components.length;
+    let componentPos = 0, newPos = 0, oldPos = 0;
+    for (;componentPos < componentLen; componentPos++) {
+      const component = components[componentPos];
+      if (!component.removed) {
+        if (!component.added && this.useLongestToken) {
+          let value = newTokens.slice(newPos, newPos + component.count);
+          value = value.map(function(value, i) {
+            const oldValue = oldTokens[oldPos + i];
+            return oldValue.length > value.length ? oldValue : value;
+          });
+          component.value = this.join(value);
+        } else {
+          component.value = this.join(newTokens.slice(newPos, newPos + component.count));
+        }
+        newPos += component.count;
+        if (!component.added) {
+          oldPos += component.count;
+        }
+      } else {
+        component.value = this.join(oldTokens.slice(oldPos, oldPos + component.count));
+        oldPos += component.count;
+      }
+    }
+    return components;
+  }
+}
+
+// node_modules/diff/libesm/util/string.js
+function longestCommonPrefix(str1, str2) {
+  let i;
+  for (i = 0;i < str1.length && i < str2.length; i++) {
+    if (str1[i] != str2[i]) {
+      return str1.slice(0, i);
+    }
+  }
+  return str1.slice(0, i);
+}
+function longestCommonSuffix(str1, str2) {
+  let i;
+  if (!str1 || !str2 || str1[str1.length - 1] != str2[str2.length - 1]) {
+    return "";
+  }
+  for (i = 0;i < str1.length && i < str2.length; i++) {
+    if (str1[str1.length - (i + 1)] != str2[str2.length - (i + 1)]) {
+      return str1.slice(-i);
+    }
+  }
+  return str1.slice(-i);
+}
+function replacePrefix(string, oldPrefix, newPrefix) {
+  if (string.slice(0, oldPrefix.length) != oldPrefix) {
+    throw Error(`string ${JSON.stringify(string)} doesn't start with prefix ${JSON.stringify(oldPrefix)}; this is a bug`);
+  }
+  return newPrefix + string.slice(oldPrefix.length);
+}
+function replaceSuffix(string, oldSuffix, newSuffix) {
+  if (!oldSuffix) {
+    return string + newSuffix;
+  }
+  if (string.slice(-oldSuffix.length) != oldSuffix) {
+    throw Error(`string ${JSON.stringify(string)} doesn't end with suffix ${JSON.stringify(oldSuffix)}; this is a bug`);
+  }
+  return string.slice(0, -oldSuffix.length) + newSuffix;
+}
+function removePrefix(string, oldPrefix) {
+  return replacePrefix(string, oldPrefix, "");
+}
+function removeSuffix(string, oldSuffix) {
+  return replaceSuffix(string, oldSuffix, "");
+}
+function maximumOverlap(string1, string2) {
+  return string2.slice(0, overlapCount(string1, string2));
+}
+function overlapCount(a, b) {
+  let startA = 0;
+  if (a.length > b.length) {
+    startA = a.length - b.length;
+  }
+  let endB = b.length;
+  if (a.length < b.length) {
+    endB = a.length;
+  }
+  const map = Array(endB);
+  let k = 0;
+  map[0] = 0;
+  for (let j = 1;j < endB; j++) {
+    if (b[j] == b[k]) {
+      map[j] = map[k];
+    } else {
+      map[j] = k;
+    }
+    while (k > 0 && b[j] != b[k]) {
+      k = map[k];
+    }
+    if (b[j] == b[k]) {
+      k++;
+    }
+  }
+  k = 0;
+  for (let i = startA;i < a.length; i++) {
+    while (k > 0 && a[i] != b[k]) {
+      k = map[k];
+    }
+    if (a[i] == b[k]) {
+      k++;
+    }
+  }
+  return k;
+}
+function segment(string, segmenter) {
+  const parts = [];
+  for (const segmentObj of Array.from(segmenter.segment(string))) {
+    const segment = segmentObj.segment;
+    if (parts.length && /\s/.test(parts[parts.length - 1]) && /\s/.test(segment)) {
+      parts[parts.length - 1] += segment;
+    } else {
+      parts.push(segment);
+    }
+  }
+  return parts;
+}
+function trailingWs(string, segmenter) {
+  if (segmenter) {
+    return leadingAndTrailingWs(string, segmenter)[1];
+  }
+  let i;
+  for (i = string.length - 1;i >= 0; i--) {
+    if (!string[i].match(/\s/)) {
+      break;
+    }
+  }
+  return string.substring(i + 1);
+}
+function leadingWs(string, segmenter) {
+  if (segmenter) {
+    return leadingAndTrailingWs(string, segmenter)[0];
+  }
+  const match = string.match(/^\s*/);
+  return match ? match[0] : "";
+}
+function leadingAndTrailingWs(string, segmenter) {
+  if (!segmenter) {
+    return [leadingWs(string), trailingWs(string)];
+  }
+  if (segmenter.resolvedOptions().granularity != "word") {
+    throw new Error('The segmenter passed must have a granularity of "word"');
+  }
+  const segments = segment(string, segmenter);
+  const firstSeg = segments[0];
+  const lastSeg = segments[segments.length - 1];
+  const head = /\s/.test(firstSeg) ? firstSeg : "";
+  const tail = /\s/.test(lastSeg) ? lastSeg : "";
+  return [head, tail];
+}
+
+// node_modules/diff/libesm/diff/word.js
+function dedupeWhitespaceInChangeObjects(startKeep, deletion, insertion, endKeep, segmenter) {
+  if (deletion && insertion) {
+    const [oldWsPrefix, oldWsSuffix] = leadingAndTrailingWs(deletion.value, segmenter);
+    const [newWsPrefix, newWsSuffix] = leadingAndTrailingWs(insertion.value, segmenter);
+    if (startKeep) {
+      const commonWsPrefix = longestCommonPrefix(oldWsPrefix, newWsPrefix);
+      startKeep.value = replaceSuffix(startKeep.value, newWsPrefix, commonWsPrefix);
+      deletion.value = removePrefix(deletion.value, commonWsPrefix);
+      insertion.value = removePrefix(insertion.value, commonWsPrefix);
+    }
+    if (endKeep) {
+      const commonWsSuffix = longestCommonSuffix(oldWsSuffix, newWsSuffix);
+      endKeep.value = replacePrefix(endKeep.value, newWsSuffix, commonWsSuffix);
+      deletion.value = removeSuffix(deletion.value, commonWsSuffix);
+      insertion.value = removeSuffix(insertion.value, commonWsSuffix);
+    }
+  } else if (insertion) {
+    if (startKeep) {
+      const ws = leadingWs(insertion.value, segmenter);
+      insertion.value = insertion.value.substring(ws.length);
+    }
+    if (endKeep) {
+      const ws = leadingWs(endKeep.value, segmenter);
+      endKeep.value = endKeep.value.substring(ws.length);
+    }
+  } else if (startKeep && endKeep) {
+    const newWsFull = leadingWs(endKeep.value, segmenter), [delWsStart, delWsEnd] = leadingAndTrailingWs(deletion.value, segmenter);
+    const newWsStart = longestCommonPrefix(newWsFull, delWsStart);
+    deletion.value = removePrefix(deletion.value, newWsStart);
+    const newWsEnd = longestCommonSuffix(removePrefix(newWsFull, newWsStart), delWsEnd);
+    deletion.value = removeSuffix(deletion.value, newWsEnd);
+    endKeep.value = replacePrefix(endKeep.value, newWsFull, newWsEnd);
+    startKeep.value = replaceSuffix(startKeep.value, newWsFull, newWsFull.slice(0, newWsFull.length - newWsEnd.length));
+  } else if (endKeep) {
+    const endKeepWsPrefix = leadingWs(endKeep.value, segmenter);
+    const deletionWsSuffix = trailingWs(deletion.value, segmenter);
+    const overlap = maximumOverlap(deletionWsSuffix, endKeepWsPrefix);
+    deletion.value = removeSuffix(deletion.value, overlap);
+  } else if (startKeep) {
+    const startKeepWsSuffix = trailingWs(startKeep.value, segmenter);
+    const deletionWsPrefix = leadingWs(deletion.value, segmenter);
+    const overlap = maximumOverlap(startKeepWsSuffix, deletionWsPrefix);
+    deletion.value = removePrefix(deletion.value, overlap);
+  }
+}
+function diffWordsWithSpace(oldStr, newStr, options) {
+  return wordsWithSpaceDiff.diff(oldStr, newStr, options);
+}
+var extendedWordChars = "a-zA-Z0-9_\\u{AD}\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2C6}\\u{2C8}-\\u{2D7}\\u{2DE}-\\u{2FF}\\u{1E00}-\\u{1EFF}", tokenizeIncludingWhitespace, WordDiff, wordDiff, WordsWithSpaceDiff, wordsWithSpaceDiff;
+var init_word = __esm(() => {
+  tokenizeIncludingWhitespace = new RegExp(`[${extendedWordChars}]+|\\s+|[^${extendedWordChars}]`, "ug");
+  WordDiff = class WordDiff extends Diff {
+    equals(left, right, options) {
+      if (options.ignoreCase) {
+        left = left.toLowerCase();
+        right = right.toLowerCase();
+      }
+      return left.trim() === right.trim();
+    }
+    tokenize(value, options = {}) {
+      let parts;
+      if (options.intlSegmenter) {
+        const segmenter = options.intlSegmenter;
+        if (segmenter.resolvedOptions().granularity != "word") {
+          throw new Error('The segmenter passed must have a granularity of "word"');
+        }
+        parts = segment(value, segmenter);
+      } else {
+        parts = value.match(tokenizeIncludingWhitespace) || [];
+      }
+      const tokens = [];
+      let prevPart = null;
+      parts.forEach((part) => {
+        if (/\s/.test(part)) {
+          if (prevPart == null) {
+            tokens.push(part);
+          } else {
+            tokens.push(tokens.pop() + part);
+          }
+        } else if (prevPart != null && /\s/.test(prevPart)) {
+          if (tokens[tokens.length - 1] == prevPart) {
+            tokens.push(tokens.pop() + part);
+          } else {
+            tokens.push(prevPart + part);
+          }
+        } else {
+          tokens.push(part);
+        }
+        prevPart = part;
+      });
+      return tokens;
+    }
+    join(tokens) {
+      return tokens.map((token, i) => {
+        if (i == 0) {
+          return token;
+        } else {
+          return token.replace(/^\s+/, "");
+        }
+      }).join("");
+    }
+    postProcess(changes, options) {
+      if (!changes || options.oneChangePerToken) {
+        return changes;
+      }
+      let lastKeep = null;
+      let insertion = null;
+      let deletion = null;
+      changes.forEach((change) => {
+        if (change.added) {
+          insertion = change;
+        } else if (change.removed) {
+          deletion = change;
+        } else {
+          if (insertion || deletion) {
+            dedupeWhitespaceInChangeObjects(lastKeep, deletion, insertion, change, options.intlSegmenter);
+          }
+          lastKeep = change;
+          insertion = null;
+          deletion = null;
+        }
+      });
+      if (insertion || deletion) {
+        dedupeWhitespaceInChangeObjects(lastKeep, deletion, insertion, null, options.intlSegmenter);
+      }
+      return changes;
+    }
+  };
+  wordDiff = new WordDiff;
+  WordsWithSpaceDiff = class WordsWithSpaceDiff extends Diff {
+    tokenize(value) {
+      const regex = new RegExp(`(\\r?\\n)|[${extendedWordChars}]+|[^\\S\\n\\r]+|[^${extendedWordChars}]`, "ug");
+      return value.match(regex) || [];
+    }
+  };
+  wordsWithSpaceDiff = new WordsWithSpaceDiff;
+});
+
+// node_modules/diff/libesm/index.js
+var init_libesm = __esm(() => {
+  init_word();
+});
+
+// src/migrations/preset-content.ts
+function changes(base, value, conflict) {
+  const parts = diffWordsWithSpace(base, value, { maxEditLength: 2048, timeout: 500 });
+  if (!parts)
+    throw conflict;
+  const edits = [];
+  let offset = 0;
+  for (const part of parts) {
+    if (part.added || part.removed) {
+      let change = edits.at(-1);
+      if (!change || change.end !== offset) {
+        change = { start: offset, end: offset, text: "" };
+        edits.push(change);
+      }
+      if (part.added)
+        change.text += part.value;
+      else
+        change.end += part.value.length;
+    }
+    if (!part.added)
+      offset += part.value.length;
+  }
+  return edits;
+}
+function restoreAddedCalls(content, source, name) {
+  if (!content.includes("{{") || content === source)
+    return content;
+  const literals = new Map;
+  for (const match of (source ?? "").matchAll(legacyCall)) {
+    const key = match[1].toLowerCase();
+    literals.set(key, (literals.get(key) ?? 0) + 1);
+  }
+  return content.replace(legacyCall, (header, helper) => {
+    if (source === undefined) {
+      throw new TranslationError("risup/source_mismatch", "Select the original file for this preset.");
+    }
+    const key = helper.toLowerCase();
+    const left = literals.get(key);
+    if (left) {
+      literals.set(key, left - 1);
+      return header;
+    }
+    if (left === 0 || key === "list") {
+      throw new TranslationError("risup/migration_conflict", 'Cannot safely translate an added helper in "' + name + '". Replace it with the original Risu expression before upgrading.');
+    }
+    return "{{" + (key === "chatvar" ? "getvar" : key === "globalvar" ? "getglobalvar" : key) + "::";
+  });
+}
+function restoreEditedSource(base, source, edited, name) {
+  if (base === source || edited === source)
+    return edited;
+  if (base === edited)
+    return source;
+  if (base.includes("{{") && !edited.includes("{{") && !base.includes("\xA7"))
+    return edited;
+  const offset = base ? edited.indexOf(base) : -1;
+  if (offset >= 0 && edited.lastIndexOf(base) === offset) {
+    return edited.slice(0, offset) + source + edited.slice(offset + base.length);
+  }
+  const conflict = new TranslationError("risup/migration_conflict", `Cannot safely restore the edited block "${name}". Save your edits and restore the original block before upgrading.`);
+  const edits = [...changes(base, source, conflict), ...changes(base, edited, conflict)].sort((a, b) => a.start - b.start || a.end - b.end);
+  let result = "";
+  let cursor = 0;
+  let previous;
+  for (const edit of edits) {
+    if (previous && edit.start === previous.start && edit.end === previous.end && edit.text === previous.text)
+      continue;
+    if (edit.start < cursor || edit.start === edit.end && previous?.start === edit.start)
+      throw conflict;
+    result += base.slice(cursor, edit.start) + edit.text;
+    cursor = edit.end;
+    previous = edit;
+  }
+  return result + base.slice(cursor);
+}
+var legacyCall;
+var init_preset_content = __esm(() => {
+  init_libesm();
+  init_errors();
+  legacyCall = /\{\{\s*risu(chatvar|globalvar|calc|list|contains|length|and|or|any|not|equal|notequal)\s*::/gi;
+});
+
+// node_modules/fflate/esm/index.mjs
+import { createRequire } from "module";
+function inflateSync(data, opts) {
+  return inflt(data, { i: 2 }, opts && opts.out, opts && opts.dictionary);
+}
+function gunzipSync(data, opts) {
+  var st = gzs(data);
+  if (st + 8 > data.length)
+    err(6, "invalid gzip data");
+  return inflt(data.subarray(st, -8), { i: 2 }, opts && opts.out || new u8(gzl(data)), opts && opts.dictionary);
+}
+function unzlibSync(data, opts) {
+  return inflt(data.subarray(zls(data, opts && opts.dictionary), -4), { i: 2 }, opts && opts.out, opts && opts.dictionary);
+}
+function decompressSync(data, opts) {
+  return data[0] == 31 && data[1] == 139 && data[2] == 8 ? gunzipSync(data, opts) : (data[0] & 15) != 8 || data[0] >> 4 > 7 || (data[0] << 8 | data[1]) % 31 ? inflateSync(data, opts) : unzlibSync(data, opts);
+}
+var require2, Worker, u8, u16, i32, fleb, fdeb, clim, freb = function(eb, start) {
+  var b = new u16(31);
+  for (var i = 0;i < 31; ++i) {
+    b[i] = start += 1 << eb[i - 1];
+  }
+  var r = new i32(b[30]);
+  for (var i = 1;i < 30; ++i) {
+    for (var j = b[i];j < b[i + 1]; ++j) {
+      r[j] = j - b[i] << 5 | i;
+    }
+  }
+  return { b, r };
+}, _a, fl, revfl, _b, fd, revfd, rev, x, i, hMap = function(cd, mb, r) {
+  var s = cd.length;
+  var i = 0;
+  var l = new u16(mb);
+  for (;i < s; ++i) {
+    if (cd[i])
+      ++l[cd[i] - 1];
+  }
+  var le = new u16(mb);
+  for (i = 1;i < mb; ++i) {
+    le[i] = le[i - 1] + l[i - 1] << 1;
+  }
+  var co;
+  if (r) {
+    co = new u16(1 << mb);
+    var rvb = 15 - mb;
+    for (i = 0;i < s; ++i) {
+      if (cd[i]) {
+        var sv = i << 4 | cd[i];
+        var r_1 = mb - cd[i];
+        var v = le[cd[i] - 1]++ << r_1;
+        for (var m = v | (1 << r_1) - 1;v <= m; ++v) {
+          co[rev[v] >> rvb] = sv;
+        }
+      }
+    }
+  } else {
+    co = new u16(s);
+    for (i = 0;i < s; ++i) {
+      if (cd[i]) {
+        co[i] = rev[le[cd[i] - 1]++] >> 15 - cd[i];
+      }
+    }
+  }
+  return co;
+}, flt, i, i, i, i, fdt, i, flrm, fdrm, max = function(a) {
+  var m = a[0];
+  for (var i = 1;i < a.length; ++i) {
+    if (a[i] > m)
+      m = a[i];
+  }
+  return m;
+}, bits = function(d, p, m) {
+  var o = p / 8 | 0;
+  return (d[o] | d[o + 1] << 8) >> (p & 7) & m;
+}, bits16 = function(d, p) {
+  var o = p / 8 | 0;
+  return (d[o] | d[o + 1] << 8 | d[o + 2] << 16) >> (p & 7);
+}, shft = function(p) {
+  return (p + 7) / 8 | 0;
+}, slc = function(v, s, e) {
+  if (s == null || s < 0)
+    s = 0;
+  if (e == null || e > v.length)
+    e = v.length;
+  return new u8(v.subarray(s, e));
+}, ec, err = function(ind, msg, nt) {
+  var e = new Error(msg || ec[ind]);
+  e.code = ind;
+  if (Error.captureStackTrace)
+    Error.captureStackTrace(e, err);
+  if (!nt)
+    throw e;
+  return e;
+}, inflt = function(dat, st, buf, dict) {
+  var sl = dat.length, dl = dict ? dict.length : 0;
+  if (!sl || st.f && !st.l)
+    return buf || new u8(0);
+  var noBuf = !buf;
+  var resize = noBuf || st.i != 2;
+  var noSt = st.i;
+  if (noBuf)
+    buf = new u8(sl * 3);
+  var cbuf = function(l) {
+    var bl = buf.length;
+    if (l > bl) {
+      var nbuf = new u8(Math.max(bl * 2, l));
+      nbuf.set(buf);
+      buf = nbuf;
+    }
+  };
+  var final = st.f || 0, pos = st.p || 0, bt = st.b || 0, { l: lm, d: dm, m: lbt, n: dbt } = st;
+  var tbts = sl * 8;
+  do {
+    if (!lm) {
+      final = bits(dat, pos, 1);
+      var type = bits(dat, pos + 1, 3);
+      pos += 3;
+      if (!type) {
+        var s = shft(pos) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
+        if (t > sl) {
+          if (noSt)
+            err(0);
+          break;
+        }
+        if (resize)
+          cbuf(bt + l);
+        buf.set(dat.subarray(s, t), bt);
+        st.b = bt += l, st.p = pos = t * 8, st.f = final;
+        continue;
+      } else if (type == 1)
+        lm = flrm, dm = fdrm, lbt = 9, dbt = 5;
+      else if (type == 2) {
+        var hLit = bits(dat, pos, 31) + 257, hcLen = bits(dat, pos + 10, 15) + 4;
+        var tl = hLit + bits(dat, pos + 5, 31) + 1;
+        pos += 14;
+        var ldt = new u8(tl);
+        var clt = new u8(19);
+        for (var i = 0;i < hcLen; ++i) {
+          clt[clim[i]] = bits(dat, pos + i * 3, 7);
+        }
+        pos += hcLen * 3;
+        var clb = max(clt), clbmsk = (1 << clb) - 1;
+        var clm = hMap(clt, clb, 1);
+        for (var i = 0;i < tl; ) {
+          var r = clm[bits(dat, pos, clbmsk)];
+          pos += r & 15;
+          var s = r >> 4;
+          if (s < 16) {
+            ldt[i++] = s;
+          } else {
+            var c = 0, n = 0;
+            if (s == 16)
+              n = 3 + bits(dat, pos, 3), pos += 2, c = ldt[i - 1];
+            else if (s == 17)
+              n = 3 + bits(dat, pos, 7), pos += 3;
+            else if (s == 18)
+              n = 11 + bits(dat, pos, 127), pos += 7;
+            while (n--)
+              ldt[i++] = c;
+          }
+        }
+        var lt = ldt.subarray(0, hLit), dt = ldt.subarray(hLit);
+        lbt = max(lt);
+        dbt = max(dt);
+        lm = hMap(lt, lbt, 1);
+        dm = hMap(dt, dbt, 1);
+      } else
+        err(1);
+      if (pos > tbts) {
+        if (noSt)
+          err(0);
+        break;
+      }
+    }
+    if (resize)
+      cbuf(bt + 131072);
+    var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
+    var lpos = pos;
+    for (;; lpos = pos) {
+      var c = lm[bits16(dat, pos) & lms], sym = c >> 4;
+      pos += c & 15;
+      if (pos > tbts) {
+        if (noSt)
+          err(0);
+        break;
+      }
+      if (!c)
+        err(2);
+      if (sym < 256)
+        buf[bt++] = sym;
+      else if (sym == 256) {
+        lpos = pos, lm = null;
+        break;
+      } else {
+        var add = sym - 254;
+        if (sym > 264) {
+          var i = sym - 257, b = fleb[i];
+          add = bits(dat, pos, (1 << b) - 1) + fl[i];
+          pos += b;
+        }
+        var d = dm[bits16(dat, pos) & dms], dsym = d >> 4;
+        if (!d)
+          err(3);
+        pos += d & 15;
+        var dt = fd[dsym];
+        if (dsym > 3) {
+          var b = fdeb[dsym];
+          dt += bits16(dat, pos) & (1 << b) - 1, pos += b;
+        }
+        if (pos > tbts) {
+          if (noSt)
+            err(0);
+          break;
+        }
+        if (resize)
+          cbuf(bt + 131072);
+        var end = bt + add;
+        if (bt < dt) {
+          var shift = dl - dt, dend = Math.min(dt, end);
+          if (shift + bt < 0)
+            err(3);
+          for (;bt < dend; ++bt)
+            buf[bt] = dict[shift + bt];
+        }
+        for (;bt < end; ++bt)
+          buf[bt] = buf[bt - dt];
+      }
+    }
+    st.l = lm, st.p = lpos, st.b = bt, st.f = final;
+    if (lm)
+      final = 1, st.m = lbt, st.d = dm, st.n = dbt;
+  } while (!final);
+  return bt != buf.length && noBuf ? slc(buf, 0, bt) : buf.subarray(0, bt);
+}, et, gzs = function(d) {
+  if (d[0] != 31 || d[1] != 139 || d[2] != 8)
+    err(6, "invalid gzip data");
+  var flg = d[3];
+  var st = 10;
+  if (flg & 4)
+    st += (d[10] | d[11] << 8) + 2;
+  for (var zs = (flg >> 3 & 1) + (flg >> 4 & 1);zs > 0; zs -= !d[st++])
+    ;
+  return st + (flg & 2);
+}, gzl = function(d) {
+  var l = d.length;
+  return (d[l - 4] | d[l - 3] << 8 | d[l - 2] << 16 | d[l - 1] << 24) >>> 0;
+}, zls = function(d, dict) {
+  if ((d[0] & 15) != 8 || d[0] >> 4 > 7 || (d[0] << 8 | d[1]) % 31)
+    err(6, "invalid zlib data");
+  if ((d[1] >> 5 & 1) == +!dict)
+    err(6, "invalid zlib data: " + (d[1] & 32 ? "need" : "unexpected") + " dictionary");
+  return (d[1] >> 3 & 4) + 2;
+}, td, tds = 0;
+var init_esm = __esm(() => {
+  require2 = createRequire("/");
+  try {
+    Worker = require2("worker_threads").Worker;
+  } catch (e) {}
+  u8 = Uint8Array;
+  u16 = Uint16Array;
+  i32 = Int32Array;
+  fleb = new u8([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0]);
+  fdeb = new u8([0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 0, 0]);
+  clim = new u8([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
+  _a = freb(fleb, 2);
+  fl = _a.b;
+  revfl = _a.r;
+  fl[28] = 258, revfl[258] = 28;
+  _b = freb(fdeb, 0);
+  fd = _b.b;
+  revfd = _b.r;
+  rev = new u16(32768);
+  for (i = 0;i < 32768; ++i) {
+    x = (i & 43690) >> 1 | (i & 21845) << 1;
+    x = (x & 52428) >> 2 | (x & 13107) << 2;
+    x = (x & 61680) >> 4 | (x & 3855) << 4;
+    rev[i] = ((x & 65280) >> 8 | (x & 255) << 8) >> 1;
+  }
+  flt = new u8(288);
+  for (i = 0;i < 144; ++i)
+    flt[i] = 8;
+  for (i = 144;i < 256; ++i)
+    flt[i] = 9;
+  for (i = 256;i < 280; ++i)
+    flt[i] = 7;
+  for (i = 280;i < 288; ++i)
+    flt[i] = 8;
+  fdt = new u8(32);
+  for (i = 0;i < 32; ++i)
+    fdt[i] = 5;
+  flrm = /* @__PURE__ */ hMap(flt, 9, 1);
+  fdrm = /* @__PURE__ */ hMap(fdt, 5, 1);
+  ec = [
+    "unexpected EOF",
+    "invalid block type",
+    "invalid length/literal",
+    "invalid distance",
+    "stream finished",
+    "no stream handler",
+    ,
+    "no callback",
+    "invalid UTF-8 data",
+    "extra field too long",
+    "date not in range 1980-2099",
+    "filename too long",
+    "stream finishing",
+    "invalid zip data"
+  ];
+  et = /* @__PURE__ */ new u8(0);
+  td = typeof TextDecoder != "undefined" && /* @__PURE__ */ new TextDecoder;
+  try {
+    td.decode(et, { stream: true });
+    tds = 1;
+  } catch (e) {}
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/utils/prettyByte.mjs
+function prettyByte(byte) {
+  return `${byte < 0 ? "-" : ""}0x${Math.abs(byte).toString(16).padStart(2, "0")}`;
+}
+
+// node_modules/@msgpack/msgpack/dist.esm/ExtData.mjs
+class ExtData {
+  type;
+  data;
+  constructor(type, data) {
+    this.type = type;
+    this.data = data;
+  }
+}
+
+// node_modules/@msgpack/msgpack/dist.esm/DecodeError.mjs
+var DecodeError;
+var init_DecodeError = __esm(() => {
+  DecodeError = class DecodeError extends Error {
+    constructor(message) {
+      super(message);
+      const proto = Object.create(DecodeError.prototype);
+      Object.setPrototypeOf(this, proto);
+      Object.defineProperty(this, "name", {
+        configurable: true,
+        enumerable: false,
+        value: DecodeError.name
+      });
+    }
+  };
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/utils/int.mjs
+function setInt64(view, offset, value) {
+  const high = Math.floor(value / 4294967296);
+  const low = value;
+  view.setUint32(offset, high);
+  view.setUint32(offset + 4, low);
+}
+function getInt64(view, offset) {
+  const high = view.getInt32(offset);
+  const low = view.getUint32(offset + 4);
+  return high * 4294967296 + low;
+}
+function getUint64(view, offset) {
+  const high = view.getUint32(offset);
+  const low = view.getUint32(offset + 4);
+  return high * 4294967296 + low;
+}
+var UINT32_MAX = 4294967295;
+
+// node_modules/@msgpack/msgpack/dist.esm/timestamp.mjs
+function encodeTimeSpecToTimestamp({ sec, nsec }) {
+  if (sec >= 0 && nsec >= 0 && sec <= TIMESTAMP64_MAX_SEC) {
+    if (nsec === 0 && sec <= TIMESTAMP32_MAX_SEC) {
+      const rv = new Uint8Array(4);
+      const view = new DataView(rv.buffer);
+      view.setUint32(0, sec);
+      return rv;
+    } else {
+      const secHigh = sec / 4294967296;
+      const secLow = sec & 4294967295;
+      const rv = new Uint8Array(8);
+      const view = new DataView(rv.buffer);
+      view.setUint32(0, nsec << 2 | secHigh & 3);
+      view.setUint32(4, secLow);
+      return rv;
+    }
+  } else {
+    const rv = new Uint8Array(12);
+    const view = new DataView(rv.buffer);
+    view.setUint32(0, nsec);
+    setInt64(view, 4, sec);
+    return rv;
+  }
+}
+function encodeDateToTimeSpec(date) {
+  const msec = date.getTime();
+  const sec = Math.floor(msec / 1000);
+  const nsec = (msec - sec * 1000) * 1e6;
+  const nsecInSec = Math.floor(nsec / 1e9);
+  return {
+    sec: sec + nsecInSec,
+    nsec: nsec - nsecInSec * 1e9
+  };
+}
+function encodeTimestampExtension(object) {
+  if (object instanceof Date) {
+    const timeSpec = encodeDateToTimeSpec(object);
+    return encodeTimeSpecToTimestamp(timeSpec);
+  } else {
+    return null;
+  }
+}
+function decodeTimestampToTimeSpec(data) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  switch (data.byteLength) {
+    case 4: {
+      const sec = view.getUint32(0);
+      const nsec = 0;
+      return { sec, nsec };
+    }
+    case 8: {
+      const nsec30AndSecHigh2 = view.getUint32(0);
+      const secLow32 = view.getUint32(4);
+      const sec = (nsec30AndSecHigh2 & 3) * 4294967296 + secLow32;
+      const nsec = nsec30AndSecHigh2 >>> 2;
+      return { sec, nsec };
+    }
+    case 12: {
+      const sec = getInt64(view, 4);
+      const nsec = view.getUint32(0);
+      return { sec, nsec };
+    }
+    default:
+      throw new DecodeError(`Unrecognized data size for timestamp (expected 4, 8, or 12): ${data.length}`);
+  }
+}
+function decodeTimestampExtension(data) {
+  const timeSpec = decodeTimestampToTimeSpec(data);
+  return new Date(timeSpec.sec * 1000 + timeSpec.nsec / 1e6);
+}
+var EXT_TIMESTAMP = -1, TIMESTAMP32_MAX_SEC, TIMESTAMP64_MAX_SEC, timestampExtension;
+var init_timestamp = __esm(() => {
+  init_DecodeError();
+  TIMESTAMP32_MAX_SEC = 4294967296 - 1;
+  TIMESTAMP64_MAX_SEC = 17179869184 - 1;
+  timestampExtension = {
+    type: EXT_TIMESTAMP,
+    encode: encodeTimestampExtension,
+    decode: decodeTimestampExtension
+  };
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/ExtensionCodec.mjs
+var ExtensionCodec;
+var init_ExtensionCodec = __esm(() => {
+  init_timestamp();
+  ExtensionCodec = class ExtensionCodec {
+    static defaultCodec = new ExtensionCodec;
+    __brand;
+    builtInEncoders = [];
+    builtInDecoders = [];
+    encoders = [];
+    decoders = [];
+    constructor() {
+      this.register(timestampExtension);
+    }
+    register({ type, encode, decode }) {
+      if (type >= 0) {
+        this.encoders[type] = encode;
+        this.decoders[type] = decode;
+      } else {
+        const index = -1 - type;
+        this.builtInEncoders[index] = encode;
+        this.builtInDecoders[index] = decode;
+      }
+    }
+    tryToEncode(object, context) {
+      for (let i = 0;i < this.builtInEncoders.length; i++) {
+        const encodeExt = this.builtInEncoders[i];
+        if (encodeExt != null) {
+          const data = encodeExt(object, context);
+          if (data != null) {
+            const type = -1 - i;
+            return new ExtData(type, data);
+          }
+        }
+      }
+      for (let i = 0;i < this.encoders.length; i++) {
+        const encodeExt = this.encoders[i];
+        if (encodeExt != null) {
+          const data = encodeExt(object, context);
+          if (data != null) {
+            const type = i;
+            return new ExtData(type, data);
+          }
+        }
+      }
+      if (object instanceof ExtData) {
+        return object;
+      }
+      return null;
+    }
+    decode(data, type, context) {
+      const decodeExt = type < 0 ? this.builtInDecoders[-1 - type] : this.decoders[type];
+      if (decodeExt) {
+        return decodeExt(data, type, context);
+      } else {
+        return new ExtData(type, data);
+      }
+    }
+  };
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/utils/utf8.mjs
+function utf8DecodeJs(bytes, inputOffset, byteLength) {
+  let offset = inputOffset;
+  const end = offset + byteLength;
+  const units = [];
+  let result = "";
+  while (offset < end) {
+    const byte1 = bytes[offset++];
+    if ((byte1 & 128) === 0) {
+      units.push(byte1);
+    } else if ((byte1 & 224) === 192) {
+      const byte2 = bytes[offset++] & 63;
+      units.push((byte1 & 31) << 6 | byte2);
+    } else if ((byte1 & 240) === 224) {
+      const byte2 = bytes[offset++] & 63;
+      const byte3 = bytes[offset++] & 63;
+      units.push((byte1 & 31) << 12 | byte2 << 6 | byte3);
+    } else if ((byte1 & 248) === 240) {
+      const byte2 = bytes[offset++] & 63;
+      const byte3 = bytes[offset++] & 63;
+      const byte4 = bytes[offset++] & 63;
+      let unit = (byte1 & 7) << 18 | byte2 << 12 | byte3 << 6 | byte4;
+      if (unit > 65535) {
+        unit -= 65536;
+        units.push(unit >>> 10 & 1023 | 55296);
+        unit = 56320 | unit & 1023;
+      }
+      units.push(unit);
+    } else {
+      units.push(byte1);
+    }
+    if (units.length >= CHUNK_SIZE) {
+      result += String.fromCharCode(...units);
+      units.length = 0;
+    }
+  }
+  if (units.length > 0) {
+    result += String.fromCharCode(...units);
+  }
+  return result;
+}
+function utf8DecodeTD(bytes, inputOffset, byteLength) {
+  const stringBytes = bytes.subarray(inputOffset, inputOffset + byteLength);
+  return sharedTextDecoder.decode(stringBytes);
+}
+function utf8Decode(bytes, inputOffset, byteLength) {
+  if (byteLength > TEXT_DECODER_THRESHOLD) {
+    return utf8DecodeTD(bytes, inputOffset, byteLength);
+  } else {
+    return utf8DecodeJs(bytes, inputOffset, byteLength);
+  }
+}
+var sharedTextEncoder, CHUNK_SIZE = 4096, sharedTextDecoder, TEXT_DECODER_THRESHOLD = 200;
+var init_utf8 = __esm(() => {
+  sharedTextEncoder = new TextEncoder;
+  sharedTextDecoder = new TextDecoder;
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/utils/typedArrays.mjs
+function isArrayBufferLike(buffer) {
+  return buffer instanceof ArrayBuffer || typeof SharedArrayBuffer !== "undefined" && buffer instanceof SharedArrayBuffer;
+}
+function ensureUint8Array(buffer) {
+  if (buffer instanceof Uint8Array) {
+    return buffer;
+  } else if (ArrayBuffer.isView(buffer)) {
+    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  } else if (isArrayBufferLike(buffer)) {
+    return new Uint8Array(buffer);
+  } else {
+    return Uint8Array.from(buffer);
+  }
+}
+
+// node_modules/@msgpack/msgpack/dist.esm/CachedKeyDecoder.mjs
+class CachedKeyDecoder {
+  hit = 0;
+  miss = 0;
+  caches;
+  maxKeyLength;
+  maxLengthPerKey;
+  constructor(maxKeyLength = DEFAULT_MAX_KEY_LENGTH, maxLengthPerKey = DEFAULT_MAX_LENGTH_PER_KEY) {
+    this.maxKeyLength = maxKeyLength;
+    this.maxLengthPerKey = maxLengthPerKey;
+    this.caches = [];
+    for (let i = 0;i < this.maxKeyLength; i++) {
+      this.caches.push([]);
+    }
+  }
+  canBeCached(byteLength) {
+    return byteLength > 0 && byteLength <= this.maxKeyLength;
+  }
+  find(bytes, inputOffset, byteLength) {
+    const records = this.caches[byteLength - 1];
+    FIND_CHUNK:
+      for (const record of records) {
+        const recordBytes = record.bytes;
+        for (let j = 0;j < byteLength; j++) {
+          if (recordBytes[j] !== bytes[inputOffset + j]) {
+            continue FIND_CHUNK;
+          }
+        }
+        return record.str;
+      }
+    return null;
+  }
+  store(bytes, value) {
+    const records = this.caches[bytes.length - 1];
+    const record = { bytes, str: value };
+    if (records.length >= this.maxLengthPerKey) {
+      records[Math.random() * records.length | 0] = record;
+    } else {
+      records.push(record);
+    }
+  }
+  decode(bytes, inputOffset, byteLength) {
+    const cachedValue = this.find(bytes, inputOffset, byteLength);
+    if (cachedValue != null) {
+      this.hit++;
+      return cachedValue;
+    }
+    this.miss++;
+    const str = utf8DecodeJs(bytes, inputOffset, byteLength);
+    const slicedCopyOfBytes = Uint8Array.prototype.slice.call(bytes, inputOffset, inputOffset + byteLength);
+    this.store(slicedCopyOfBytes, str);
+    return str;
+  }
+}
+var DEFAULT_MAX_KEY_LENGTH = 16, DEFAULT_MAX_LENGTH_PER_KEY = 16;
+var init_CachedKeyDecoder = __esm(() => {
+  init_utf8();
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/Decoder.mjs
+class StackPool {
+  stack = [];
+  stackHeadPosition = -1;
+  get length() {
+    return this.stackHeadPosition + 1;
+  }
+  top() {
+    return this.stack[this.stackHeadPosition];
+  }
+  pushArrayState(size) {
+    const state = this.getUninitializedStateFromPool();
+    state.type = STATE_ARRAY;
+    state.position = 0;
+    state.size = size;
+    state.array = new Array(size);
+  }
+  pushMapState(size) {
+    const state = this.getUninitializedStateFromPool();
+    state.type = STATE_MAP_KEY;
+    state.readCount = 0;
+    state.size = size;
+    state.map = {};
+  }
+  getUninitializedStateFromPool() {
+    this.stackHeadPosition++;
+    if (this.stackHeadPosition === this.stack.length) {
+      const partialState = {
+        type: undefined,
+        size: 0,
+        array: undefined,
+        position: 0,
+        readCount: 0,
+        map: undefined,
+        key: null
+      };
+      this.stack.push(partialState);
+    }
+    return this.stack[this.stackHeadPosition];
+  }
+  release(state) {
+    const topStackState = this.stack[this.stackHeadPosition];
+    if (topStackState !== state) {
+      throw new Error("Invalid stack state. Released state is not on top of the stack.");
+    }
+    if (state.type === STATE_ARRAY) {
+      const partialState = state;
+      partialState.size = 0;
+      partialState.array = undefined;
+      partialState.position = 0;
+      partialState.type = undefined;
+    }
+    if (state.type === STATE_MAP_KEY || state.type === STATE_MAP_VALUE) {
+      const partialState = state;
+      partialState.size = 0;
+      partialState.map = undefined;
+      partialState.readCount = 0;
+      partialState.type = undefined;
+    }
+    this.stackHeadPosition--;
+  }
+  reset() {
+    this.stack.length = 0;
+    this.stackHeadPosition = -1;
+  }
+}
+
+class Decoder {
+  extensionCodec;
+  context;
+  useBigInt64;
+  rawStrings;
+  maxStrLength;
+  maxBinLength;
+  maxArrayLength;
+  maxMapLength;
+  maxExtLength;
+  keyDecoder;
+  mapKeyConverter;
+  totalPos = 0;
+  pos = 0;
+  view = EMPTY_VIEW;
+  bytes = EMPTY_BYTES;
+  headByte = HEAD_BYTE_REQUIRED;
+  stack = new StackPool;
+  entered = false;
+  constructor(options) {
+    this.extensionCodec = options?.extensionCodec ?? ExtensionCodec.defaultCodec;
+    this.context = options?.context;
+    this.useBigInt64 = options?.useBigInt64 ?? false;
+    this.rawStrings = options?.rawStrings ?? false;
+    this.maxStrLength = options?.maxStrLength ?? UINT32_MAX;
+    this.maxBinLength = options?.maxBinLength ?? UINT32_MAX;
+    this.maxArrayLength = options?.maxArrayLength ?? UINT32_MAX;
+    this.maxMapLength = options?.maxMapLength ?? UINT32_MAX;
+    this.maxExtLength = options?.maxExtLength ?? UINT32_MAX;
+    this.keyDecoder = options?.keyDecoder !== undefined ? options.keyDecoder : sharedCachedKeyDecoder;
+    this.mapKeyConverter = options?.mapKeyConverter ?? mapKeyConverter;
+  }
+  clone() {
+    return new Decoder({
+      extensionCodec: this.extensionCodec,
+      context: this.context,
+      useBigInt64: this.useBigInt64,
+      rawStrings: this.rawStrings,
+      maxStrLength: this.maxStrLength,
+      maxBinLength: this.maxBinLength,
+      maxArrayLength: this.maxArrayLength,
+      maxMapLength: this.maxMapLength,
+      maxExtLength: this.maxExtLength,
+      keyDecoder: this.keyDecoder
+    });
+  }
+  reinitializeState() {
+    this.totalPos = 0;
+    this.headByte = HEAD_BYTE_REQUIRED;
+    this.stack.reset();
+  }
+  setBuffer(buffer) {
+    const bytes = ensureUint8Array(buffer);
+    this.bytes = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    this.pos = 0;
+  }
+  appendBuffer(buffer) {
+    if (this.headByte === HEAD_BYTE_REQUIRED && !this.hasRemaining(1)) {
+      this.setBuffer(buffer);
+    } else {
+      const remainingData = this.bytes.subarray(this.pos);
+      const newData = ensureUint8Array(buffer);
+      const newBuffer = new Uint8Array(remainingData.length + newData.length);
+      newBuffer.set(remainingData);
+      newBuffer.set(newData, remainingData.length);
+      this.setBuffer(newBuffer);
+    }
+  }
+  hasRemaining(size) {
+    return this.view.byteLength - this.pos >= size;
+  }
+  createExtraByteError(posToShow) {
+    const { view, pos } = this;
+    return new RangeError(`Extra ${view.byteLength - pos} of ${view.byteLength} byte(s) found at buffer[${posToShow}]`);
+  }
+  decode(buffer) {
+    if (this.entered) {
+      const instance = this.clone();
+      return instance.decode(buffer);
+    }
+    try {
+      this.entered = true;
+      this.reinitializeState();
+      this.setBuffer(buffer);
+      const object = this.doDecodeSync();
+      if (this.hasRemaining(1)) {
+        throw this.createExtraByteError(this.pos);
+      }
+      return object;
+    } finally {
+      this.entered = false;
+    }
+  }
+  *decodeMulti(buffer) {
+    if (this.entered) {
+      const instance = this.clone();
+      yield* instance.decodeMulti(buffer);
+      return;
+    }
+    try {
+      this.entered = true;
+      this.reinitializeState();
+      this.setBuffer(buffer);
+      while (this.hasRemaining(1)) {
+        yield this.doDecodeSync();
+      }
+    } finally {
+      this.entered = false;
+    }
+  }
+  async decodeAsync(stream) {
+    if (this.entered) {
+      const instance = this.clone();
+      return instance.decodeAsync(stream);
+    }
+    try {
+      this.entered = true;
+      let decoded = false;
+      let object;
+      for await (const buffer of stream) {
+        if (decoded) {
+          this.entered = false;
+          throw this.createExtraByteError(this.totalPos);
+        }
+        this.appendBuffer(buffer);
+        try {
+          object = this.doDecodeSync();
+          decoded = true;
+        } catch (e) {
+          if (!(e instanceof RangeError)) {
+            throw e;
+          }
+        }
+        this.totalPos += this.pos;
+      }
+      if (decoded) {
+        if (this.hasRemaining(1)) {
+          throw this.createExtraByteError(this.totalPos);
+        }
+        return object;
+      }
+      const { headByte, pos, totalPos } = this;
+      throw new RangeError(`Insufficient data in parsing ${prettyByte(headByte)} at ${totalPos} (${pos} in the current buffer)`);
+    } finally {
+      this.entered = false;
+    }
+  }
+  decodeArrayStream(stream) {
+    return this.decodeMultiAsync(stream, true);
+  }
+  decodeStream(stream) {
+    return this.decodeMultiAsync(stream, false);
+  }
+  async* decodeMultiAsync(stream, isArray) {
+    if (this.entered) {
+      const instance = this.clone();
+      yield* instance.decodeMultiAsync(stream, isArray);
+      return;
+    }
+    try {
+      this.entered = true;
+      let isArrayHeaderRequired = isArray;
+      let arrayItemsLeft = -1;
+      for await (const buffer of stream) {
+        if (isArray && arrayItemsLeft === 0) {
+          throw this.createExtraByteError(this.totalPos);
+        }
+        this.appendBuffer(buffer);
+        if (isArrayHeaderRequired) {
+          arrayItemsLeft = this.readArraySize();
+          isArrayHeaderRequired = false;
+          this.complete();
+        }
+        try {
+          while (true) {
+            yield this.doDecodeSync();
+            if (--arrayItemsLeft === 0) {
+              break;
+            }
+          }
+        } catch (e) {
+          if (!(e instanceof RangeError)) {
+            throw e;
+          }
+        }
+        this.totalPos += this.pos;
+      }
+    } finally {
+      this.entered = false;
+    }
+  }
+  doDecodeSync() {
+    DECODE:
+      while (true) {
+        const headByte = this.readHeadByte();
+        let object;
+        if (headByte >= 224) {
+          object = headByte - 256;
+        } else if (headByte < 192) {
+          if (headByte < 128) {
+            object = headByte;
+          } else if (headByte < 144) {
+            const size = headByte - 128;
+            if (size !== 0) {
+              this.pushMapState(size);
+              this.complete();
+              continue DECODE;
+            } else {
+              object = {};
+            }
+          } else if (headByte < 160) {
+            const size = headByte - 144;
+            if (size !== 0) {
+              this.pushArrayState(size);
+              this.complete();
+              continue DECODE;
+            } else {
+              object = [];
+            }
+          } else {
+            const byteLength = headByte - 160;
+            object = this.decodeString(byteLength, 0);
+          }
+        } else if (headByte === 192) {
+          object = null;
+        } else if (headByte === 194) {
+          object = false;
+        } else if (headByte === 195) {
+          object = true;
+        } else if (headByte === 202) {
+          object = this.readF32();
+        } else if (headByte === 203) {
+          object = this.readF64();
+        } else if (headByte === 204) {
+          object = this.readU8();
+        } else if (headByte === 205) {
+          object = this.readU16();
+        } else if (headByte === 206) {
+          object = this.readU32();
+        } else if (headByte === 207) {
+          if (this.useBigInt64) {
+            object = this.readU64AsBigInt();
+          } else {
+            object = this.readU64();
+          }
+        } else if (headByte === 208) {
+          object = this.readI8();
+        } else if (headByte === 209) {
+          object = this.readI16();
+        } else if (headByte === 210) {
+          object = this.readI32();
+        } else if (headByte === 211) {
+          if (this.useBigInt64) {
+            object = this.readI64AsBigInt();
+          } else {
+            object = this.readI64();
+          }
+        } else if (headByte === 217) {
+          const byteLength = this.lookU8();
+          object = this.decodeString(byteLength, 1);
+        } else if (headByte === 218) {
+          const byteLength = this.lookU16();
+          object = this.decodeString(byteLength, 2);
+        } else if (headByte === 219) {
+          const byteLength = this.lookU32();
+          object = this.decodeString(byteLength, 4);
+        } else if (headByte === 220) {
+          const size = this.readU16();
+          if (size !== 0) {
+            this.pushArrayState(size);
+            this.complete();
+            continue DECODE;
+          } else {
+            object = [];
+          }
+        } else if (headByte === 221) {
+          const size = this.readU32();
+          if (size !== 0) {
+            this.pushArrayState(size);
+            this.complete();
+            continue DECODE;
+          } else {
+            object = [];
+          }
+        } else if (headByte === 222) {
+          const size = this.readU16();
+          if (size !== 0) {
+            this.pushMapState(size);
+            this.complete();
+            continue DECODE;
+          } else {
+            object = {};
+          }
+        } else if (headByte === 223) {
+          const size = this.readU32();
+          if (size !== 0) {
+            this.pushMapState(size);
+            this.complete();
+            continue DECODE;
+          } else {
+            object = {};
+          }
+        } else if (headByte === 196) {
+          const size = this.lookU8();
+          object = this.decodeBinary(size, 1);
+        } else if (headByte === 197) {
+          const size = this.lookU16();
+          object = this.decodeBinary(size, 2);
+        } else if (headByte === 198) {
+          const size = this.lookU32();
+          object = this.decodeBinary(size, 4);
+        } else if (headByte === 212) {
+          object = this.decodeExtension(1, 0);
+        } else if (headByte === 213) {
+          object = this.decodeExtension(2, 0);
+        } else if (headByte === 214) {
+          object = this.decodeExtension(4, 0);
+        } else if (headByte === 215) {
+          object = this.decodeExtension(8, 0);
+        } else if (headByte === 216) {
+          object = this.decodeExtension(16, 0);
+        } else if (headByte === 199) {
+          const size = this.lookU8();
+          object = this.decodeExtension(size, 1);
+        } else if (headByte === 200) {
+          const size = this.lookU16();
+          object = this.decodeExtension(size, 2);
+        } else if (headByte === 201) {
+          const size = this.lookU32();
+          object = this.decodeExtension(size, 4);
+        } else {
+          throw new DecodeError(`Unrecognized type byte: ${prettyByte(headByte)}`);
+        }
+        this.complete();
+        const stack = this.stack;
+        while (stack.length > 0) {
+          const state = stack.top();
+          if (state.type === STATE_ARRAY) {
+            state.array[state.position] = object;
+            state.position++;
+            if (state.position === state.size) {
+              object = state.array;
+              stack.release(state);
+            } else {
+              continue DECODE;
+            }
+          } else if (state.type === STATE_MAP_KEY) {
+            if (object === "__proto__") {
+              throw new DecodeError("The key __proto__ is not allowed");
+            }
+            state.key = this.mapKeyConverter(object);
+            state.type = STATE_MAP_VALUE;
+            continue DECODE;
+          } else {
+            state.map[state.key] = object;
+            state.readCount++;
+            if (state.readCount === state.size) {
+              object = state.map;
+              stack.release(state);
+            } else {
+              state.key = null;
+              state.type = STATE_MAP_KEY;
+              continue DECODE;
+            }
+          }
+        }
+        return object;
+      }
+  }
+  readHeadByte() {
+    if (this.headByte === HEAD_BYTE_REQUIRED) {
+      this.headByte = this.readU8();
+    }
+    return this.headByte;
+  }
+  complete() {
+    this.headByte = HEAD_BYTE_REQUIRED;
+  }
+  readArraySize() {
+    const headByte = this.readHeadByte();
+    switch (headByte) {
+      case 220:
+        return this.readU16();
+      case 221:
+        return this.readU32();
+      default: {
+        if (headByte < 160) {
+          return headByte - 144;
+        } else {
+          throw new DecodeError(`Unrecognized array type byte: ${prettyByte(headByte)}`);
+        }
+      }
+    }
+  }
+  pushMapState(size) {
+    if (size > this.maxMapLength) {
+      throw new DecodeError(`Max length exceeded: map length (${size}) > maxMapLengthLength (${this.maxMapLength})`);
+    }
+    this.stack.pushMapState(size);
+  }
+  pushArrayState(size) {
+    if (size > this.maxArrayLength) {
+      throw new DecodeError(`Max length exceeded: array length (${size}) > maxArrayLength (${this.maxArrayLength})`);
+    }
+    this.stack.pushArrayState(size);
+  }
+  decodeString(byteLength, headerOffset) {
+    if (!this.rawStrings || this.stateIsMapKey()) {
+      return this.decodeUtf8String(byteLength, headerOffset);
+    }
+    return this.decodeBinary(byteLength, headerOffset);
+  }
+  decodeUtf8String(byteLength, headerOffset) {
+    if (byteLength > this.maxStrLength) {
+      throw new DecodeError(`Max length exceeded: UTF-8 byte length (${byteLength}) > maxStrLength (${this.maxStrLength})`);
+    }
+    if (this.bytes.byteLength < this.pos + headerOffset + byteLength) {
+      throw MORE_DATA;
+    }
+    const offset = this.pos + headerOffset;
+    let object;
+    if (this.stateIsMapKey() && this.keyDecoder?.canBeCached(byteLength)) {
+      object = this.keyDecoder.decode(this.bytes, offset, byteLength);
+    } else {
+      object = utf8Decode(this.bytes, offset, byteLength);
+    }
+    this.pos += headerOffset + byteLength;
+    return object;
+  }
+  stateIsMapKey() {
+    if (this.stack.length > 0) {
+      const state = this.stack.top();
+      return state.type === STATE_MAP_KEY;
+    }
+    return false;
+  }
+  decodeBinary(byteLength, headOffset) {
+    if (byteLength > this.maxBinLength) {
+      throw new DecodeError(`Max length exceeded: bin length (${byteLength}) > maxBinLength (${this.maxBinLength})`);
+    }
+    if (!this.hasRemaining(byteLength + headOffset)) {
+      throw MORE_DATA;
+    }
+    const offset = this.pos + headOffset;
+    const object = this.bytes.subarray(offset, offset + byteLength);
+    this.pos += headOffset + byteLength;
+    return object;
+  }
+  decodeExtension(size, headOffset) {
+    if (size > this.maxExtLength) {
+      throw new DecodeError(`Max length exceeded: ext length (${size}) > maxExtLength (${this.maxExtLength})`);
+    }
+    const extType = this.view.getInt8(this.pos + headOffset);
+    const data = this.decodeBinary(size, headOffset + 1);
+    return this.extensionCodec.decode(data, extType, this.context);
+  }
+  lookU8() {
+    return this.view.getUint8(this.pos);
+  }
+  lookU16() {
+    return this.view.getUint16(this.pos);
+  }
+  lookU32() {
+    return this.view.getUint32(this.pos);
+  }
+  readU8() {
+    const value = this.view.getUint8(this.pos);
+    this.pos++;
+    return value;
+  }
+  readI8() {
+    const value = this.view.getInt8(this.pos);
+    this.pos++;
+    return value;
+  }
+  readU16() {
+    const value = this.view.getUint16(this.pos);
+    this.pos += 2;
+    return value;
+  }
+  readI16() {
+    const value = this.view.getInt16(this.pos);
+    this.pos += 2;
+    return value;
+  }
+  readU32() {
+    const value = this.view.getUint32(this.pos);
+    this.pos += 4;
+    return value;
+  }
+  readI32() {
+    const value = this.view.getInt32(this.pos);
+    this.pos += 4;
+    return value;
+  }
+  readU64() {
+    const value = getUint64(this.view, this.pos);
+    this.pos += 8;
+    return value;
+  }
+  readI64() {
+    const value = getInt64(this.view, this.pos);
+    this.pos += 8;
+    return value;
+  }
+  readU64AsBigInt() {
+    const value = this.view.getBigUint64(this.pos);
+    this.pos += 8;
+    return value;
+  }
+  readI64AsBigInt() {
+    const value = this.view.getBigInt64(this.pos);
+    this.pos += 8;
+    return value;
+  }
+  readF32() {
+    const value = this.view.getFloat32(this.pos);
+    this.pos += 4;
+    return value;
+  }
+  readF64() {
+    const value = this.view.getFloat64(this.pos);
+    this.pos += 8;
+    return value;
+  }
+}
+var STATE_ARRAY = "array", STATE_MAP_KEY = "map_key", STATE_MAP_VALUE = "map_value", mapKeyConverter = (key) => {
+  if (typeof key === "string" || typeof key === "number") {
+    return key;
+  }
+  throw new DecodeError("The type of key must be string or number but " + typeof key);
+}, HEAD_BYTE_REQUIRED = -1, EMPTY_VIEW, EMPTY_BYTES, MORE_DATA, sharedCachedKeyDecoder;
+var init_Decoder = __esm(() => {
+  init_ExtensionCodec();
+  init_utf8();
+  init_CachedKeyDecoder();
+  init_DecodeError();
+  EMPTY_VIEW = new DataView(new ArrayBuffer(0));
+  EMPTY_BYTES = new Uint8Array(EMPTY_VIEW.buffer);
+  try {
+    EMPTY_VIEW.getInt8(0);
+  } catch (e) {
+    if (!(e instanceof RangeError)) {
+      throw new Error("This module is not supported in the current JavaScript engine because DataView does not throw RangeError on out-of-bounds access");
+    }
+  }
+  MORE_DATA = new RangeError("Insufficient data");
+  sharedCachedKeyDecoder = new CachedKeyDecoder;
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/decode.mjs
+function decode(buffer, options) {
+  const decoder = new Decoder(options);
+  return decoder.decode(buffer);
+}
+var init_decode = __esm(() => {
+  init_Decoder();
+});
+
+// node_modules/@msgpack/msgpack/dist.esm/index.mjs
+var init_dist = __esm(() => {
+  init_decode();
+});
+
+// src/core/preset/risup-decoder.ts
+async function decryptBuffer(data, keyStr) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new TranslationError("risup/crypto_unavailable", "Web Crypto subtle is required for .risup decryption");
+  }
+  const keyArray = await subtle.digest("SHA-256", new TextEncoder().encode(keyStr));
+  const key = await subtle.importKey("raw", keyArray, "AES-GCM", false, ["decrypt"]);
+  return await subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(12) }, key, data);
+}
+function isRisuPresetBytes(bytes, fileName = "") {
+  if (fileName.endsWith(".risup") || fileName.endsWith(".risupreset")) {
+    return true;
+  }
+  if (bytes.length > 0 && bytes[0] === 123) {
+    try {
+      const text = new TextDecoder().decode(bytes.subarray(0, 1024));
+      return text.includes('"promptTemplate"') || text.includes('"customPromptTemplateToggle"');
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+async function decodeRisuPreset(bytes, _fileName = "") {
+  if (bytes.length > 0 && bytes[0] === 123) {
+    try {
+      const text = new TextDecoder().decode(bytes);
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && (parsed.promptTemplate || parsed.name)) {
+        return parsed;
+      }
+    } catch {}
+  }
+  let decompressed;
+  try {
+    const rpacked = decodeRPack(bytes);
+    decompressed = decompressSync(rpacked);
+  } catch {
+    try {
+      decompressed = decompressSync(bytes);
+    } catch (decompErr) {
+      throw new TranslationError("risup/decompress_failed", `Failed to decompress preset buffer: ${decompErr instanceof Error ? decompErr.message : String(decompErr)}`);
+    }
+  }
+  let container;
+  try {
+    container = decode(decompressed);
+  } catch (msgErr) {
+    throw new TranslationError("risup/msgpack_failed", `Failed to unpack msgpack container: ${msgErr instanceof Error ? msgErr.message : String(msgErr)}`);
+  }
+  if (!container || typeof container !== "object") {
+    throw new TranslationError("risup/invalid_container", "Decoded preset container is not an object");
+  }
+  const rec = container;
+  if (rec.type === "preset" && (rec.preset || rec.pres)) {
+    const encBytes = rec.preset ?? rec.pres;
+    let decrypted;
+    try {
+      decrypted = await decryptBuffer(encBytes, "risupreset");
+    } catch (decErr) {
+      throw new TranslationError("risup/decrypt_failed", `Failed to decrypt preset payload: ${decErr instanceof Error ? decErr.message : String(decErr)}`);
+    }
+    try {
+      return decode(new Uint8Array(decrypted));
+    } catch (innerErr) {
+      throw new TranslationError("risup/inner_msgpack_failed", `Failed to unpack decrypted preset payload: ${innerErr instanceof Error ? innerErr.message : String(innerErr)}`);
+    }
+  }
+  if (rec.promptTemplate || rec.name) {
+    return rec;
+  }
+  throw new TranslationError("risup/unknown_format", "Could not extract valid preset payload");
+}
+var init_risup_decoder = __esm(() => {
+  init_esm();
+  init_dist();
+  init_rpack();
+  init_errors();
+});
+
+// src/core/preset/chat-ml.ts
+function parseChatML(text) {
+  const source = text.trim();
+  const parts = source.split("<|im_start|>").filter(Boolean);
+  if (!source.startsWith("<|im_start|>") || !parts.length) {
+    throw new TranslationError("risup/invalid_chatml", "ChatML requires a message starting with <|im_start|>.");
+  }
+  return parts.map((part) => {
+    const header = /^(system|user|assistant)(?:<\|im_sep\|>| |\n)/.exec(part);
+    const role = header?.[1] === "system" || header?.[1] === "assistant" ? header[1] : "user";
+    const content = part.slice(header?.[0].length ?? 0).trim().replace(/<\|im_end\|>$/, "").replace(/<Thoughts>(.+)<\/Thoughts>/gms, "");
+    return { role, content };
+  });
+}
+var init_chat_ml = __esm(() => {
+  init_errors();
+});
+
+// src/core/preset/risup-translator.ts
+function parseRisuToggleSyntax(template) {
+  if (!template || typeof template !== "string")
+    return [];
+  const lines = template.split(`
+`);
+  const groups = [];
+  let currentGroup = {
+    name: "General Toggles",
+    variables: []
+  };
+  groups.push(currentGroup);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed)
+      continue;
+    const parts = trimmed.split("=");
+    const key = parts[0]?.trim();
+    const value = parts[1]?.trim();
+    const type = parts[2]?.trim();
+    const option = parts[3]?.trim();
+    if (type === "group" || trimmed.startsWith("=") && trimmed.endsWith("=group")) {
+      const gName = trimmed.replace(/^=*/, "").replace(/=group$/, "").replace(/=*$/, "").trim();
+      currentGroup = {
+        name: gName || "Toggle Group",
+        variables: []
+      };
+      groups.push(currentGroup);
+      continue;
+    }
+    if (type === "divider" || type === "caption") {
+      continue;
+    }
+    if (key && value !== undefined) {
+      const varName = "toggle_" + key;
+      const label = value;
+      if (type === "select" && option) {
+        const rawOptions = option.split(",");
+        const options = rawOptions.map((opt, idx) => ({
+          id: String(idx),
+          label: opt.trim() || `Option ${idx}`,
+          value: String(idx)
+        }));
+        currentGroup.variables.push({
+          id: newUuid(),
+          name: varName,
+          label: label || varName,
+          type: "select",
+          defaultValue: options[0]?.value ?? "0",
+          options
+        });
+      } else if (type === "text") {
+        currentGroup.variables.push({
+          id: newUuid(),
+          name: varName,
+          label: label || varName,
+          type: "text",
+          defaultValue: ""
+        });
+      } else if (type === "textarea") {
+        currentGroup.variables.push({
+          id: newUuid(),
+          name: varName,
+          label: label || varName,
+          type: "textarea",
+          defaultValue: ""
+        });
+      } else {
+        currentGroup.variables.push({
+          id: newUuid(),
+          name: varName,
+          label: label || varName,
+          type: "switch",
+          defaultValue: 0
+        });
+      }
+    }
+  }
+  return groups.filter((g) => g.variables.length > 0);
+}
+function namePresetBlockClosers(template) {
+  const blocks = [];
+  const openings = [];
+  let result = "";
+  let copied = 0;
+  for (const token of template.matchAll(/\{\{|\}\}/g)) {
+    const offset = token.index;
+    if (token[0] === "{{") {
+      openings.push(offset);
+      continue;
+    }
+    const start = openings.pop();
+    if (start === undefined || openings.length > 0)
+      continue;
+    const inner = template.slice(start + 2, offset);
+    const opener = /^#([a-zA-Z_]+)\b/.exec(inner);
+    if (opener) {
+      blocks.push(opener[1]);
+    } else if (inner.startsWith("/") && !inner.startsWith("//")) {
+      const name = blocks.pop();
+      if (name !== undefined) {
+        result += template.slice(copied, start) + `{{/${name}}}`;
+        copied = offset + 2;
+      }
+    }
+  }
+  return result + template.slice(copied);
+}
+function trimEachBodies(template) {
+  const openings = [];
+  const blocks = [];
+  let result = "";
+  let copied = 0;
+  for (const token of template.matchAll(/\{\{|\}\}/g)) {
+    const offset = token.index;
+    if (token[0] === "{{") {
+      openings.push(offset);
+      continue;
+    }
+    const start = openings.pop();
+    if (start === undefined || openings.length > 0)
+      continue;
+    const inner = template.slice(start + 2, offset);
+    if (inner.startsWith("#")) {
+      blocks.push({ inner, bodyStart: offset + 2 });
+    } else if (inner.startsWith("/") && !inner.startsWith("//")) {
+      const block = blocks.pop();
+      if (block === undefined || blocks.length > 0)
+        continue;
+      let body = trimEachBodies(template.slice(block.bodyStart, start));
+      if (/^#each\b/.test(block.inner) && !block.inner.slice(5).trim().startsWith("::keep ")) {
+        body = body.trim().split(`
+`).map((line) => line.trimStart()).join(`
+`).trim();
+      }
+      result += template.slice(copied, block.bodyStart) + body;
+      copied = start;
+    }
+  }
+  return result + template.slice(copied);
+}
+function rewriteMacroBody(template, name, build, open = `{{${name}::`) {
+  let result = "";
+  let i = 0;
+  while (i < template.length) {
+    const start = template.indexOf(open, i);
+    if (start === -1)
+      return result + template.slice(i);
+    let depth = 0;
+    let j = start;
+    while (j < template.length) {
+      if (template.slice(j, j + 2) === "{{") {
+        depth++;
+        j += 2;
+      } else if (template.slice(j, j + 2) === "}}") {
+        depth--;
+        j += 2;
+        if (depth === 0)
+          break;
+      } else {
+        j++;
+      }
+    }
+    if (depth !== 0)
+      return result + template.slice(i);
+    result += template.slice(i, start) + build(template.slice(start + open.length, j - 2));
+    i = j;
+  }
+  return result;
+}
+function splitMacroArgs(body) {
+  const args = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0;i < body.length - 1; i++) {
+    const two = body.slice(i, i + 2);
+    if (two === "{{") {
+      depth++;
+      i++;
+    } else if (two === "}}") {
+      depth--;
+      i++;
+    } else if (depth === 0 && two === "::") {
+      args.push(body.slice(start, i));
+      i++;
+      start = i + 1;
+    }
+  }
+  args.push(body.slice(start));
+  return args;
+}
+function translateEachHeader(header) {
+  let t2 = header.trim();
+  if (t2.startsWith("::keep "))
+    t2 = t2.substring(7).trim();
+  if (t2.startsWith("as "))
+    t2 = t2.substring(3).trim();
+  const asIndex = t2.lastIndexOf(" as ");
+  const split = asIndex === -1 ? t2.lastIndexOf(" ") : asIndex;
+  if (split === -1)
+    return `{{#each${header}}}`;
+  const name = t2.substring(split + (asIndex === -1 ? 1 : 4)).trim();
+  return `{{#each::{{risuList::${t2.substring(0, split)}}}::${name}::\xA7}}`;
+}
+function rewriteCalculations(template) {
+  let result = "";
+  let i = 0;
+  const n = template.length;
+  while (i < n) {
+    if (template.slice(i, i + 3) === "{{?") {
+      let depth = 1;
+      let j = i + 3;
+      while (j < n && depth > 0) {
+        if (template.slice(j, j + 2) === "{{") {
+          depth++;
+          j += 2;
+        } else if (template.slice(j, j + 2) === "}}") {
+          depth--;
+          j += 2;
+        } else {
+          j++;
+        }
+      }
+      if (depth !== 0)
+        return result + template.slice(i);
+      const expr = rewriteCalculations(template.slice(i + 3, j - 2).trim());
+      result += `{{risuCalc::${expr}}}`;
+      i = j;
+    } else {
+      result += template[i];
+      i++;
+    }
+  }
+  return result;
+}
+function transformPresetTemplate(template) {
+  if (!template || typeof template !== "string" || !template.includes("{{")) {
+    return template;
+  }
+  let result = rewriteCalculations(template);
+  result = rewriteMacroBody(result, "getglobalvar", (body) => `{{risuGlobalVar::${body}}}`);
+  result = rewriteMacroBody(result, "getvar", (body) => `{{risuChatVar::${body}}}`);
+  result = result.replace(/\{\{slot::([a-zA-Z0-9_]+)\}\}/g, "{{getvar::$1}}");
+  result = result.replace(/\{\{(?:get)?tempvar::([a-zA-Z0-9_]+)\}\}/g, "{{getvar::$1}}");
+  result = rewriteMacroBody(result, "settempvar", (body) => {
+    const args = splitMacroArgs(body);
+    return `{{setvar::${args[0] ?? ""}::${args[1] ?? ""}}}`;
+  });
+  result = result.replace(/\{\{#if_pure\b/g, "{{#if");
+  result = result.replace(/\{\{\/if_pure\}\}/g, "{{/if}}");
+  result = namePresetBlockClosers(result);
+  result = trimEachBodies(result);
+  result = rewriteMacroBody(result, "#each", translateEachHeader, "{{#each");
+  result = rewriteMacroBody(result, "array", (body) => splitMacroArgs(body).join("\xA7"));
+  result = result.replace(/\{\{contains::/g, "{{risuContains::");
+  result = result.replace(/\{\{length::/g, "{{risuLength::");
+  result = result.replace(/\{\{and::/g, "{{risuAnd::");
+  result = result.replace(/\{\{or::/g, "{{risuOr::");
+  result = result.replace(/\{\{any::/g, "{{risuAny::");
+  result = result.replace(/\{\{not::/g, "{{risuNot::");
+  result = result.replace(/\{\{equal::/g, "{{risuEqual::");
+  result = result.replace(/\{\{notequal::/g, "{{risuNotEqual::");
+  result = result.replace(/\{\{not_equal::/g, "{{risuNotEqual::");
+  return result;
+}
+function risuChatRanges(template, owned) {
+  const single = owned && template.filter((item) => item["type"] === "chat").length === 1;
+  const ranges = [];
+  for (const item of template) {
+    if (item["type"] !== "chat")
+      continue;
+    const { rangeStart = 0, rangeEnd = "end" } = item;
+    const label = `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}]`;
+    const keep = owned && item["chatAsOriginalOnSystem"] === true ? { chatAsOriginalOnSystem: true } : {};
+    let range = { start: null, end: 0, ...keep };
+    if (rangeStart !== -1000) {
+      if (single && Number.isSafeInteger(rangeStart) && (rangeEnd === "end" || Number.isSafeInteger(rangeEnd))) {
+        if (rangeEnd === 0)
+          return [];
+        return [{ ...keep, start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd }];
+      }
+      if (!(rangeStart === 0 || isFromEnd(rangeStart)) || !(rangeEnd === "end" || isFromEnd(rangeEnd))) {
+        throw new TranslationError("risup/unsupported_chat_range", `${label} is not relative to the chat end`);
+      }
+      range = { ...keep, start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd };
+    }
+    const previous = ranges.at(-1);
+    if (range.start !== null && range.start >= range.end || previous && (range.start === null || range.start < previous.end)) {
+      throw new TranslationError("risup/unsupported_chat_range", `${label} is empty or overlaps an earlier chat item`);
+    }
+    ranges.push(range);
+  }
+  return ranges;
+}
+function extractPromptSettings(raw) {
+  const ps = raw["promptSettings"] && typeof raw["promptSettings"] === "object" && !Array.isArray(raw["promptSettings"]) ? raw["promptSettings"] : null;
+  const postEndInnerFormat = typeof ps?.["postEndInnerFormat"] === "string" && ps["postEndInnerFormat"].length > 0 ? ps["postEndInnerFormat"] : undefined;
+  const out = {};
+  if (Array.isArray(raw.promptTemplate) && typeof ps?.["sendChatAsSystem"] === "boolean")
+    out["sendChatAsSystem"] = ps["sendChatAsSystem"];
+  if (Array.isArray(raw.promptTemplate) && typeof ps?.["sendName"] === "boolean")
+    out["sendName"] = ps["sendName"];
+  const groupRole = raw["groupOtherBotRole"] ?? (out["sendName"] ? "user" : undefined);
+  if (groupRole === "user" || groupRole === "assistant" || groupRole === "system")
+    out["groupOtherBotRole"] = groupRole;
+  if (typeof ps?.["utilOverride"] === "boolean")
+    out["utilOverride"] = ps["utilOverride"];
+  if (typeof ps?.["customChainOfThought"] === "boolean")
+    out["customChainOfThought"] = ps["customChainOfThought"];
+  if (typeof ps?.["maxThoughtTagDepth"] === "number" && Number.isFinite(ps["maxThoughtTagDepth"])) {
+    out["maxThoughtTagDepth"] = ps["maxThoughtTagDepth"];
+  }
+  if (typeof ps?.["trimStartNewChat"] === "boolean")
+    out["trimStartNewChat"] = ps["trimStartNewChat"];
+  if (typeof ps?.["assistantPrefill"] === "string" && ps["assistantPrefill"].length > 0) {
+    out["assistantPrefill"] = ps["assistantPrefill"];
+  }
+  if (typeof raw["groupTemplate"] === "string" && raw["groupTemplate"].length > 0) {
+    out["groupTemplate"] = raw["groupTemplate"];
+  }
+  if (typeof raw["descriptionPrefix"] === "string" && raw["descriptionPrefix"].length > 0) {
+    out["descriptionPrefix"] = raw["descriptionPrefix"];
+  }
+  if (typeof raw["promptPreprocess"] === "boolean")
+    out["promptPreprocess"] = raw["promptPreprocess"];
+  if (typeof raw["additionalPrompt"] === "string" && raw["additionalPrompt"].length > 0) {
+    out["additionalPrompt"] = raw["additionalPrompt"];
+  }
+  if (typeof raw["jailbreakToggle"] === "boolean")
+    out["jailbreakToggle"] = raw["jailbreakToggle"];
+  if (typeof raw["chainOfThought"] === "boolean")
+    out["chainOfThought"] = raw["chainOfThought"];
+  return {
+    ...postEndInnerFormat !== undefined ? { postEndInnerFormat } : {},
+    ...Object.keys(out).length > 0 ? { promptSettings: out } : {}
+  };
+}
+function extractLegacyPrompts(raw) {
+  const out = {};
+  if (typeof raw["mainPrompt"] === "string" && raw["mainPrompt"].length > 0)
+    out["mainPrompt"] = raw["mainPrompt"];
+  if (typeof raw["jailbreak"] === "string" && raw["jailbreak"].length > 0)
+    out["jailbreak"] = raw["jailbreak"];
+  if (typeof raw["globalNote"] === "string" && raw["globalNote"].length > 0)
+    out["globalNote"] = raw["globalNote"];
+  if (Array.isArray(raw["formatingOrder"])) {
+    const order = raw["formatingOrder"].filter((v) => typeof v === "string");
+    if (order.length > 0)
+      out["formatingOrder"] = order;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+function translateRisuPromptBlocks(template, toggleGroups, opts) {
+  const owned = opts?.owned === true;
+  const blocks = [];
+  const defaultsByBlockId = {};
+  const blockMeta = {};
+  const recordMeta = (block, meta) => {
+    blockMeta[block.id] = {
+      ...meta,
+      baselineSha256: hashBlockContent(block.content)
+    };
+  };
+  for (const group of toggleGroups) {
+    const blockId = newUuid();
+    const defaults = {};
+    for (const v of group.variables) {
+      defaults[v.name] = v.defaultValue;
+    }
+    defaultsByBlockId[blockId] = defaults;
+    blocks.push({
+      id: blockId,
+      name: group.name,
+      role: "system",
+      enabled: true,
+      position: "pre_history",
+      depth: 0,
+      marker: "category",
+      content: "",
+      isLocked: false,
+      color: null,
+      injectionTrigger: [],
+      group: null,
+      variables: group.variables
+    });
+  }
+  if (toggleGroups.length > 0) {
+    blocks.push({
+      id: newUuid(),
+      name: "\uD83E\uDDE9 Prompt Assembly",
+      role: "system",
+      enabled: true,
+      position: "pre_history",
+      depth: 0,
+      marker: "category",
+      content: "",
+      isLocked: false,
+      color: null,
+      injectionTrigger: [],
+      group: null
+    });
+  }
+  let seenChat = false;
+  let seenPersona = false;
+  let seenDescription = false;
+  let seenPostEverything = false;
+  let chats = 0;
+  let chatRanges = [{ start: null, end: 0 }];
+  if (Array.isArray(template)) {
+    chatRanges = risuChatRanges(template, owned);
+    for (let itemIndex = 0;itemIndex < template.length; itemIndex++) {
+      const item = template[itemIndex];
+      const type = typeof item["type"] === "string" ? item["type"] : "plain";
+      const roleField = ["persona", "description", "authornote", "memory"].includes(type) ? "role2" : "role";
+      const rawRole = typeof item[roleField] === "string" ? item[roleField] : "system";
+      const role = rawRole === "bot" || rawRole === "assistant" || rawRole === "char" ? "assistant" : rawRole === "user" ? "user" : "system";
+      const role2 = typeof item["role2"] === "string" ? item["role2"] : undefined;
+      const rawText = typeof item["text"] === "string" ? item["text"] : "";
+      const text = owned ? rawText : transformPresetTemplate(rawText);
+      const innerFormat = typeof item["innerFormat"] === "string" ? item["innerFormat"] : "";
+      const rawInner = innerFormat.trim() ? innerFormat : null;
+      const name = typeof item["name"] === "string" && item["name"].trim() && item["name"] !== "undefined" ? item["name"].trim() : null;
+      const type2 = typeof item["type2"] === "string" ? item["type2"] : "normal";
+      const enabled = type2 !== "disabled" && item["enabled"] !== false;
+      const position = !seenChat ? "pre_history" : chats < chatRanges.length ? "in_history" : "post_history";
+      const depth = position === "in_history" ? -chatRanges[chats - 1].end : 0;
+      if (type === "plain") {
+        const block = {
+          id: newUuid(),
+          name: name || (type2 === "main" ? "# System Rule" : "Prompt Block"),
+          role,
+          enabled,
+          position,
+          depth,
+          marker: null,
+          content: text,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "plain", type2 });
+      } else if (type === "chat") {
+        chats++;
+        if (!seenChat) {
+          seenChat = true;
+          const block = {
+            id: newUuid(),
+            name: name || "Chat History",
+            role: "system",
+            enabled: owned ? enabled : true,
+            position: "in_history",
+            depth: 0,
+            marker: "chat_history",
+            content: "",
+            isLocked: false,
+            color: null,
+            injectionTrigger: [],
+            group: null
+          };
+          blocks.push(block);
+          recordMeta(block, { itemIndex, type: "chat" });
+        }
+      } else if (type === "persona") {
+        const personaContent = owned ? innerFormat : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{persona}}") : rawInner) : text || "{{persona}}";
+        const personaMarker = owned ? !seenPersona ? "persona_description" : null : !seenPersona && personaContent === "{{persona}}" ? "persona_description" : null;
+        seenPersona = true;
+        const block = {
+          id: newUuid(),
+          name: name || "User Persona",
+          role,
+          enabled,
+          position,
+          depth,
+          marker: personaMarker,
+          content: personaContent,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "persona", ...role2 ? { role2 } : {} });
+      } else if (type === "description") {
+        const descContent = owned ? innerFormat : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{description}}") : rawInner) : text || "{{description}}";
+        const descMarker = owned ? !seenDescription ? "char_description" : null : descContent === "{{description}}" ? "char_description" : null;
+        seenDescription = true;
+        const block = {
+          id: newUuid(),
+          name: name || "Character Description",
+          role,
+          enabled,
+          position,
+          depth,
+          marker: descMarker,
+          content: descContent,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "description", ...role2 ? { role2 } : {} });
+      } else if (type === "lorebook") {
+        const block = {
+          id: newUuid(),
+          name: name || "World Info",
+          role: "system",
+          enabled,
+          position,
+          depth,
+          marker: "world_info_before",
+          content: owned ? "" : text,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "lorebook" });
+      } else if (type === "authornote") {
+        const defaultText = typeof item["defaultText"] === "string" ? item["defaultText"] : undefined;
+        const anContent = owned ? innerFormat : rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{authornote}}") : rawInner) : text || "{{authornote}}";
+        const block = {
+          id: newUuid(),
+          name: name || "Author's Note",
+          role,
+          enabled,
+          position,
+          depth,
+          marker: null,
+          content: anContent,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, {
+          itemIndex,
+          type: "authornote",
+          ...role2 ? { role2 } : {},
+          ...defaultText !== undefined ? { defaultText } : {}
+        });
+      } else if (type === "memory") {
+        const block = {
+          id: newUuid(),
+          name: name || "Long Term Memory",
+          role: owned ? role : "system",
+          enabled,
+          position,
+          depth,
+          marker: null,
+          content: owned ? innerFormat : text,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "memory", ...role2 ? { role2 } : {} });
+      } else if (type === "cache") {
+        if (owned)
+          continue;
+        const block = {
+          id: newUuid(),
+          name: name || "Cache Point",
+          role: "system",
+          enabled,
+          position,
+          depth,
+          marker: null,
+          content: text,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "cache" });
+      } else if (type === "jailbreak") {
+        const block = {
+          id: newUuid(),
+          name: name || "Jailbreak",
+          role: role === "assistant" ? "assistant" : role === "user" ? "user" : "system",
+          enabled,
+          position,
+          depth,
+          marker: "jailbreak",
+          content: owned ? rawText : text || "{{jailbreak}}",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "jailbreak", type2 });
+      } else if (type === "postEverything") {
+        if (!owned)
+          continue;
+        seenPostEverything = true;
+        const block = {
+          id: newUuid(),
+          name: name || "Post Everything",
+          role: "system",
+          enabled,
+          position,
+          depth,
+          marker: null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type: "postEverything" });
+      } else {
+        const block = {
+          id: newUuid(),
+          name: name || String(type),
+          role,
+          enabled,
+          position,
+          depth,
+          marker: null,
+          content: text,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex, type, ...type === "cot" ? { type2 } : {} });
+      }
+    }
+    if (owned && !seenPostEverything) {
+      const block = {
+        id: newUuid(),
+        name: "Post Everything",
+        role: "system",
+        enabled: true,
+        position: "post_history",
+        depth: 0,
+        marker: null,
+        content: "",
+        isLocked: false,
+        color: null,
+        injectionTrigger: [],
+        group: null
+      };
+      blocks.push(block);
+      recordMeta(block, { itemIndex: -1, type: "postEverything" });
+    }
+  } else if (owned && opts?.legacyPrompts) {
+    const order = opts.legacyPrompts.formatingOrder ?? DEFAULT_LEGACY_ORDER;
+    let idx = 0;
+    for (const slot of order) {
+      const position = !seenChat ? "pre_history" : "post_history";
+      if (slot === "main" && opts.legacyPrompts.mainPrompt) {
+        const block = {
+          id: newUuid(),
+          name: "# System Rule",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: null,
+          content: opts.legacyPrompts.mainPrompt,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "plain", type2: "main" });
+      } else if (slot === "description") {
+        const block = {
+          id: newUuid(),
+          name: "Character Description",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: !seenDescription ? "char_description" : null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        seenDescription = true;
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "description" });
+      } else if (slot === "personaPrompt") {
+        const block = {
+          id: newUuid(),
+          name: "User Persona",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: !seenPersona ? "persona_description" : null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        seenPersona = true;
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "persona" });
+      } else if (slot === "lorebook") {
+        const block = {
+          id: newUuid(),
+          name: "World Info",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: "world_info_before",
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "lorebook" });
+      } else if (slot === "chats" && !seenChat) {
+        seenChat = true;
+        const block = {
+          id: newUuid(),
+          name: "Chat History",
+          role: "system",
+          enabled: true,
+          position: "in_history",
+          depth: 0,
+          marker: "chat_history",
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "chat" });
+      } else if (slot === "jailbreak" && opts.legacyPrompts.jailbreak) {
+        const block = {
+          id: newUuid(),
+          name: "Jailbreak",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: "jailbreak",
+          content: opts.legacyPrompts.jailbreak,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "jailbreak" });
+      } else if (slot === "globalNote" && opts.legacyPrompts.globalNote) {
+        const block = {
+          id: newUuid(),
+          name: "Global Note",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: null,
+          content: opts.legacyPrompts.globalNote,
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "plain", type2: "globalNote" });
+      } else if (slot === "authorNote") {
+        const block = {
+          id: newUuid(),
+          name: "Author's Note",
+          role: "system",
+          enabled: true,
+          position,
+          depth: 0,
+          marker: null,
+          content: "",
+          isLocked: false,
+          color: null,
+          injectionTrigger: [],
+          group: null
+        };
+        blocks.push(block);
+        recordMeta(block, { itemIndex: idx++, type: "authornote" });
+      }
+    }
+    const postBlock = {
+      id: newUuid(),
+      name: "Post Everything",
+      role: "system",
+      enabled: true,
+      position: "post_history",
+      depth: 0,
+      marker: null,
+      content: "",
+      isLocked: false,
+      color: null,
+      injectionTrigger: [],
+      group: null
+    };
+    blocks.push(postBlock);
+    recordMeta(postBlock, { itemIndex: -1, type: "postEverything" });
+  }
+  if (!seenChat) {
+    const block = {
+      id: newUuid(),
+      name: "Chat History",
+      role: "system",
+      enabled: true,
+      position: "in_history",
+      depth: 0,
+      marker: "chat_history",
+      content: "",
+      isLocked: false,
+      color: null,
+      injectionTrigger: [],
+      group: null
+    };
+    blocks.push(block);
+    recordMeta(block, { itemIndex: -1, type: "chat" });
+  }
+  if (owned && !opts?.deferChatML)
+    expandChatML(blocks, blockMeta);
+  return { blocks, defaultsByBlockId, chatRanges, blockMeta };
+}
+function expandChatML(blocks, meta) {
+  for (let index = blocks.length - 1;index >= 0; index--) {
+    const original = blocks[index];
+    const item = meta[original.id];
+    if (item?.type !== "chatML" || item.partIndex !== undefined)
+      continue;
+    const parts = parseChatML(original.content).map(({ role, content }, partIndex) => {
+      const id = partIndex ? newUuid() : original.id;
+      meta[id] = { ...item, partIndex, baselineSha256: hashBlockContent(content) };
+      return { ...original, id, role, content };
+    });
+    blocks.splice(index, 1, ...parts);
+  }
+}
+function translateRisuPreset(raw, fallbackName = "Imported Preset", opts) {
+  const owned = opts?.owned === true;
+  const sourceCaptured = opts?.sourceCaptured === true;
+  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : fallbackName;
+  const cleanSampler = (val) => {
+    if (typeof val !== "number" || !Number.isFinite(val) || val <= -1000)
+      return null;
+    return val;
+  };
+  const percentageSampler = (val) => {
+    const value = cleanSampler(val);
+    return value === null ? null : value / 100;
+  };
+  const samplerOverrides = {
+    enabled: true,
+    temperature: percentageSampler(raw.temperature),
+    maxTokens: cleanSampler(raw.maxResponse),
+    contextSize: cleanSampler(raw.maxContext),
+    topP: cleanSampler(raw.top_p),
+    topK: cleanSampler(raw.top_k),
+    minP: cleanSampler(raw.min_p),
+    frequencyPenalty: percentageSampler(raw.frequencyPenalty),
+    presencePenalty: percentageSampler(raw.PresensePenalty),
+    repetitionPenalty: cleanSampler(raw.repetition_penalty),
+    streaming: true
+  };
+  const toggleGroups = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
+  const { postEndInnerFormat, promptSettings } = extractPromptSettings(raw);
+  const legacyPrompts = Array.isArray(raw.promptTemplate) ? undefined : extractLegacyPrompts(raw);
+  const { blocks, defaultsByBlockId, chatRanges, blockMeta } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups, { owned, deferChatML: opts?.deferChatML === true, ...legacyPrompts ? { legacyPrompts } : {} });
+  if (owned && promptSettings?.chainOfThought && !promptSettings.customChainOfThought) {
+    for (let i = blocks.length - 1;i >= 0; i--) {
+      const post = blocks[i];
+      const meta = blockMeta[post.id];
+      if (meta?.type !== "postEverything")
+        continue;
+      const lead = { ...post, id: newUuid(), name: "Default instruction", content: DEFAULT_COT_INSTRUCTION };
+      blocks.splice(i, 0, lead);
+      blockMeta[lead.id] = { itemIndex: meta.itemIndex, type: "defaultInstruction", baselineSha256: hashBlockContent(lead.content) };
+      blockMeta[post.id] = { ...meta, type2: "separateInstruction" };
+    }
+  }
+  const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => !(promptSettings?.sendChatAsSystem && range.chatAsOriginalOnSystem) && range.start === (chatRanges[i - 1]?.end ?? null));
+  const sourceSha256 = hashRawPreset(raw);
+  const regexScripts = [];
+  let skippedRegex = [];
+  if (Array.isArray(raw.regex) && raw.regex.length > 0) {
+    const mapRes = mapRegex(raw.regex, {
+      characterId: "global-preset",
+      scope: "global",
+      scopeId: null,
+      folder: name
+    });
+    skippedRegex = mapRes.skipped;
+    for (const r of mapRes.rows) {
+      regexScripts.push({
+        name: r.name,
+        find_regex: r.find_regex,
+        replace_string: r.replace_string,
+        flags: r.flags,
+        placement: [...r.placement],
+        scope: r.scope,
+        scope_id: r.scope_id,
+        target: r.target,
+        min_depth: r.min_depth,
+        max_depth: r.max_depth,
+        trim_strings: [...r.trim_strings],
+        run_on_edit: r.run_on_edit,
+        substitute_macros: r.substitute_macros,
+        disabled: r.disabled,
+        sort_order: r.sort_order,
+        description: r.description,
+        folder: r.folder,
+        metadata: r.metadata
+      });
+    }
+  }
+  const model = typeof raw.aiModel === "string" ? raw.aiModel : "";
+  const separator = model.startsWith("novelai") || promptSettings?.trimStartNewChat ? "" : "[Start a new chat]";
+  const squash = !model || model.startsWith("gpt") || model.startsWith("claude") || model === "openrouter" || model === "reverse_proxy";
+  let lumirealmMeta;
+  if (owned) {
+    lumirealmMeta = {
+      schemaVersion: PRESET_METADATA_SCHEMA_VERSION,
+      prompt_owner: true,
+      mode: "owned-verbatim",
+      ...sourceCaptured ? { sourceCaptured: true, sourceSha256 } : {},
+      blockMeta,
+      ...wholeHistory ? {} : { chatRanges },
+      ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {},
+      ...postEndInnerFormat !== undefined ? { postEndInnerFormat } : {},
+      ...promptSettings || !squash ? {
+        promptSettings: { ...promptSettings, ...!squash ? { squashSystemMessages: false } : {} }
+      } : {},
+      ...legacyPrompts !== undefined ? { legacyPrompts } : {}
+    };
+  } else if (sourceCaptured || !wholeHistory || typeof raw.templateDefaultVariables === "string") {
+    lumirealmMeta = {
+      ...sourceCaptured ? {
+        schemaVersion: PRESET_METADATA_SCHEMA_VERSION,
+        mode: "legacy-translated",
+        sourceCaptured: true,
+        sourceSha256,
+        blockMeta
+      } : {},
+      ...wholeHistory ? {} : { chatRanges },
+      ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {}
+    };
+  }
+  const preset = {
+    name,
+    provider: "loom",
+    engine: "classic",
+    parameters: {
+      samplerOverrides,
+      completionSettings: {
+        useSystemPrompt: true,
+        squashSystemMessages: owned && squash,
+        enableFunctionCalling: true,
+        namesBehavior: 0
+      }
+    },
+    ...owned ? {
+      prompts: {
+        promptBehavior: {
+          newChatPrompt: separator,
+          newGroupChatPrompt: separator,
+          ownerHistory: promptSettings?.sendName ? "all" : "macros",
+          ownerMessageFrame: true,
+          includeNewChatPromptInHistory: true,
+          emptySendNudge: ""
+        },
+        completionSettings: { squashSystemMessages: squash }
+      }
+    } : {},
+    prompt_order: blocks,
+    metadata: {
+      source: "risupreset",
+      risuPresetName: raw.name ?? name,
+      ...raw.aiModel ? { risuAiModel: raw.aiModel } : {},
+      ...raw.subModel ? { risuSubModel: raw.subModel } : {},
+      promptVariables: defaultsByBlockId,
+      ...lumirealmMeta !== undefined ? { lumirealm: lumirealmMeta } : {}
+    }
+  };
+  return { preset, regexScripts, skippedRegex, blockMeta, sourceSha256 };
+}
+var isFromEnd = (bound) => Number.isInteger(bound) && bound < 0, DEFAULT_LEGACY_ORDER;
+var init_risup_translator = __esm(() => {
+  init_chat_ml();
+  init_owned_metadata();
+  init_regex();
+  init_errors();
+  DEFAULT_LEGACY_ORDER = [
+    "main",
+    "description",
+    "personaPrompt",
+    "chats",
+    "lastChat",
+    "jailbreak",
+    "lorebook",
+    "globalNote",
+    "authorNote"
+  ];
+});
+
+// src/state/presets/preset-source-store.ts
+async function writePresetSource(storage, userId, { presetId, fileName, sourceSha256, raw }) {
+  await storage.setJson(presetSourcePath(presetId), {
+    schema_version: SCHEMA_VERSION2,
+    preset_id: presetId,
+    filename: fileName,
+    imported_at: Date.now(),
+    source_sha256: sourceSha256,
+    raw
+  }, { userId });
+}
+async function readPresetSource(storage, userId, presetId) {
+  const stored = await storage.getJson(presetSourcePath(presetId), { fallback: null, userId });
+  const raw = stored?.raw;
+  if (stored?.schema_version !== SCHEMA_VERSION2 || stored.preset_id !== presetId || !raw || typeof raw !== "object")
+    return null;
+  const sourceSha256 = hashRawPreset(raw);
+  return stored.source_sha256 === sourceSha256 ? { sourceSha256, raw } : null;
+}
+async function deletePresetSource(storage, userId, presetId) {
+  await storage.delete(presetSourcePath(presetId), userId);
+}
+var SOURCE_DIR = "lumirealm/presets", SCHEMA_VERSION2 = 1, presetSourcePath = (presetId) => `${SOURCE_DIR}/${presetId}.json`;
+var init_preset_source_store = __esm(() => {
+  init_owned_metadata();
+});
+
+// src/migrations/preset.ts
+function stripSnapshotExtras(block) {
+  const rec = block;
+  const out = {
+    id: block.id,
+    name: block.name,
+    role: block.role,
+    enabled: block.enabled,
+    position: block.position,
+    depth: block.depth,
+    marker: block.marker,
+    content: block.content,
+    isLocked: typeof rec["isLocked"] === "boolean" ? rec["isLocked"] : false,
+    color: rec["color"] ?? null,
+    injectionTrigger: Array.isArray(rec["injectionTrigger"]) ? rec["injectionTrigger"] : [],
+    group: rec["group"] ?? null
+  };
+  if (rec["variables"] !== undefined)
+    out["variables"] = rec["variables"];
+  if (rec["characterTagTrigger"] !== undefined) {
+    out["characterTagTrigger"] = rec["characterTagTrigger"];
+  }
+  if (rec["categoryMode"] !== undefined) {
+    out["categoryMode"] = rec["categoryMode"];
+  }
+  return out;
+}
+function extendedSources(block, pool) {
+  const full = pool.filter((b) => b.content.trim() && block.content.includes(b.content));
+  if (!full.length || pool.length === 1)
+    return full;
+  const overlaps = full.some((b) => pool.some((other) => other.content !== b.content && other.content.includes(b.content)));
+  if (!overlaps)
+    return full;
+  const intact = pool.filter((b) => {
+    const start = b.content.indexOf("{{");
+    const end = b.content.lastIndexOf("}}");
+    return start >= 0 && end > start && block.content.includes(b.content.slice(start, end + 2)) && full.every((part) => b.content.includes(part.content));
+  });
+  if (intact.length === 1)
+    return intact;
+  throw new TranslationError("risup/migration_conflict", 'Ambiguous source for "' + block.name + '".');
+}
+function mergePresetInPlace(existing, raw, fallbackName) {
+  const targetName = fallbackName || existing.name;
+  const owned = translateRisuPreset(raw, targetName, { owned: true, sourceCaptured: true, deferChatML: true });
+  const existingMeta = readLumirealmPresetMeta(existing.metadata);
+  if (!isLegacyRisuPreset(existing.metadata)) {
+    throw new TranslationError("risup/not_legacy", "Only a legacy Risu preset can be upgraded.");
+  }
+  const originalName = existing.metadata?.["risuPresetName"];
+  if (existingMeta?.sourceSha256 && existingMeta.sourceSha256 !== owned.sourceSha256 || raw.name && originalName && raw.name !== originalName) {
+    throw new TranslationError("risup/source_mismatch", "Select the original file for this preset.");
+  }
+  const legacyBaseline = translateRisuPreset(raw, targetName, { owned: false });
+  const existingBlocks = existing.prompt_order ?? [];
+  const usedExistingIds = new Set;
+  const rawExistingPromptVars = existing.metadata?.["promptVariables"] ?? {};
+  const hasStash = (block) => !!block.stashId;
+  const seenIds = new Set;
+  for (const block of existingBlocks) {
+    if (seenIds.has(block.id)) {
+      throw new TranslationError("risup/migration_conflict", "Duplicate prompt block ID.");
+    }
+    seenIds.add(block.id);
+    if (block.sealed || block.sealedKey || block.sealedSource) {
+      throw new TranslationError("risup/migration_conflict", `Cannot migrate sealed block "${block.name}".`);
+    }
+  }
+  const existingByItemKey = new Map;
+  if (existingMeta?.blockMeta) {
+    for (const block of existingBlocks) {
+      const meta = existingMeta.blockMeta[block.id];
+      if (meta) {
+        const key = `${meta.itemIndex}:${meta.type}`;
+        if (existingByItemKey.has(key)) {
+          throw new TranslationError("risup/migration_conflict", `Ambiguous source for "${block.name}".`);
+        }
+        existingByItemKey.set(key, block);
+      }
+    }
+  }
+  const legacyBlockByItemKey = new Map;
+  for (const block of legacyBaseline.preset.prompt_order ?? []) {
+    const meta = legacyBaseline.blockMeta[block.id];
+    if (meta) {
+      legacyBlockByItemKey.set(`${meta.itemIndex}:${meta.type}`, block);
+    }
+  }
+  const existingContentBlocks = existingBlocks.filter((b) => b.marker !== "category");
+  const unbound = [...legacyBlockByItemKey].filter(([key]) => !existingByItemKey.has(key)).map(([, block]) => block);
+  const reserved = new Map;
+  const aligned = (a, b) => a.position === b.position && a.depth === b.depth && a.role === b.role;
+  const withoutMeta = existingContentBlocks.filter((block) => !existingMeta?.blockMeta?.[block.id]);
+  const definitions = new Map;
+  if (withoutMeta.length) {
+    for (const { id, ...block } of owned.preset.prompt_order ?? []) {
+      const meta = owned.blockMeta[id];
+      if (!meta)
+        continue;
+      const { itemIndex, ...settings } = meta;
+      const legacy = legacyBlockByItemKey.get(`${itemIndex}:${meta.type}`);
+      if (legacy)
+        definitions.set(legacy, JSON.stringify([block, settings]));
+    }
+  }
+  for (const pass of ["exact", "extended", "title"]) {
+    const claimed = new Set(reserved.values());
+    const remaining = unbound.filter((b) => !claimed.has(b));
+    for (const block of withoutMeta) {
+      if (reserved.has(block.id))
+        continue;
+      const siblings = remaining.filter((b) => b.marker === block.marker);
+      const named = siblings.filter((b) => b.name === block.name);
+      let matches = named;
+      if (pass === "exact") {
+        matches = named.filter((b) => b.content === block.content);
+        if (!matches.length && block.content)
+          matches = siblings.filter((b) => b.content === block.content);
+      } else if (pass === "extended") {
+        matches = extendedSources(block, named.length ? named : siblings);
+      }
+      if (!matches.length)
+        continue;
+      const possible = matches.length === 1 ? matches : matches.filter((b) => aligned(block, b));
+      const chosen = possible.length === 1 ? possible[0] : possible.find((b) => !claimed.has(b));
+      if (!chosen || possible.length > 1 && (!definitions.has(chosen) || possible.some((b) => definitions.get(b) !== definitions.get(chosen)))) {
+        throw new TranslationError("risup/migration_conflict", 'Ambiguous source for "' + block.name + '".');
+      }
+      reserved.set(block.id, chosen);
+      claimed.add(chosen);
+    }
+  }
+  const findMatchingExistingBlock = (key, legacy) => {
+    const byMeta = existingByItemKey.get(key);
+    if (byMeta && !usedExistingIds.has(byMeta.id))
+      return byMeta;
+    if (!legacy)
+      return;
+    const candidates = withoutMeta.filter((b) => !usedExistingIds.has(b.id) && b.marker === legacy.marker && (!reserved.has(b.id) || reserved.get(b.id) === legacy));
+    const assigned = candidates.filter((b) => reserved.get(b.id) === legacy);
+    if (assigned.length === 1)
+      return assigned[0];
+    if (assigned.length > 1) {
+      const named = assigned.filter((b) => b.name === legacy.name);
+      if (named.length === 1)
+        return named[0];
+      const placed = (named.length ? named : assigned).filter((b) => aligned(b, legacy));
+      if (placed.length === 1)
+        return placed[0];
+      throw new TranslationError("risup/migration_conflict", `Ambiguous duplicate block "${legacy.name}".`);
+    }
+    if (legacy.marker && candidates.length === 1)
+      return candidates[0];
+    if (existingMeta?.blockMeta || !candidates.length)
+      return;
+    const siblings = [...legacyBlockByItemKey.values()].filter((b) => b.marker === legacy.marker);
+    const resembles = (a, b) => a.name === b.name || !!b.content && a.content === b.content;
+    const unmatched = candidates.filter((a) => !siblings.some((b) => resembles(a, b)));
+    const missing = siblings.filter((b) => !existingContentBlocks.some((a) => a.marker === b.marker && resembles(a, b)));
+    if (unmatched.length === 1 && missing.length === 1) {
+      const [only] = unmatched;
+      if (only && aligned(only, legacy))
+        return only;
+    }
+    if (unmatched.length) {
+      throw new TranslationError("risup/migration_conflict", `Cannot identify the edited block "${legacy.name}" unambiguously.`);
+    }
+    return;
+  };
+  const mergedBlocks = [];
+  const mergedPromptVariables = {};
+  const mergedBlockMeta = {};
+  const preservedUserEdits = [];
+  let preservedVariablesCount = 0;
+  let upgradedBlockCount = 0;
+  for (const newBlock of owned.preset.prompt_order ?? []) {
+    if (newBlock.marker === "category") {
+      const available = existingBlocks.filter((b) => b.marker === "category" && !usedExistingIds.has(b.id));
+      const firstVar = newBlock.variables?.[0]?.name;
+      const byVariable = firstVar ? available.filter((b) => b.variables?.some((v) => v.name === firstVar)) : [];
+      const matches = byVariable.length ? byVariable : available.filter((b) => b.name === newBlock.name);
+      if (matches.length > 1) {
+        throw new TranslationError("risup/migration_conflict", `Ambiguous category "${newBlock.name}".`);
+      }
+      const category = matches[0] ?? newBlock;
+      usedExistingIds.add(category.id);
+      mergedBlocks.push(stripSnapshotExtras(category));
+      continue;
+    }
+    const newMeta = owned.blockMeta[newBlock.id];
+    const key = `${newMeta?.itemIndex}:${newMeta?.type}`;
+    const legacyBlock = legacyBlockByItemKey.get(key) ?? (newBlock.marker === "chat_history" ? legacyBlockByItemKey.get("-1:chat") : undefined);
+    const matched = findMatchingExistingBlock(key, legacyBlock);
+    if (!matched && legacyBlock)
+      continue;
+    const blockId = matched ? matched.id : newBlock.id;
+    usedExistingIds.add(blockId);
+    let finalContent = newBlock.content;
+    let finalEnabled = newBlock.enabled;
+    if (matched) {
+      if (legacyBlock && matched.marker !== legacyBlock.marker) {
+        throw new TranslationError("risup/migration_conflict", `The marker of "${matched.name}" was changed.`);
+      }
+      if (newMeta?.type === "chatML" && (matched.role !== legacyBlock?.role || hasStash(matched) || matched.placementBinding)) {
+        throw new TranslationError("risup/migration_conflict", `Cannot split a linked or role-edited ChatML block "${matched.name}".`);
+      }
+      if (matched.enabled !== legacyBlock?.enabled)
+        finalEnabled = matched.enabled;
+      const recordedBaseline = existingMeta?.blockMeta?.[matched.id]?.baselineSha256 ?? null;
+      const expectedBaseline = recordedBaseline ?? (legacyBlock ? hashBlockContent(legacyBlock.content) : null);
+      const currentHash = hashBlockContent(matched.content);
+      const userEdited = expectedBaseline !== null && currentHash !== expectedBaseline && matched.content !== newBlock.content;
+      if (userEdited) {
+        if (!legacyBlock || hashBlockContent(legacyBlock.content) !== expectedBaseline) {
+          throw new TranslationError("risup/source_mismatch", `Cannot verify the original block "${matched.name}".`);
+        }
+        const emptyWrapper = !newBlock.content.trim() && newMeta && ["description", "persona", "authornote", "memory"].includes(newMeta.type);
+        const implicitSlot = emptyWrapper && newMeta.type !== "memory" && legacyBlock.content === "{{" + newMeta.type + "}}";
+        const source = implicitSlot ? "{{slot}}" : newBlock.content;
+        const restored = emptyWrapper && !implicitSlot ? matched.content : restoreEditedSource(legacyBlock.content, source, matched.content, matched.name);
+        finalContent = restoreAddedCalls(restored, source, matched.name);
+        preservedUserEdits.push(matched.name || blockId);
+      } else {
+        upgradedBlockCount += 1;
+      }
+    } else {
+      upgradedBlockCount += 1;
+    }
+    const finalBlock = matched ? stripSnapshotExtras(matched) : { ...newBlock };
+    finalBlock.enabled = finalEnabled;
+    finalBlock.content = finalContent;
+    if (matched && legacyBlock) {
+      finalBlock.marker = newBlock.marker;
+      if (matched.role === legacyBlock.role)
+        finalBlock.role = newBlock.role;
+      if (matched.position === legacyBlock.position && matched.depth === legacyBlock.depth) {
+        finalBlock.position = newBlock.position;
+        finalBlock.depth = newBlock.depth;
+      }
+      if (hasStash(matched) && (finalContent !== matched.content || matched.marker !== finalBlock.marker)) {
+        throw new TranslationError("risup/migration_conflict", `Unlink shared block "${matched.name}" before changing its source.`);
+      }
+    }
+    mergedBlocks.push(finalBlock);
+    if (newMeta) {
+      mergedBlockMeta[blockId] = {
+        ...newMeta,
+        baselineSha256: hashBlockContent(finalContent)
+      };
+    }
+  }
+  const byId = new Map(mergedBlocks.map((b) => [b.id, b]));
+  const retained = existingBlocks.filter((b) => byId.has(b.id));
+  let next = 0;
+  for (const [index, block] of mergedBlocks.entries()) {
+    if (seenIds.has(block.id))
+      mergedBlocks[index] = byId.get(retained[next++].id);
+  }
+  const hasAssemblyHeader = mergedBlocks.some((b) => b.marker === "category" && b.name === "\uD83E\uDDE9 Prompt Assembly");
+  const sourceMatched = !!existingMeta?.sourceSha256 || mergedBlocks.some((b) => seenIds.has(b.id) && b.marker !== "chat_history" && b.marker !== "category");
+  let lastAnchorId = null;
+  for (const existingBlock of existingBlocks) {
+    if (usedExistingIds.has(existingBlock.id)) {
+      lastAnchorId = existingBlock.id;
+      continue;
+    }
+    const oldMeta = existingMeta?.blockMeta?.[existingBlock.id];
+    if (oldMeta?.type === "cache") {
+      const baseline = legacyBlockByItemKey.get(`${oldMeta.itemIndex}:cache`);
+      const bucket = rawExistingPromptVars[existingBlock.id];
+      const untouched = baseline ? existingBlock.content === baseline.content && existingBlock.name === baseline.name && existingBlock.enabled === baseline.enabled && existingBlock.role === baseline.role && existingBlock.position === baseline.position && existingBlock.depth === baseline.depth : !existingBlock.content && ["Cache", "Cache Point"].includes(existingBlock.name);
+      if (untouched && !existingBlock.variables?.length && !existingBlock.placementBinding && !hasStash(existingBlock) && !existingBlock.injectionTrigger?.length && !existingBlock.characterTagTrigger && !existingBlock.color && !existingBlock.group && !existingBlock.isLocked && !(bucket && Object.keys(bucket).length))
+        continue;
+      preservedUserEdits.push(existingBlock.name || existingBlock.id);
+    }
+    if (existingBlock.marker === "category" && existingBlock.name === "\uD83E\uDDE9 Prompt Assembly" && hasAssemblyHeader) {
+      continue;
+    }
+    const preserved = stripSnapshotExtras(existingBlock);
+    if (preserved.marker !== "category") {
+      preserved.content = restoreAddedCalls(preserved.content, sourceMatched ? "" : undefined, preserved.name);
+      if (hasStash(existingBlock) && preserved.content !== existingBlock.content) {
+        throw new TranslationError("risup/migration_conflict", 'Unlink shared block "' + preserved.name + '" before changing its source.');
+      }
+    }
+    if (lastAnchorId !== null) {
+      const anchorIdx = mergedBlocks.findIndex((b) => b.id === lastAnchorId);
+      if (anchorIdx >= 0) {
+        mergedBlocks.splice(anchorIdx + 1, 0, preserved);
+      } else {
+        mergedBlocks.push(preserved);
+      }
+    } else {
+      mergedBlocks.unshift(preserved);
+    }
+    lastAnchorId = preserved.id;
+  }
+  expandChatML(mergedBlocks, mergedBlockMeta);
+  for (const block of mergedBlocks) {
+    const existingBucket = rawExistingPromptVars[block.id];
+    if (existingBucket && typeof existingBucket === "object" && !Array.isArray(existingBucket)) {
+      const copy = { ...existingBucket };
+      mergedPromptVariables[block.id] = copy;
+      preservedVariablesCount += Object.keys(copy).length;
+    } else if (block.variables?.length) {
+      mergedPromptVariables[block.id] = Object.fromEntries(block.variables.map((v) => [v.name, v.defaultValue]));
+    }
+  }
+  const ownedLumirealm = readLumirealmPresetMeta(owned.preset.metadata);
+  const nextLumirealm = {
+    ...ownedLumirealm ?? {},
+    schemaVersion: 1,
+    prompt_owner: true,
+    mode: "owned-verbatim",
+    sourceCaptured: true,
+    sourceSha256: owned.sourceSha256,
+    blockMeta: mergedBlockMeta
+  };
+  const mergedMetadata = {
+    ...existing.metadata ?? {},
+    ...owned.preset.metadata ?? {},
+    promptVariables: mergedPromptVariables,
+    lumirealm: nextLumirealm
+  };
+  const prompts = { ...existing.prompts };
+  for (const [key, defaults] of Object.entries(owned.preset.prompts ?? {})) {
+    const current = prompts[key];
+    prompts[key] = {
+      ...defaults,
+      ...current && typeof current === "object" ? current : {}
+    };
+  }
+  return {
+    prompt_order: mergedBlocks,
+    prompts,
+    metadata: mergedMetadata,
+    preservedVariablesCount,
+    preservedUserEdits,
+    upgradedBlockCount,
+    sourceSha256: owned.sourceSha256
+  };
+}
+async function createBackup({ presetsApi }, userId, preset) {
+  const input = {
+    name: `${preset.name} (before upgrade)`,
+    provider: preset.provider,
+    engine: preset.engine,
+    parameters: preset.parameters,
+    prompts: preset.prompts,
+    prompt_order: preset.prompt_order?.map(stripSnapshotExtras),
+    metadata: { ...preset.metadata, lumirealm: { ...readLumirealmPresetMeta(preset.metadata), upgradeBackup: true } }
+  };
+  return presetsApi.create(input, userId);
+}
+async function upgradePresetFromBytes(deps, userId, presetId, bytes, fileName, copyRules) {
+  const { presetsApi, storage } = deps;
+  const key = JSON.stringify([userId, presetId]);
+  if (activeUpgrades.has(key))
+    throw new TranslationError("risup/migration_conflict", "This upgrade is already running.");
+  activeUpgrades.add(key);
+  try {
+    const existing = await presetsApi.get(presetId, userId);
+    if (!existing)
+      throw new Error("This preset no longer exists.");
+    const raw = await decodeRisuPreset(bytes, fileName);
+    const merged = mergePresetInPlace(existing, raw, existing.name);
+    const previous = await readPresetSource(storage, userId, presetId);
+    if (previous && previous.sourceSha256 !== merged.sourceSha256) {
+      throw new TranslationError("risup/source_mismatch", "Select the original file for this preset.");
+    }
+    const backup = await createBackup(deps, userId, existing);
+    try {
+      await copyRules(existing, backup, userId);
+      if (!previous)
+        await writePresetSource(storage, userId, { presetId, fileName, sourceSha256: merged.sourceSha256, raw });
+      await presetsApi.update(presetId, {
+        preserve_block_links: true,
+        prompt_order: merged.prompt_order,
+        prompts: merged.prompts,
+        metadata: merged.metadata,
+        expected_cache_revision: existing.cache_revision
+      }, userId);
+    } catch (err) {
+      await presetsApi.delete(backup.id, userId);
+      if (!previous)
+        await deletePresetSource(storage, userId, presetId);
+      throw err;
+    }
+    return {
+      presetName: existing.name,
+      preservedUserEdits: merged.preservedUserEdits,
+      upgradedBlockCount: merged.upgradedBlockCount,
+      backupId: backup.id,
+      backupName: backup.name
+    };
+  } finally {
+    activeUpgrades.delete(key);
+  }
+}
+var activeUpgrades;
+var init_preset = __esm(() => {
+  init_errors();
+  init_preset_content();
+  init_risup_decoder();
+  init_risup_translator();
+  init_owned_metadata();
+  init_preset_source_store();
+  activeUpgrades = new Set;
+});
+
+// src/state/regex/preset-regex-activation.ts
+function selectPresetScopedRegexRows(rows, activePresetId) {
+  const out = [];
+  for (const row of rows) {
+    if (typeof row.preset_id === "string" && row.preset_id.length > 0) {
+      if (row.preset_id !== activePresetId)
+        continue;
+      const suspended = row.metadata?.[SUSPENDED_KEY] === true;
+      if (row.disabled === true && !suspended)
+        continue;
+      out.push(row);
+    } else if (row.disabled !== true) {
+      out.push(row);
+    }
+  }
+  return out;
+}
+function runPresetRegexExclusive(userId, fn) {
+  const previous = chains3.get(userId) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const tail = run.then(() => {
+    return;
+  }, () => {
+    return;
+  });
+  chains3.set(userId, tail);
+  tail.then(() => {
+    if (chains3.get(userId) === tail)
+      chains3.delete(userId);
+  });
+  return run;
+}
+function suspendedPresetRule(rule) {
+  if (rule.disabled)
+    return rule;
+  return { ...rule, disabled: true, metadata: { ...rule.metadata, [SUSPENDED_KEY]: true } };
+}
+function applyActivePreset(api, userId, activePresetId) {
+  return runPresetRegexExclusive(userId, async () => {
+    const rows = [];
+    for (let offset = 0;; offset += PAGE_SIZE2) {
+      const page = await api.list({ scope: "global", limit: PAGE_SIZE2, offset, userId });
+      rows.push(...page.data);
+      if (page.data.length < PAGE_SIZE2)
+        break;
+    }
+    for (const row of rows) {
+      if (!row.can_mutate || !row.preset_id)
+        continue;
+      if (row.preset_id === activePresetId) {
+        if (row.metadata[SUSPENDED_KEY] !== true)
+          continue;
+        const { [SUSPENDED_KEY]: _suspended, ...metadata } = row.metadata;
+        await api.update(row.id, { disabled: false, metadata }, userId);
+      } else if (!row.disabled) {
+        await api.update(row.id, { disabled: true, metadata: { ...row.metadata, [SUSPENDED_KEY]: true } }, userId);
+      }
+    }
+  });
+}
+var PRESET_REGEX_SUSPENDED_KEY = "lumirealm_preset_inactive", SUSPENDED_KEY, PAGE_SIZE2 = 200, chains3;
+var init_preset_regex_activation = __esm(() => {
+  SUSPENDED_KEY = PRESET_REGEX_SUSPENDED_KEY;
+  chains3 = new Map;
+});
+
+// src/state/presets/legacy-preset-warnings.ts
+function warnedIds(raw) {
+  const file = raw;
+  if (file?.schema_version !== 1 || !Array.isArray(file.preset_ids))
+    return new Set;
+  return new Set(file.preset_ids.filter((id) => typeof id === "string"));
+}
+async function markLegacyPresetWarned(storage, userId, presetId) {
+  const warned = warnedIds(await storage.getJson(LEGACY_PRESET_WARNED_PATH, { fallback: null, userId }));
+  if (warned.has(presetId))
+    return false;
+  await storage.setJson(LEGACY_PRESET_WARNED_PATH, { schema_version: 1, preset_ids: [...warned, presetId] }, { indent: 2, userId });
+  return true;
+}
+var LEGACY_PRESET_WARNED_PATH = "lumirealm/legacy-preset-warned.json";
+
+// src/handlers/presets.ts
+async function readAll(readPage) {
+  const rows = [];
+  for (;; ) {
+    const { data } = await readPage(rows.length);
+    rows.push(...data);
+    if (data.length < PAGE_SIZE3)
+      return rows;
+  }
+}
+function createPresetsHandlers(deps) {
+  const { presetsApi } = deps.presetMigration;
+  async function pushLegacyPresets(ctx) {
+    const presets = await readAll((offset) => presetsApi.list({ limit: PAGE_SIZE3, offset, userId: ctx.userId }));
+    ctx.send({
+      type: "risu_presets_pushed",
+      legacy: presets.filter((preset) => isLegacyRisuPreset(preset.metadata)).map(({ id, name }) => ({ id, name }))
+    }, ctx.userId);
+  }
+  async function copyRules(from, to, userId) {
+    const rules = await readAll((offset) => deps.presetRegexApi.list({ scope: "global", limit: PAGE_SIZE3, offset, userId }));
+    for (const rule of rules) {
+      if (rule.preset_id !== from.id)
+        continue;
+      const { id, preset_id, created_at, updated_at, ...copy } = rule;
+      const input = {
+        ...suspendedPresetRule(copy),
+        preset_id: to.id
+      };
+      await deps.presetRegexApi.create(input, userId);
+    }
+  }
+  return {
+    active_preset: async (msg, ctx) => {
+      await deps.applyActivePreset(ctx.userId, msg.presetId);
+      const preset = msg.presetId ? await presetsApi.get(msg.presetId, ctx.userId) : null;
+      if (!preset || !isLegacyRisuPreset(preset.metadata))
+        return;
+      if (await markLegacyPresetWarned(deps.presetWarningStorage, ctx.userId, preset.id)) {
+        ctx.send({ type: "notify_legacy_preset_needs_upgrade", presetId: preset.id, presetName: preset.name }, ctx.userId);
+      }
+    },
+    request_risu_presets: (_msg, ctx) => pushLegacyPresets(ctx),
+    upgrade_preset_from_upload: async ({ presetId, uploadId, fileName }, ctx) => {
+      const report = (phase, message, fraction) => {
+        ctx.send({ type: "import_progress", phase, message, fraction, importId: uploadId, ...phase === "error" ? { error: message } : {} }, ctx.userId);
+      };
+      try {
+        const upload = await deps.getUpload(uploadId, ctx.userId);
+        if (!upload)
+          throw new Error("The uploaded preset file was not found.");
+        report("saving_payload", `Upgrading with ${fileName}`, null);
+        const result = await upgradePresetFromBytes(deps.presetMigration, ctx.userId, presetId, upload.data, fileName, copyRules);
+        ctx.log.info(`upgrade_preset_from_upload: preset=${presetId} blocks=${result.upgradedBlockCount} ` + `kept_edits=${result.preservedUserEdits.length} backup=${result.backupId}`);
+        const edits = result.preservedUserEdits.length ? ` Your edits were kept in: ${result.preservedUserEdits.join(", ")}.` : "";
+        report("done", `Upgraded "${result.presetName}". The old version is saved as "${result.backupName}".${edits}`, 1);
+      } catch (err) {
+        ctx.log.error(`upgrade_preset_from_upload failed preset=${presetId}: ${ctx.errMsg(err)}`);
+        report("error", ctx.errMsg(err), null);
+      } finally {
+        await deps.deleteUpload(uploadId, ctx.userId);
+      }
+      await pushLegacyPresets(ctx);
+    }
+  };
+}
+var PAGE_SIZE3 = 200;
+var init_presets = __esm(() => {
+  init_owned_metadata();
+  init_preset();
+  init_preset_regex_activation();
+});
+
 // src/handlers/regex.ts
 function createRegexHandlers(deps) {
   return {
@@ -19296,6 +23161,7 @@ function createHandlerRegistry(deps) {
     ...createAssetsHandlers(deps),
     ...createViewerHandlers(deps),
     ...createLorebookHandlers(deps),
+    ...createPresetsHandlers(deps),
     ...createRegexHandlers(deps),
     ...createImportTextHandlers(deps),
     ...createScreenHandlers(deps),
@@ -19314,9 +23180,6 @@ function createHandlerRegistry(deps) {
         ok: msg.ok,
         deleted: msg.deleted
       });
-    },
-    active_preset: async (msg, ctx) => {
-      await deps.applyActivePreset(ctx.userId, msg.presetId);
     }
   };
 }
@@ -19328,6 +23191,7 @@ var init_registry = __esm(() => {
   init_import2();
   init_module3();
   init_orphan();
+  init_presets();
   init_repair();
   init_viewer();
 });
@@ -20337,8 +24201,10 @@ var init_context_reads = __esm(() => {
   register("model", (ctx) => ctx.aiModel, "Returns the id of the currently selected AI model.");
   register("axmodel", (ctx) => ctx.axModel, "Returns the id of the auxiliary/secondary model.");
   register("role", (ctx) => {
+    if (ctx.promptBlockRole !== undefined)
+      return ctx.promptBlockRole;
     if (ctx.role !== null)
-      return lumiRoleToRisu(ctx.role);
+      return ctx.role === "system" ? "system" : lumiRoleToRisu(ctx.role);
     if (ctx.cbsContext)
       return "null";
     if (ctx.promptRegexLiteralVars)
@@ -20884,13 +24750,6 @@ var init_misc2 = __esm(() => {
       return "";
     return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
   }, "Comment macro. Shown only when the parser caller enables visualization.");
-  registry.register({
-    name: "//",
-    handler: () => "",
-    description: "Inline comment. Returns empty string.",
-    category: "Risu / Misc",
-    scoped: false
-  });
   register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
   register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
   register8("codeblock", (_c, a) => {
@@ -21071,9 +24930,8 @@ var init_chat_context = __esm(() => {
     }
     return selectedGreeting(ctx);
   }, "Last user message before the current index; index -1 or no index returns empty.");
-  register9("lastmessage", (ctx) => {
-    const last = ctx.messages.last();
-    return last?.content ?? "";
+  register9("lastmessage", (ctx, _args, raw) => {
+    return ctx.messages.last()?.content ?? `{{${raw || "lastmessage"}}}`;
   }, "Content of the most recent message, regardless of role.");
   register9("lastmessageid", (ctx) => {
     const n = ctx.messages.count();
@@ -21106,19 +24964,6 @@ var init_display = __esm(() => {
     const n = Math.max(1, Number(a[0] ?? "1"));
     return raw.repeat(n);
   }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
-  register10("position", (ctx, args, raw) => {
-    if (ctx.cbsContext) {
-      const source = raw || `position::${args.join("::")}`;
-      return `{{${source}}}`;
-    }
-    const name = args[0];
-    if (typeof name !== "string" || name.length === 0)
-      return "";
-    const map = ctx.positionPt;
-    if (!map)
-      return "";
-    return map[name] ?? "";
-  }, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
   register10("bkspc", () => "", "Removes the last word from the parser output buffer.");
   register10("erase", () => "", "Removes the last sentence from the parser output buffer.");
 });
@@ -24956,7 +28801,7 @@ var init_dispatch = __esm(() => {
 });
 
 // src/interpreter/evaluator/scanner.ts
-function splitMacroArgs(payload) {
+function splitMacroArgs2(payload) {
   const colon = payload.indexOf(":");
   let parts;
   if (colon !== -1 && payload[colon + 1] === ":") {
@@ -24983,7 +28828,7 @@ function dispatchLeaf(payload, ctx, callStack) {
   const calc = tryCalcShortcut(payload, ctx);
   if (calc !== null)
     return calc;
-  const { name, args } = splitMacroArgs(payload);
+  const { name, args } = splitMacroArgs2(payload);
   const resolved = ctx.resolveLeaf?.(name, args, payload);
   if (resolved) {
     return !resolved.terminal && resolved.text.includes("{{") && resolved.text !== `{{${payload}}}` ? evaluate(resolved.text, ctx, { callStack }) : resolved.text;
@@ -25184,7 +29029,7 @@ function evaluate(template, ctx, opts = {}) {
             break;
           }
         }
-        const leafName = normalizeMacroName(splitMacroArgs(dat).name);
+        const leafName = normalizeMacroName(splitMacroArgs2(dat).name);
         if (!isPureMode() && leafName === "bkspc") {
           nested[0] = rewindLastWord(nested[0] ?? "");
           break;
@@ -25222,6 +29067,27 @@ var CALL_STACK_LIMIT = 20;
 var init_scanner = __esm(() => {
   init_dispatch();
   init_cbs();
+});
+
+// src/core/preset/position-slots.ts
+function resolvePositionSlots(text, positionPt, maxDepth = 5) {
+  if (!text || !text.includes("{{position::"))
+    return text;
+  let current = text;
+  for (let i = 0;i < maxDepth; i++) {
+    let replaced = false;
+    current = current.replace(POSITION_MACRO_RE, (_match, rawName) => {
+      replaced = true;
+      return Object.prototype.hasOwnProperty.call(positionPt, rawName) ? positionPt[rawName] : "";
+    });
+    if (!replaced)
+      break;
+  }
+  return current.replace(POSITION_MACRO_RE, "");
+}
+var POSITION_MACRO_RE;
+var init_position_slots = __esm(() => {
+  POSITION_MACRO_RE = /\{\{position::(.+?)\}\}/g;
 });
 
 // src/interpreter/current-trigger-id.ts
@@ -25303,6 +29169,7 @@ function buildEvaluatorContext(input) {
   const envGlobal = variables.global ?? {};
   const envChat = variables.chat ?? {};
   const defaults = input.scriptstateDefaults ?? {};
+  const presetDefaults = input.presetDefaultVariables ?? {};
   const recorder = input.recorder;
   const recordMessagesDep = () => {
     if (recorder)
@@ -25338,9 +29205,16 @@ function buildEvaluatorContext(input) {
       const fromLocal = envLocal[name];
       if (fromLocal != null)
         return fromLocal;
-      const fromDefaults = defaults[name];
-      if (fromDefaults !== undefined)
-        return fromDefaults;
+      if (Object.prototype.hasOwnProperty.call(defaults, name)) {
+        const fromDefaults = defaults[name];
+        if (fromDefaults !== undefined)
+          return fromDefaults;
+      }
+      if (Object.prototype.hasOwnProperty.call(presetDefaults, name)) {
+        const fromPreset = presetDefaults[name];
+        if (fromPreset !== undefined)
+          return fromPreset;
+      }
       return "null";
     },
     set(scope, name, value) {
@@ -25375,7 +29249,7 @@ function buildEvaluatorContext(input) {
       }
       if (scope === "global")
         return Object.prototype.hasOwnProperty.call(envGlobal, name);
-      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name);
+      return Object.prototype.hasOwnProperty.call(envChat, name) || Object.prototype.hasOwnProperty.call(envLocal, name) || Object.prototype.hasOwnProperty.call(defaults, name) || Object.prototype.hasOwnProperty.call(presetDefaults, name);
     },
     delete(scope, name) {
       if (!commit)
@@ -25494,12 +29368,13 @@ function buildEvaluatorContext(input) {
     clock,
     triggerId: getCurrentTriggerId(),
     role: input.currentMessageRoleOverride ? normalizeRoleToLumi(input.currentMessageRoleOverride) : null,
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
     aiModel: input.system?.model ?? "",
     axModel: "",
     isFirstMessage: Number(chat.messageCount ?? 0) <= 1,
     currentMessageIndex: input.currentMessageIndexOverride !== undefined ? input.currentMessageIndexOverride : chat.lastMessageId != null ? Math.max(-1, chat.lastMessageId - 1) : null,
     lorebook,
-    jailbreakToggle: false,
+    jailbreakToggle: input.jailbreakToggle === true,
     maxContext: Number(input.system?.maxContext ?? 0),
     language: RISU_LANGUAGE,
     appVersion: RISU_APP_VERSION,
@@ -25586,11 +29461,14 @@ function runPipeline(input, opts) {
     chat: input.chat,
     variables: input.variables,
     ...input.scriptstateDefaults ? { scriptstateDefaults: input.scriptstateDefaults } : {},
+    ...input.presetDefaultVariables ? { presetDefaultVariables: input.presetDefaultVariables } : {},
     ...input.system ? { system: input.system } : {},
     ...input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {},
     ...input.screenHeight !== undefined ? { screenHeight: input.screenHeight } : {},
     ...input.currentMessageIndexOverride !== undefined ? { currentMessageIndexOverride: input.currentMessageIndexOverride } : {},
     ...input.currentMessageRoleOverride !== undefined ? { currentMessageRoleOverride: input.currentMessageRoleOverride } : {},
+    ...input.promptBlockRole !== undefined ? { promptBlockRole: input.promptBlockRole } : {},
+    ...input.jailbreakToggle !== undefined ? { jailbreakToggle: input.jailbreakToggle } : {},
     ...input.legacyMediaFindings !== undefined ? { legacyMediaFindings: input.legacyMediaFindings } : {},
     ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
     ...input.lorebook ? { lorebook: input.lorebook } : {},
@@ -25599,13 +29477,16 @@ function runPipeline(input, opts) {
     ...input.visualize !== undefined ? { visualize: input.visualize } : {},
     ...input.rmVar ? { rmVar: true } : {},
     ...input.runVar ? { runVar: true } : {},
+    ...input.localVarSink ? { localVarSink: input.localVarSink } : {},
     ...input.suppressVarPersist ? { suppressVarPersist: true } : {},
     commit
   });
-  return evaluate(input.template, ctx);
+  const prepared = input.positionPt && !input.cbsContext ? resolvePositionSlots(input.template, input.positionPt, 5) : input.template;
+  return evaluate(prepared, ctx);
 }
 var init_pipeline2 = __esm(() => {
   init_scanner();
+  init_position_slots();
   init_context();
 });
 
@@ -25740,7 +29621,7 @@ async function buildBackendPipelineInput(chatId, characterId, userId, deps, pers
     },
     variables: {
       ...mv.local ? { local: mv.local } : {},
-      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), overridingToggleValues(chatId, userId)),
       ...chatVars ? { chat: chatVars } : {}
     },
     legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -25780,15 +29661,34 @@ function rowToPromptScript(r) {
     ...metadata?.["repeat_raw_match"] === true ? { repeatRawMatch: true } : {}
   };
 }
-async function listLivePromptRegexScripts(characterId, chatId, userId) {
+async function listLivePromptRegexScripts(characterId, chatId, userId, activePresetId) {
   const rows = await spindle.regex_scripts.getActive({
     target: "prompt",
     characterId,
     chatId,
     userId
   });
+  let candidates = rows;
+  if (activePresetId !== undefined) {
+    const combined = [...candidates];
+    if (activePresetId !== null) {
+      const seen = new Set(combined.map((row) => row.id));
+      const limit = 200;
+      for (let offset = 0;; offset += limit) {
+        const { data } = await spindle.regex_scripts.list({ scope: "global", limit, offset, userId });
+        combined.push(...data.filter((row) => row.preset_id === activePresetId && row.metadata?.[PRESET_REGEX_SUSPENDED_KEY] === true && !seen.has(row.id)));
+        if (data.length < limit)
+          break;
+      }
+    }
+    if (combined.length > candidates.length) {
+      const rank = (scope) => scope === "global" ? 0 : scope === "character" ? 1 : 2;
+      combined.sort((a, b) => rank(a.scope) - rank(b.scope) || (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.created_at ?? 0) - (b.created_at ?? 0));
+    }
+    candidates = selectPresetScopedRegexRows(combined, activePresetId);
+  }
   const out = [];
-  for (const row of rows) {
+  for (const row of candidates) {
     const mapped = rowToPromptScript(row);
     if (mapped)
       out.push(mapped);
@@ -25800,6 +29700,7 @@ var init_prompt_regex_apply = __esm(() => {
   init_toggle_preferences();
   init_preset_toggle_values();
   init_local_toggles();
+  init_preset_regex_activation();
   init_pipeline2();
   init_regex_core();
   init_asset_cache();
@@ -25812,651 +29713,80 @@ var init_prompt_regex_apply = __esm(() => {
   init_messages_cache();
 });
 
-// src/core/preset/risup-translator.ts
-function parseRisuToggleSyntax(template) {
-  if (!template || typeof template !== "string")
-    return [];
-  const lines = template.split(`
-`);
-  const groups = [];
-  let currentGroup = {
-    name: "General Toggles",
-    variables: []
-  };
-  groups.push(currentGroup);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed)
-      continue;
-    const parts = trimmed.split("=");
-    const key = parts[0]?.trim();
-    const value = parts[1]?.trim();
-    const type = parts[2]?.trim();
-    const option = parts[3]?.trim();
-    if (type === "group" || trimmed.startsWith("=") && trimmed.endsWith("=group")) {
-      const gName = trimmed.replace(/^=*/, "").replace(/=group$/, "").replace(/=*$/, "").trim();
-      currentGroup = {
-        name: gName || "Toggle Group",
-        variables: []
-      };
-      groups.push(currentGroup);
-      continue;
-    }
-    if (type === "divider" || type === "caption") {
-      continue;
-    }
-    if (key && value !== undefined) {
-      const varName = "toggle_" + key;
-      const label = value;
-      if (type === "select" && option) {
-        const rawOptions = option.split(",");
-        const options = rawOptions.map((opt, idx) => ({
-          id: String(idx),
-          label: opt.trim() || `Option ${idx}`,
-          value: String(idx)
-        }));
-        currentGroup.variables.push({
-          id: newUuid(),
-          name: varName,
-          label: label || varName,
-          type: "select",
-          defaultValue: options[0]?.value ?? "0",
-          options
-        });
-      } else if (type === "text") {
-        currentGroup.variables.push({
-          id: newUuid(),
-          name: varName,
-          label: label || varName,
-          type: "text",
-          defaultValue: ""
-        });
-      } else if (type === "textarea") {
-        currentGroup.variables.push({
-          id: newUuid(),
-          name: varName,
-          label: label || varName,
-          type: "textarea",
-          defaultValue: ""
-        });
-      } else {
-        currentGroup.variables.push({
-          id: newUuid(),
-          name: varName,
-          label: label || varName,
-          type: "switch",
-          defaultValue: 0
-        });
-      }
-    }
-  }
-  return groups.filter((g) => g.variables.length > 0);
-}
-function namePresetBlockClosers(template) {
-  const blocks = [];
-  const openings = [];
-  let result = "";
-  let copied = 0;
-  for (const token of template.matchAll(/\{\{|\}\}/g)) {
-    const offset = token.index;
-    if (token[0] === "{{") {
-      openings.push(offset);
-      continue;
-    }
-    const start = openings.pop();
-    if (start === undefined || openings.length > 0)
-      continue;
-    const inner = template.slice(start + 2, offset);
-    const opener = /^#([a-zA-Z_]+)\b/.exec(inner);
-    if (opener) {
-      blocks.push(opener[1]);
-    } else if (inner.startsWith("/") && !inner.startsWith("//")) {
-      const name = blocks.pop();
-      if (name !== undefined) {
-        result += template.slice(copied, start) + `{{/${name}}}`;
-        copied = offset + 2;
-      }
-    }
-  }
-  return result + template.slice(copied);
-}
-function trimEachBodies(template) {
-  const openings = [];
-  const blocks = [];
-  let result = "";
-  let copied = 0;
-  for (const token of template.matchAll(/\{\{|\}\}/g)) {
-    const offset = token.index;
-    if (token[0] === "{{") {
-      openings.push(offset);
-      continue;
-    }
-    const start = openings.pop();
-    if (start === undefined || openings.length > 0)
-      continue;
-    const inner = template.slice(start + 2, offset);
-    if (inner.startsWith("#")) {
-      blocks.push({ inner, bodyStart: offset + 2 });
-    } else if (inner.startsWith("/") && !inner.startsWith("//")) {
-      const block = blocks.pop();
-      if (block === undefined || blocks.length > 0)
-        continue;
-      let body = trimEachBodies(template.slice(block.bodyStart, start));
-      if (/^#each\b/.test(block.inner) && !block.inner.slice(5).trim().startsWith("::keep ")) {
-        body = body.trim().split(`
-`).map((line) => line.trimStart()).join(`
-`).trim();
-      }
-      result += template.slice(copied, block.bodyStart) + body;
-      copied = start;
-    }
-  }
-  return result + template.slice(copied);
-}
-function rewriteMacroBody(template, name, build, open = `{{${name}::`) {
-  let result = "";
-  let i = 0;
-  while (i < template.length) {
-    const start = template.indexOf(open, i);
-    if (start === -1)
-      return result + template.slice(i);
-    let depth = 0;
-    let j = start;
-    while (j < template.length) {
-      if (template.slice(j, j + 2) === "{{") {
-        depth++;
-        j += 2;
-      } else if (template.slice(j, j + 2) === "}}") {
-        depth--;
-        j += 2;
-        if (depth === 0)
-          break;
-      } else {
-        j++;
-      }
-    }
-    if (depth !== 0)
-      return result + template.slice(i);
-    result += template.slice(i, start) + build(template.slice(start + open.length, j - 2));
-    i = j;
-  }
-  return result;
-}
-function splitMacroArgs2(body) {
-  const args = [];
-  let depth = 0;
-  let start = 0;
-  for (let i = 0;i < body.length - 1; i++) {
-    const two = body.slice(i, i + 2);
-    if (two === "{{") {
-      depth++;
-      i++;
-    } else if (two === "}}") {
-      depth--;
-      i++;
-    } else if (depth === 0 && two === "::") {
-      args.push(body.slice(start, i));
-      i++;
-      start = i + 1;
-    }
-  }
-  args.push(body.slice(start));
-  return args;
-}
-function translateEachHeader(header) {
-  let t2 = header.trim();
-  if (t2.startsWith("::keep "))
-    t2 = t2.substring(7).trim();
-  if (t2.startsWith("as "))
-    t2 = t2.substring(3).trim();
-  const asIndex = t2.lastIndexOf(" as ");
-  const split = asIndex === -1 ? t2.lastIndexOf(" ") : asIndex;
-  if (split === -1)
-    return `{{#each${header}}}`;
-  const name = t2.substring(split + (asIndex === -1 ? 1 : 4)).trim();
-  return `{{#each::{{risuList::${t2.substring(0, split)}}}::${name}::\xA7}}`;
-}
-function rewriteCalculations(template) {
-  let result = "";
-  let i = 0;
-  const n = template.length;
-  while (i < n) {
-    if (template.slice(i, i + 3) === "{{?") {
-      let depth = 1;
-      let j = i + 3;
-      while (j < n && depth > 0) {
-        if (template.slice(j, j + 2) === "{{") {
-          depth++;
-          j += 2;
-        } else if (template.slice(j, j + 2) === "}}") {
-          depth--;
-          j += 2;
-        } else {
-          j++;
-        }
-      }
-      if (depth !== 0)
-        return result + template.slice(i);
-      const expr = rewriteCalculations(template.slice(i + 3, j - 2).trim());
-      result += `{{risuCalc::${expr}}}`;
-      i = j;
-    } else {
-      result += template[i];
-      i++;
-    }
-  }
-  return result;
-}
-function transformPresetTemplate(template) {
-  if (!template || typeof template !== "string" || !template.includes("{{")) {
-    return template;
-  }
-  let result = rewriteCalculations(template);
-  result = rewriteMacroBody(result, "getglobalvar", (body) => `{{risuGlobalVar::${body}}}`);
-  result = rewriteMacroBody(result, "getvar", (body) => `{{risuChatVar::${body}}}`);
-  result = result.replace(/\{\{slot::([a-zA-Z0-9_]+)\}\}/g, "{{getvar::$1}}");
-  result = result.replace(/\{\{(?:get)?tempvar::([a-zA-Z0-9_]+)\}\}/g, "{{getvar::$1}}");
-  result = rewriteMacroBody(result, "settempvar", (body) => {
-    const args = splitMacroArgs2(body);
-    return `{{setvar::${args[0] ?? ""}::${args[1] ?? ""}}}`;
-  });
-  result = result.replace(/\{\{#if_pure\b/g, "{{#if");
-  result = result.replace(/\{\{\/if_pure\}\}/g, "{{/if}}");
-  result = namePresetBlockClosers(result);
-  result = trimEachBodies(result);
-  result = rewriteMacroBody(result, "#each", translateEachHeader, "{{#each");
-  result = rewriteMacroBody(result, "array", (body) => splitMacroArgs2(body).join("\xA7"));
-  result = result.replace(/\{\{contains::/g, "{{risuContains::");
-  result = result.replace(/\{\{length::/g, "{{risuLength::");
-  result = result.replace(/\{\{and::/g, "{{risuAnd::");
-  result = result.replace(/\{\{or::/g, "{{risuOr::");
-  result = result.replace(/\{\{any::/g, "{{risuAny::");
-  result = result.replace(/\{\{not::/g, "{{risuNot::");
-  result = result.replace(/\{\{equal::/g, "{{risuEqual::");
-  result = result.replace(/\{\{notequal::/g, "{{risuNotEqual::");
-  result = result.replace(/\{\{not_equal::/g, "{{risuNotEqual::");
-  return result;
-}
-function risuChatRanges(template) {
-  const ranges = [];
-  for (const item of template) {
-    if (item["type"] !== "chat")
-      continue;
-    const { rangeStart = 0, rangeEnd = "end" } = item;
-    const label = `Risu chat item range [${JSON.stringify(rangeStart)}, ${JSON.stringify(rangeEnd)}]`;
-    let range = { start: null, end: 0 };
-    if (rangeStart !== -1000) {
-      if (!(rangeStart === 0 || isFromEnd(rangeStart)) || !(rangeEnd === "end" || isFromEnd(rangeEnd))) {
-        throw new TranslationError("risup/unsupported_chat_range", `${label} is not relative to the chat end`);
-      }
-      range = { start: rangeStart === 0 ? null : rangeStart, end: rangeEnd === "end" ? 0 : rangeEnd };
-    }
-    const previous = ranges.at(-1);
-    if (range.start !== null && range.start >= range.end || previous && (range.start === null || range.start < previous.end)) {
-      throw new TranslationError("risup/unsupported_chat_range", `${label} is empty or overlaps an earlier chat item`);
-    }
-    ranges.push(range);
-  }
-  return ranges;
-}
-function translateRisuPromptBlocks(template, toggleGroups) {
-  const blocks = [];
-  const defaultsByBlockId = {};
-  for (const group of toggleGroups) {
-    const blockId = newUuid();
-    const defaults = {};
-    for (const v of group.variables) {
-      defaults[v.name] = v.defaultValue;
-    }
-    defaultsByBlockId[blockId] = defaults;
-    blocks.push({
-      id: blockId,
-      name: group.name,
-      role: "system",
-      enabled: true,
-      position: "pre_history",
-      depth: 0,
-      marker: "category",
-      content: "",
-      isLocked: false,
-      color: null,
-      injectionTrigger: [],
-      group: null,
-      variables: group.variables
-    });
-  }
-  if (toggleGroups.length > 0) {
-    blocks.push({
-      id: newUuid(),
-      name: "\uD83E\uDDE9 Prompt Assembly",
-      role: "system",
-      enabled: true,
-      position: "pre_history",
-      depth: 0,
-      marker: "category",
-      content: "",
-      isLocked: false,
-      color: null,
-      injectionTrigger: [],
-      group: null
-    });
-  }
-  let seenChat = false;
-  let seenPersona = false;
-  let chats = 0;
-  let chatRanges = [{ start: null, end: 0 }];
-  if (Array.isArray(template)) {
-    chatRanges = risuChatRanges(template);
-    for (const item of template) {
-      const type = typeof item["type"] === "string" ? item["type"] : "plain";
-      const roleField = ["persona", "description", "authornote"].includes(type) ? "role2" : "role";
-      const rawRole = typeof item[roleField] === "string" ? item[roleField] : "system";
-      const role = rawRole === "bot" || rawRole === "assistant" || rawRole === "char" ? "assistant" : rawRole === "user" ? "user" : "system";
-      const rawText = typeof item["text"] === "string" ? item["text"] : "";
-      const text = transformPresetTemplate(rawText);
-      const name = typeof item["name"] === "string" && item["name"].trim() && item["name"] !== "undefined" ? item["name"].trim() : null;
-      const type2 = typeof item["type2"] === "string" ? item["type2"] : "normal";
-      const enabled = type2 !== "disabled" && item["enabled"] !== false;
-      const position = !seenChat ? "pre_history" : chats < chatRanges.length ? "in_history" : "post_history";
-      const depth = position === "in_history" ? -chatRanges[chats - 1].end : 0;
-      if (type === "plain") {
-        blocks.push({
-          id: newUuid(),
-          name: name || (type2 === "main" ? "# System Rule" : "Prompt Block"),
-          role,
-          enabled,
-          position,
-          depth,
-          marker: null,
-          content: text,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "chat") {
-        chats++;
-        if (!seenChat) {
-          seenChat = true;
-          blocks.push({
-            id: newUuid(),
-            name: name || "Chat History",
-            role: "system",
-            enabled: true,
-            position: "in_history",
-            depth: 0,
-            marker: "chat_history",
-            content: "",
-            isLocked: false,
-            color: null,
-            injectionTrigger: [],
-            group: null
-          });
-        }
-      } else if (type === "persona") {
-        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const personaContent = rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{persona}}") : rawInner) : text || "{{persona}}";
-        const personaMarker = !seenPersona && personaContent === "{{persona}}" ? "persona_description" : null;
-        seenPersona = true;
-        blocks.push({
-          id: newUuid(),
-          name: name || "User Persona",
-          role,
-          enabled,
-          position,
-          depth,
-          marker: personaMarker,
-          content: personaContent,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "description") {
-        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const descContent = rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{description}}") : rawInner) : text || "{{description}}";
-        blocks.push({
-          id: newUuid(),
-          name: name || "Character Description",
-          role,
-          enabled,
-          position,
-          depth,
-          marker: descContent === "{{description}}" ? "char_description" : null,
-          content: descContent,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "lorebook") {
-        blocks.push({
-          id: newUuid(),
-          name: name || "World Info",
-          role: "system",
-          enabled,
-          position,
-          depth,
-          marker: "world_info_before",
-          content: text,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "authornote") {
-        const rawInner = typeof item["innerFormat"] === "string" && item["innerFormat"].trim().length > 0 ? item["innerFormat"] : null;
-        const anContent = rawInner ? transformPresetTemplate(rawInner.includes("{{slot}}") ? rawInner.replace("{{slot}}", "{{authornote}}") : rawInner) : text || "{{authornote}}";
-        blocks.push({
-          id: newUuid(),
-          name: name || "Author's Note",
-          role,
-          enabled,
-          position,
-          depth,
-          marker: null,
-          content: anContent,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "memory") {
-        blocks.push({
-          id: newUuid(),
-          name: name || "Long Term Memory",
-          role: "system",
-          enabled,
-          position,
-          depth,
-          marker: null,
-          content: text,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "cache") {
-        blocks.push({
-          id: newUuid(),
-          name: name || "Cache Point",
-          role: "system",
-          enabled,
-          position,
-          depth,
-          marker: null,
-          content: text,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "jailbreak") {
-        blocks.push({
-          id: newUuid(),
-          name: name || "Jailbreak",
-          role: role === "assistant" ? "assistant" : role === "user" ? "user" : "system",
-          enabled,
-          position,
-          depth,
-          marker: "jailbreak",
-          content: text || "{{jailbreak}}",
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      } else if (type === "postEverything") {} else {
-        blocks.push({
-          id: newUuid(),
-          name: name || String(type),
-          role,
-          enabled,
-          position,
-          depth,
-          marker: null,
-          content: text,
-          isLocked: false,
-          color: null,
-          injectionTrigger: [],
-          group: null
-        });
-      }
-    }
-  }
-  if (!seenChat) {
-    blocks.push({
-      id: newUuid(),
-      name: "Chat History",
-      role: "system",
-      enabled: true,
-      position: "in_history",
-      depth: 0,
-      marker: "chat_history",
-      content: "",
-      isLocked: false,
-      color: null,
-      injectionTrigger: [],
-      group: null
-    });
-  }
-  return { blocks, defaultsByBlockId, chatRanges };
-}
-function translateRisuPreset(raw, fallbackName = "Imported Preset") {
-  const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : fallbackName;
-  const cleanSampler = (val) => {
-    if (typeof val !== "number" || !Number.isFinite(val) || val <= -1000)
-      return null;
-    return val;
-  };
-  const percentageSampler = (val) => {
-    const value = cleanSampler(val);
-    return value === null ? null : value / 100;
-  };
-  const samplerOverrides = {
-    enabled: true,
-    temperature: percentageSampler(raw.temperature),
-    maxTokens: cleanSampler(raw.maxResponse),
-    contextSize: cleanSampler(raw.maxContext),
-    topP: cleanSampler(raw.top_p),
-    topK: cleanSampler(raw.top_k),
-    minP: cleanSampler(raw.min_p),
-    frequencyPenalty: percentageSampler(raw.frequencyPenalty),
-    presencePenalty: percentageSampler(raw.PresensePenalty),
-    repetitionPenalty: cleanSampler(raw.repetition_penalty),
-    streaming: true
-  };
-  const toggleGroups = parseRisuToggleSyntax(raw.customPromptTemplateToggle);
-  const { blocks, defaultsByBlockId, chatRanges } = translateRisuPromptBlocks(raw.promptTemplate, toggleGroups);
-  const wholeHistory = chatRanges.at(-1)?.end === 0 && chatRanges.every((range, i) => range.start === (chatRanges[i - 1]?.end ?? null));
-  const regexScripts = [];
-  let skippedRegex = [];
-  if (Array.isArray(raw.regex) && raw.regex.length > 0) {
-    const mapRes = mapRegex(raw.regex, {
-      characterId: "global-preset",
-      scope: "global",
-      scopeId: null,
-      folder: name
-    });
-    skippedRegex = mapRes.skipped;
-    for (const r of mapRes.rows) {
-      regexScripts.push({
-        name: r.name,
-        find_regex: r.find_regex,
-        replace_string: r.replace_string,
-        flags: r.flags,
-        placement: [...r.placement],
-        scope: r.scope,
-        scope_id: r.scope_id,
-        target: r.target,
-        min_depth: r.min_depth,
-        max_depth: r.max_depth,
-        trim_strings: [...r.trim_strings],
-        run_on_edit: r.run_on_edit,
-        substitute_macros: r.substitute_macros,
-        disabled: r.disabled,
-        sort_order: r.sort_order,
-        description: r.description,
-        folder: r.folder,
-        metadata: r.metadata
-      });
-    }
-  }
-  const preset = {
-    name,
-    provider: "loom",
-    engine: "classic",
-    parameters: {
-      samplerOverrides,
-      completionSettings: {
-        useSystemPrompt: true,
-        squashSystemMessages: false,
-        enableFunctionCalling: true,
-        namesBehavior: 0
-      }
-    },
-    prompt_order: blocks,
-    metadata: {
-      source: "risupreset",
-      risuPresetName: raw.name ?? name,
-      ...raw.aiModel ? { risuAiModel: raw.aiModel } : {},
-      ...raw.subModel ? { risuSubModel: raw.subModel } : {},
-      promptVariables: defaultsByBlockId,
-      ...!wholeHistory || typeof raw.templateDefaultVariables === "string" ? {
-        lumirealm: {
-          ...wholeHistory ? {} : { chatRanges },
-          ...typeof raw.templateDefaultVariables === "string" ? { defaultVariables: raw.templateDefaultVariables } : {}
-        }
-      } : {}
-    }
-  };
-  return { preset, regexScripts, skippedRegex };
-}
-var isFromEnd = (bound) => Number.isInteger(bound) && bound < 0;
-var init_risup_translator = __esm(() => {
-  init_regex();
-  init_errors();
-});
-
 // src/interceptors/risu-chat-ranges.ts
+function systemizeChat(message) {
+  if (message.role !== "user" && message.role !== "assistant")
+    return message;
+  const { name, memo, reasoning_content, thinking_blocks, reasoning_details, thought_signature, partial, ...rest } = message;
+  const prefix = name?.startsWith("example_") ? name + ": " : message.__historyNameAdded || message.attr?.includes("nameAdded") ? "" : message.role + ": ";
+  let content = rest.content;
+  if (typeof content === "string")
+    content = prefix + content;
+  else if (prefix) {
+    const [first, ...parts] = content;
+    content = first?.type === "text" ? [{ ...first, text: prefix + first.text }, ...parts] : [{ type: "text", text: prefix }, ...content];
+  }
+  return { ...rest, role: "system", content };
+}
+function trimOwnedText(message) {
+  if (!message.__opaqueMacroOutput || typeof message.content !== "string")
+    return message;
+  const content = message.content.trim();
+  return content === message.content ? message : { ...message, content };
+}
 function applyRisuChatRanges(messages, presetMetadata) {
-  const ranges = presetMetadata?.chatRanges;
-  if (ranges === undefined)
+  const metadata = presetMetadata;
+  const owned = metadata?.mode === "owned-verbatim";
+  const systemize = owned && metadata.promptSettings?.sendChatAsSystem === true && !metadata.legacyPrompts;
+  const groupSystems = owned && metadata.promptSettings?.squashSystemMessages !== false;
+  const isDepth = (m) => m.__isHistoryItem && m.__isWorldInfoEntry && m.__opaqueMacroOutput;
+  if (!owned && metadata?.chatRanges === undefined)
     return messages;
-  if (!Array.isArray(ranges) || !ranges.every(isChatRange)) {
+  const ranges = metadata?.chatRanges === undefined ? [{ start: null, end: 0 }] : metadata.chatRanges;
+  if (!Array.isArray(ranges) || !ranges.every((range) => isChatRange(range, owned))) {
     throw new TypeError(`Invalid LumiRealm preset chatRanges: ${JSON.stringify(ranges)}`);
   }
-  const total = messages.filter((message) => message.__isChatHistory).length;
+  const inHistory = (message) => message.__isChatHistory || owned && (message.__isHistoryPrefix === true || message.__isHistoryItem === true);
+  const total = messages.filter(inHistory).length;
+  const slices = ranges.map(({ start, end, chatAsOriginalOnSystem }) => ({
+    start: start === null ? 0 : start < 0 ? total + start : start,
+    end: end > 0 ? end : total + end,
+    systemize: systemize && !chatAsOriginalOnSystem
+  }));
+  const systemized = slices.some((slice) => slice.systemize);
+  const tagged = systemized && messages.some((m) => m.__opaqueMacroOutput);
+  const canGroup = (m) => m.__opaqueMacroOutput || systemized && (!tagged || inHistory(m));
+  const result = [];
   let index = -1;
-  return messages.filter((message) => {
-    if (!message.__isChatHistory)
-      return true;
-    index++;
-    return ranges.some((range) => (range.start === null || index >= total + range.start) && index < total + range.end);
-  });
+  let previousHasMemo = false;
+  for (const original of messages) {
+    let message = original;
+    if (inHistory(message)) {
+      index++;
+      const slice = slices.find((range) => index >= range.start && index < range.end);
+      if (!slice)
+        continue;
+      if (slice.systemize)
+        message = systemizeChat(message);
+      if (owned && isDepth(message) && typeof message.content === "string" && !message.content.trim())
+        continue;
+    }
+    const last = result.at(-1);
+    const hasMemo = message.__isHistoryPrefix === true || original.role === "system" && original.__isChatHistory === true;
+    if (groupSystems && message.role === "system" && last?.role === "system" && canGroup(last) && canGroup(message) && !hasMemo && !previousHasMemo && last.name === message.name && last.memo === message.memo && typeof last.content === "string" && typeof message.content === "string") {
+      result[result.length - 1] = { ...last, content: last.content + `
+
+` + message.content };
+    } else
+      result.push(message);
+    previousHasMemo = hasMemo;
+  }
+  return owned ? result.map(trimOwnedText) : result;
 }
-var isChatRange = (range) => {
-  const { start, end } = range ?? {};
+var isChatRange = (range, owned) => {
+  const { start, end, chatAsOriginalOnSystem } = range ?? {};
+  if (owned)
+    return (start === null || Number.isSafeInteger(start)) && Number.isSafeInteger(end) && (chatAsOriginalOnSystem === undefined || typeof chatAsOriginalOnSystem === "boolean");
   return (start === null || isFromEnd(start)) && (end === 0 || isFromEnd(end));
 };
 var init_risu_chat_ranges = __esm(() => {
@@ -26818,7 +30148,9 @@ function scanKeysMatch(windowMessages, keys) {
     return wanted.some((key) => text.includes(key));
   });
 }
-function chatLengthRisuFrame(messages) {
+function chatLengthRisuFrame({ messages, ownsPreset }) {
+  if (ownsPreset)
+    return messages.filter((message) => !message.is_greeting).length + 1;
   const first = messages[0];
   const firstIsGreeting = first !== undefined && (first.is_greeting === true || first.is_greeting === undefined && first.role !== "user");
   return firstIsGreeting ? messages.length : messages.length + 1;
@@ -26831,7 +30163,8 @@ function isGreetingPredicate(args, ctx) {
   if (!Number.isFinite(want))
     return { keep: true };
   const greeting = ctx.messages.find((m) => m.is_greeting === true);
-  if (!greeting) {
+  const unreportedIndex = ctx.chatMetadata.activeGreetingIndex;
+  if (!greeting && !ctx.ownsPreset) {
     const first = ctx.messages[0];
     const fallbackIsGreetingTurn = ctx.messages.length === 1 && first !== undefined && first.role !== "user";
     if (!fallbackIsGreetingTurn)
@@ -26840,7 +30173,7 @@ function isGreetingPredicate(args, ctx) {
       return { keep: true };
     return { keep: false, reason: `is_greeting:swipe_unknown(want=${want})` };
   }
-  const idx = greeting.greeting_index ?? 0;
+  const idx = greeting?.greeting_index ?? (ctx.ownsPreset && typeof unreportedIndex === "number" ? unreportedIndex : 0);
   if (idx === want)
     return { keep: true };
   return { keep: false, reason: `is_greeting:greeting_index=${idx}!=${want}` };
@@ -26852,7 +30185,7 @@ function activateOnlyAfterPredicate(args, ctx) {
   const min = parseInt(minRaw, 10);
   if (!Number.isFinite(min))
     return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  const len = chatLengthRisuFrame(ctx);
   if (len >= min)
     return { keep: true };
   return { keep: false, reason: `activate_only_after:${len}<${min}` };
@@ -26862,9 +30195,9 @@ function activateOnlyEveryPredicate(args, ctx) {
   if (everyRaw === undefined)
     return { keep: true };
   const every = parseInt(everyRaw, 10);
-  if (!Number.isFinite(every) || every <= 0)
+  if (!Number.isFinite(every))
     return { keep: true };
-  const len = chatLengthRisuFrame(ctx.messages);
+  const len = chatLengthRisuFrame(ctx);
   if (len % every === 0)
     return { keep: true };
   return { keep: false, reason: `activate_only_every:${len}%${every}!=0` };
@@ -26898,6 +30231,9 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
     return { keep: true };
   const latch = decorators.filter((dec) => dec.name === "keep_activate_after_match" && getStickyState(ctx.chatMetadata, "ka", stickyIdentity(entry)) || dec.name === "dont_activate_after_match" && getStickyState(ctx.chatMetadata, "da", stickyIdentity(entry))).at(-1);
   if (latch) {
+    const later = decorators.slice(decorators.indexOf(latch) + 1).filter((dec) => dec.name === "activate" || dec.name === "dont_activate").at(-1);
+    if (later)
+      return later.name === "activate" ? { keep: true, force: true, reason: later.name } : { keep: false, reason: later.name };
     return latch.name === "keep_activate_after_match" ? keepActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry)) : dontActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry));
   }
   for (const dec of decorators) {
@@ -26925,7 +30261,7 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
   }
   return { keep: true };
 }
-function computeStickyWrites(entry, ctx) {
+function computeStickyWrites(entry, ctx, hostDecidesMatch = false) {
   const decorators = readDecorators(entry);
   if (decorators.length === 0)
     return [];
@@ -26938,7 +30274,7 @@ function computeStickyWrites(entry, ctx) {
   const daSet = wantsDa ? getStickyState(ctx.chatMetadata, "da", stateId) : true;
   if (kaSet && daSet)
     return [];
-  if (entry.constant !== true && !entryMatchedScanWindow(entry, ctx))
+  if (!hostDecidesMatch && entry.constant !== true && !entryMatchedScanWindow(entry, ctx))
     return [];
   const out = [];
   if (wantsKa && !kaSet) {
@@ -26998,26 +30334,9 @@ function parseInjectPlan(decorators) {
     return null;
   return { operation, location, param, lore };
 }
-function applyInjectMerge(targetContent, injectorContent, operation, param) {
-  switch (operation) {
-    case "append":
-      return `${targetContent} ${injectorContent}`;
-    case "prepend":
-      return `${injectorContent} ${targetContent}`;
-    case "replace":
-      return targetContent.replace(param, injectorContent);
-  }
-}
 function readPositionPtName(decorators) {
-  for (const dec of decorators) {
-    if (dec.name !== "position")
-      continue;
-    const v = dec.args[0];
-    if (typeof v === "string" && v.startsWith("pt_")) {
-      return v.slice("pt_".length);
-    }
-  }
-  return null;
+  const { position } = resolveLoreDecorators(decorators);
+  return position.startsWith("pt_") ? position.slice(3) : null;
 }
 function computeInjectAndPositionPlans(entries, disabledIds, isActive = () => true) {
   const mutated = [];
@@ -27336,13 +30655,18 @@ function registerInterceptor(deps) {
     return userIdAls.run(userId, async () => {
       let out = messages;
       const stage = createStageTimer();
+      const dryRun = ctx.isDryRun === true || "dryRun" in ctx && ctx.dryRun === true;
+      const ownsPreset = isOwnedVerbatimPreset({ lumirealm: ctx.presetMetadata });
       try {
-        await deps.runMessageVarPass(chatId, active.card.character_id, userId);
+        if (!dryRun)
+          await deps.runMessageVarPass(chatId, active.card.character_id, userId);
       } catch (err) {
         log.warn(`interceptor.runMessageVarPass threw chat=${chatId}: ${errMsg(err)}`);
       }
       stage.mark("messageVarPass");
       out = out.map((m) => {
+        if (ownsPreset && (!m.__isChatHistory || ("__isHistoryGreeting" in m) && m.__isHistoryGreeting === true))
+          return m;
         if (typeof m.content === "string") {
           if (!hasSetvarFamily(m.content))
             return m;
@@ -27361,7 +30685,7 @@ function registerInterceptor(deps) {
       if (deps.isPromptRegexAuthoritative(chatId)) {
         try {
           const regexStart = Date.now();
-          const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId);
+          const scripts = await listLivePromptRegexScripts(active.card.character_id, chatId, userId, ctx.presetId);
           if (scripts.length > 0) {
             const listed = Date.now();
             const prebuilt = await buildBackendPipelineInput(chatId, active.card.character_id, userId, {
@@ -27389,7 +30713,7 @@ function registerInterceptor(deps) {
       }
       stage.mark("promptRegex");
       out = applyRisuChatRanges(out, ctx.presetMetadata);
-      const buffers = getDecoratorBuffers(chatId);
+      const buffers = dryRun || ownsPreset ? undefined : getDecoratorBuffers(chatId);
       if (buffers && buffers.injectAt.length > 0) {
         const character = await spindle.characters.get(active.card.character_id, userId).catch(() => null);
         const persona = await spindle.personas.getActive(userId).catch(() => null);
@@ -27437,7 +30761,7 @@ function registerInterceptor(deps) {
         }
       }
       stage.mark("injectAt");
-      if (active.card.risuPayload.triggers.length > 0) {
+      if (!dryRun && active.card.risuPayload.triggers.length > 0) {
         out = await deps.executeFrontend(chatId, active.card.character_id, { kind: "intercept", messages: out, generationType: ctx.generationType }, userId, ctx.frontendSessionId, signal);
       }
       stage.mark("frontendLua");
@@ -27458,6 +30782,7 @@ var init_generation = __esm(() => {
   init_prompt_regex_apply();
   init_regex_core();
   init_risu_chat_ranges();
+  init_owned_metadata();
 });
 
 // src/util/env.ts
@@ -27539,6 +30864,429 @@ var init_perf = __esm(() => {
   buckets = new Map;
 });
 
+// src/interpreter/preset/runtime-evaluator.ts
+function extractAuthorsNoteText(raw) {
+  if (typeof raw === "string")
+    return raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const content = raw.content;
+    if (typeof content === "string")
+      return content;
+  }
+  return "";
+}
+function resolveAuthorNoteMacro(note, preset) {
+  if (note)
+    return note;
+  let first;
+  for (const item of Object.values(preset?.blockMeta ?? {})) {
+    if (item.type === "authornote" && item.defaultText && (!first || item.itemIndex < first.itemIndex))
+      first = item;
+  }
+  return first?.defaultText ?? "";
+}
+function extractRisuMessageFrame(rawMessages) {
+  if (!Array.isArray(rawMessages))
+    return { messages: [] };
+  const messages = [];
+  let greetingContent;
+  let greetingIndex;
+  for (const item of rawMessages) {
+    if (!item || typeof item !== "object")
+      continue;
+    const rec = item;
+    if (rec["hidden"] === true)
+      continue;
+    const content = typeof rec["content"] === "string" ? rec["content"] : "";
+    if (rec["is_greeting"] === true) {
+      if (greetingContent === undefined) {
+        greetingContent = content;
+        if (typeof rec["greeting_index"] === "number") {
+          greetingIndex = rec["greeting_index"];
+        }
+      }
+      continue;
+    }
+    const isUser = rec["is_user"] === true || rec["role"] === "user";
+    const role = isUser ? "user" : rec["role"] === "system" ? "system" : "assistant";
+    const createdAt = typeof rec["created_at"] === "number" ? rec["created_at"] : 0;
+    messages.push({ role, content, createdAt });
+  }
+  return {
+    messages,
+    ...greetingContent !== undefined ? { greetingContent } : {},
+    ...greetingIndex !== undefined ? { greetingIndex } : {}
+  };
+}
+function readPtSlotFromEntry(entry) {
+  const ext = entry.extensions;
+  const content = typeof entry.content === "string" ? entry.content : "";
+  if (entry.slotName)
+    return { name: entry.slotName, body: content };
+  if (entry.sourceOrder !== undefined)
+    return null;
+  const { position, remainingContent: body } = readLoreDecorators(content, ext?.["_risu_decorators"]);
+  const directPt = ext?.["_risu_position_pt"];
+  if (typeof directPt === "string" && directPt.length > 0)
+    return { name: directPt, body };
+  return position.startsWith("pt_") && position.length > 3 ? { name: position.slice(3), body } : null;
+}
+function orderRisuLore(entries, phase = "activated") {
+  const books = new Map;
+  return entries.map((entry, fallbackIndex) => {
+    const priority = entry.priority ?? entry.order_value ?? 0;
+    const order = entry.order_value ?? priority;
+    const index = entry.extensions?.["_risu_array_index"];
+    const source = entry.extensions?.["_risu_module_id"] ? 2 : entry.extensions?.["_risu_chat_local"] === true || entry.book_source === "chat" ? 1 : 0;
+    const bookId = entry.world_book_id ?? "";
+    const book = books.get(bookId) ?? books.size;
+    books.set(bookId, book);
+    return { entry, order, priority, source, book, index: typeof index === "number" ? index : fallbackIndex };
+  }).sort((a, b) => {
+    if (phase === "source")
+      return a.source - b.source || a.book - b.book || a.index - b.index;
+    return b.order - a.order || b.priority - a.priority || (a.entry.activationOrder ?? Number.MAX_SAFE_INTEGER) - (b.entry.activationOrder ?? Number.MAX_SAFE_INTEGER) || a.source - b.source || b.book - a.book || a.index - b.index;
+  }).map((row) => row.entry);
+}
+function mergeActivatedLore(entries) {
+  if (!entries.some((e) => e.ownerData?.injectLore !== undefined))
+    return entries;
+  const ordered = orderRisuLore(entries);
+  const targets = new Map;
+  const merged = new Map;
+  for (const entry of ordered) {
+    if (entry.ownerData?.injectLore !== undefined)
+      continue;
+    const index = entry.sourceOrder ?? entry.extensions?.["_risu_array_index"];
+    if (!entry.comment && typeof index !== "number")
+      continue;
+    const source = entry.comment || `lorebook ${index}`;
+    if (!targets.has(source))
+      targets.set(source, entry);
+  }
+  for (const { ownerData, content } of ordered) {
+    if (ownerData?.injectLore === undefined)
+      continue;
+    const { injectLore, operation, param } = ownerData;
+    const target = targets.get(injectLore);
+    if (!target)
+      continue;
+    if (operation !== "append" && operation !== "prepend" && operation !== "replace") {
+      throw new TypeError("Unknown inject_lore operation in activated World Info");
+    }
+    const current = merged.get(target) ?? target.content;
+    merged.set(target, applyInjectMerge(current, content, operation, param ?? ""));
+  }
+  return entries.filter((e) => e.ownerData?.injectLore === undefined).map((entry) => merged.has(entry) ? { ...entry, content: merged.get(entry) } : entry);
+}
+function extractPositionPtFromActivatedEntries(entries) {
+  const slots = new Map;
+  for (const entry of entries) {
+    const slot = readPtSlotFromEntry(entry);
+    if (slot)
+      slots.set(entry, slot);
+  }
+  const buckets = new Map;
+  for (const entry of orderRisuLore([...slots.keys()]).reverse()) {
+    const { name, body } = slots.get(entry);
+    const parts = buckets.get(name) ?? [];
+    parts.push(body);
+    buckets.set(name, parts);
+  }
+  return Object.fromEntries([...buckets].map(([name, parts]) => [name, parts.join(`
+`)]));
+}
+function replaceSlotOnce(template, replacement) {
+  return template.replace("{{slot}}", replacement);
+}
+function toRisuPromptBlockRole(role) {
+  if (role === "user")
+    return "user";
+  if (role === "assistant" || role === "bot" || role === "char")
+    return "bot";
+  return "system";
+}
+function inferBlockType(blockMeta, promptBlock) {
+  if (blockMeta?.type)
+    return blockMeta.type;
+  switch (promptBlock?.marker) {
+    case "char_description":
+      return "description";
+    case "persona_description":
+      return "persona";
+    case "jailbreak":
+      return "jailbreak";
+    case "world_info_before":
+    case "world_info_after":
+      return "lorebook";
+    default:
+      return "plain";
+  }
+}
+function evaluateOwnedPresetBlock(input) {
+  const { template, promptBlock, blockMeta, presetMeta, positionPt } = input;
+  const blockType = inferBlockType(blockMeta, promptBlock);
+  const presetDefaults = parseRisuDefaultVariables(presetMeta?.defaultVariables);
+  const promptSettings = presetMeta?.promptSettings;
+  const jailbreakEnabled = promptSettings?.jailbreakToggle === true;
+  const cotEnabled = promptSettings?.chainOfThought === true;
+  const basePipeline = {
+    phase: input.frameVarSink ? "commit" : "display",
+    ...input.frameVarSink ? { runVar: true, localVarSink: input.frameVarSink } : {},
+    visualize: false,
+    reparseMacroResults: false,
+    suppressVarPersist: true,
+    chatId: input.chatId,
+    ...input.userId !== undefined ? { userId: input.userId } : {},
+    ...input.characterId !== undefined ? { characterId: input.characterId } : {},
+    userName: input.userName,
+    charName: input.charName,
+    ...input.personaText ? { personaText: input.personaText } : {},
+    ...input.personaImage ? { personaImage: input.personaImage } : {},
+    character: {
+      ...input.character,
+      authorsNote: resolveAuthorNoteMacro(input.authorsNote || input.character.authorsNote || "", presetMeta)
+    },
+    chat: input.chat,
+    variables: input.variables,
+    ...input.scriptstateDefaults && Object.keys(input.scriptstateDefaults).length > 0 ? { scriptstateDefaults: input.scriptstateDefaults } : {},
+    ...Object.keys(presetDefaults).length > 0 ? { presetDefaultVariables: presetDefaults } : {},
+    ...input.system ? { system: input.system } : {},
+    ...input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {},
+    ...input.screenHeight !== undefined ? { screenHeight: input.screenHeight } : {},
+    ...input.legacyMediaFindings !== undefined ? { legacyMediaFindings: input.legacyMediaFindings } : {},
+    ...input.lorebook ? { lorebook: input.lorebook } : {},
+    ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
+    currentMessageIndexOverride: -1,
+    jailbreakToggle: jailbreakEnabled
+  };
+  const pipelineOpts = input.recorder ? { recorder: input.recorder } : undefined;
+  const evalCbs = (text, opts) => {
+    const prepared = opts?.withPos ? resolvePositionSlots(text, positionPt, 5) : text;
+    return runPipeline({
+      ...basePipeline,
+      ...opts?.blockRole !== undefined ? { promptBlockRole: opts.blockRole } : {},
+      template: prepared
+    }, pipelineOpts);
+  };
+  const location = blockType === "plain" ? blockMeta?.type2 : blockType;
+  const injections = location ? input.activatedEntries?.filter((e) => e.ownerData?.injectAt === location) : undefined;
+  const ordered = injections?.length ? orderRisuLore(injections).reverse() : [];
+  const positionParser = (text) => {
+    for (const { ownerData, content } of ordered) {
+      const operation = ownerData?.operation;
+      if (operation !== "append" && operation !== "prepend" && operation !== "replace") {
+        throw new TypeError("Unknown inject_at operation in activated World Info");
+      }
+      text = applyInjectMerge(text, content, operation, ownerData?.param ?? "");
+    }
+    return resolvePositionSlots(text, positionPt, 5);
+  };
+  if (input.worldInfoContent !== undefined) {
+    const body = evalCbs(input.worldInfoContent, { withPos: true });
+    return blockType === "description" && template ? replaceSlotOnce(evalCbs(positionParser(template)), body) : body;
+  }
+  switch (blockType) {
+    case "description": {
+      const rawDesc = input.character.description ?? "";
+      const rawPersonality = input.character.personality ?? "";
+      const rawScenario = input.character.scenario ?? "";
+      const prefix = promptSettings?.promptPreprocess ? promptSettings.descriptionPrefix ?? "" : "";
+      let base = evalCbs(prefix + rawDesc);
+      if (rawPersonality) {
+        base += evalCbs(`
+
+Description of {{char}}: ` + rawPersonality);
+      }
+      if (rawScenario) {
+        base += evalCbs(`
+
+Circumstances and context of the dialogue: ` + rawScenario);
+      }
+      if (template) {
+        return replaceSlotOnce(evalCbs(positionParser(template)), base);
+      }
+      return base;
+    }
+    case "persona": {
+      if (!input.personaText)
+        return "";
+      const parsedPersona = evalCbs(input.personaText);
+      if (template) {
+        return replaceSlotOnce(evalCbs(positionParser(template)), parsedPersona);
+      }
+      return parsedPersona;
+    }
+    case "authornote": {
+      const firstNote = Object.values(presetMeta?.blockMeta ?? {}).filter((meta) => meta.type === "authornote").sort((a, b) => a.itemIndex - b.itemIndex)[0] ?? blockMeta;
+      const rawNote = input.authorsNote || firstNote?.defaultText;
+      if (!rawNote)
+        return "";
+      const parsedNote = evalCbs(rawNote);
+      const slotValue = parsedNote || blockMeta?.defaultText || "";
+      if (template) {
+        return replaceSlotOnce(evalCbs(positionParser(template)), slotValue);
+      }
+      return parsedNote;
+    }
+    case "memory": {
+      const memoryText = input.memoryContent ?? "";
+      if (!memoryText)
+        return "";
+      if (template) {
+        return replaceSlotOnce(evalCbs(template, { withPos: false }), memoryText);
+      }
+      return memoryText;
+    }
+    case "postEverything": {
+      const parts = [];
+      if (blockMeta?.type2 !== "separateInstruction" && cotEnabled && !promptSettings?.customChainOfThought) {
+        parts.push(DEFAULT_COT_INSTRUCTION);
+      }
+      if (template.trim().length > 0) {
+        parts.push(evalCbs(template, { withPos: true }));
+      }
+      if (presetMeta?.postEndInnerFormat) {
+        parts.push(presetMeta.postEndInnerFormat);
+      }
+      return parts.join(`
+
+`);
+    }
+    case "defaultInstruction":
+      return cotEnabled ? evalCbs(template) : "";
+    case "history":
+    case "chatML":
+      return evalCbs(template);
+    case "jailbreak":
+    case "cot":
+    case "plain":
+    default: {
+      if (blockType === "jailbreak" && !jailbreakEnabled)
+        return "";
+      if (blockType === "cot" && !cotEnabled)
+        return "";
+      const blockRole = promptBlock || blockType === "jailbreak" || blockType === "cot" ? toRisuPromptBlockRole(promptBlock?.role) : undefined;
+      let content = positionParser(template);
+      const type2 = blockMeta?.type2 ?? "normal";
+      if (type2 === "globalNote" && input.character.postHistoryInstructions) {
+        const override = positionParser(input.character.postHistoryInstructions);
+        content = override.replaceAll("{{original}}", content);
+      } else if (type2 === "main" && input.character.mainPrompt && presetMeta?.legacyPrompts !== undefined) {
+        content = input.character.mainPrompt.replaceAll("{{original}}", content);
+      }
+      return evalCbs(content, { withPos: false, ...blockRole !== undefined ? { blockRole } : {} });
+    }
+  }
+}
+var init_runtime_evaluator = __esm(() => {
+  init_lorebook_decorators();
+  init_pipeline2();
+  init_owned_metadata();
+  init_position_slots();
+});
+
+// src/interpreter/preset/risu-history.ts
+function parseExamples(source, charName) {
+  const examples = [];
+  let current;
+  for (const line of source.split(`
+`)) {
+    const text = line.trim();
+    const lower = text.toLocaleLowerCase();
+    if (lower === "<start>") {
+      examples.push({ role: "system", content: "[Start a new chat]" });
+      current = undefined;
+      continue;
+    }
+    const assistant = lower.startsWith("{{char}}:") || lower.startsWith("<bot>:") || lower.startsWith(charName + ":");
+    if (assistant || lower.startsWith("{{user}}:") || lower.startsWith("<user>:")) {
+      const role = assistant ? "assistant" : "user";
+      current = { role, name: "example_" + role, content: text.split(":", 2)[1].trimStart() };
+      examples.push(current);
+    } else if (current)
+      current.content += `
+` + text;
+  }
+  return examples;
+}
+function isTurn(value) {
+  const turn = value;
+  return typeof turn?.content === "string" && (turn.role === "user" || turn.role === "assistant" || turn.role === "system") && (turn.greeting === undefined || typeof turn.greeting === "boolean");
+}
+function prepareRisuMessageFrame(input, turns) {
+  if (!Array.isArray(turns))
+    throw new TypeError("Missing preset message frame");
+  const messages = turns.map((turn) => {
+    if (!isTurn(turn) || turn.greeting)
+      throw new TypeError("Invalid preset message frame");
+    return { role: turn.role, content: turn.content, createdAt: 0 };
+  });
+  const chat = Object.assign(Object.create(null), input.variables.chat);
+  const writes = new Map;
+  const frameVarSink = (key, value) => {
+    if (value === null)
+      return;
+    writes.set(key, value);
+    chat[key] = value;
+  };
+  for (const message of messages) {
+    if (!/\{[{#]|<(?:user|char|bot)>/i.test(message.content))
+      continue;
+    message.content = evaluateOwnedPresetBlock({
+      ...input,
+      template: message.content,
+      blockMeta: { type: "history", itemIndex: -1, baselineSha256: "" },
+      chat: { ...input.chat, messages },
+      variables: { ...input.variables, chat },
+      frameVarSink
+    });
+  }
+  return {
+    examples: [],
+    turns: messages.map(({ role, content }) => ({ role, content })),
+    variables: Object.fromEntries(writes)
+  };
+}
+function renderRisuHistory(input, turns) {
+  if (!Array.isArray(turns))
+    throw new TypeError("Missing preset history turns");
+  const settings = input.presetMeta?.promptSettings;
+  const render = (template) => /\{[{#]|<(?:user|char|bot)>/i.test(template) ? evaluateOwnedPresetBlock({
+    ...input,
+    template,
+    blockMeta: { type: "history", itemIndex: -1, baselineSha256: "" }
+  }) : template;
+  const examples = parseExamples(input.template, input.charName);
+  for (const example of examples)
+    example.content = render(example.content);
+  return {
+    examples,
+    turns: turns.map((turn) => {
+      if (!isTurn(turn))
+        throw new TypeError("Invalid preset history turn");
+      let role = turn.role;
+      let content = render(turn.content);
+      if (turn.greeting) {
+        if (settings?.sendName)
+          return { role, content: input.charName + ": " + content, nameAdded: true };
+        return { role, content };
+      }
+      if (settings?.sendName && role !== "system") {
+        const form = settings.groupTemplate || `<{{char}}'s Message>
+{{slot}}
+</{{char}}'s Message>`;
+        content = replaceSlotOnce(render(form), content);
+        role = settings.groupOtherBotRole ?? "assistant";
+      }
+      return { role, content: content.replace(/<Thoughts>(.+)<\/Thoughts>/gms, "") };
+    })
+  };
+}
+var init_risu_history = __esm(() => {
+  init_runtime_evaluator();
+});
+
 // src/interceptors/deps.ts
 function withMaybeUser(userId, fn) {
   return userId !== undefined ? userIdAls.run(userId, fn) : fn();
@@ -27594,38 +31342,62 @@ function registerMacroInterceptor(deps) {
     const sourceHint = ctx.sourceHint;
     const characterPromptSource = sourceHint?.startsWith("prompt_source:character.") === true;
     const ownedSource = ctx.sourceOwner?.extensionIdentifier === "lumirealm";
-    const ownedRegexRule = ownedSource && sourceHint === undefined;
+    const promptBlock = ctx.env.promptBlock;
+    const ownedPresetSource = ownedSource && (promptBlock !== undefined || PRESET_SOURCES.has(sourceHint ?? ""));
+    const ownedRegexRule = ownedSource && sourceHint === undefined && !ownedPresetSource;
+    const envExtra = ctx.env.extra;
+    const presetMeta = readLumirealmPresetMeta(envExtra?.["presetMetadata"]);
+    if (ownedPresetSource && presetMeta?.mode === "owned-verbatim" && !hasOwnedPresetCapability(spindle.host)) {
+      throw new TypeError("Update Lumiverse to use this RisuAI preset.");
+    }
     log.trace(`macroInterceptor.enter #${callId} chat=${chatId ?? "<none>"} active_present=${activeBefore} ` + `commit=${ctx.commit} phase=${ctx.phase} sourceHint=${sourceHint ?? "<none>"} userId=${ctx.userId ?? "<none>"} ` + `tmpl_len=${ctx.template.length} has_marker=${hasMarker} ` + `lumi_messageCount=${chatEnv?.messageCount ?? "?"} lumi_lastMessageId=${chatEnv?.lastMessageId ?? "?"} ` + `tmpl_head=${JSON.stringify(templateHead)}`);
     if (!ownedSource && !characterPromptSource && !ctx.template.includes("{{")) {
       log.trace(`macroInterceptor.exit #${callId} path=no_cbs elapsed=${Date.now() - t0}ms`);
       return;
     }
     deps.captureUserId(ctx.userId, "macroInterceptor");
-    if (!chatId) {
+    if (!chatId && !ownedSource) {
       log.trace(`macroInterceptor.exit #${callId} path=no_chat_id elapsed=${Date.now() - t0}ms`);
       return;
     }
-    const active = activeCardByChat.get(chatId);
-    if (!active) {
+    const envCharacterId = typeof envExtra?.["characterId"] === "string" ? envExtra["characterId"] : null;
+    const preparesFrame = ownedPresetSource && sourceHint === "prompt_source:preset_history" && envExtra?.["presetHistoryFrame"] === true;
+    let cached = chatId ? activeCardByChat.get(chatId) : undefined;
+    if (!cached && ownedPresetSource && chatId && ctx.userId && (preparesFrame || envExtra?.["preserveMessageSource"] !== false)) {
+      cached = await deps.ensureActiveCardForChat(chatId, envCharacterId, ctx.userId) ?? undefined;
+    }
+    if (!cached && !ownedSource) {
       log.warn(`macroInterceptor.exit #${callId} path=no_active_card chat=${chatId} ` + `elapsed=${Date.now() - t0}ms \u26A0 falling back to Lumi native eval. ` + `activeCardByChat keys=[${[...activeCardByChat.keys()].map((k) => k.slice(0, 8)).join(",")}]`);
       return;
     }
-    if (ctx.userId && active.ownerUserId !== ctx.userId) {
-      log.warn(`macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` + `cached=${active.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`);
+    const ownerMismatch = cached !== undefined && !!ctx.userId && cached.ownerUserId !== ctx.userId;
+    if (ownerMismatch && !ownedSource) {
+      log.warn(`macroInterceptor.exit #${callId} path=owner_mismatch chat=${chatId} ` + `cached=${cached.ownerUserId} ctx=${ctx.userId} elapsed=${Date.now() - t0}ms`);
       return;
     }
-    const ownerUserId = ctx.userId ?? active.ownerUserId;
-    const envExtra = ctx.env.extra;
-    recordPresetToggleValues(chatId, ownerUserId, envExtra?.presetId, envExtra?.promptVariables);
+    const active = ownerMismatch ? undefined : cached;
+    const evalChatId = chatId ?? (envCharacterId ? `preview:${envCharacterId}` : "owned-preset");
+    const ownerUserId = ctx.userId ?? active?.ownerUserId ?? "";
+    const promptVariables = envExtra?.["promptVariables"];
+    const snapshot = recordPresetToggleValues(evalChatId, ownerUserId, envExtra?.["presetId"], promptVariables, envExtra?.["promptVariableDefaults"], chatId !== null && ctx.commit !== false);
     const legacyGlobals = collectLegacyGlobals({
       global: ctx.env.variables.global,
       local: ctx.env.variables.local,
-      promptVariables: envExtra?.promptVariables
+      promptVariables
     });
-    const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, baseToggleValues(chatId, ownerUserId), pinnedToggleValues(chatId, ownerUserId));
+    const ownedRun = ownedPresetSource || ownedSource && (isOwnedVerbatimPreset(envExtra?.["presetMetadata"]) || !active && sourceHint?.startsWith("regex_script:") === true && typeof envExtra?.["presetId"] === "string");
+    const presetOverrides = ownedRun && !envExtra?.["promptVariableDefaults"] && promptVariables ? snapshot?.values : snapshot?.overrides;
+    const defaultToggles = { ...toggleDefinitionDefaults(evalChatId, ownerUserId), ...snapshot?.values };
+    const overridingToggles = { ...presetOverrides, ...pinnedToggleValues(evalChatId, ownerUserId) };
+    const effectiveGlobals = ownerUserId ? await readEffectiveGlobals(ownerUserId, legacyGlobals, defaultToggles, overridingToggles) : mergeEffectiveGlobals(legacyGlobals, null, defaultToggles, overridingToggles);
+    const selectedLore = Array.isArray(envExtra?.["activatedWorldInfoEntries"]) ? envExtra["activatedWorldInfoEntries"] : null;
+    const activatedEntries = ownedPresetSource && selectedLore ? mergeActivatedLore(selectedLore) : selectedLore;
+    const positionPt = ownedPresetSource || selectedLore && isOwnedVerbatimPreset(envExtra?.["presetMetadata"]) ? extractPositionPtFromActivatedEntries(activatedEntries ?? []) : getDecoratorBuffers(evalChatId)?.positionPt;
+    const authorsNote = extractAuthorsNoteText(envExtra?.["authorsNote"]);
+    const presetDefaults = parseRisuDefaultVariables(presetMeta?.defaultVariables);
     const micDynForKey = ctx.env.dynamicMacros;
-    const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${ownedRegexRule}|${JSON.stringify(effectiveGlobals)}`;
-    const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
+    const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${ownedRegexRule}|${JSON.stringify([effectiveGlobals, positionPt ?? null, authorsNote, presetDefaults])}`;
+    const hit = ownedRun ? null : lookupMacroInterceptor(evalChatId, ctx.template, ctx.commit !== false, micCtxKey);
     if (hit !== null) {
       maybeEmitMicCacheStats();
       log.trace(`macroInterceptor.exit #${callId} path=cache_hit elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} out_len=${hit.result.length}`);
@@ -27635,84 +31407,125 @@ function registerMacroInterceptor(deps) {
     const envChat = ctx.env.chat;
     const envSystem = ctx.env.system;
     const namesEnv = ctx.env.names;
-    const assetIndexes = getActiveAssetIndexes(chatId);
-    const scriptstateDefaults = active.card.risuPayload.scriptstate_defaults;
+    const assetIndexes = getActiveAssetIndexes(evalChatId);
+    const scriptstateDefaults = active?.card.risuPayload.scriptstate_defaults;
     const screenDims = getScreenDims(ctx.userId);
-    const charImage = getActiveCharacterImage(chatId);
+    const charImage = getActiveCharacterImage(evalChatId);
     const personaImage = getActivePersonaImage(ctx.userId);
     const dynamicMacros = ctx.env.dynamicMacros;
     const dynChatIndex = dynamicMacros?.chat_index;
     const dynChatIndexNum = typeof dynChatIndex === "string" && /^-?\d+$/.test(dynChatIndex) ? parseInt(dynChatIndex, 10) - 1 : undefined;
     const dynRole = typeof dynamicMacros?.role === "string" ? dynamicMacros.role : undefined;
-    const cachedMessages = getCachedMessages(chatId);
-    const activeLore = getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore));
+    const frame = Array.isArray(envExtra?.["messages"]) ? extractRisuMessageFrame(envExtra["messages"]) : null;
+    const messages = ownedPresetSource ? frame?.messages ?? getCachedMessages(evalChatId) : getCachedMessages(evalChatId) ?? frame?.messages;
+    const activeLore = active && chatId ? getActiveLorebook(chatId, (await readCachedLocalLore(spindle, chatId, ownerUserId)).map(lumiEntryToRisuLore)) : [];
     if (ctx.template.includes("lorebook") || ctx.template.includes("{{#each")) {
       log.trace(`macroInterceptor #${callId}: lorebook entries=${activeLore.length} for chat=${chatId} (tmpl mentions lorebook/each)`);
     }
-    let resolved;
+    const firstMessage = charCard.firstMessage || frame?.greetingContent || "";
+    const modulesByNamespace = active ? deps.modulesByNamespaceFromCard(active.card) : null;
     const recorder = { touched: new Set, volatile: false };
+    const characterId = active?.card.character_id ?? envCharacterId;
+    const shared = {
+      chatId: evalChatId,
+      ...ctx.userId !== undefined ? { userId: ctx.userId } : {},
+      ...characterId ? { characterId } : {},
+      userName: namesEnv.user ?? "",
+      charName: namesEnv.char ?? charCard.name ?? "",
+      ...personaImage ? { personaImage } : {},
+      character: {
+        description: charCard.description ?? "",
+        personality: charCard.personality ?? "",
+        scenario: charCard.scenario ?? "",
+        exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? "",
+        mainPrompt: charCard.systemPrompt ?? "",
+        postHistoryInstructions: charCard.postHistoryInstructions ?? "",
+        creatorNotes: charCard.creatorNotes ?? "",
+        ...authorsNote ? { authorsNote } : {},
+        firstMessage,
+        alternateGreetings: charCard.alternateGreetings ?? [],
+        selectedAlternateGreetingIndex: toRisuFirstMessageIndex(envChat.greetingIndex ?? frame?.greetingIndex),
+        selectedGreeting: firstMessage,
+        ...assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {},
+        ...assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {},
+        ...charImage ? { image: charImage } : {}
+      },
+      chat: {
+        ...typeof envChat.messageCount === "number" ? { messageCount: envChat.messageCount } : {},
+        ...typeof envChat.lastMessage === "string" ? { lastMessage: envChat.lastMessage } : {},
+        ...typeof envChat.lastUserMessage === "string" ? { lastUserMessage: envChat.lastUserMessage } : {},
+        ...typeof envChat.lastCharMessage === "string" ? { lastCharMessage: envChat.lastCharMessage } : {},
+        ...typeof envChat.lastMessageId === "number" ? { lastMessageId: envChat.lastMessageId } : {},
+        ...messages ? { messages } : {}
+      },
+      variables: {
+        local: ctx.env.variables.local,
+        global: effectiveGlobals,
+        chat: ctx.env.variables.chat
+      },
+      system: {
+        ...typeof envSystem.model === "string" ? { model: envSystem.model } : {},
+        ...typeof envSystem.maxContext === "number" ? { maxContext: envSystem.maxContext } : {}
+      },
+      ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
+      ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
+      legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
+      lorebook: activeLore,
+      ...modulesByNamespace ? { modulesByNamespace } : {}
+    };
+    if (ownedPresetSource) {
+      const loreId = envExtra?.["worldInfoEntryId"];
+      const lore = typeof loreId === "string" ? activatedEntries?.find((entry) => entry.id === loreId) : undefined;
+      if (loreId !== undefined && !lore) {
+        throw new TypeError("Owned preset requested an entry outside the activated World Info snapshot");
+      }
+      const memory = envExtra?.["memory"];
+      const blockMeta = promptBlock?.id ? presetMeta?.blockMeta?.[promptBlock.id] : undefined;
+      const input = {
+        ...shared,
+        ...lore ? { worldInfoContent: lore.content } : {},
+        template: ctx.template,
+        ...promptBlock ? { promptBlock } : {},
+        ...blockMeta ? { blockMeta } : {},
+        presetMeta,
+        personaText: charCard.persona ?? "",
+        authorsNote,
+        ...memory?.enabled && typeof memory.formatted === "string" ? { memoryContent: memory.formatted } : {},
+        ...activatedEntries ? { activatedEntries } : {},
+        positionPt: positionPt ?? {},
+        recorder
+      };
+      if (sourceHint === "prompt_source:preset_history") {
+        const history = (preparesFrame ? prepareRisuMessageFrame : renderRisuHistory)(input, envExtra?.["presetHistoryTurns"]);
+        return { text: "", history, volatile: true };
+      }
+      const text = evaluateOwnedPresetBlock(input);
+      log.trace(`macroInterceptor.exit #${callId} path=owned_preset elapsed=${Date.now() - t0}ms ` + `block=${promptBlock?.id ?? "<none>"} in_len=${ctx.template.length} out_len=${text.length}`);
+      return text;
+    }
+    let resolved;
     const __ppT0 = perfEnabled() ? Date.now() : 0;
     try {
       const evaluate = (template) => runPipeline({
+        ...shared,
         template,
         reparseMacroResults: !ownedSource,
         phase: ctx.commit ? "commit" : "display",
-        chatId,
-        ...ctx.userId !== undefined ? { userId: ctx.userId } : {},
         ...dynChatIndexNum !== undefined ? { currentMessageIndexOverride: dynChatIndexNum } : {},
         ...dynRole !== undefined ? { currentMessageRoleOverride: dynRole } : {},
-        characterId: active.card.character_id,
-        userName: namesEnv.user ?? "",
-        charName: namesEnv.char ?? charCard.name ?? "",
         ...charCard.persona ? { personaText: charCard.persona } : {},
-        ...personaImage ? { personaImage } : {},
-        character: {
-          description: charCard.description ?? "",
-          personality: charCard.personality ?? "",
-          scenario: charCard.scenario ?? "",
-          exampleDialogue: charCard.mesExamples ?? charCard.mesExamplesRaw ?? "",
-          mainPrompt: charCard.systemPrompt ?? "",
-          postHistoryInstructions: charCard.postHistoryInstructions ?? "",
-          creatorNotes: charCard.creatorNotes ?? "",
-          firstMessage: charCard.firstMessage ?? "",
-          alternateGreetings: charCard.alternateGreetings ?? [],
-          selectedAlternateGreetingIndex: toRisuFirstMessageIndex(envChat.greetingIndex),
-          selectedGreeting: charCard.firstMessage ?? "",
-          ...assetIndexes?.assets ? { additionalAssets: assetIndexes.assets } : {},
-          ...assetIndexes?.emotions ? { emotionImages: assetIndexes.emotions } : {},
-          ...charImage ? { image: charImage } : {}
-        },
-        chat: {
-          ...typeof envChat.messageCount === "number" ? { messageCount: envChat.messageCount } : {},
-          ...typeof envChat.lastMessage === "string" ? { lastMessage: envChat.lastMessage } : {},
-          ...typeof envChat.lastUserMessage === "string" ? { lastUserMessage: envChat.lastUserMessage } : {},
-          ...typeof envChat.lastCharMessage === "string" ? { lastCharMessage: envChat.lastCharMessage } : {},
-          ...typeof envChat.lastMessageId === "number" ? { lastMessageId: envChat.lastMessageId } : {},
-          ...cachedMessages ? { messages: cachedMessages } : {}
-        },
-        variables: {
-          local: ctx.env.variables.local,
-          global: effectiveGlobals,
-          chat: ctx.env.variables.chat
-        },
-        system: {
-          ...typeof envSystem.model === "string" ? { model: envSystem.model } : {},
-          ...typeof envSystem.maxContext === "number" ? { maxContext: envSystem.maxContext } : {}
-        },
-        ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
-        ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
-        legacyMediaFindings: deps.getCachedSettingsSync(ctx.userId).legacyMediaFindings,
-        lorebook: activeLore,
-        ...deps.modulesByNamespaceFromCard(active.card) ? { modulesByNamespace: deps.modulesByNamespaceFromCard(active.card) } : {},
-        ...getDecoratorBuffers(chatId)?.positionPt ? { positionPt: getDecoratorBuffers(chatId).positionPt } : {}
+        ...Object.keys(presetDefaults).length > 0 ? { presetDefaultVariables: presetDefaults } : {},
+        ...positionPt ? { positionPt } : {}
       }, { recorder });
-      const findOf = ownedRegexRule ? await activeRuleWithFind(ctx.template, active.card.character_id, chatId, ownerUserId) : undefined;
+      const findOf = ownedRegexRule && active && chatId ? await activeRuleWithFind(ctx.template, active.card.character_id, chatId, ownerUserId) : undefined;
       if (findOf && risuRuleFields(findOf).risuActions?.includes("cbs") === false)
         resolved = ctx.template;
       else
         resolved = ownedRegexRule && !findOf ? evaluateScriptText(ctx.template, evaluate) : evaluate(ctx.template);
     } catch (err) {
-      log.warn(`macroInterceptor: runPipeline threw chat=${chatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
+      if (ownedSource)
+        throw err;
+      log.warn(`macroInterceptor: runPipeline threw chat=${evalChatId} phase=${ctx.phase}: ${errMsg(err)}. Passing through.`);
       return;
     }
     if (__ppT0)
@@ -27720,14 +31533,14 @@ function registerMacroInterceptor(deps) {
     const resolvedMarker = /\u2605[A-Z_]+\u2605|###[A-Z_]+###/.exec(resolved)?.[0] ?? null;
     const stillHasRaw = resolved.includes("{{");
     const touchedVars = [...recorder.touched];
-    if (resolved === ctx.template) {
-      cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
+    if (!ownedRun) {
+      cacheMacroInterceptor(evalChatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
       maybeEmitMicCacheStats();
+    }
+    if (resolved === ctx.template) {
       log.trace(`macroInterceptor.exit #${callId} path=unchanged_passthrough elapsed=${Date.now() - t0}ms ` + `tmpl_len=${ctx.template.length} marker=${resolvedMarker ?? "none"}`);
       return { text: resolved, touchedVars, volatile: recorder.volatile };
     }
-    cacheMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey, resolved, touchedVars, recorder.volatile);
-    maybeEmitMicCacheStats();
     log.trace(`macroInterceptor.exit #${callId} path=resolved elapsed=${Date.now() - t0}ms ` + `in_len=${ctx.template.length} out_len=${resolved.length} ` + `marker=${resolvedMarker ?? "none"} still_has_raw_cbs=${stillHasRaw} ` + `out_head=${JSON.stringify(resolved.slice(0, 120))}`);
     if (resolved.length > 200) {
       const panelMatches = resolved.match(/<div[^>]*class="[^"]*(?:sys-backdrop|sys-panel|status-?panel)[^"]*"/g);
@@ -27739,6 +31552,7 @@ function registerMacroInterceptor(deps) {
   }), 100, { handlesOwnedSources: true });
   log.info("macroInterceptor: registered at priority=100");
 }
+var PRESET_SOURCES;
 var init_macro = __esm(() => {
   init_pipeline2();
   init_perf();
@@ -27755,7 +31569,11 @@ var init_macro = __esm(() => {
   init_image_cache();
   init_decorator_buffers();
   init_regex_core();
+  init_owned_metadata();
+  init_runtime_evaluator();
+  init_risu_history();
   init_deps();
+  PRESET_SOURCES = new Set(["prompt_source:preset_block", "prompt_source:preset_setting", "prompt_source:preset_history"]);
 });
 
 // src/state/chat/recent-writes.ts
@@ -27874,7 +31692,91 @@ var init_message_content = __esm(() => {
   init_deps();
 });
 
+// src/core/mappers/released-lorebook.ts
+function releasedLoreRows(lore, groupName) {
+  const project = (source) => {
+    const row = mapLoreBookEntry(source, "released", new Map, 0, () => "released");
+    const extensions = { ...row.extensions };
+    for (const flag of ADDED_FLAGS)
+      delete extensions[flag];
+    if (extensions["_risu_reverse_depth_note"])
+      extensions["_risu_reverse_depth_note"] = RELEASED_REVERSE_NOTE;
+    return { ...row, extensions, group_name: groupName };
+  };
+  const { decorators, remainingContent } = parseDecorators(lore.content);
+  const additional = decorators.filter((d) => d.name === "additional_keys");
+  const commandsSkipped = SKIPPED_COMMANDS.test(lore.content);
+  const base = project(lore);
+  const percent = lore.activationPercent ?? null;
+  const authored = decorators.some((d) => d.name === "probability");
+  const common = {
+    ...base,
+    key: splitKeywords(lore.key),
+    keysecondary: splitKeywords(lore.secondkey),
+    ...percent !== null && !authored ? { probability: percent, use_probability: true } : {}
+  };
+  const withoutAdditional = () => {
+    if (!additional.length || decorators.some((d) => d.isFallback))
+      return base.content;
+    const kept = parseDecorators(base.content).decorators.filter((d) => d.name !== "additional_keys").map(serializeDecorator);
+    return [...kept, ...remainingContent ? [remainingContent] : []].join(`
+`);
+  };
+  const constant = common.constant || lore.mode === "constant";
+  const rows = [
+    base,
+    common,
+    {
+      ...common,
+      constant,
+      selective_logic: 0,
+      content: withoutAdditional(),
+      key: [...common.key, ...additional.flatMap((d) => d.args)]
+    }
+  ];
+  if (commandsSkipped) {
+    const plain = project({ ...lore, content: "" });
+    rows.push({
+      ...plain,
+      key: common.key,
+      keysecondary: common.keysecondary,
+      constant: plain.constant || lore.mode === "constant",
+      probability: percent ?? 100,
+      use_probability: percent !== null,
+      selective_logic: 0,
+      content: lore.content
+    });
+  }
+  return rows;
+}
+var ADDED_FLAGS, RELEASED_REVERSE_NOTE = "reverse_depth applied as Lumi position=4 depth=N. Risu counts from chat start, Lumi from end.", SKIPPED_COMMANDS;
+var init_released_lorebook = __esm(() => {
+  init_lorebook_decorators();
+  init_lorebook2();
+  ADDED_FLAGS = [
+    "_risu_prior_probabilities",
+    "_risu_recursive",
+    "_risu_match_partial_word",
+    "_risu_force_activate",
+    "_risu_description_side",
+    "_risu_depth_direction"
+  ];
+  SKIPPED_COMMANDS = /^[^\n\S]*\n\s*@@/;
+});
+
 // src/payload/risu-world-info-depth-placement.ts
+function descriptionPlacement(side) {
+  return { type: "preset_block", marker: "char_description", side, ...side === "before" ? { prepend: true } : {} };
+}
+function postEverythingPlacement(role) {
+  return {
+    type: "preset_block",
+    marker: "postEverything",
+    side: "before",
+    shared: true,
+    ...role === "assistant" ? { last: true } : {}
+  };
+}
 function record3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
@@ -27889,115 +31791,33 @@ function moduleIdOf(entry) {
   const value = entry.extensions["_risu_module_id"];
   return typeof value === "string" && value.length > 0 ? value : null;
 }
-function matchesRuntimeSource(entry, sourceRow) {
+function matchesRuntimeSource(entry, sourceRow, ownsPreset) {
   const stored = entry.extensions["_risu_source_hash"];
   if (typeof stored !== "string")
     return false;
   if (!sourceRow.sourceHashes.has(stored))
     return false;
   const source = entry;
-  return stored === computeEntrySourceHash(source) || stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1);
+  if (stored === computeEntrySourceHash(source) || stored === computeEntrySourceHashWithFields(source, LEGACY_ENTRY_HASH_FIELDS_V1))
+    return true;
+  return ownsPreset && source["exclude_greeting"] === false && stored === computeEntrySourceHash({ ...source, exclude_greeting: true });
 }
 function migrateLegacyLoreContent(lore) {
   const version = lore.bookVersion ?? 1;
   if (version >= 2)
     return lore.content;
-  let content = lore.content;
-  if (lore.activationPercent) {
-    content = `@@probability ${String(lore.activationPercent)}
-${content}`;
-  }
-  return content.replace(/@@@?end/g, "@@depth 0").replace(/\<(char|bot)\>/g, "{{char}}").replace(/\<(user)\>/g, "{{user}}");
+  return withLegacyProbability(lore).replace(/@@@?end/g, "@@depth 0").replace(/\<(char|bot)\>/g, "{{char}}").replace(/\<(user)\>/g, "{{user}}");
 }
-function parseRisuDecorators(data, hook) {
-  const lines = data.trim().split(`
-`);
-  let suspended = false;
-  for (let index = 0;index < lines.length; index++) {
-    let line = (lines[index] ?? "").trim();
-    if (line === "@@@end")
-      line = "@@end";
-    if (!line.startsWith("@@"))
-      return;
-    if (line.startsWith("@@@") && !suspended)
-      continue;
-    let spaceIndex = line.indexOf(" ");
-    if (spaceIndex === -1)
-      spaceIndex = line.length;
-    const name = line.slice(line.startsWith("@@@") ? 3 : 2, spaceIndex);
-    const args = line.slice(spaceIndex).split(",").map((arg) => arg.trim()).filter((arg) => arg !== "");
-    suspended = name !== "" ? hook(name, args) === false : false;
+function resolveRisuChatDepthPlacement(content, includePresetBlocks = false) {
+  const { position, depth, role } = readLoreDecorators(content);
+  if (includePresetBlocks) {
+    if (position === "depth" && depth === 0)
+      return postEverythingPlacement(role);
+    if (position === "before_desc")
+      return descriptionPlacement("before");
+    if (position === "after_desc" || position === "personality" || position === "scenario")
+      return descriptionPlacement("after");
   }
-}
-function resolveRisuChatDepthPlacement(content) {
-  let position = "";
-  let depth = 0;
-  let role = "system";
-  parseRisuDecorators(content, (name, args) => {
-    switch (name) {
-      case "end":
-        position = "depth";
-        depth = 0;
-        return;
-      case "activate_only_after":
-      case "activate_only_every":
-      case "is_greeting":
-        return Number.isNaN(parseInt(args[0])) ? false : undefined;
-      case "keep_activate_after_match":
-      case "dont_activate_after_match":
-      case "instruct_depth":
-      case "reverse_instruct_depth":
-      case "instruct_scan_depth":
-      case "is_user_icon":
-        return false;
-      case "depth":
-      case "reverse_depth": {
-        const parsed = parseInt(args[0]);
-        if (Number.isNaN(parsed))
-          return false;
-        depth = parsed;
-        position = name;
-        return;
-      }
-      case "role":
-        if (args[0] === "user" || args[0] === "assistant" || args[0] === "system") {
-          role = args[0];
-          return;
-        }
-        return false;
-      case "position": {
-        const value = args[0];
-        if (value !== undefined && (value.startsWith("pt_") || value === "after_desc" || value === "before_desc" || value === "personality" || value === "scenario")) {
-          position = value;
-          return;
-        }
-        return false;
-      }
-      case "disable_ui_prompt":
-        return args[0] === "post_history_instructions" || args[0] === "system_prompt" ? undefined : false;
-      case "scan_depth":
-      case "inject_lore":
-      case "inject_at":
-      case "inject_replace":
-      case "inject_prepend":
-      case "ignore_on_max_context":
-      case "additional_keys":
-      case "exclude_keys":
-      case "exclude_keys_all":
-      case "match_full_word":
-      case "match_partial_word":
-      case "activate":
-      case "dont_activate":
-      case "probability":
-      case "priority":
-      case "unrecursive":
-      case "recursive":
-      case "no_recursive_search":
-        return;
-      default:
-        return false;
-    }
-  });
   if (position === "depth" && depth > 0 && Number.isFinite(depth)) {
     return {
       type: "chat_depth",
@@ -28024,9 +31844,33 @@ function resolveRisuChatDepthPlacement(content) {
   }
   return null;
 }
-function buildModuleRows(rawRows, dropEmpty) {
+function rowHashes(row) {
+  return [
+    computeEntrySourceHash(row),
+    computeEntrySourceHashWithFields(row, LEGACY_ENTRY_HASH_FIELDS_V1)
+  ];
+}
+function releasedHashes(lore, groupName) {
+  return releasedLoreRows(lore, groupName).flatMap((row) => rowHashes({ ...row }));
+}
+function directCardLore(lore, original) {
+  return loreBookSchema.parse({
+    key: lore.key,
+    secondkey: lore.secondkey,
+    insertorder: lore.insertorder,
+    id: typeof original["id"] === "string" ? original["id"] : undefined,
+    content: typeof original["content"] === "string" ? original["content"] : "",
+    comment: typeof original["comment"] === "string" ? original["comment"] : lore.comment,
+    mode: original["constant"] === true ? "constant" : "normal",
+    alwaysActive: original["constant"] === true,
+    selective: original["selective"] === true,
+    extentions: typeof original["case_sensitive"] === "boolean" ? { risu_case_sensitive: original["case_sensitive"] } : undefined
+  });
+}
+function buildModuleRows(rawRows, dropEmpty, originalEntries) {
   const loreRows = [];
-  for (const raw of rawRows) {
+  const originals = [];
+  for (const [index, raw] of rawRows.entries()) {
     const parsed = loreBookSchema.safeParse(raw);
     if (!parsed.success)
       continue;
@@ -28035,10 +31879,10 @@ function buildModuleRows(rawRows, dropEmpty) {
       continue;
     }
     loreRows.push(lore);
+    if (originalEntries)
+      originals.push(record3(originalEntries[index]) ?? undefined);
   }
-  const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore)));
-  if (!placements.some((placement) => placement !== null))
-    return new Map;
+  const placements = loreRows.map((lore) => resolveRisuChatDepthPlacement(migrateLegacyLoreContent(lore), true));
   const projected = mapLoreBook(loreRows, {
     worldBookId: "runtime-source",
     now: () => 0,
@@ -28046,16 +31890,21 @@ function buildModuleRows(rawRows, dropEmpty) {
   });
   const rows = new Map;
   for (let index = 0;index < loreRows.length; index++) {
-    const placement = placements[index];
-    if (!placement)
+    const placement = placements[index] ?? null;
+    const row = projected[index];
+    const lore = loreRows[index];
+    const original = originals[index];
+    const current = new Set(rowHashes({ ...row }));
+    const released = [
+      ...releasedHashes(lore, row.group_name),
+      ...original ? releasedHashes(directCardLore(lore, original), row.group_name) : []
+    ].filter((hash) => !current.has(hash));
+    if (!placement && released.length === 0)
       continue;
-    const projectedRow = projected[index];
     rows.set(index, {
       placement,
-      sourceHashes: new Set([
-        computeEntrySourceHash(projectedRow),
-        computeEntrySourceHashWithFields(projectedRow, LEGACY_ENTRY_HASH_FIELDS_V1)
-      ])
+      sourceHashes: new Set([...current, ...released]),
+      ...released.length ? { legacyProjection: row } : {}
     });
   }
   return rows;
@@ -28065,7 +31914,7 @@ function buildCharacterBookRows(characterBook) {
   if (!Array.isArray(rawEntries))
     return new Map;
   const validEntries = rawEntries.filter((entry) => record3(entry) !== null);
-  return buildModuleRows(convertCharacterBook({ entries: validEntries }), false);
+  return buildModuleRows(convertCharacterBook({ entries: validEntries }), false, validEntries);
 }
 function buildModuleIdentities(active, moduleRows) {
   const identities = [];
@@ -28148,8 +31997,9 @@ function resolveModuleRows(plan, moduleId, worldBookId) {
     return null;
   return plan.moduleRows.get(matches[0].resolvedId) ?? null;
 }
-function buildRisuWorldInfoChatPlacements(active, entries, localLore = []) {
+function buildRisuWorldInfoOverrides(active, entries, localLore = [], ownsPreset = false) {
   const plan = sourcePlan(active);
+  const recovered = new Map;
   const placements = new Map;
   const localRows = buildModuleRows(localLore, false);
   for (const entry of entries) {
@@ -28168,19 +32018,329 @@ function buildRisuWorldInfoChatPlacements(active, entries, localLore = []) {
     } else if (!plan.attachedWorldBookIds.has(entry.world_book_id)) {
       sourceRow = plan.baseRows.get(index);
     }
-    if (sourceRow && matchesRuntimeSource(entry, sourceRow)) {
+    if (!sourceRow || !matchesRuntimeSource(entry, sourceRow, ownsPreset))
+      continue;
+    if (sourceRow.placement && (ownsPreset || sourceRow.placement.type === "chat_depth")) {
       placements.set(entry.id, sourceRow.placement);
     }
+    const projection = sourceRow.legacyProjection;
+    if (ownsPreset && projection && entry.extensions["_risu_source_hash"] !== projection.extensions["_risu_source_hash"]) {
+      recovered.set(entry.id, projection);
+    }
   }
-  return placements;
+  return { placements, recovered };
 }
 var planByActiveCard;
 var init_risu_world_info_depth_placement = __esm(() => {
   init_module();
+  init_released_lorebook();
+  init_lorebook_decorators();
   init_lorebook2();
   init_lorebook_hash();
   init_lorebook();
   planByActiveCard = new WeakMap;
+});
+
+// src/payload/owned-lore-runtime.ts
+function hasAfterDescriptionPosition(entry) {
+  const { position } = decoratorsOf(entry);
+  return position === "personality" || position === "scenario";
+}
+function evaluateOwnedGates(entry, ctx) {
+  if (entry.forceActivation === false)
+    return { keep: false, reason: "activate:missing_key" };
+  let forced = entry.forceActivation === true ? { keep: true, force: true, reason: "activate" } : undefined;
+  let blocked;
+  const window = () => buildScanWindow(ctx.messages, entry.scan_depth ?? ctx.defaultScanDepth);
+  for (const { name, args } of decoratorsOf(entry).active) {
+    let result = { keep: true };
+    switch (name) {
+      case "activate":
+        forced = { keep: true, force: true, reason: name };
+        continue;
+      case "dont_activate":
+        forced = { keep: false, reason: name };
+        continue;
+      case "is_greeting":
+        result = isGreetingPredicate(args, ctx);
+        break;
+      case "activate_only_after":
+        result = activateOnlyAfterPredicate(args, ctx);
+        break;
+      case "activate_only_every":
+        result = activateOnlyEveryPredicate(args, ctx);
+        break;
+      case "dont_activate_after_match":
+        result = dontActivateAfterMatchPredicate(args, ctx, stickyIdentity(entry));
+        break;
+      case "keep_activate_after_match":
+        result = keepActivateAfterMatchPredicate(args, ctx, stickyIdentity(entry));
+        break;
+      case "additional_keys":
+        if (!entry.hostKeyScan && !entry.constant && !scanKeysMatch(window(), args))
+          result = { keep: false, reason: "additional_keys:unmatched" };
+        break;
+      case "exclude_keys":
+        if (!entry.hostKeyScan && scanKeysMatch(window(), args))
+          result = { keep: false, reason: "exclude_keys:matched" };
+        break;
+      case "exclude_keys_all":
+        if (!entry.hostKeyScan && args.length > 0 && args.every((key) => scanKeysMatch(window(), [key]))) {
+          result = { keep: false, reason: "exclude_keys_all:all_matched" };
+        }
+        break;
+    }
+    if (result.force || !result.keep && name === "dont_activate_after_match")
+      forced = result;
+    else if (!result.keep)
+      blocked ??= result;
+  }
+  return forced ?? blocked ?? { keep: true };
+}
+function mutationOf(entry) {
+  const { active, remainingContent: content } = decoratorsOf(entry);
+  const plan = parseInjectPlan(active);
+  const slotName = readPositionPtName(active);
+  if (plan) {
+    const { location, operation, param, lore } = plan;
+    return {
+      entryId: entry.id,
+      content,
+      ...!lore && slotName !== null ? { slotName } : {},
+      ownerData: lore ? { injectLore: location, operation, param } : { injectAt: location, operation, param }
+    };
+  }
+  if (slotName !== null)
+    return { entryId: entry.id, content, slotName };
+  return content === entry.storedContent ? null : { entryId: entry.id, content };
+}
+function runOwnedLoreInterceptor(ctx) {
+  const disabled = [];
+  const forced = [];
+  const reasons = {};
+  const stickyWrites = [];
+  const mutated = [];
+  const reject = (id, reason) => {
+    disabled.push(id);
+    const name = reason.split(":")[0];
+    reasons[name] = (reasons[name] ?? 0) + 1;
+  };
+  for (const entry of ctx.entries) {
+    if (entry.disabled)
+      continue;
+    const result = evaluateOwnedGates(entry, ctx);
+    if (!result.keep)
+      reject(entry.id, result.reason ?? "unknown");
+    else if (!result.force && entry.zeroProbability)
+      reject(entry.id, "probability");
+    else {
+      if (result.force)
+        forced.push(entry.id);
+      const mutation = mutationOf(entry);
+      if (mutation)
+        mutated.push(mutation);
+      stickyWrites.push(...computeStickyWrites(entry, ctx, entry.hostKeyScan));
+    }
+  }
+  return { disabled, forced, reasons, stickyWrites, mutated };
+}
+var decoratorsOf = (entry) => readLoreDecorators(entry.content, entry.extensions["_risu_decorators"]);
+var init_owned_lore_runtime = __esm(() => {
+  init_lorebook_decorators();
+  init_lorebook_decorator_runtime();
+});
+
+// src/interceptors/owned-world-info.ts
+function cardLoreSettings(active) {
+  const source = active.lumirealm.source?.card;
+  const data = source?.["data"] ?? source;
+  const book = data?.["character_book"];
+  if (!book || typeof book !== "object")
+    return;
+  const { scan_depth, recursive_scanning, token_budget, extensions } = book;
+  if (recursive_scanning == null || token_budget == null || scan_depth == null)
+    return;
+  return {
+    disableRecursion: recursive_scanning === false,
+    sourceTokenBudget: Number.isSafeInteger(token_budget) ? Math.max(0, token_budget) : undefined,
+    fullWordMatching: extensions?.["risu_fullWordMatching"] === true,
+    scanDepth: Number.isSafeInteger(scan_depth) ? scan_depth : null
+  };
+}
+function scanOptions(entry, messageCount, defaultDepth, fullWordMatching, recovered) {
+  const keys = recovered ?? entry;
+  const groups = keys.selective && keys.keysecondary.length ? [keys.keysecondary] : [];
+  const excludedGroups = [];
+  let matchWholeWords = keys.match_whole_words === true || fullWordMatching && keys.extensions["_risu_match_partial_word"] !== true;
+  for (const { name, args } of readLoreDecorators(keys.content, keys.extensions["_risu_decorators"]).active) {
+    if (name === "match_full_word" || name === "match_partial_word")
+      matchWholeWords = name === "match_full_word";
+    if (name === "additional_keys" && args.length)
+      groups.push(args);
+    if (name === "exclude_keys" && args.length)
+      excludedGroups.push({ keys: args });
+    if (name === "exclude_keys_all")
+      excludedGroups.push({ keys: args, all: true });
+  }
+  const depth = keys.scan_depth ?? defaultDepth;
+  return {
+    excludeGreeting: true,
+    ...typeof depth === "number" ? { messageStart: messageCount - depth } : {},
+    ...recovered ? { primaryKeys: recovered.key } : {},
+    ...groups.length || recovered && entry.selective ? { secondaryGroups: groups } : {},
+    ...excludedGroups.length ? { excludedGroups } : {},
+    ...keys.use_regex ? { regexLiterals: true } : { literalMode: "risu", matchWholeWords }
+  };
+}
+function storedPlacement(entry, view) {
+  const side = entry.extensions["_risu_description_side"];
+  if (entry.position === 0 && side === "before")
+    return descriptionPlacement("before");
+  if (entry.position === 1 && side === "after" || entry.position === 0 && !side && hasAfterDescriptionPosition(view))
+    return descriptionPlacement("after");
+  if (entry.position === 0)
+    return { type: "preset_block", marker: "world_info_before", side: "before", shared: true };
+  if (entry.position !== 4)
+    return;
+  const direction = entry.extensions["_risu_depth_direction"] ?? (entry.extensions["_risu_reverse_depth_note"] ? "from_end" : "from_start");
+  if (direction === "from_end" || entry.depth > 0) {
+    return {
+      type: "chat_depth",
+      depth: Math.max(0, entry.depth),
+      direction: direction === "from_end" ? "from_end" : "from_start",
+      role: entry.role === "assistant" || entry.role === "user" ? entry.role : "system"
+    };
+  }
+  return entry.depth === 0 ? postEverythingPlacement(entry.role) : undefined;
+}
+async function interceptOwnedWorldInfo(deps, ctx, active, additionalEntries, readOnly, persistSticky) {
+  const settings = active ? cardLoreSettings(active) : undefined;
+  const defaultScanDepth = settings?.scanDepth ?? ctx.activationSettings.globalScanDepth;
+  const { placements, recovered } = active ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata), true) : { placements: new Map, recovered: new Map };
+  const views = new Map(ctx.entries.map((entry) => {
+    const hostKeyScan = isStamped(entry);
+    const source = recovered.get(entry.id) ?? entry;
+    const force = source.disabled && !entry.disabled ? false : hostKeyScan && source.constant ? source.extensions["_risu_force_activate"] : undefined;
+    return [entry.id, {
+      id: entry.id,
+      disabled: entry.disabled,
+      constant: entry.constant,
+      scan_depth: source.scan_depth,
+      comment: entry.comment ?? "",
+      key: entry.key ?? [],
+      keysecondary: entry.keysecondary ?? [],
+      content: source.content ?? "",
+      storedContent: entry.content ?? "",
+      priority: entry.priority ?? 0,
+      extensions: entry.extensions,
+      hostKeyScan,
+      ...typeof force === "boolean" ? { forceActivation: force } : {},
+      ...hostKeyScan && entry.constant && entry.use_probability && entry.probability <= 0 ? { zeroProbability: true } : {}
+    }];
+  }));
+  const outcome = runOwnedLoreInterceptor({
+    entries: [...views.values()],
+    messages: ctx.messages,
+    chatTurn: ctx.chatTurn,
+    chatMetadata: ctx.chatMetadata,
+    defaultScanDepth,
+    ownsPreset: true
+  });
+  const stamped = ctx.entries.filter(isStamped);
+  const mutations = new Map;
+  const merge = (id, patch) => {
+    mutations.set(id, { ...mutations.get(id), ...patch, id });
+  };
+  for (const { entryId, content, slotName, ownerData } of outcome.mutated) {
+    const placement = slotName !== undefined || ownerData?.["injectLore"] !== undefined ? { type: "outlet_only", ...slotName !== undefined ? { slotName } : {}, ...ownerData ? { ownerData } : {} } : undefined;
+    merge(entryId, { content, ...placement ? { placement } : {} });
+    if (!placement && ownerData) {
+      const entry = stamped.find((candidate) => candidate.id === entryId);
+      const target = placements.get(entryId) ?? (entry ? storedPlacement(entry, views.get(entryId)) : undefined);
+      const ordinary = !target || target.type === "preset_block" && target.marker === "world_info_before";
+      merge(entryId, { placement: { ...ordinary ? { type: "outlet_only" } : target, ownerData } });
+    }
+  }
+  if (ctx.userId && stamped.length > 0) {
+    const preset = ctx.ownedPreset;
+    const contents = stamped.map((entry) => mutations.get(entry.id)?.content ?? entry.content);
+    const snapshot = preset && recordPresetToggleValues(ctx.chatId, ctx.userId, preset.id, preset.promptVariables, preset.promptVariableDefaults, false);
+    const resolved = await deps.resolveReadonlyMany(contents, ctx.chatId, active?.card.character_id ?? ctx.characterId, ctx.userId, {
+      cbsContext: true,
+      ...preset ? { ownedPreset: {
+        toggles: snapshot?.values ?? {},
+        overrides: snapshot?.overrides ?? {},
+        defaults: parseRisuDefaultVariables(preset.metadata?.defaultVariables),
+        jailbreakToggle: preset.metadata?.promptSettings?.jailbreakToggle === true,
+        userName: preset.userName,
+        charName: preset.charName,
+        personaText: preset.personaText,
+        model: preset.model,
+        authorsNote: resolveAuthorNoteMacro(extractAuthorsNoteText(ctx.chatMetadata?.["authors_note"]), preset.metadata),
+        frame: { messages: extractRisuMessageFrame(ctx.messages).messages, variables: preset.frameVariables ?? {} }
+      } } : {}
+    });
+    stamped.forEach((entry, index) => {
+      const selectionContent = resolved[index];
+      if (selectionContent !== undefined && selectionContent !== contents[index])
+        merge(entry.id, { selectionContent });
+    });
+  }
+  for (const [sourceOrder, entry] of orderRisuLore(stamped, "source").entries()) {
+    const projection = recovered.get(entry.id);
+    const effective = projection ?? entry;
+    const preventRecursion = effective.prevent_recursion && !entry.prevent_recursion || settings?.disableRecursion && effective.extensions["_risu_recursive"] !== true;
+    const prior = effective.extensions["_risu_prior_probabilities"];
+    const probabilities = effective.use_probability && Array.isArray(prior) && prior.length && prior.every(Number.isFinite) ? [...prior, effective.probability] : effective.use_probability && !entry.use_probability ? [effective.probability] : undefined;
+    const placement = mutations.get(entry.id)?.placement ?? placements.get(entry.id) ?? storedPlacement(entry, views.get(entry.id));
+    merge(entry.id, {
+      ...placement ? { placement } : {},
+      outputOrder: "insertion",
+      scan: {
+        ...!entry.constant && (projection !== undefined || entry.key.length > 0) ? scanOptions(entry, ctx.messages.filter((message) => !message.is_greeting).length, defaultScanDepth, settings?.fullWordMatching ?? false, projection) : {},
+        sourceOrder,
+        ...preventRecursion ? { preventRecursion: true } : {},
+        ...effective.exclude_recursion && !entry.exclude_recursion ? { excludeRecursion: true } : {},
+        ...effective.priority !== entry.priority ? { priority: effective.priority } : {},
+        ...probabilities ? { probabilities } : {}
+      }
+    });
+  }
+  const notifyOnMatch = [];
+  if (!readOnly && ctx.userId) {
+    const own = [];
+    for (const write of outcome.stickyWrites) {
+      if (views.get(write.entryId).hostKeyScan)
+        notifyOnMatch.push({ id: write.entryId, tag: write.varName });
+      else
+        own.push(write.varName);
+    }
+    if (own.length)
+      await persistSticky(own);
+  }
+  if (!readOnly)
+    clearDecoratorBuffers(ctx.chatId);
+  deps.log.info(`[decorators] owned preset chat=${ctx.chatId} entries=${ctx.entries.length} recovered=${recovered.size} ` + `disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${mutations.size} ` + `reasons=[${Object.entries(outcome.reasons).map(([name, count]) => `${name}:${count}`).join(",")}]`);
+  const result = {
+    ...notifyOnMatch.length ? { notifyOnMatch } : {},
+    ...additionalEntries.length ? { additionalEntries } : {},
+    ...outcome.disabled.length ? { disabled: outcome.disabled } : {},
+    ...outcome.forced.length ? { forced: outcome.forced } : {},
+    ...mutations.size ? { mutated: [...mutations.values()] } : {},
+    ...settings?.sourceTokenBudget !== undefined ? { activationOverrides: { sourceTokenBudget: settings.sourceTokenBudget } } : {}
+  };
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+var isStamped = (entry) => typeof entry.extensions?.["_risu_source_hash"] === "string";
+var init_owned_world_info = __esm(() => {
+  init_lorebook_decorators();
+  init_owned_metadata();
+  init_runtime_evaluator();
+  init_local_lore();
+  init_decorator_buffers();
+  init_owned_lore_runtime();
+  init_risu_world_info_depth_placement();
+  init_preset_toggle_values();
 });
 
 // src/interceptors/world-info.ts
@@ -28196,11 +32356,38 @@ function cardDisablesRecursiveWorldInfo(active) {
   }
   return characterBook["recursive_scanning"] === false;
 }
+async function persistSticky({ log }, chatId, userId, names, value) {
+  await runChatMetadataExclusive(chatId, async () => {
+    const chat = await spindle.chats.get(chatId, userId);
+    const metadata = chat?.metadata ?? {};
+    const stored = metadata["chat_variables"];
+    const variables = stored && typeof stored === "object" ? { ...stored } : {};
+    const changed = names.filter((name) => variables[name] !== value);
+    if (changed.length === 0)
+      return;
+    for (const name of changed)
+      variables[name] = value;
+    expectChatChange(chatId);
+    await spindle.chats.update(chatId, { metadata: { ...metadata, chat_variables: variables } }, userId);
+    invalidateRecentFlush(chatId);
+    log.info(`[decorators] sticky_writes chat=${chatId} count=${changed.length}/${names.length} keys=[${changed.slice(0, 3).join(",")}]`);
+  });
+}
 function registerWorldInfoInterceptor(deps) {
   const { log, errMsg, activeCardByChat } = deps;
   log.info(`[decorators] registerWorldInfoInterceptor wired at boot`);
   spindle.registerWorldInfoInterceptor((ctx) => withMaybeUser(ctx.userId, async () => {
-    const isQuery = ctx.purpose === "query";
+    const readOnly = ctx.purpose === "query" || "dryRun" in ctx && ctx.dryRun === true;
+    const { ownsPreset, matchedTags } = ctx;
+    if (ownsPreset && matchedTags) {
+      if (readOnly)
+        return;
+      if (!ctx.userId || !matchedTags.every((tag) => /^__internal_(ka|da)_/.test(tag))) {
+        throw new Error("Invalid world info activation receipt");
+      }
+      await persistSticky(deps, ctx.chatId, ctx.userId, matchedTags, "true");
+      return;
+    }
     const active = activeCardByChat.get(ctx.chatId) ?? (ctx.userId ? await deps.ensureActiveCardForChat(ctx.chatId, null, ctx.userId) : null);
     if (active && ctx.userId && active.ownerUserId !== ctx.userId)
       return;
@@ -28215,6 +32402,9 @@ function registerWorldInfoInterceptor(deps) {
       };
     }) : [];
     ctx = { ...ctx, entries: [...ctx.entries, ...additionalEntries] };
+    if (ownsPreset) {
+      return interceptOwnedWorldInfo(deps, ctx, active, additionalEntries, readOnly, (names) => persistSticky(deps, ctx.chatId, ctx.userId, names, "1"));
+    }
     const hasDecoratorEntries = ctx.entries.some((e) => {
       const stash = e.extensions?.["_risu_decorators"];
       return Array.isArray(stash) && stash.length > 0;
@@ -28225,7 +32415,7 @@ function registerWorldInfoInterceptor(deps) {
       return;
     }
     const activationOverrides = active && cardDisablesRecursiveWorldInfo(active) ? { disableRecursion: true } : undefined;
-    const runtimePlacements = active ? buildRisuWorldInfoChatPlacements(active, ctx.entries, readLocalLore(ctx.chatMetadata)) : new Map;
+    const runtimePlacements = active ? buildRisuWorldInfoOverrides(active, ctx.entries, readLocalLore(ctx.chatMetadata)).placements : new Map;
     log.info(`[decorators] worldInfoInterceptor ENTER chat=${ctx.chatId} entries=${ctx.entries.length}`);
     const verbose = (() => {
       try {
@@ -28301,32 +32491,15 @@ function registerWorldInfoInterceptor(deps) {
       const injAtLocs = outcome.injectAt.map((p) => `${p.loc}/${p.operation}`).join(",");
       log.info(`[decorators] worldInfoInterceptor chat=${ctx.chatId} entries_in=${ctx.entries.length} dec_carriers=stashed:${stashedDecCount}+inline:${inlineDecCount} outcome: disabled=${outcome.disabled.length} forced=${outcome.forced.length} mutated=${outcome.mutated.length} stickyWrites=${outcome.stickyWrites.length} positionPt=[${ptNames}] injectAt=[${injAtLocs}]`);
     }
-    const stickyUserId = ctx.userId;
-    if (outcome.stickyWrites.length > 0 && stickyUserId) {
+    const userId = ctx.userId;
+    if (!readOnly && outcome.stickyWrites.length > 0 && userId) {
       try {
-        await runChatMetadataExclusive(ctx.chatId, async () => {
-          const chat = await spindle.chats.get(ctx.chatId, stickyUserId);
-          const meta = chat?.metadata ?? {};
-          const cv = meta["chat_variables"] && typeof meta["chat_variables"] === "object" ? { ...meta["chat_variables"] } : {};
-          let changed = 0;
-          for (const w of outcome.stickyWrites) {
-            if (cv[w.varName] === w.value)
-              continue;
-            cv[w.varName] = w.value;
-            changed += 1;
-          }
-          if (changed > 0) {
-            expectChatChange(ctx.chatId);
-            await spindle.chats.update(ctx.chatId, { metadata: { ...meta, chat_variables: cv } }, stickyUserId);
-            invalidateRecentFlush(ctx.chatId);
-            log.info(`[decorators] sticky_writes chat=${ctx.chatId} count=${changed}/${outcome.stickyWrites.length} keys=[${outcome.stickyWrites.slice(0, 3).map((w) => w.varName).join(",")}${outcome.stickyWrites.length > 3 ? ",\u2026" : ""}]`);
-          }
-        });
+        await persistSticky(deps, ctx.chatId, userId, outcome.stickyWrites.map((write) => write.varName), "1");
       } catch (err) {
         log.warn(`[decorators] sticky_writes failed chat=${ctx.chatId}: ${errMsg(err)}`);
       }
     }
-    if (!isQuery && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
+    if (!readOnly && (outcome.injectAt.length > 0 || outcome.positionPt.length > 0)) {
       const positionPt = {};
       for (const p of outcome.positionPt)
         positionPt[p.name] = p.content;
@@ -28335,7 +32508,7 @@ function registerWorldInfoInterceptor(deps) {
         positionPt
       });
       log.info(`[decorators] tier3_buffer chat=${ctx.chatId} injectAt=${outcome.injectAt.length} positionPt=${outcome.positionPt.length}`);
-    } else if (!isQuery) {
+    } else if (!readOnly) {
       clearDecoratorBuffers(ctx.chatId);
     }
     if (outcome.disabled.length > 0 || outcome.forced.length > 0 || outcome.mutated.length > 0) {
@@ -28399,6 +32572,7 @@ var init_world_info = __esm(() => {
   init_decorator_buffers();
   init_risu_world_info_depth_placement();
   init_deps();
+  init_owned_world_info();
 });
 
 // src/interceptors/lumi-hooks.ts
@@ -28590,9 +32764,6 @@ var init_dispatch2 = __esm(() => {
     "output"
   ];
 });
-
-// src/util/sha256.ts
-var init_sha256 = () => {};
 
 // src/interpreter/runtime/vars.ts
 var _log;
@@ -28972,12 +33143,6 @@ function varRecord(raw) {
     return raw;
   return null;
 }
-function presetToggleLayer(ctx, promptVariables, userId) {
-  const chatId = readChatId(ctx);
-  if (promptVariables)
-    return { ...toggleDefinitionDefaults(chatId, userId), ...collectLegacyGlobals({ promptVariables }) };
-  return chatId ? baseToggleValues(chatId, userId) : {};
-}
 function readChatId(ctx) {
   const c = ctx;
   for (const candidate of [c?.env?.chat?.id, c?.chatId]) {
@@ -28998,8 +33163,10 @@ async function effectiveGlobals(ctx, caller) {
   if (!userId)
     return legacy;
   try {
-    const presetToggles = presetToggleLayer(ctx, promptVariables, userId);
-    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles, pinnedToggleValues(readChatId(ctx), userId));
+    const chatId = readChatId(ctx);
+    const presetId = env?.extra?.["presetId"];
+    const snapshot = recordPresetToggleValues(chatId, userId, presetId, promptVariables, env?.extra?.["promptVariableDefaults"], false);
+    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), { ...toggleDefinitionDefaults(chatId, userId), ...snapshot?.values }, { ...snapshot?.overrides, ...pinnedToggleValues(chatId, userId) });
   } catch (err) {
     log7.warn(`${caller}: toggle preference read failed, using chat globals: ` + `${err instanceof Error ? err.message : String(err)}`);
     return legacy;
@@ -32010,1412 +36177,6 @@ var init_staged_reader = __esm(() => {
   MAX_EXPANDED = 20 * 1024 ** 3;
 });
 
-// node_modules/fflate/esm/index.mjs
-import { createRequire } from "module";
-function inflateSync(data, opts) {
-  return inflt(data, { i: 2 }, opts && opts.out, opts && opts.dictionary);
-}
-function gunzipSync(data, opts) {
-  var st = gzs(data);
-  if (st + 8 > data.length)
-    err(6, "invalid gzip data");
-  return inflt(data.subarray(st, -8), { i: 2 }, opts && opts.out || new u8(gzl(data)), opts && opts.dictionary);
-}
-function unzlibSync(data, opts) {
-  return inflt(data.subarray(zls(data, opts && opts.dictionary), -4), { i: 2 }, opts && opts.out, opts && opts.dictionary);
-}
-function decompressSync(data, opts) {
-  return data[0] == 31 && data[1] == 139 && data[2] == 8 ? gunzipSync(data, opts) : (data[0] & 15) != 8 || data[0] >> 4 > 7 || (data[0] << 8 | data[1]) % 31 ? inflateSync(data, opts) : unzlibSync(data, opts);
-}
-var require2, Worker, u8, u16, i32, fleb, fdeb, clim, freb = function(eb, start) {
-  var b = new u16(31);
-  for (var i = 0;i < 31; ++i) {
-    b[i] = start += 1 << eb[i - 1];
-  }
-  var r = new i32(b[30]);
-  for (var i = 1;i < 30; ++i) {
-    for (var j = b[i];j < b[i + 1]; ++j) {
-      r[j] = j - b[i] << 5 | i;
-    }
-  }
-  return { b, r };
-}, _a, fl, revfl, _b, fd, revfd, rev, x, i, hMap = function(cd, mb, r) {
-  var s = cd.length;
-  var i = 0;
-  var l = new u16(mb);
-  for (;i < s; ++i) {
-    if (cd[i])
-      ++l[cd[i] - 1];
-  }
-  var le = new u16(mb);
-  for (i = 1;i < mb; ++i) {
-    le[i] = le[i - 1] + l[i - 1] << 1;
-  }
-  var co;
-  if (r) {
-    co = new u16(1 << mb);
-    var rvb = 15 - mb;
-    for (i = 0;i < s; ++i) {
-      if (cd[i]) {
-        var sv = i << 4 | cd[i];
-        var r_1 = mb - cd[i];
-        var v = le[cd[i] - 1]++ << r_1;
-        for (var m = v | (1 << r_1) - 1;v <= m; ++v) {
-          co[rev[v] >> rvb] = sv;
-        }
-      }
-    }
-  } else {
-    co = new u16(s);
-    for (i = 0;i < s; ++i) {
-      if (cd[i]) {
-        co[i] = rev[le[cd[i] - 1]++] >> 15 - cd[i];
-      }
-    }
-  }
-  return co;
-}, flt, i, i, i, i, fdt, i, flrm, fdrm, max = function(a) {
-  var m = a[0];
-  for (var i = 1;i < a.length; ++i) {
-    if (a[i] > m)
-      m = a[i];
-  }
-  return m;
-}, bits = function(d, p, m) {
-  var o = p / 8 | 0;
-  return (d[o] | d[o + 1] << 8) >> (p & 7) & m;
-}, bits16 = function(d, p) {
-  var o = p / 8 | 0;
-  return (d[o] | d[o + 1] << 8 | d[o + 2] << 16) >> (p & 7);
-}, shft = function(p) {
-  return (p + 7) / 8 | 0;
-}, slc = function(v, s, e) {
-  if (s == null || s < 0)
-    s = 0;
-  if (e == null || e > v.length)
-    e = v.length;
-  return new u8(v.subarray(s, e));
-}, ec, err = function(ind, msg, nt) {
-  var e = new Error(msg || ec[ind]);
-  e.code = ind;
-  if (Error.captureStackTrace)
-    Error.captureStackTrace(e, err);
-  if (!nt)
-    throw e;
-  return e;
-}, inflt = function(dat, st, buf, dict) {
-  var sl = dat.length, dl = dict ? dict.length : 0;
-  if (!sl || st.f && !st.l)
-    return buf || new u8(0);
-  var noBuf = !buf;
-  var resize = noBuf || st.i != 2;
-  var noSt = st.i;
-  if (noBuf)
-    buf = new u8(sl * 3);
-  var cbuf = function(l) {
-    var bl = buf.length;
-    if (l > bl) {
-      var nbuf = new u8(Math.max(bl * 2, l));
-      nbuf.set(buf);
-      buf = nbuf;
-    }
-  };
-  var final = st.f || 0, pos = st.p || 0, bt = st.b || 0, { l: lm, d: dm, m: lbt, n: dbt } = st;
-  var tbts = sl * 8;
-  do {
-    if (!lm) {
-      final = bits(dat, pos, 1);
-      var type = bits(dat, pos + 1, 3);
-      pos += 3;
-      if (!type) {
-        var s = shft(pos) + 4, l = dat[s - 4] | dat[s - 3] << 8, t = s + l;
-        if (t > sl) {
-          if (noSt)
-            err(0);
-          break;
-        }
-        if (resize)
-          cbuf(bt + l);
-        buf.set(dat.subarray(s, t), bt);
-        st.b = bt += l, st.p = pos = t * 8, st.f = final;
-        continue;
-      } else if (type == 1)
-        lm = flrm, dm = fdrm, lbt = 9, dbt = 5;
-      else if (type == 2) {
-        var hLit = bits(dat, pos, 31) + 257, hcLen = bits(dat, pos + 10, 15) + 4;
-        var tl = hLit + bits(dat, pos + 5, 31) + 1;
-        pos += 14;
-        var ldt = new u8(tl);
-        var clt = new u8(19);
-        for (var i = 0;i < hcLen; ++i) {
-          clt[clim[i]] = bits(dat, pos + i * 3, 7);
-        }
-        pos += hcLen * 3;
-        var clb = max(clt), clbmsk = (1 << clb) - 1;
-        var clm = hMap(clt, clb, 1);
-        for (var i = 0;i < tl; ) {
-          var r = clm[bits(dat, pos, clbmsk)];
-          pos += r & 15;
-          var s = r >> 4;
-          if (s < 16) {
-            ldt[i++] = s;
-          } else {
-            var c = 0, n = 0;
-            if (s == 16)
-              n = 3 + bits(dat, pos, 3), pos += 2, c = ldt[i - 1];
-            else if (s == 17)
-              n = 3 + bits(dat, pos, 7), pos += 3;
-            else if (s == 18)
-              n = 11 + bits(dat, pos, 127), pos += 7;
-            while (n--)
-              ldt[i++] = c;
-          }
-        }
-        var lt = ldt.subarray(0, hLit), dt = ldt.subarray(hLit);
-        lbt = max(lt);
-        dbt = max(dt);
-        lm = hMap(lt, lbt, 1);
-        dm = hMap(dt, dbt, 1);
-      } else
-        err(1);
-      if (pos > tbts) {
-        if (noSt)
-          err(0);
-        break;
-      }
-    }
-    if (resize)
-      cbuf(bt + 131072);
-    var lms = (1 << lbt) - 1, dms = (1 << dbt) - 1;
-    var lpos = pos;
-    for (;; lpos = pos) {
-      var c = lm[bits16(dat, pos) & lms], sym = c >> 4;
-      pos += c & 15;
-      if (pos > tbts) {
-        if (noSt)
-          err(0);
-        break;
-      }
-      if (!c)
-        err(2);
-      if (sym < 256)
-        buf[bt++] = sym;
-      else if (sym == 256) {
-        lpos = pos, lm = null;
-        break;
-      } else {
-        var add = sym - 254;
-        if (sym > 264) {
-          var i = sym - 257, b = fleb[i];
-          add = bits(dat, pos, (1 << b) - 1) + fl[i];
-          pos += b;
-        }
-        var d = dm[bits16(dat, pos) & dms], dsym = d >> 4;
-        if (!d)
-          err(3);
-        pos += d & 15;
-        var dt = fd[dsym];
-        if (dsym > 3) {
-          var b = fdeb[dsym];
-          dt += bits16(dat, pos) & (1 << b) - 1, pos += b;
-        }
-        if (pos > tbts) {
-          if (noSt)
-            err(0);
-          break;
-        }
-        if (resize)
-          cbuf(bt + 131072);
-        var end = bt + add;
-        if (bt < dt) {
-          var shift = dl - dt, dend = Math.min(dt, end);
-          if (shift + bt < 0)
-            err(3);
-          for (;bt < dend; ++bt)
-            buf[bt] = dict[shift + bt];
-        }
-        for (;bt < end; ++bt)
-          buf[bt] = buf[bt - dt];
-      }
-    }
-    st.l = lm, st.p = lpos, st.b = bt, st.f = final;
-    if (lm)
-      final = 1, st.m = lbt, st.d = dm, st.n = dbt;
-  } while (!final);
-  return bt != buf.length && noBuf ? slc(buf, 0, bt) : buf.subarray(0, bt);
-}, et, gzs = function(d) {
-  if (d[0] != 31 || d[1] != 139 || d[2] != 8)
-    err(6, "invalid gzip data");
-  var flg = d[3];
-  var st = 10;
-  if (flg & 4)
-    st += (d[10] | d[11] << 8) + 2;
-  for (var zs = (flg >> 3 & 1) + (flg >> 4 & 1);zs > 0; zs -= !d[st++])
-    ;
-  return st + (flg & 2);
-}, gzl = function(d) {
-  var l = d.length;
-  return (d[l - 4] | d[l - 3] << 8 | d[l - 2] << 16 | d[l - 1] << 24) >>> 0;
-}, zls = function(d, dict) {
-  if ((d[0] & 15) != 8 || d[0] >> 4 > 7 || (d[0] << 8 | d[1]) % 31)
-    err(6, "invalid zlib data");
-  if ((d[1] >> 5 & 1) == +!dict)
-    err(6, "invalid zlib data: " + (d[1] & 32 ? "need" : "unexpected") + " dictionary");
-  return (d[1] >> 3 & 4) + 2;
-}, td, tds = 0;
-var init_esm = __esm(() => {
-  require2 = createRequire("/");
-  try {
-    Worker = require2("worker_threads").Worker;
-  } catch (e) {}
-  u8 = Uint8Array;
-  u16 = Uint16Array;
-  i32 = Int32Array;
-  fleb = new u8([0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0]);
-  fdeb = new u8([0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 0, 0]);
-  clim = new u8([16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
-  _a = freb(fleb, 2);
-  fl = _a.b;
-  revfl = _a.r;
-  fl[28] = 258, revfl[258] = 28;
-  _b = freb(fdeb, 0);
-  fd = _b.b;
-  revfd = _b.r;
-  rev = new u16(32768);
-  for (i = 0;i < 32768; ++i) {
-    x = (i & 43690) >> 1 | (i & 21845) << 1;
-    x = (x & 52428) >> 2 | (x & 13107) << 2;
-    x = (x & 61680) >> 4 | (x & 3855) << 4;
-    rev[i] = ((x & 65280) >> 8 | (x & 255) << 8) >> 1;
-  }
-  flt = new u8(288);
-  for (i = 0;i < 144; ++i)
-    flt[i] = 8;
-  for (i = 144;i < 256; ++i)
-    flt[i] = 9;
-  for (i = 256;i < 280; ++i)
-    flt[i] = 7;
-  for (i = 280;i < 288; ++i)
-    flt[i] = 8;
-  fdt = new u8(32);
-  for (i = 0;i < 32; ++i)
-    fdt[i] = 5;
-  flrm = /* @__PURE__ */ hMap(flt, 9, 1);
-  fdrm = /* @__PURE__ */ hMap(fdt, 5, 1);
-  ec = [
-    "unexpected EOF",
-    "invalid block type",
-    "invalid length/literal",
-    "invalid distance",
-    "stream finished",
-    "no stream handler",
-    ,
-    "no callback",
-    "invalid UTF-8 data",
-    "extra field too long",
-    "date not in range 1980-2099",
-    "filename too long",
-    "stream finishing",
-    "invalid zip data"
-  ];
-  et = /* @__PURE__ */ new u8(0);
-  td = typeof TextDecoder != "undefined" && /* @__PURE__ */ new TextDecoder;
-  try {
-    td.decode(et, { stream: true });
-    tds = 1;
-  } catch (e) {}
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/utils/prettyByte.mjs
-function prettyByte(byte) {
-  return `${byte < 0 ? "-" : ""}0x${Math.abs(byte).toString(16).padStart(2, "0")}`;
-}
-
-// node_modules/@msgpack/msgpack/dist.esm/ExtData.mjs
-class ExtData {
-  type;
-  data;
-  constructor(type, data) {
-    this.type = type;
-    this.data = data;
-  }
-}
-
-// node_modules/@msgpack/msgpack/dist.esm/DecodeError.mjs
-var DecodeError;
-var init_DecodeError = __esm(() => {
-  DecodeError = class DecodeError extends Error {
-    constructor(message) {
-      super(message);
-      const proto = Object.create(DecodeError.prototype);
-      Object.setPrototypeOf(this, proto);
-      Object.defineProperty(this, "name", {
-        configurable: true,
-        enumerable: false,
-        value: DecodeError.name
-      });
-    }
-  };
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/utils/int.mjs
-function setInt64(view, offset, value) {
-  const high = Math.floor(value / 4294967296);
-  const low = value;
-  view.setUint32(offset, high);
-  view.setUint32(offset + 4, low);
-}
-function getInt64(view, offset) {
-  const high = view.getInt32(offset);
-  const low = view.getUint32(offset + 4);
-  return high * 4294967296 + low;
-}
-function getUint64(view, offset) {
-  const high = view.getUint32(offset);
-  const low = view.getUint32(offset + 4);
-  return high * 4294967296 + low;
-}
-var UINT32_MAX = 4294967295;
-
-// node_modules/@msgpack/msgpack/dist.esm/timestamp.mjs
-function encodeTimeSpecToTimestamp({ sec, nsec }) {
-  if (sec >= 0 && nsec >= 0 && sec <= TIMESTAMP64_MAX_SEC) {
-    if (nsec === 0 && sec <= TIMESTAMP32_MAX_SEC) {
-      const rv = new Uint8Array(4);
-      const view = new DataView(rv.buffer);
-      view.setUint32(0, sec);
-      return rv;
-    } else {
-      const secHigh = sec / 4294967296;
-      const secLow = sec & 4294967295;
-      const rv = new Uint8Array(8);
-      const view = new DataView(rv.buffer);
-      view.setUint32(0, nsec << 2 | secHigh & 3);
-      view.setUint32(4, secLow);
-      return rv;
-    }
-  } else {
-    const rv = new Uint8Array(12);
-    const view = new DataView(rv.buffer);
-    view.setUint32(0, nsec);
-    setInt64(view, 4, sec);
-    return rv;
-  }
-}
-function encodeDateToTimeSpec(date) {
-  const msec = date.getTime();
-  const sec = Math.floor(msec / 1000);
-  const nsec = (msec - sec * 1000) * 1e6;
-  const nsecInSec = Math.floor(nsec / 1e9);
-  return {
-    sec: sec + nsecInSec,
-    nsec: nsec - nsecInSec * 1e9
-  };
-}
-function encodeTimestampExtension(object) {
-  if (object instanceof Date) {
-    const timeSpec = encodeDateToTimeSpec(object);
-    return encodeTimeSpecToTimestamp(timeSpec);
-  } else {
-    return null;
-  }
-}
-function decodeTimestampToTimeSpec(data) {
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  switch (data.byteLength) {
-    case 4: {
-      const sec = view.getUint32(0);
-      const nsec = 0;
-      return { sec, nsec };
-    }
-    case 8: {
-      const nsec30AndSecHigh2 = view.getUint32(0);
-      const secLow32 = view.getUint32(4);
-      const sec = (nsec30AndSecHigh2 & 3) * 4294967296 + secLow32;
-      const nsec = nsec30AndSecHigh2 >>> 2;
-      return { sec, nsec };
-    }
-    case 12: {
-      const sec = getInt64(view, 4);
-      const nsec = view.getUint32(0);
-      return { sec, nsec };
-    }
-    default:
-      throw new DecodeError(`Unrecognized data size for timestamp (expected 4, 8, or 12): ${data.length}`);
-  }
-}
-function decodeTimestampExtension(data) {
-  const timeSpec = decodeTimestampToTimeSpec(data);
-  return new Date(timeSpec.sec * 1000 + timeSpec.nsec / 1e6);
-}
-var EXT_TIMESTAMP = -1, TIMESTAMP32_MAX_SEC, TIMESTAMP64_MAX_SEC, timestampExtension;
-var init_timestamp = __esm(() => {
-  init_DecodeError();
-  TIMESTAMP32_MAX_SEC = 4294967296 - 1;
-  TIMESTAMP64_MAX_SEC = 17179869184 - 1;
-  timestampExtension = {
-    type: EXT_TIMESTAMP,
-    encode: encodeTimestampExtension,
-    decode: decodeTimestampExtension
-  };
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/ExtensionCodec.mjs
-var ExtensionCodec;
-var init_ExtensionCodec = __esm(() => {
-  init_timestamp();
-  ExtensionCodec = class ExtensionCodec {
-    static defaultCodec = new ExtensionCodec;
-    __brand;
-    builtInEncoders = [];
-    builtInDecoders = [];
-    encoders = [];
-    decoders = [];
-    constructor() {
-      this.register(timestampExtension);
-    }
-    register({ type, encode, decode }) {
-      if (type >= 0) {
-        this.encoders[type] = encode;
-        this.decoders[type] = decode;
-      } else {
-        const index = -1 - type;
-        this.builtInEncoders[index] = encode;
-        this.builtInDecoders[index] = decode;
-      }
-    }
-    tryToEncode(object, context) {
-      for (let i = 0;i < this.builtInEncoders.length; i++) {
-        const encodeExt = this.builtInEncoders[i];
-        if (encodeExt != null) {
-          const data = encodeExt(object, context);
-          if (data != null) {
-            const type = -1 - i;
-            return new ExtData(type, data);
-          }
-        }
-      }
-      for (let i = 0;i < this.encoders.length; i++) {
-        const encodeExt = this.encoders[i];
-        if (encodeExt != null) {
-          const data = encodeExt(object, context);
-          if (data != null) {
-            const type = i;
-            return new ExtData(type, data);
-          }
-        }
-      }
-      if (object instanceof ExtData) {
-        return object;
-      }
-      return null;
-    }
-    decode(data, type, context) {
-      const decodeExt = type < 0 ? this.builtInDecoders[-1 - type] : this.decoders[type];
-      if (decodeExt) {
-        return decodeExt(data, type, context);
-      } else {
-        return new ExtData(type, data);
-      }
-    }
-  };
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/utils/utf8.mjs
-function utf8DecodeJs(bytes, inputOffset, byteLength) {
-  let offset = inputOffset;
-  const end = offset + byteLength;
-  const units = [];
-  let result = "";
-  while (offset < end) {
-    const byte1 = bytes[offset++];
-    if ((byte1 & 128) === 0) {
-      units.push(byte1);
-    } else if ((byte1 & 224) === 192) {
-      const byte2 = bytes[offset++] & 63;
-      units.push((byte1 & 31) << 6 | byte2);
-    } else if ((byte1 & 240) === 224) {
-      const byte2 = bytes[offset++] & 63;
-      const byte3 = bytes[offset++] & 63;
-      units.push((byte1 & 31) << 12 | byte2 << 6 | byte3);
-    } else if ((byte1 & 248) === 240) {
-      const byte2 = bytes[offset++] & 63;
-      const byte3 = bytes[offset++] & 63;
-      const byte4 = bytes[offset++] & 63;
-      let unit = (byte1 & 7) << 18 | byte2 << 12 | byte3 << 6 | byte4;
-      if (unit > 65535) {
-        unit -= 65536;
-        units.push(unit >>> 10 & 1023 | 55296);
-        unit = 56320 | unit & 1023;
-      }
-      units.push(unit);
-    } else {
-      units.push(byte1);
-    }
-    if (units.length >= CHUNK_SIZE) {
-      result += String.fromCharCode(...units);
-      units.length = 0;
-    }
-  }
-  if (units.length > 0) {
-    result += String.fromCharCode(...units);
-  }
-  return result;
-}
-function utf8DecodeTD(bytes, inputOffset, byteLength) {
-  const stringBytes = bytes.subarray(inputOffset, inputOffset + byteLength);
-  return sharedTextDecoder.decode(stringBytes);
-}
-function utf8Decode(bytes, inputOffset, byteLength) {
-  if (byteLength > TEXT_DECODER_THRESHOLD) {
-    return utf8DecodeTD(bytes, inputOffset, byteLength);
-  } else {
-    return utf8DecodeJs(bytes, inputOffset, byteLength);
-  }
-}
-var sharedTextEncoder, CHUNK_SIZE = 4096, sharedTextDecoder, TEXT_DECODER_THRESHOLD = 200;
-var init_utf8 = __esm(() => {
-  sharedTextEncoder = new TextEncoder;
-  sharedTextDecoder = new TextDecoder;
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/utils/typedArrays.mjs
-function isArrayBufferLike(buffer) {
-  return buffer instanceof ArrayBuffer || typeof SharedArrayBuffer !== "undefined" && buffer instanceof SharedArrayBuffer;
-}
-function ensureUint8Array(buffer) {
-  if (buffer instanceof Uint8Array) {
-    return buffer;
-  } else if (ArrayBuffer.isView(buffer)) {
-    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  } else if (isArrayBufferLike(buffer)) {
-    return new Uint8Array(buffer);
-  } else {
-    return Uint8Array.from(buffer);
-  }
-}
-
-// node_modules/@msgpack/msgpack/dist.esm/CachedKeyDecoder.mjs
-class CachedKeyDecoder {
-  hit = 0;
-  miss = 0;
-  caches;
-  maxKeyLength;
-  maxLengthPerKey;
-  constructor(maxKeyLength = DEFAULT_MAX_KEY_LENGTH, maxLengthPerKey = DEFAULT_MAX_LENGTH_PER_KEY) {
-    this.maxKeyLength = maxKeyLength;
-    this.maxLengthPerKey = maxLengthPerKey;
-    this.caches = [];
-    for (let i = 0;i < this.maxKeyLength; i++) {
-      this.caches.push([]);
-    }
-  }
-  canBeCached(byteLength) {
-    return byteLength > 0 && byteLength <= this.maxKeyLength;
-  }
-  find(bytes, inputOffset, byteLength) {
-    const records = this.caches[byteLength - 1];
-    FIND_CHUNK:
-      for (const record of records) {
-        const recordBytes = record.bytes;
-        for (let j = 0;j < byteLength; j++) {
-          if (recordBytes[j] !== bytes[inputOffset + j]) {
-            continue FIND_CHUNK;
-          }
-        }
-        return record.str;
-      }
-    return null;
-  }
-  store(bytes, value) {
-    const records = this.caches[bytes.length - 1];
-    const record = { bytes, str: value };
-    if (records.length >= this.maxLengthPerKey) {
-      records[Math.random() * records.length | 0] = record;
-    } else {
-      records.push(record);
-    }
-  }
-  decode(bytes, inputOffset, byteLength) {
-    const cachedValue = this.find(bytes, inputOffset, byteLength);
-    if (cachedValue != null) {
-      this.hit++;
-      return cachedValue;
-    }
-    this.miss++;
-    const str = utf8DecodeJs(bytes, inputOffset, byteLength);
-    const slicedCopyOfBytes = Uint8Array.prototype.slice.call(bytes, inputOffset, inputOffset + byteLength);
-    this.store(slicedCopyOfBytes, str);
-    return str;
-  }
-}
-var DEFAULT_MAX_KEY_LENGTH = 16, DEFAULT_MAX_LENGTH_PER_KEY = 16;
-var init_CachedKeyDecoder = __esm(() => {
-  init_utf8();
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/Decoder.mjs
-class StackPool {
-  stack = [];
-  stackHeadPosition = -1;
-  get length() {
-    return this.stackHeadPosition + 1;
-  }
-  top() {
-    return this.stack[this.stackHeadPosition];
-  }
-  pushArrayState(size) {
-    const state = this.getUninitializedStateFromPool();
-    state.type = STATE_ARRAY;
-    state.position = 0;
-    state.size = size;
-    state.array = new Array(size);
-  }
-  pushMapState(size) {
-    const state = this.getUninitializedStateFromPool();
-    state.type = STATE_MAP_KEY;
-    state.readCount = 0;
-    state.size = size;
-    state.map = {};
-  }
-  getUninitializedStateFromPool() {
-    this.stackHeadPosition++;
-    if (this.stackHeadPosition === this.stack.length) {
-      const partialState = {
-        type: undefined,
-        size: 0,
-        array: undefined,
-        position: 0,
-        readCount: 0,
-        map: undefined,
-        key: null
-      };
-      this.stack.push(partialState);
-    }
-    return this.stack[this.stackHeadPosition];
-  }
-  release(state) {
-    const topStackState = this.stack[this.stackHeadPosition];
-    if (topStackState !== state) {
-      throw new Error("Invalid stack state. Released state is not on top of the stack.");
-    }
-    if (state.type === STATE_ARRAY) {
-      const partialState = state;
-      partialState.size = 0;
-      partialState.array = undefined;
-      partialState.position = 0;
-      partialState.type = undefined;
-    }
-    if (state.type === STATE_MAP_KEY || state.type === STATE_MAP_VALUE) {
-      const partialState = state;
-      partialState.size = 0;
-      partialState.map = undefined;
-      partialState.readCount = 0;
-      partialState.type = undefined;
-    }
-    this.stackHeadPosition--;
-  }
-  reset() {
-    this.stack.length = 0;
-    this.stackHeadPosition = -1;
-  }
-}
-
-class Decoder {
-  extensionCodec;
-  context;
-  useBigInt64;
-  rawStrings;
-  maxStrLength;
-  maxBinLength;
-  maxArrayLength;
-  maxMapLength;
-  maxExtLength;
-  keyDecoder;
-  mapKeyConverter;
-  totalPos = 0;
-  pos = 0;
-  view = EMPTY_VIEW;
-  bytes = EMPTY_BYTES;
-  headByte = HEAD_BYTE_REQUIRED;
-  stack = new StackPool;
-  entered = false;
-  constructor(options) {
-    this.extensionCodec = options?.extensionCodec ?? ExtensionCodec.defaultCodec;
-    this.context = options?.context;
-    this.useBigInt64 = options?.useBigInt64 ?? false;
-    this.rawStrings = options?.rawStrings ?? false;
-    this.maxStrLength = options?.maxStrLength ?? UINT32_MAX;
-    this.maxBinLength = options?.maxBinLength ?? UINT32_MAX;
-    this.maxArrayLength = options?.maxArrayLength ?? UINT32_MAX;
-    this.maxMapLength = options?.maxMapLength ?? UINT32_MAX;
-    this.maxExtLength = options?.maxExtLength ?? UINT32_MAX;
-    this.keyDecoder = options?.keyDecoder !== undefined ? options.keyDecoder : sharedCachedKeyDecoder;
-    this.mapKeyConverter = options?.mapKeyConverter ?? mapKeyConverter;
-  }
-  clone() {
-    return new Decoder({
-      extensionCodec: this.extensionCodec,
-      context: this.context,
-      useBigInt64: this.useBigInt64,
-      rawStrings: this.rawStrings,
-      maxStrLength: this.maxStrLength,
-      maxBinLength: this.maxBinLength,
-      maxArrayLength: this.maxArrayLength,
-      maxMapLength: this.maxMapLength,
-      maxExtLength: this.maxExtLength,
-      keyDecoder: this.keyDecoder
-    });
-  }
-  reinitializeState() {
-    this.totalPos = 0;
-    this.headByte = HEAD_BYTE_REQUIRED;
-    this.stack.reset();
-  }
-  setBuffer(buffer) {
-    const bytes = ensureUint8Array(buffer);
-    this.bytes = bytes;
-    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    this.pos = 0;
-  }
-  appendBuffer(buffer) {
-    if (this.headByte === HEAD_BYTE_REQUIRED && !this.hasRemaining(1)) {
-      this.setBuffer(buffer);
-    } else {
-      const remainingData = this.bytes.subarray(this.pos);
-      const newData = ensureUint8Array(buffer);
-      const newBuffer = new Uint8Array(remainingData.length + newData.length);
-      newBuffer.set(remainingData);
-      newBuffer.set(newData, remainingData.length);
-      this.setBuffer(newBuffer);
-    }
-  }
-  hasRemaining(size) {
-    return this.view.byteLength - this.pos >= size;
-  }
-  createExtraByteError(posToShow) {
-    const { view, pos } = this;
-    return new RangeError(`Extra ${view.byteLength - pos} of ${view.byteLength} byte(s) found at buffer[${posToShow}]`);
-  }
-  decode(buffer) {
-    if (this.entered) {
-      const instance = this.clone();
-      return instance.decode(buffer);
-    }
-    try {
-      this.entered = true;
-      this.reinitializeState();
-      this.setBuffer(buffer);
-      const object = this.doDecodeSync();
-      if (this.hasRemaining(1)) {
-        throw this.createExtraByteError(this.pos);
-      }
-      return object;
-    } finally {
-      this.entered = false;
-    }
-  }
-  *decodeMulti(buffer) {
-    if (this.entered) {
-      const instance = this.clone();
-      yield* instance.decodeMulti(buffer);
-      return;
-    }
-    try {
-      this.entered = true;
-      this.reinitializeState();
-      this.setBuffer(buffer);
-      while (this.hasRemaining(1)) {
-        yield this.doDecodeSync();
-      }
-    } finally {
-      this.entered = false;
-    }
-  }
-  async decodeAsync(stream) {
-    if (this.entered) {
-      const instance = this.clone();
-      return instance.decodeAsync(stream);
-    }
-    try {
-      this.entered = true;
-      let decoded = false;
-      let object;
-      for await (const buffer of stream) {
-        if (decoded) {
-          this.entered = false;
-          throw this.createExtraByteError(this.totalPos);
-        }
-        this.appendBuffer(buffer);
-        try {
-          object = this.doDecodeSync();
-          decoded = true;
-        } catch (e) {
-          if (!(e instanceof RangeError)) {
-            throw e;
-          }
-        }
-        this.totalPos += this.pos;
-      }
-      if (decoded) {
-        if (this.hasRemaining(1)) {
-          throw this.createExtraByteError(this.totalPos);
-        }
-        return object;
-      }
-      const { headByte, pos, totalPos } = this;
-      throw new RangeError(`Insufficient data in parsing ${prettyByte(headByte)} at ${totalPos} (${pos} in the current buffer)`);
-    } finally {
-      this.entered = false;
-    }
-  }
-  decodeArrayStream(stream) {
-    return this.decodeMultiAsync(stream, true);
-  }
-  decodeStream(stream) {
-    return this.decodeMultiAsync(stream, false);
-  }
-  async* decodeMultiAsync(stream, isArray) {
-    if (this.entered) {
-      const instance = this.clone();
-      yield* instance.decodeMultiAsync(stream, isArray);
-      return;
-    }
-    try {
-      this.entered = true;
-      let isArrayHeaderRequired = isArray;
-      let arrayItemsLeft = -1;
-      for await (const buffer of stream) {
-        if (isArray && arrayItemsLeft === 0) {
-          throw this.createExtraByteError(this.totalPos);
-        }
-        this.appendBuffer(buffer);
-        if (isArrayHeaderRequired) {
-          arrayItemsLeft = this.readArraySize();
-          isArrayHeaderRequired = false;
-          this.complete();
-        }
-        try {
-          while (true) {
-            yield this.doDecodeSync();
-            if (--arrayItemsLeft === 0) {
-              break;
-            }
-          }
-        } catch (e) {
-          if (!(e instanceof RangeError)) {
-            throw e;
-          }
-        }
-        this.totalPos += this.pos;
-      }
-    } finally {
-      this.entered = false;
-    }
-  }
-  doDecodeSync() {
-    DECODE:
-      while (true) {
-        const headByte = this.readHeadByte();
-        let object;
-        if (headByte >= 224) {
-          object = headByte - 256;
-        } else if (headByte < 192) {
-          if (headByte < 128) {
-            object = headByte;
-          } else if (headByte < 144) {
-            const size = headByte - 128;
-            if (size !== 0) {
-              this.pushMapState(size);
-              this.complete();
-              continue DECODE;
-            } else {
-              object = {};
-            }
-          } else if (headByte < 160) {
-            const size = headByte - 144;
-            if (size !== 0) {
-              this.pushArrayState(size);
-              this.complete();
-              continue DECODE;
-            } else {
-              object = [];
-            }
-          } else {
-            const byteLength = headByte - 160;
-            object = this.decodeString(byteLength, 0);
-          }
-        } else if (headByte === 192) {
-          object = null;
-        } else if (headByte === 194) {
-          object = false;
-        } else if (headByte === 195) {
-          object = true;
-        } else if (headByte === 202) {
-          object = this.readF32();
-        } else if (headByte === 203) {
-          object = this.readF64();
-        } else if (headByte === 204) {
-          object = this.readU8();
-        } else if (headByte === 205) {
-          object = this.readU16();
-        } else if (headByte === 206) {
-          object = this.readU32();
-        } else if (headByte === 207) {
-          if (this.useBigInt64) {
-            object = this.readU64AsBigInt();
-          } else {
-            object = this.readU64();
-          }
-        } else if (headByte === 208) {
-          object = this.readI8();
-        } else if (headByte === 209) {
-          object = this.readI16();
-        } else if (headByte === 210) {
-          object = this.readI32();
-        } else if (headByte === 211) {
-          if (this.useBigInt64) {
-            object = this.readI64AsBigInt();
-          } else {
-            object = this.readI64();
-          }
-        } else if (headByte === 217) {
-          const byteLength = this.lookU8();
-          object = this.decodeString(byteLength, 1);
-        } else if (headByte === 218) {
-          const byteLength = this.lookU16();
-          object = this.decodeString(byteLength, 2);
-        } else if (headByte === 219) {
-          const byteLength = this.lookU32();
-          object = this.decodeString(byteLength, 4);
-        } else if (headByte === 220) {
-          const size = this.readU16();
-          if (size !== 0) {
-            this.pushArrayState(size);
-            this.complete();
-            continue DECODE;
-          } else {
-            object = [];
-          }
-        } else if (headByte === 221) {
-          const size = this.readU32();
-          if (size !== 0) {
-            this.pushArrayState(size);
-            this.complete();
-            continue DECODE;
-          } else {
-            object = [];
-          }
-        } else if (headByte === 222) {
-          const size = this.readU16();
-          if (size !== 0) {
-            this.pushMapState(size);
-            this.complete();
-            continue DECODE;
-          } else {
-            object = {};
-          }
-        } else if (headByte === 223) {
-          const size = this.readU32();
-          if (size !== 0) {
-            this.pushMapState(size);
-            this.complete();
-            continue DECODE;
-          } else {
-            object = {};
-          }
-        } else if (headByte === 196) {
-          const size = this.lookU8();
-          object = this.decodeBinary(size, 1);
-        } else if (headByte === 197) {
-          const size = this.lookU16();
-          object = this.decodeBinary(size, 2);
-        } else if (headByte === 198) {
-          const size = this.lookU32();
-          object = this.decodeBinary(size, 4);
-        } else if (headByte === 212) {
-          object = this.decodeExtension(1, 0);
-        } else if (headByte === 213) {
-          object = this.decodeExtension(2, 0);
-        } else if (headByte === 214) {
-          object = this.decodeExtension(4, 0);
-        } else if (headByte === 215) {
-          object = this.decodeExtension(8, 0);
-        } else if (headByte === 216) {
-          object = this.decodeExtension(16, 0);
-        } else if (headByte === 199) {
-          const size = this.lookU8();
-          object = this.decodeExtension(size, 1);
-        } else if (headByte === 200) {
-          const size = this.lookU16();
-          object = this.decodeExtension(size, 2);
-        } else if (headByte === 201) {
-          const size = this.lookU32();
-          object = this.decodeExtension(size, 4);
-        } else {
-          throw new DecodeError(`Unrecognized type byte: ${prettyByte(headByte)}`);
-        }
-        this.complete();
-        const stack = this.stack;
-        while (stack.length > 0) {
-          const state = stack.top();
-          if (state.type === STATE_ARRAY) {
-            state.array[state.position] = object;
-            state.position++;
-            if (state.position === state.size) {
-              object = state.array;
-              stack.release(state);
-            } else {
-              continue DECODE;
-            }
-          } else if (state.type === STATE_MAP_KEY) {
-            if (object === "__proto__") {
-              throw new DecodeError("The key __proto__ is not allowed");
-            }
-            state.key = this.mapKeyConverter(object);
-            state.type = STATE_MAP_VALUE;
-            continue DECODE;
-          } else {
-            state.map[state.key] = object;
-            state.readCount++;
-            if (state.readCount === state.size) {
-              object = state.map;
-              stack.release(state);
-            } else {
-              state.key = null;
-              state.type = STATE_MAP_KEY;
-              continue DECODE;
-            }
-          }
-        }
-        return object;
-      }
-  }
-  readHeadByte() {
-    if (this.headByte === HEAD_BYTE_REQUIRED) {
-      this.headByte = this.readU8();
-    }
-    return this.headByte;
-  }
-  complete() {
-    this.headByte = HEAD_BYTE_REQUIRED;
-  }
-  readArraySize() {
-    const headByte = this.readHeadByte();
-    switch (headByte) {
-      case 220:
-        return this.readU16();
-      case 221:
-        return this.readU32();
-      default: {
-        if (headByte < 160) {
-          return headByte - 144;
-        } else {
-          throw new DecodeError(`Unrecognized array type byte: ${prettyByte(headByte)}`);
-        }
-      }
-    }
-  }
-  pushMapState(size) {
-    if (size > this.maxMapLength) {
-      throw new DecodeError(`Max length exceeded: map length (${size}) > maxMapLengthLength (${this.maxMapLength})`);
-    }
-    this.stack.pushMapState(size);
-  }
-  pushArrayState(size) {
-    if (size > this.maxArrayLength) {
-      throw new DecodeError(`Max length exceeded: array length (${size}) > maxArrayLength (${this.maxArrayLength})`);
-    }
-    this.stack.pushArrayState(size);
-  }
-  decodeString(byteLength, headerOffset) {
-    if (!this.rawStrings || this.stateIsMapKey()) {
-      return this.decodeUtf8String(byteLength, headerOffset);
-    }
-    return this.decodeBinary(byteLength, headerOffset);
-  }
-  decodeUtf8String(byteLength, headerOffset) {
-    if (byteLength > this.maxStrLength) {
-      throw new DecodeError(`Max length exceeded: UTF-8 byte length (${byteLength}) > maxStrLength (${this.maxStrLength})`);
-    }
-    if (this.bytes.byteLength < this.pos + headerOffset + byteLength) {
-      throw MORE_DATA;
-    }
-    const offset = this.pos + headerOffset;
-    let object;
-    if (this.stateIsMapKey() && this.keyDecoder?.canBeCached(byteLength)) {
-      object = this.keyDecoder.decode(this.bytes, offset, byteLength);
-    } else {
-      object = utf8Decode(this.bytes, offset, byteLength);
-    }
-    this.pos += headerOffset + byteLength;
-    return object;
-  }
-  stateIsMapKey() {
-    if (this.stack.length > 0) {
-      const state = this.stack.top();
-      return state.type === STATE_MAP_KEY;
-    }
-    return false;
-  }
-  decodeBinary(byteLength, headOffset) {
-    if (byteLength > this.maxBinLength) {
-      throw new DecodeError(`Max length exceeded: bin length (${byteLength}) > maxBinLength (${this.maxBinLength})`);
-    }
-    if (!this.hasRemaining(byteLength + headOffset)) {
-      throw MORE_DATA;
-    }
-    const offset = this.pos + headOffset;
-    const object = this.bytes.subarray(offset, offset + byteLength);
-    this.pos += headOffset + byteLength;
-    return object;
-  }
-  decodeExtension(size, headOffset) {
-    if (size > this.maxExtLength) {
-      throw new DecodeError(`Max length exceeded: ext length (${size}) > maxExtLength (${this.maxExtLength})`);
-    }
-    const extType = this.view.getInt8(this.pos + headOffset);
-    const data = this.decodeBinary(size, headOffset + 1);
-    return this.extensionCodec.decode(data, extType, this.context);
-  }
-  lookU8() {
-    return this.view.getUint8(this.pos);
-  }
-  lookU16() {
-    return this.view.getUint16(this.pos);
-  }
-  lookU32() {
-    return this.view.getUint32(this.pos);
-  }
-  readU8() {
-    const value = this.view.getUint8(this.pos);
-    this.pos++;
-    return value;
-  }
-  readI8() {
-    const value = this.view.getInt8(this.pos);
-    this.pos++;
-    return value;
-  }
-  readU16() {
-    const value = this.view.getUint16(this.pos);
-    this.pos += 2;
-    return value;
-  }
-  readI16() {
-    const value = this.view.getInt16(this.pos);
-    this.pos += 2;
-    return value;
-  }
-  readU32() {
-    const value = this.view.getUint32(this.pos);
-    this.pos += 4;
-    return value;
-  }
-  readI32() {
-    const value = this.view.getInt32(this.pos);
-    this.pos += 4;
-    return value;
-  }
-  readU64() {
-    const value = getUint64(this.view, this.pos);
-    this.pos += 8;
-    return value;
-  }
-  readI64() {
-    const value = getInt64(this.view, this.pos);
-    this.pos += 8;
-    return value;
-  }
-  readU64AsBigInt() {
-    const value = this.view.getBigUint64(this.pos);
-    this.pos += 8;
-    return value;
-  }
-  readI64AsBigInt() {
-    const value = this.view.getBigInt64(this.pos);
-    this.pos += 8;
-    return value;
-  }
-  readF32() {
-    const value = this.view.getFloat32(this.pos);
-    this.pos += 4;
-    return value;
-  }
-  readF64() {
-    const value = this.view.getFloat64(this.pos);
-    this.pos += 8;
-    return value;
-  }
-}
-var STATE_ARRAY = "array", STATE_MAP_KEY = "map_key", STATE_MAP_VALUE = "map_value", mapKeyConverter = (key) => {
-  if (typeof key === "string" || typeof key === "number") {
-    return key;
-  }
-  throw new DecodeError("The type of key must be string or number but " + typeof key);
-}, HEAD_BYTE_REQUIRED = -1, EMPTY_VIEW, EMPTY_BYTES, MORE_DATA, sharedCachedKeyDecoder;
-var init_Decoder = __esm(() => {
-  init_ExtensionCodec();
-  init_utf8();
-  init_CachedKeyDecoder();
-  init_DecodeError();
-  EMPTY_VIEW = new DataView(new ArrayBuffer(0));
-  EMPTY_BYTES = new Uint8Array(EMPTY_VIEW.buffer);
-  try {
-    EMPTY_VIEW.getInt8(0);
-  } catch (e) {
-    if (!(e instanceof RangeError)) {
-      throw new Error("This module is not supported in the current JavaScript engine because DataView does not throw RangeError on out-of-bounds access");
-    }
-  }
-  MORE_DATA = new RangeError("Insufficient data");
-  sharedCachedKeyDecoder = new CachedKeyDecoder;
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/decode.mjs
-function decode(buffer, options) {
-  const decoder = new Decoder(options);
-  return decoder.decode(buffer);
-}
-var init_decode = __esm(() => {
-  init_Decoder();
-});
-
-// node_modules/@msgpack/msgpack/dist.esm/index.mjs
-var init_dist = __esm(() => {
-  init_decode();
-});
-
-// src/core/preset/risup-decoder.ts
-async function decryptBuffer(data, keyStr) {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) {
-    throw new TranslationError("risup/crypto_unavailable", "Web Crypto subtle is required for .risup decryption");
-  }
-  const keyArray = await subtle.digest("SHA-256", new TextEncoder().encode(keyStr));
-  const key = await subtle.importKey("raw", keyArray, "AES-GCM", false, ["decrypt"]);
-  return await subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(12) }, key, data);
-}
-function isRisuPresetBytes(bytes, fileName = "") {
-  if (fileName.endsWith(".risup") || fileName.endsWith(".risupreset")) {
-    return true;
-  }
-  if (bytes.length > 0 && bytes[0] === 123) {
-    try {
-      const text = new TextDecoder().decode(bytes.subarray(0, 1024));
-      return text.includes('"promptTemplate"') || text.includes('"customPromptTemplateToggle"');
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
-async function decodeRisuPreset(bytes, _fileName = "") {
-  if (bytes.length > 0 && bytes[0] === 123) {
-    try {
-      const text = new TextDecoder().decode(bytes);
-      const parsed = JSON.parse(text);
-      if (parsed && typeof parsed === "object" && (parsed.promptTemplate || parsed.name)) {
-        return parsed;
-      }
-    } catch {}
-  }
-  let decompressed;
-  try {
-    const rpacked = decodeRPack(bytes);
-    decompressed = decompressSync(rpacked);
-  } catch {
-    try {
-      decompressed = decompressSync(bytes);
-    } catch (decompErr) {
-      throw new TranslationError("risup/decompress_failed", `Failed to decompress preset buffer: ${decompErr instanceof Error ? decompErr.message : String(decompErr)}`);
-    }
-  }
-  let container;
-  try {
-    container = decode(decompressed);
-  } catch (msgErr) {
-    throw new TranslationError("risup/msgpack_failed", `Failed to unpack msgpack container: ${msgErr instanceof Error ? msgErr.message : String(msgErr)}`);
-  }
-  if (!container || typeof container !== "object") {
-    throw new TranslationError("risup/invalid_container", "Decoded preset container is not an object");
-  }
-  const rec = container;
-  if (rec.type === "preset" && (rec.preset || rec.pres)) {
-    const encBytes = rec.preset ?? rec.pres;
-    let decrypted;
-    try {
-      decrypted = await decryptBuffer(encBytes, "risupreset");
-    } catch (decErr) {
-      throw new TranslationError("risup/decrypt_failed", `Failed to decrypt preset payload: ${decErr instanceof Error ? decErr.message : String(decErr)}`);
-    }
-    try {
-      return decode(new Uint8Array(decrypted));
-    } catch (innerErr) {
-      throw new TranslationError("risup/inner_msgpack_failed", `Failed to unpack decrypted preset payload: ${innerErr instanceof Error ? innerErr.message : String(innerErr)}`);
-    }
-  }
-  if (rec.promptTemplate || rec.name) {
-    return rec;
-  }
-  throw new TranslationError("risup/unknown_format", "Could not extract valid preset payload");
-}
-var init_risup_decoder = __esm(() => {
-  init_esm();
-  init_dist();
-  init_rpack();
-  init_errors();
-});
-
-// src/state/regex/preset-regex-activation.ts
-function runPresetRegexExclusive(userId, fn) {
-  const previous = chains3.get(userId) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
-  const tail = run.then(() => {
-    return;
-  }, () => {
-    return;
-  });
-  chains3.set(userId, tail);
-  tail.then(() => {
-    if (chains3.get(userId) === tail)
-      chains3.delete(userId);
-  });
-  return run;
-}
-function suspendedPresetRule(rule) {
-  if (rule.disabled)
-    return rule;
-  return { ...rule, disabled: true, metadata: { ...rule.metadata, [SUSPENDED_KEY]: true } };
-}
-function applyActivePreset(api, userId, activePresetId) {
-  return runPresetRegexExclusive(userId, async () => {
-    const rows = [];
-    for (let offset = 0;; offset += PAGE_SIZE2) {
-      const page = await api.list({ scope: "global", limit: PAGE_SIZE2, offset, userId });
-      rows.push(...page.data);
-      if (page.data.length < PAGE_SIZE2)
-        break;
-    }
-    for (const row of rows) {
-      if (!row.can_mutate || !row.preset_id)
-        continue;
-      if (row.preset_id === activePresetId) {
-        if (row.metadata[SUSPENDED_KEY] !== true)
-          continue;
-        const { [SUSPENDED_KEY]: _suspended, ...metadata } = row.metadata;
-        await api.update(row.id, { disabled: false, metadata }, userId);
-      } else if (!row.disabled) {
-        await api.update(row.id, { disabled: true, metadata: { ...row.metadata, [SUSPENDED_KEY]: true } }, userId);
-      }
-    }
-  });
-}
-var SUSPENDED_KEY = "lumirealm_preset_inactive", PAGE_SIZE2 = 200, chains3;
-var init_preset_regex_activation = __esm(() => {
-  chains3 = new Map;
-});
-
 // src/realm/backend.ts
 function isRealmFrontendMessage(msg) {
   return msg.type === "realm_search" || msg.type === "realm_info" || msg.type === "realm_download";
@@ -33515,7 +36276,9 @@ function setupRealmBackend(deps) {
     deps.notifyImportProgress?.({ type: "import_progress", phase: "decoding", message: `Decoding preset ${fileName}`, fraction: 0.2, error: null }, userId);
     const raw = await decodeRisuPreset(bytes, fileName);
     deps.notifyImportProgress?.({ type: "import_progress", phase: "translating", message: `Translating preset ${raw.name || fileName}`, fraction: 0.5, error: null }, userId);
-    const { preset: translatedPreset, regexScripts, skippedRegex } = translateRisuPreset(raw, fileName);
+    if (!deps.supportsOwnedPresets())
+      throw new Error("Update Lumiverse to import RisuAI presets.");
+    const { preset: translatedPreset, regexScripts, skippedRegex, sourceSha256 } = translateRisuPreset(raw, fileName, { owned: true, sourceCaptured: true });
     if (skippedRegex.length > 0) {
       failPresetRegexImport(translatedPreset.name, skippedRegex.map((s) => `rule ${s.index + 1} "${s.script.comment ?? ""}" uses @@${s.action}, which LumiRealm cannot run from a preset`), userId);
     }
@@ -33526,6 +36289,11 @@ function setupRealmBackend(deps) {
     deps.notifyImportProgress?.({ type: "import_progress", phase: "saving_payload", message: `Saving preset to Lumiverse`, fraction: 0.8, error: null }, userId);
     const created = await deps.createPreset(presetInput, userId);
     log.info(`importPresetFromBytes: created preset id=${created.id} name="${created.name}"`);
+    try {
+      await writePresetSource(deps.presetSourceStorage, userId, { presetId: created.id, fileName, sourceSha256, raw });
+    } catch (err) {
+      return rollbackPreset(created, userId, [`saving the preset source failed: ${errMessage(err)}`]);
+    }
     await runPresetRegexExclusive(userId, () => installPresetRegex(created, regexScripts, userId));
     deps.toast?.(`Preset "${created.name}" imported (${created.prompt_order?.length ?? 0} blocks${regexScripts.length > 0 ? `, ${regexScripts.length} regex` : ""})`, "success", userId);
     deps.notifyImportProgress?.({ type: "import_progress", phase: "done", message: `Preset "${created.name}" imported successfully`, fraction: 1, error: null }, userId);
@@ -33547,10 +36315,22 @@ function setupRealmBackend(deps) {
     }
     if (failures.length === 0)
       return;
+    return rollbackPreset(preset, userId, failures, unboundIds);
+  }
+  async function rollbackPreset(preset, userId, failures, unboundIds = []) {
+    for (const id of unboundIds) {
+      try {
+        if (!await deps.regexApi.delete(id, userId))
+          failures.push(`could not remove unbound rule ${id}`);
+      } catch (err) {
+        failures.push(`removing unbound rule ${id} failed: ${errMessage(err)}`);
+      }
+    }
     try {
-      for (const id of unboundIds)
-        await deps.regexApi.delete(id, userId);
-      await deps.deletePreset(preset.id, userId);
+      if (!await deps.deletePreset(preset.id, userId))
+        failures.push("could not remove the partial preset");
+      else
+        await deletePresetSource(deps.presetSourceStorage, userId, preset.id);
     } catch (err) {
       failures.push(`removing the partial import failed: ${errMessage(err)}`);
     }
@@ -33622,6 +36402,7 @@ var init_backend3 = __esm(() => {
   init_risup_decoder();
   init_risup_translator();
   init_preset_regex_activation();
+  init_preset_source_store();
   PresetRegexImportError = class PresetRegexImportError extends Error {
     constructor(message) {
       super(message);
@@ -34110,7 +36891,7 @@ function createReadonlyResolver(deps) {
       return [];
     }
   }
-  async function buildCtxInput(chatId, characterId, userId, messages, cbsContext) {
+  async function buildCtxInput(chatId, characterId, userId, messages, cbsContext, ownedPreset) {
     const [chat, character, persona] = await Promise.all([
       spindle.chats.get(chatId, userId),
       spindle.characters.get(characterId, userId),
@@ -34121,7 +36902,7 @@ function createReadonlyResolver(deps) {
     const lorebook = getActiveLorebook(chatId, readLocalLore(chat?.metadata ?? {}).map(lumiEntryToRisuLore));
     const chatVars = metadata.chat_variables;
     const view = buildRisuChatView({ messages });
-    const risuMessages = view.messages.map((m) => ({
+    const risuMessages = ownedPreset?.frame?.messages ?? view.messages.map((m) => ({
       role: m.role === "system" ? "system" : m.role === "user" ? "user" : "assistant",
       content: m.content,
       createdAt: m.createdAt ?? 0,
@@ -34141,11 +36922,17 @@ function createReadonlyResolver(deps) {
       ...userId !== undefined ? { userId } : {},
       characterId,
       ...cbsContext ? { cbsContext: true, currentMessageIndexOverride: -1 } : {},
+      ...ownedPreset ? {
+        presetDefaultVariables: ownedPreset.defaults,
+        system: { model: ownedPreset.model ?? "" },
+        jailbreakToggle: ownedPreset.jailbreakToggle === true,
+        visualize: false
+      } : {},
       ...scriptstateDefaults && Object.keys(scriptstateDefaults).length > 0 ? { scriptstateDefaults } : {},
       ...screenDims ? { screenWidth: screenDims.width, screenHeight: screenDims.height } : {},
-      userName: persona?.name ?? "",
-      charName: character?.name ?? "",
-      ...persona?.description ? { personaText: persona.description } : {},
+      userName: ownedPreset?.userName ?? persona?.name ?? "",
+      charName: ownedPreset?.charName ?? character?.name ?? "",
+      personaText: ownedPreset?.personaText ?? persona?.description ?? "",
       ...personaImageUrl ? { personaImage: personaImageUrl } : {},
       character: {
         description: character?.description ?? "",
@@ -34155,6 +36942,7 @@ function createReadonlyResolver(deps) {
         mainPrompt: character?.system_prompt ?? "",
         postHistoryInstructions: character?.post_history_instructions ?? "",
         creatorNotes: character?.creator_notes ?? "",
+        ...ownedPreset ? { authorsNote: ownedPreset.authorsNote ?? "" } : {},
         firstMessage: character?.first_mes ?? "",
         alternateGreetings: character?.alternate_greetings ?? [],
         selectedAlternateGreetingIndex: toRisuFirstMessageIndex(metadata.activeGreetingIndex ?? view.greetingIndex),
@@ -34173,8 +36961,8 @@ function createReadonlyResolver(deps) {
       },
       variables: {
         ...mv.local ? { local: mv.local } : {},
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
-        ...chatVars ? { chat: chatVars } : {}
+        global: await readEffectiveGlobals(userId, mv.global ?? {}, ownedPreset ? { ...toggleDefinitionDefaults(chatId, userId), ...ownedPreset.toggles } : baseToggleValues(chatId, userId), ownedPreset ? { ...ownedPreset.overrides, ...pinnedToggleValues(chatId, userId) } : overridingToggleValues(chatId, userId)),
+        ...ownedPreset?.frame ? { chat: { ...chatVars, ...ownedPreset.frame.variables } } : chatVars ? { chat: chatVars } : {}
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
       lorebook,
@@ -34204,7 +36992,7 @@ function createReadonlyResolver(deps) {
     try {
       const messages = await fetchMessages(chatId);
       const fetched = Date.now();
-      const ctxInput = await buildCtxInput(chatId, characterId, userId, messages, opts?.cbsContext === true);
+      const ctxInput = await buildCtxInput(chatId, characterId, userId, messages, opts?.cbsContext === true, opts?.ownedPreset);
       const built = Date.now();
       const resolved = templates.map((template) => hasCbsSyntax(template) ? runPipeline({
         ...ctxInput,
@@ -34216,7 +37004,7 @@ function createReadonlyResolver(deps) {
       log.debug(`resolveReadonlyMany: DONE chat=${chatId} entries=${templates.length} evaluated=${evaluated} ` + `fetch=${fetched - t0}ms ctx=${built - fetched}ms eval=${done - built}ms elapsed=${done - t0}ms`);
       return resolved;
     } catch (err) {
-      if (err instanceof TogglePreferencesError)
+      if (opts?.ownedPreset || err instanceof TogglePreferencesError)
         throw err;
       log.error(`resolveReadonlyMany: worker-eval threw chat=${chatId}: ${err.message}. ` + `Returning templates verbatim (no Lumi-native fallback).`);
       return [...templates];
@@ -34877,7 +37665,7 @@ function createOrphanOrchestrator(deps) {
     while (true) {
       const page = await deps.imagesApi.list({
         onlyOwned: true,
-        limit: PAGE_SIZE3,
+        limit: PAGE_SIZE4,
         offset,
         userId
       });
@@ -34957,7 +37745,7 @@ function createOrphanOrchestrator(deps) {
     while (true) {
       let page;
       try {
-        page = await deps.regexApi.list({ userId, limit: PAGE_SIZE3, offset });
+        page = await deps.regexApi.list({ userId, limit: PAGE_SIZE4, offset });
       } catch (err) {
         deps.log.warn(`sweepOrphanModuleRegex: regex_scripts.list offset=${offset} failed: ${deps.errMsg(err)}`);
         break;
@@ -35008,7 +37796,7 @@ function createOrphanOrchestrator(deps) {
     while (true) {
       let page;
       try {
-        page = await deps.regexApi.list({ userId, limit: PAGE_SIZE3, offset });
+        page = await deps.regexApi.list({ userId, limit: PAGE_SIZE4, offset });
       } catch (err) {
         deps.log.warn(`listStaleModuleRegexIds: regex_scripts.list offset=${offset} failed: ${deps.errMsg(err)}`);
         break;
@@ -35044,7 +37832,7 @@ function createOrphanOrchestrator(deps) {
     while (true) {
       let page;
       try {
-        page = await deps.regexApi.list({ userId, limit: PAGE_SIZE3, offset });
+        page = await deps.regexApi.list({ userId, limit: PAGE_SIZE4, offset });
       } catch (err) {
         deps.log.warn(`listStaleCharRegexIds: regex_scripts.list offset=${offset} failed: ${deps.errMsg(err)}`);
         break;
@@ -35120,7 +37908,7 @@ function createOrphanOrchestrator(deps) {
       const liveModuleIds = new Set(await deps.listModuleIds(userId));
       let offset = 0;
       while (true) {
-        const page = await deps.regexApi.list({ userId, limit: PAGE_SIZE3, offset });
+        const page = await deps.regexApi.list({ userId, limit: PAGE_SIZE4, offset });
         if (!Array.isArray(page.data) || page.data.length === 0)
           break;
         for (const r of page.data) {
@@ -35182,7 +37970,7 @@ function createOrphanOrchestrator(deps) {
     scanRepairTargets
   };
 }
-var PAGE_SIZE3 = 200, MAX_RETURNED_ORPHANS = 1e4;
+var PAGE_SIZE4 = 200, MAX_RETURNED_ORPHANS = 1e4;
 var init_orphan_orchestrator = __esm(() => {
   init_orphan_detect();
 });
@@ -36861,7 +39649,7 @@ function createVariablesTogglesService(deps) {
     }
     const scopes = {
       local: sanitizeVarMap(meta.chat_variables),
-      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), overridingToggleValues(chatId, userId)),
       chat: sanitizeVarMap(undefined)
     };
     const cardSide = active.card.risuPayload.scriptstate_defaults ?? {};
@@ -37007,6 +39795,7 @@ function createVariablesTogglesService(deps) {
         return { ...current, values: { ...current.values, [storeKey]: value } };
       const chat = await spindle.chats.get(deps.visibleChatForUser?.(userId) ?? chatId, userId);
       await writeTogglePreference(userId, storeKey, value, sanitizeVarMap(chat?.metadata?.macro_variables?.global));
+      clearPresetToggleOverride(userId, storeKey);
       shared = true;
       return withoutPin(current, storeKey);
     });
@@ -38082,6 +40871,7 @@ var init_backend4 = __esm(() => {
   init_charx();
   init_lorebook2();
   init_regex();
+  init_owned_metadata();
   init_preset_labels2();
   init_risum();
   init_upload_reader();
@@ -38144,6 +40934,7 @@ var init_backend4 = __esm(() => {
   init_module_upload();
   init_modules_store();
   init_character_regex_install();
+  init_preset_source_store();
   init_preset_regex_activation();
   init_regex_import();
   init_consent_modals();
@@ -38835,6 +41626,12 @@ var init_backend4 = __esm(() => {
   spindle.on("WORLD_BOOK_DELETED", userScoped(lifecycle.WORLD_BOOK_DELETED));
   spindle.on("WORLD_BOOK_ENTRY_CHANGED", userScoped(lifecycle.WORLD_BOOK_ENTRY_CHANGED));
   spindle.on("WORLD_BOOK_ENTRY_DELETED", userScoped(lifecycle.WORLD_BOOK_ENTRY_DELETED));
+  spindle.on("PRESET_DELETED", userScoped(async (raw, userId) => {
+    const payload = raw;
+    const presetId = payload.presetId ?? payload.id ?? payload.preset?.id;
+    if (presetId && userId)
+      await deletePresetSource(spindle.userStorage, userId, presetId);
+  }));
   realm = setupRealmBackend({
     importPreparedCard,
     send: (msg, userId) => send(msg, userId),
@@ -38844,6 +41641,8 @@ var init_backend4 = __esm(() => {
     deletePreset: (presetId, uid) => spindle.presets.delete(presetId, uid),
     translatePresetLabels: (preset, opts) => translatePresetLabels(preset, opts, { generate: generatePresetLabels }),
     regexApi: spindle.regex_scripts,
+    supportsOwnedPresets: () => hasOwnedPresetCapability(spindle.host),
+    presetSourceStorage: spindle.userStorage,
     notifyImportProgress: (progress, uid) => send(progress, uid),
     toast: (msg, kind, userId) => toastFor(userId, kind, msg)
   });
@@ -38920,6 +41719,9 @@ var init_backend4 = __esm(() => {
     },
     setScreenDims,
     applyActivePreset: (userId, presetId) => applyActivePreset(spindle.regex_scripts, userId, presetId),
+    presetMigration: { presetsApi: spindle.presets, storage: spindle.userStorage },
+    presetWarningStorage: spindle.userStorage,
+    presetRegexApi: spindle.regex_scripts,
     worldBookIdsByCharacter,
     setGlobalModules,
     recordGlobalModuleArtifacts: async (moduleId, artifacts, userId) => {

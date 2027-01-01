@@ -2,7 +2,8 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import { readEffectiveGlobals } from '../state/variables/toggle-preferences.js';
 import { baseToggleValues } from '../state/variables/preset-toggle-values.js';
-import { pinnedToggleValues } from '../state/variables/local-toggles.js';
+import { overridingToggleValues } from '../state/variables/local-toggles.js';
+import { PRESET_REGEX_SUSPENDED_KEY, selectPresetScopedRegexRows } from '../state/regex/preset-regex-activation.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { StoredRisuCard } from '../core/payload/types.js';
 import type { RunPipelineInput, PipelinePhase } from '../interpreter/evaluator/pipeline.js';
@@ -159,7 +160,7 @@ export async function buildBackendPipelineInput(
     },
     variables: {
       ...(mv.local ? { local: mv.local } : {}),
-      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), overridingToggleValues(chatId, userId)),
       ...(chatVars ? { chat: chatVars } : {}),
     },
     legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -307,6 +308,8 @@ interface RawRegexRow {
   name?: unknown;
   scope?: unknown;
   scope_id?: unknown;
+  sort_order?: number;
+  created_at?: number;
   disabled?: unknown;
   target?: unknown;
   find_regex?: unknown;
@@ -366,16 +369,47 @@ function rowToPromptScript(r: unknown): RegexCoreScript | null {
   };
 }
 
+type PresetRegexRow = RawRegexRow & {
+  readonly id: string;
+  readonly preset_id?: string | null;
+  readonly metadata?: Record<string, unknown>;
+};
+
 export async function listLivePromptRegexScripts(
   characterId: string,
   chatId: string,
   userId: string,
+  activePresetId?: string | null,
 ): Promise<readonly RegexCoreScript[]> {
   const rows = await spindle.regex_scripts.getActive({
     target: 'prompt', characterId, chatId, userId,
   });
+  let candidates = rows as unknown as readonly PresetRegexRow[];
+
+  if (activePresetId !== undefined) {
+    const combined = [...candidates];
+    if (activePresetId !== null) {
+      const seen = new Set(combined.map((row) => row.id));
+      const limit = 200;
+      for (let offset = 0; ; offset += limit) {
+        const { data } = await spindle.regex_scripts.list({ scope: 'global', limit, offset, userId });
+        combined.push(...(data as unknown as readonly PresetRegexRow[]).filter((row) =>
+          row.preset_id === activePresetId && row.metadata?.[PRESET_REGEX_SUSPENDED_KEY] === true && !seen.has(row.id)));
+        if (data.length < limit) break;
+      }
+    }
+    // processScriptFull applies preset rules before card rules, so added rows need the host order again.
+    if (combined.length > candidates.length) {
+      const rank = (scope: unknown) => scope === 'global' ? 0 : scope === 'character' ? 1 : 2;
+      combined.sort((a, b) => rank(a.scope) - rank(b.scope)
+        || (a.sort_order ?? 0) - (b.sort_order ?? 0)
+        || (a.created_at ?? 0) - (b.created_at ?? 0));
+    }
+    candidates = selectPresetScopedRegexRows(combined, activePresetId);
+  }
+
   const out: RegexCoreScript[] = [];
-  for (const row of rows) {
+  for (const row of candidates) {
     const mapped = rowToPromptScript(row);
     if (mapped) out.push(mapped);
   }

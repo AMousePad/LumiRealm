@@ -33,20 +33,6 @@ register("cbr", (_c, a, raw) => {
   return raw.repeat(n);
 }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
 
-register("position", (ctx, args, raw) => {
-  // `position` is not a Risu CBS function. Risu substitutes it later in
-  // positionParser, so a standalone cbs() parse must leave it untouched.
-  if (ctx.cbsContext) {
-    const source = raw || `position::${args.join("::")}`;
-    return `{{${source}}}`;
-  }
-  const name = args[0];
-  if (typeof name !== "string" || name.length === 0) return "";
-  const map = ctx.positionPt;
-  if (!map) return "";
-  return map[name] ?? "";
-}, "Risu {{position::NAME}}: joined content of active entries with @@position pt_<NAME>.");
-
 register("bkspc", () => "",
   "Removes the last word from the parser output buffer.");
 register("erase", () => "",
