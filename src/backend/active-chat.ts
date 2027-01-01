@@ -62,10 +62,8 @@ export function createActiveChat(deps: ActiveChatDeps) {
       if (nowOwned) {
         if (prevOwned !== activeChatId) {
           promptRegexOwnedByUser.set(userId, activeChatId!);
-          // Prove the killable runner can spawn BEFORE relying on the host-skip we just
-          // declared. The skip is now in effect; if the runner can't come up, the inline
-          // pass can't run and the prompt would ship un-regex'd, so drop the claim (the host
-          // resumes its own pass). Fire-and-forget — chat-open must not block on spawn.
+          // The host now skips its own regex pass, so a runner that cannot start must give the claim back
+          // or prompts ship without regex. Not awaited, because opening a chat must not wait for the spawn.
           const claimedChat = activeChatId!;
           const claimingUser = userId;
           void deps.warmUpPromptRegexRunner(claimingUser).then((ok) => {

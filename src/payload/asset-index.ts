@@ -26,7 +26,7 @@ export function buildAssetIndexes(
       bucket = a.ext ? { imageIds: [], ext: a.ext } : { imageIds: [] };
       assetIndex[key] = bucket;
     }
-    // Risu ext-binding: first-seen ext is sticky; mismatched ext is silently dropped.
+    // Risu keeps the first extension seen for a name and drops images with another one.
     if (bucket.ext === a.ext) {
       bucket.imageIds.push(imageId);
       mappedCount++;
@@ -36,7 +36,7 @@ export function buildAssetIndexes(
     const imageId = resolveImageId(a.path);
     if (!imageId) continue;
     const key = a.name;
-    // Risu's getEmoSrc always overwrites; last-wins.
+    // Risu's getEmoSrc lets the last duplicate win.
     emotionIndex[key] = a.ext ? { imageIds: [imageId], ext: a.ext } : { imageIds: [imageId] };
     mappedCount++;
   }

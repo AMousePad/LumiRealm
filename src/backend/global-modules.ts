@@ -32,8 +32,7 @@ export function createGlobalModules({ worldBookOps, invalidateActiveForCharacter
         continue;
       }
       const { worldBookId } = await worldBookOps.dispatchGlobalModuleArtifactInstall(env, userId);
-      // Regex ids arrive later on module_artifacts_installed; the world book is
-      // known now and must be recorded even when the module ships no regex.
+      // Regex ids arrive later on module_artifacts_installed, which never fires for a module without regex.
       await moduleStore.writeGlobalArtifacts(userId, moduleId, { worldBookId });
     }
 

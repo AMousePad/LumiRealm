@@ -114,25 +114,15 @@ export interface RisuTriggerRuntime {
   warnDroppedTriggerCode(label?: string): void;
 }
 
-/**
- * Pre-fetched snapshot of chat-state data the runtime would otherwise pull
- * via Spindle IPC. Used by `runListenEditChain` to share one snapshot across
- * all triggers in the same chain (Risu invariant: "fresh Lua state per
- * trigger" still holds; only the *data* it sees is shared).
- *
- * Each field is independently optional , pass only what you've fetched.
- * Unfilled fields fall through to the per-runtime IPC path as before.
- */
+/** Chat data shared by every trigger of one chain. Each trigger still gets a fresh Lua state, and a missing field is read from the host. */
 export interface TriggerRuntimePreloaded {
-  /** Output of `loadVars(api)` — `$`-prefixed internal key shape. */
+  /** Output of `loadVars`, with `$`-prefixed keys. */
   readonly varsCache?: Record<string, string | null>;
   /** Risu's application-global chat variables (Lumiverse macro_variables.global). */
   readonly globalVars?: Readonly<Record<string, string | null>>;
   readonly scriptstateDefaults?: Readonly<Record<string, string>>;
-  /** Output of `api.chat.getMessages()` — pre-Risu-frame-shift. Same shape
-   *  the runtime would receive from Spindle directly. */
+  /** Host messages before the shift to Risu's indexes. */
   readonly messagesRaw?: readonly HostMessage[];
-  /** Pre-built lorebook cache — { entries, primaryBookId }. */
   readonly lorebook?: LorebookCache;
   readonly luaState?: LuaHostState;
 }
@@ -159,7 +149,6 @@ export interface TriggerRuntimeOpts {
   readonly characterId?: string | null;
   readonly binding?: string;
   readonly chatId?: string;
-  /** Pre-fetched chat-state snapshot — see `TriggerRuntimePreloaded`. */
   readonly preloaded?: TriggerRuntimePreloaded;
   /** Frontend display hooks use live chat state, as in Risu's runScripted. */
   readonly luaVariables?: {

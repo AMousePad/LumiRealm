@@ -89,7 +89,7 @@ export function sniffImageMime(bytes: Uint8Array): { ext: string; mime: string }
     return { ext: 'mpeg', mime: 'video/mpeg' };
   }
   // MPEG-TS has no magic, only a 0x47 sync byte every 188. Two in a row is the
-  // conventional test; one alone matches far too much.
+  // conventional test, one alone matches far too much.
   if (b.byteLength > 188 && b[0] === 0x47 && b[188] === 0x47) {
     return { ext: 'ts', mime: 'video/mp2t' };
   }
@@ -125,7 +125,7 @@ export function sniffImageMime(bytes: Uint8Array): { ext: string; mime: string }
         return { ext: 'mp4', mime: 'video/mp4' };
     }
   }
-  // EBML covers both WebM and Matroska; the DocType string in the header is the
+  // EBML covers both WebM and Matroska. The DocType string in the header is the
   // only cheap discriminator, and mislabelling .mkv as webm makes it unplayable.
   if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) {
     const head = latin1(b, 4, Math.min(b.byteLength, 4096));

@@ -62,10 +62,6 @@ type WasmoonExec = (
 let _wasmoonExec: WasmoonExec | null = null;
 export function setWasmoonExecutor(fn: WasmoonExec | null): void { _wasmoonExec = fn; }
 
-// Compiled triggers' rtOpts are JSON-frozen, so non-serialisable fields
-// (Function, Set) ride the side-channel. Safe: dispatch is serial,
-// workers are single-user-scoped.
-
 export async function makeRisuTriggerRuntime(
   api: HostApi,
   data: DispatchData,
@@ -79,6 +75,7 @@ export async function makeRisuTriggerRuntime(
 
   // Side-channel wins for `binding` so the dispatcher can run a start-declared
   // Lua trigger on output mode (Risu type-bypass; see DispatchContext.binding).
+  // Compiled triggers' options are frozen as JSON, so functions and sets arrive through this context.
   const dispatchCtx: DispatchContext = getDispatchContext() ?? {};
   const binding = toStr(dispatchCtx.binding ?? opts.binding ?? '');
   const portalChatId: string | undefined = opts.chatId ?? dispatchCtx.chatId;

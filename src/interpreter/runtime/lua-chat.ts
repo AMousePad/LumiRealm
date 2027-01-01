@@ -198,15 +198,14 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
     globals: {
       getChatMain: (_id: unknown, index: unknown) => {
         const m = readMessages().at(Number(index));
-        // Risu chat.message[i].role is 'user' | 'char' (scriptings.ts:154-165,182).
-        // Cards branch on `msg.role == "char"`; surface Lumi roles in Risu shape.
+        // Cards branch on Risu's roles, 'user' and 'char'.
         return JSON.stringify(m ? luaMessageRow(m) : null);
       },
       setChat: (_id: unknown, index: unknown, value: unknown) => {
         const n = Math.trunc(Number(index)) || 0;
         const real = n >= 0 ? n : messages.length + n;
         if (!messages[real]) {
-          // Risu silently no-ops on out-of-range; log for diagnosis (off-by-one callers).
+          // Risu ignores an out-of-range index without an error.
           _logSetChat.warn(
             `out-of-range index=${index} ` +
               `(real=${real}, messages.length=${messages.length}): ignored`,
@@ -220,18 +219,7 @@ export function createLuaChat(deps: LuaChatDeps): LuaChat {
         const msgId = messages[real]!.id;
         const prevContent = luaMessageData(messages[real]!);
 
-        // No-op write: Lua read the message via `getChat(N)`, did some logic
-        // that didn't actually mutate the body, then wrote the same string
-        // back. Cards do this routinely as part of "set var X then nudge"
-        // patterns (a settings-toggle trigger flips `ui_sys_stat` and
-        // re-writes the same already-resolved greeting, expecting the next
-        // render to re-evaluate `{{getvar::ui_sys_stat}}` in the
-        // display-regex panel rule).
-        //
-        // Skip when the value is identical to what's already stored. Lua's
-        // intent ("nudge a re-render") is satisfied by the
-        // `notifyStateChanged` calls earlier in the same trigger body
-        // (reloadDisplay / v2UpdateGUI). The chat row stays unchanged.
+        // Cards rewrite an unchanged message to force a re-render, which the trigger's own reload calls already cause.
         if ((value ?? '') === prevContent) {
           _logSetChat.info(
             `index=${index} (real=${real}) msgId=${msgId} len=${raw.length} ` +
