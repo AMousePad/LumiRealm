@@ -23,6 +23,7 @@ interface MockState {
   syncWorldBookCalls: Array<{ envId: string; userId: string }>;
   writeEnvelopeCalls: ModuleEnvelope[];
   progressFrames: Array<{ frame: UploadProgressFrame; userId: string }>;
+  discarded: string[];
   warns: string[];
   infos: string[];
 }
@@ -72,6 +73,7 @@ function makeMockDeps(overrides: {
     syncWorldBookCalls: [],
     writeEnvelopeCalls: [],
     progressFrames: [],
+    discarded: [],
     warns: [],
     infos: [],
   };
@@ -118,7 +120,8 @@ function makeMockDeps(overrides: {
     appendToJournal: overrides.appendToJournal ?? (async (_uid, moduleId, ids) => {
       state.journalAppends.push({ moduleId, ids });
     }),
-    discardCancelled: async () => {},
+    discardUploads: async (_uid, _moduleId, ids) => { state.discarded.push(...ids); },
+    retryDelayMs: 0,
     syncWorldBook: overrides.syncWorldBook ?? (async (env, userId) => {
       state.syncWorldBookCalls.push({ envId: env.id, userId });
       return null;
@@ -300,50 +303,87 @@ describe('createModuleUploader: asset upload (batched path)', () => {
     expect(state.uploadManyCalls[0]!.items.every((i) => i.skip_thumbnail_processing === undefined)).toBe(true);
   });
 
-  test('individual asset failure counted, others uploaded', async () => {
+  const failing = (names: string[], uploadMany: ModuleUploaderDeps['uploadImageMany']) => {
     const body = defaultModuleBody();
-    body.assets = [['ok.png', '', ''], ['bad.png', '', '']];
-    let call = 0;
-    const { deps, state } = makeMockDeps({
-      decoded: { module: {}, assets: [new Uint8Array([1]), new Uint8Array([2])] },
+    body.assets = names.map(name => [name, '', '']);
+    return makeMockDeps({
+      decoded: { module: {}, assets: names.map(() => Uint8Array.of(1)) },
       parse: { success: true, data: body },
-      uploadMany: async (items) => {
-        call++;
-        return items.map((_, i) => i === 0 ? { id: `okimg-${call}` } : { error: 'fail' });
-      },
+      uploadMany,
     });
-    const u = createModuleUploader(deps);
-    const result = await u.upload(new Uint8Array(0), 'm.risum', 'u-1');
+  };
+
+  test('only failed assets are sent again, and a later success keeps the module', async () => {
+    const sent: string[][] = [];
+    const { deps, state } = failing(['ok.png', 'flaky.png'], async items => {
+      sent.push(items.map(item => item.filename));
+      return items.map(item => item.filename === 'ok.png' || sent.length === 3 ? { id: `id-${item.filename}` } : { error: 'busy' });
+    });
+    const result = await createModuleUploader(deps).upload(new Uint8Array(0), 'm.risum', 'u-1');
+    expect(sent).toEqual([['ok.png', 'flaky.png'], ['flaky.png'], ['flaky.png']]);
+    expect(Object.keys(result.envelope.asset_index).sort()).toEqual(['flaky.png', 'ok.png']);
+    expect(state.discarded).toEqual([]);
+  });
+
+  test.each<[string, ModuleUploaderDeps['uploadImageMany'], string]>([
+    ['reports an error', async items => items.map(() => ({ error: 'disk full' })), 'disk full'],
+    ['throws', async () => { throw new Error('net'); }, 'net'],
+    ['returns no id', async items => items.map(() => ({})), 'no image id'],
+    ['returns too few results', async () => [], 'no image id'],
+  ])('an asset that still fails after three retries refuses the module when the host %s', async (_name, uploadMany, reason) => {
+    let calls = 0;
+    const { deps, state } = failing(['bad.png'], (items, opts) => { calls++; return uploadMany(items, opts); });
+    const pending = createModuleUploader(deps).upload(new Uint8Array(0), 'm.risum', 'u-1');
+    await expect(pending).rejects.toThrow(/Failed to save 1 module asset\(s\) \(bad\.png\)/);
+    await expect(pending).rejects.toThrow(reason);
+    expect(calls).toBe(4);
+    expect(state.syncWorldBookCalls).toEqual([]);
+    expect(state.writeEnvelopeCalls).toEqual([]);
+  });
+
+  test('a refused module leaves no uploaded images behind', async () => {
+    const { deps, state } = failing(['ok.png', 'bad.png'], async items => items.map(item => item.filename === 'ok.png' ? { id: 'ok' } : { error: 'fail' }));
+    await expect(createModuleUploader(deps).upload(new Uint8Array(0), 'm.risum', 'u-1')).rejects.toThrow('bad.png');
+    expect(state.discarded).toEqual(['ok']);
+  });
+
+  test('a failed cleanup is reported together with the import error', async () => {
+    const { deps } = failing(['ok.png', 'bad.png'], async items => items.map(item => item.filename === 'ok.png' ? { id: 'ok' } : { error: 'fail' }));
+    const pending = createModuleUploader({ ...deps, discardUploads: async () => { throw new Error('images remain'); } }).upload(new Uint8Array(0), 'm.risum', 'u-1');
+    await expect(pending).rejects.toThrow(/bad\.png.*images remain/);
+  });
+
+  test('cancelling ends the wait between retries', async () => {
+    const abort = new AbortController();
+    const { deps } = failing(['bad.png'], async () => { setTimeout(() => abort.abort(), 1); return [{ error: 'fail' }]; });
+    const pending = createModuleUploader({ ...deps, retryDelayMs: 60_000 })
+      .upload(new Uint8Array(0), 'm.risum', 'u-1', { signal: abort.signal, beginSave: () => {} });
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  test('a blank asset is skipped, because Risu exports unreadable images that way', async () => {
+    const body = defaultModuleBody();
+    body.assets = [['blank.png', '', ''], ['ok.png', '', '']];
+    const { deps, state } = makeMockDeps({
+      decoded: { module: {}, assets: [new Uint8Array(0), Uint8Array.of(1)], icon: { data: new Uint8Array(0), ext: 'png' } },
+      parse: { success: true, data: body },
+    });
+    const result = await createModuleUploader(deps).upload(new Uint8Array(0), 'm.risum', 'u-1');
+    expect(state.uploadManyCalls[0]!.items.map(item => item.filename)).toEqual(['ok.png']);
+    expect(state.uploadOneCalls).toEqual([]);
     expect(Object.keys(result.envelope.asset_index)).toEqual(['ok.png']);
-    expect(state.warns.some((w) => w.includes('upload failed name=bad.png'))).toBe(true);
+    expect(state.warns.some(message => message.includes('skipped empty asset name=blank.png'))).toBe(true);
   });
 
-  test('uploadImageMany throws => entire batch counted as failure', async () => {
-    const body = defaultModuleBody();
-    body.assets = [['a.png', '', '']];
+  test('an icon that cannot be saved refuses the module', async () => {
+    let calls = 0;
     const { deps, state } = makeMockDeps({
-      decoded: { module: {}, assets: [new Uint8Array([1])] },
-      parse: { success: true, data: body },
-      uploadMany: async () => { throw new Error('net'); },
+      decoded: { module: {}, assets: [], icon: { data: Uint8Array.of(1), ext: 'png' } },
+      uploadOne: async () => { calls++; return null; },
     });
-    const u = createModuleUploader(deps);
-    await u.upload(new Uint8Array(0), 'm.risum', 'u-1');
-    expect(state.warns.some((w) => w.includes('uploadMany batch failed'))).toBe(true);
-    expect(state.warns.some((w) => w.includes('upload failed name=a.png'))).toBe(true);
-  });
-
-  test('uploadImageMany result without id => counted as failure', async () => {
-    const body = defaultModuleBody();
-    body.assets = [['x.png', '', '']];
-    const { deps, state } = makeMockDeps({
-      decoded: { module: {}, assets: [new Uint8Array([1])] },
-      parse: { success: true, data: body },
-      uploadMany: async (items) => items.map(() => ({})),
-    });
-    const u = createModuleUploader(deps);
-    const result = await u.upload(new Uint8Array(0), 'm.risum', 'u-1');
-    expect(Object.keys(result.envelope.asset_index)).toEqual([]);
-    expect(state.warns.some((w) => w.includes('upload failed name=x.png'))).toBe(true);
+    await expect(createModuleUploader(deps).upload(new Uint8Array(0), 'm.risum', 'u-1')).rejects.toThrow('module-icon.png');
+    expect(calls).toBe(4);
+    expect(state.writeEnvelopeCalls).toEqual([]);
   });
 });
 
@@ -408,14 +448,17 @@ describe('createModuleUploader: world_book sync', () => {
     expect('installed_world_book_id' in result.envelope).toBe(false);
   });
 
-  test('syncWorldBook throws => caught + warn + null wb', async () => {
+  test('a world book that cannot be created refuses the module and removes its images', async () => {
+    const body = defaultModuleBody();
+    body.assets = [['a.png', '', '']];
     const { deps, state } = makeMockDeps({
+      decoded: { module: {}, assets: [Uint8Array.of(1)] },
+      parse: { success: true, data: body },
       syncWorldBook: async () => { throw new Error('wb-bad'); },
     });
-    const u = createModuleUploader(deps);
-    const result = await u.upload(new Uint8Array(0), 'm.risum', 'u-1');
-    expect('installed_world_book_id' in result.envelope).toBe(false);
-    expect(state.warns.some((w) => w.includes('syncModuleWorldBook failed'))).toBe(true);
+    await expect(createModuleUploader(deps).upload(new Uint8Array(0), 'm.risum', 'u-1')).rejects.toThrow('wb-bad');
+    expect(state.writeEnvelopeCalls).toEqual([]);
+    expect(state.discarded).toEqual(['bimg-1-0']);
   });
 });
 
@@ -428,12 +471,17 @@ describe('createModuleUploader: writeEnvelope + final shape', () => {
     expect(state.writeEnvelopeCalls[0]).toBe(result.envelope);
   });
 
-  test('writeEnvelope throws => propagates', async () => {
-    const { deps } = makeMockDeps({
+  test('writeEnvelope throws => propagates and keeps images the stored module may use', async () => {
+    const body = defaultModuleBody();
+    body.assets = [['a.png', '', '']];
+    const { deps, state } = makeMockDeps({
+      decoded: { module: {}, assets: [Uint8Array.of(1)] },
+      parse: { success: true, data: body },
       writeEnvelope: async () => { throw new Error('disk full'); },
     });
     const u = createModuleUploader(deps);
     await expect(u.upload(new Uint8Array(0), 'm.risum', 'u-1')).rejects.toThrow(/disk full/);
+    expect(state.discarded).toEqual([]);
   });
 
   test('envelope shape: schema_version, fresh id, filename, asset_index, translator_schema_version', async () => {
@@ -516,7 +564,7 @@ describe('module import cancellation', () => {
     let saved = false;
     const uploader = createModuleUploader({ ...deps,
       uploadImageMany: async items => { batches++; abort.abort(); return items.map((_, i) => ({ id: `image-${i}` })); },
-      discardCancelled: async (uid, moduleId, ids) => {
+      discardUploads: async (uid, moduleId, ids) => {
         expect(uid).toBe('user'); expect(moduleId).toBe('uuid-1');
         expect(state.journalAppends.flatMap(item => item.ids)).toEqual([...ids]);
         cleanup = ids;
@@ -544,7 +592,7 @@ describe('module import cancellation', () => {
     const { deps, state } = makeMockDeps({ decoded: { module: {}, assets: [], icon: { data: Uint8Array.of(1), ext: 'png' } },
       uploadOne: async () => { abort.abort(); return { id: 'icon' }; },
     });
-    const uploader = createModuleUploader({ ...deps, discardCancelled: async (_uid, _id, ids) => { cleaned = ids; } });
+    const uploader = createModuleUploader({ ...deps, discardUploads: async (_uid, _id, ids) => { cleaned = ids; } });
     await expect(uploader.upload(Uint8Array.of(1), 'module.risum', 'user', { signal: abort.signal, beginSave: () => {} })).rejects.toMatchObject({ name: 'AbortError' });
     expect(cleaned).toEqual(['icon']); expect(state.writeEnvelopeCalls).toHaveLength(0);
   });
@@ -552,7 +600,7 @@ describe('module import cancellation', () => {
   test('reports cancellation cleanup failures instead of claiming success', async () => {
     const abort = new AbortController();
     const { deps } = makeMockDeps();
-    const uploader = createModuleUploader({ ...deps, discardCancelled: async () => { throw new Error('cleanup failed'); } });
+    const uploader = createModuleUploader({ ...deps, discardUploads: async () => { throw new Error('cleanup failed'); } });
     await expect(uploader.uploadSource({ module: {}, assetCount: 0, readAsset: async () => undefined,
       finish: async () => { abort.abort(); return 0; },
     }, 'module.risum', 'user', { signal: abort.signal, beginSave: () => {} })).rejects.toThrow('cleanup failed');

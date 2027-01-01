@@ -148,8 +148,17 @@ export function createWorldBookOps(deps: WorldBookOpsDeps): WorldBookOps {
     }
     const wb = await spindle.world_books.create({ name: `Module: ${moduleName}` }, userId);
     const projected = projectModuleLorebookForCreate(lorebook, env.id, wb.id);
-    for (const entry of projected) {
-      await spindle.world_books.entries.create(wb.id, entry as never, userId);
+    try {
+      for (const entry of projected) {
+        await spindle.world_books.entries.create(wb.id, entry as never, userId);
+      }
+    } catch (error) {
+      try {
+        await spindle.world_books.delete(wb.id, userId);
+      } catch (err) {
+        log.warn(`syncModuleWorldBook: could not remove the incomplete wb=${wb.id}: ${errMsg(err)}`);
+      }
+      throw error;
     }
     log.info(`syncModuleWorldBook: created module=${env.id} wb=${wb.id} entries=${projected.length}/${lorebook.length}`);
     return wb.id;

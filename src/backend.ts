@@ -661,9 +661,9 @@ const moduleUploader = createModuleUploader({
   uploadImageOne: (input, userId) => spindle.images.upload(input, userId),
   uploadImageMany: (items, opts) => spindle.images.uploadMany(items as never, opts),
   appendToJournal: moduleJournal.append,
-  discardCancelled: async (uid, moduleId, ids) => {
-    const result = await deleteImageIds(ids, uid, 'cancelled module import');
-    if (result.failed > 0) throw new Error(`Import cancelled, but ${result.failed} temporary image(s) could not be removed. Retry orphan cleanup.`);
+  discardUploads: async (uid, moduleId, ids) => {
+    const result = await deleteImageIds(ids, uid, 'stopped module import');
+    if (result.failed > 0) throw new Error(`Import stopped, but ${result.failed} temporary image(s) could not be removed. Retry orphan cleanup.`);
     await moduleJournal.clear(uid, moduleId);
   },
   syncWorldBook: worldBookOps.syncModuleWorldBook,

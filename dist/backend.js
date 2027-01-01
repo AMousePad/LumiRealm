@@ -29898,8 +29898,17 @@ function createWorldBookOps(deps) {
     }
     const wb = await spindle.world_books.create({ name: `Module: ${moduleName}` }, userId);
     const projected = projectModuleLorebookForCreate(lorebook, env.id, wb.id);
-    for (const entry of projected) {
-      await spindle.world_books.entries.create(wb.id, entry, userId);
+    try {
+      for (const entry of projected) {
+        await spindle.world_books.entries.create(wb.id, entry, userId);
+      }
+    } catch (error) {
+      try {
+        await spindle.world_books.delete(wb.id, userId);
+      } catch (err) {
+        log.warn(`syncModuleWorldBook: could not remove the incomplete wb=${wb.id}: ${errMsg(err)}`);
+      }
+      throw error;
     }
     log.info(`syncModuleWorldBook: created module=${env.id} wb=${wb.id} entries=${projected.length}/${lorebook.length}`);
     return wb.id;
@@ -35699,7 +35708,52 @@ var init_module_pushes = __esm(() => {
 });
 
 // src/state/modules/module-upload.ts
+function wait(ms, signal) {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
 function createModuleUploader(deps) {
+  async function uploadWithRetries(images, send, onSaved, afterAttempt, signal) {
+    let pending = images;
+    for (let attempt = 0;pending.length > 0; attempt++) {
+      if (attempt > 0) {
+        await wait(deps.retryDelayMs ?? RETRY_DELAY_MS, signal);
+        signal?.throwIfAborted();
+      }
+      let results = [];
+      let lastError = "no image id returned";
+      try {
+        results = await send(pending.map((image) => image.input));
+      } catch (err) {
+        lastError = deps.errMsg(err);
+      }
+      const failed = [];
+      for (const [index, image] of pending.entries()) {
+        const result = results[index];
+        if (result?.id) {
+          onSaved(image, result.id);
+          continue;
+        }
+        failed.push(image);
+        lastError = result?.error ?? lastError;
+        deps.log.warn(`processModuleUpload: upload failed name=${image.name} attempt=${attempt + 1}: ${lastError}`);
+      }
+      await afterAttempt();
+      signal?.throwIfAborted();
+      if (failed.length > 0 && attempt === MAX_RETRIES) {
+        const names = failed.slice(0, 3).map((image) => image.name).join(", ") + (failed.length > 3 ? ", \u2026" : "");
+        throw new Error(`Failed to save ${failed.length} module asset(s) (${names}): ${lastError}`);
+      }
+      pending = failed;
+    }
+  }
   async function upload(bytesIn, fileName, userId, control) {
     control?.signal.throwIfAborted();
     const t0 = Date.now();
@@ -35732,6 +35786,7 @@ function createModuleUploader(deps) {
     moduleBody.id = deps.newUuid();
     deps.log.info(`processModuleUpload: assigned fresh id=${moduleBody.id} ` + `(source id was ${sourceModuleId})`);
     const uploadedIds = [];
+    let writing = false;
     try {
       if (moduleBody.lowLevelAccess === true) {
         deps.log.info(`processModuleUpload: lowLevelAccess=true for module=${moduleBody.id} ` + `name="${moduleBody.name ?? "<unnamed>"}",prompting consent`);
@@ -35760,7 +35815,7 @@ function createModuleUploader(deps) {
         deps.log.info(`processModuleUpload: low-level access consent granted for module=${moduleBody.id}`);
       }
       const moduleAssetIndex = {};
-      let assetUploadFailures = 0;
+      let emptyAssets = 0;
       if (source.assetCount > 0) {
         const moduleAssets = moduleBody.assets ?? [];
         const pending = source.assets ? deps.pairAssets(moduleAssets, source.assets, () => "", deps.guessMimeType) : moduleAssets.slice(0, source.assetCount).flatMap((triple, sourceIndex) => {
@@ -35817,11 +35872,9 @@ function createModuleUploader(deps) {
           let deferred;
           while (i < pending.length) {
             control?.signal.throwIfAborted();
-            const batchItems = [];
-            const batchAssetNames = [];
-            const batchSniffedExts = [];
+            const batch = [];
             let batchBytes = 0;
-            while (i < pending.length && batchItems.length < BATCH_MAX_ITEMS) {
+            while (i < pending.length && batch.length < BATCH_MAX_ITEMS) {
               const meta = pending[i];
               const bytes = meta ? deferred?.sourceIndex === meta.sourceIndex ? deferred.bytes : await source.readAsset(meta.sourceIndex) : undefined;
               control?.signal.throwIfAborted();
@@ -35829,7 +35882,14 @@ function createModuleUploader(deps) {
                 i += 1;
                 continue;
               }
-              if (batchItems.length > 0 && batchBytes + bytes.byteLength > BATCH_MAX_BYTES) {
+              if (bytes.byteLength === 0) {
+                deps.log.warn(`processModuleUpload: skipped empty asset name=${meta.path}`);
+                emptyAssets += 1;
+                processed += 1;
+                i += 1;
+                continue;
+              }
+              if (batch.length > 0 && batchBytes + bytes.byteLength > BATCH_MAX_BYTES) {
                 deferred = { sourceIndex: meta.sourceIndex, bytes };
                 break;
               }
@@ -35837,74 +35897,59 @@ function createModuleUploader(deps) {
               const sniff = deps.sniffImageMime(bytes);
               const uploadFilename = sniff ? `${meta.path}.${sniff.ext}` : meta.path;
               const uploadMime = sniff?.mime ?? meta.mimeType;
-              batchItems.push({
-                data: bytes,
-                mime_type: uploadMime,
-                filename: uploadFilename,
-                ...skipThumbnails ? { skip_thumbnail_processing: true } : {}
+              batch.push({
+                name: meta.path,
+                sniffedExt: sniff?.ext,
+                input: {
+                  data: bytes,
+                  mime_type: uploadMime,
+                  filename: uploadFilename,
+                  ...skipThumbnails ? { skip_thumbnail_processing: true } : {}
+                }
               });
-              batchAssetNames.push(meta.path);
-              batchSniffedExts.push(sniff?.ext);
               batchBytes += bytes.byteLength;
               i += 1;
             }
-            let results = [];
-            try {
-              results = await deps.uploadImageMany(batchItems, { userId });
-            } catch (err) {
-              const msg = deps.errMsg(err);
-              deps.log.warn(`processModuleUpload: uploadMany batch failed (${batchItems.length} items): ${msg}`);
-              results = batchItems.map(() => ({ error: msg }));
-            }
-            for (let k = 0;k < results.length; k++) {
-              const r = results[k];
-              const name = batchAssetNames[k];
-              if (typeof r.id === "string" && r.id.length > 0) {
-                recordUploaded(name, r.id, batchSniffedExts[k]);
-              } else {
-                assetUploadFailures += 1;
-                deps.log.warn(`processModuleUpload: upload failed name=${name}: ${r.error ?? "unknown error"}`);
-              }
-            }
-            processed += batchItems.length;
-            flushJournal();
-            await journalChain;
-            control?.signal.throwIfAborted();
+            await uploadWithRetries(batch, (inputs) => deps.uploadImageMany(inputs, { userId }), (image, imageId) => {
+              recordUploaded(image.name, imageId, image.sniffedExt);
+              processed += 1;
+            }, async () => {
+              flushJournal();
+              await journalChain;
+            }, control?.signal);
             emitProgress();
           }
         }
         flushJournal();
         await journalChain;
-        deps.log.info(`processModuleUpload: uploaded ${Object.keys(moduleAssetIndex).length}/${pending.length} ` + `failed=${assetUploadFailures} elapsed=${Date.now() - tUpload}ms`);
+        deps.log.info(`processModuleUpload: uploaded ${Object.keys(moduleAssetIndex).length}/${pending.length} ` + `empty=${emptyAssets} elapsed=${Date.now() - tUpload}ms`);
       }
       control?.signal.throwIfAborted();
       const actualAssetCount = await source.finish?.() ?? source.assetCount;
       control?.signal.throwIfAborted();
-      if (source.icon) {
+      if (source.icon && source.icon.data.byteLength === 0) {
+        moduleBody.icon = "";
+        deps.log.warn(`processModuleUpload: skipped empty module icon module=${moduleBody.id}`);
+      } else if (source.icon) {
         const declaredExt = /^[a-z0-9]{1,10}$/i.test(source.icon.ext) ? source.icon.ext.toLowerCase() : "";
         const sniff = deps.sniffImageMime(source.icon.data);
         const ext = sniff?.ext ?? declaredExt;
         const filename = ext ? `module-icon.${ext}` : "module-icon";
-        try {
-          const result = await deps.uploadImageOne({
-            data: source.icon.data,
-            mime_type: sniff?.mime ?? deps.guessMimeType(filename),
-            filename
-          }, userId);
-          if (typeof result?.id !== "string" || result.id.length === 0) {
-            throw new Error("upload returned without an image id");
-          }
-          moduleBody.icon = result.id;
-          uploadedIds.push(result.id);
+        const input = { data: source.icon.data, mime_type: sniff?.mime ?? deps.guessMimeType(filename), filename };
+        const iconIds = [];
+        await uploadWithRetries([{ name: filename, input, sniffedExt: sniff?.ext }], async () => [await deps.uploadImageOne(input, userId) ?? {}], (_image, imageId) => {
+          moduleBody.icon = imageId;
+          uploadedIds.push(imageId);
+          iconIds.push(imageId);
+        }, async () => {
+          if (iconIds.length === 0)
+            return;
           try {
-            await deps.appendToJournal(userId, moduleBody.id, [result.id]);
+            await deps.appendToJournal(userId, moduleBody.id, iconIds);
           } catch (err) {
             deps.log.warn(`processModuleUpload: icon journal append failed module=${moduleBody.id}: ${deps.errMsg(err)}`);
           }
-        } catch (err) {
-          moduleBody.icon = "";
-          deps.log.warn(`processModuleUpload: module icon upload failed module=${moduleBody.id}: ${deps.errMsg(err)}`);
-        }
+        }, control?.signal);
       }
       control?.signal.throwIfAborted();
       control?.beginSave();
@@ -35917,10 +35962,7 @@ function createModuleUploader(deps) {
         asset_index: moduleAssetIndex,
         translator_schema_version: deps.currentTranslatorSchemaVersion
       };
-      const wbId = await deps.syncWorldBook(baseEnvelope, userId).catch((err) => {
-        deps.log.warn(`processModuleUpload: syncModuleWorldBook failed module=${moduleBody.id}: ${deps.errMsg(err)}`);
-        return null;
-      });
+      const wbId = await deps.syncWorldBook(baseEnvelope, userId);
       const envelope = {
         schema_version: baseEnvelope.schema_version,
         id: baseEnvelope.id,
@@ -35931,18 +35973,26 @@ function createModuleUploader(deps) {
         ...baseEnvelope.translator_schema_version !== undefined ? { translator_schema_version: baseEnvelope.translator_schema_version } : {},
         ...wbId ? { installed_world_book_id: wbId } : {}
       };
+      writing = true;
       await deps.writeEnvelope(userId, envelope);
-      deps.log.info(`processModuleUpload: ok id=${envelope.id} name=${moduleBody.name} ` + `lore=${(moduleBody.lorebook ?? []).length} ` + `regex=${(moduleBody.regex ?? []).length} ` + `triggers=${(moduleBody.trigger ?? []).length} ` + `assets=${actualAssetCount} ` + `icon=${moduleBody.icon ? "yes" : "no"} ` + `assetUploadFailures=${assetUploadFailures} ` + `wb=${envelope.installed_world_book_id ?? "-"} ` + `elapsed=${Date.now() - t0}ms`);
+      deps.log.info(`processModuleUpload: ok id=${envelope.id} name=${moduleBody.name} ` + `lore=${(moduleBody.lorebook ?? []).length} ` + `regex=${(moduleBody.regex ?? []).length} ` + `triggers=${(moduleBody.trigger ?? []).length} ` + `assets=${actualAssetCount} ` + `icon=${moduleBody.icon ? "yes" : "no"} ` + `emptyAssets=${emptyAssets} ` + `wb=${envelope.installed_world_book_id ?? "-"} ` + `elapsed=${Date.now() - t0}ms`);
       return { envelope };
     } catch (error) {
       if (control?.signal.aborted)
-        await deps.discardCancelled(userId, moduleBody.id, uploadedIds);
+        await deps.discardUploads(userId, moduleBody.id, uploadedIds);
+      else if (!writing && uploadedIds.length > 0) {
+        try {
+          await deps.discardUploads(userId, moduleBody.id, uploadedIds);
+        } catch (err) {
+          throw new Error(`${deps.errMsg(error)}. ${deps.errMsg(err)}`, { cause: error });
+        }
+      }
       throw error;
     }
   }
   return { upload, uploadSource };
 }
-var PROGRESS_BASE = 0.35, PROGRESS_END = 0.92, BATCH_MAX_ITEMS = 64, BATCH_MAX_BYTES;
+var PROGRESS_BASE = 0.35, PROGRESS_END = 0.92, BATCH_MAX_ITEMS = 64, BATCH_MAX_BYTES, MAX_RETRIES = 3, RETRY_DELAY_MS = 5000;
 var init_module_upload = __esm(() => {
   init_modules_store();
   BATCH_MAX_BYTES = 16 * 1024 * 1024;
@@ -38268,10 +38318,10 @@ var init_backend4 = __esm(() => {
     uploadImageOne: (input, userId) => spindle.images.upload(input, userId),
     uploadImageMany: (items, opts) => spindle.images.uploadMany(items, opts),
     appendToJournal: moduleJournal.append,
-    discardCancelled: async (uid, moduleId, ids) => {
-      const result = await deleteImageIds(ids, uid, "cancelled module import");
+    discardUploads: async (uid, moduleId, ids) => {
+      const result = await deleteImageIds(ids, uid, "stopped module import");
       if (result.failed > 0)
-        throw new Error(`Import cancelled, but ${result.failed} temporary image(s) could not be removed. Retry orphan cleanup.`);
+        throw new Error(`Import stopped, but ${result.failed} temporary image(s) could not be removed. Retry orphan cleanup.`);
       await moduleJournal.clear(uid, moduleId);
     },
     syncWorldBook: worldBookOps.syncModuleWorldBook,

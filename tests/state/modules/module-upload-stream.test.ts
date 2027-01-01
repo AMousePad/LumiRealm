@@ -22,6 +22,7 @@ function uploader(
   let uploadedOne = 0;
   const journaled: string[][] = [];
   const warns: string[] = [];
+  const discarded: string[] = [];
   const deps: ModuleUploaderDeps = {
     decodeRisum: () => { throw new Error('unused'); },
     decodeCharx: () => { throw new Error('unused'); },
@@ -38,7 +39,8 @@ function uploader(
       return uploadMany(items, opts);
     },
     appendToJournal: async (_userId, _moduleId, ids) => { journaled.push([...ids]); },
-    discardCancelled: async () => {},
+    discardUploads: async (_userId, _moduleId, ids) => { discarded.push(...ids); },
+    retryDelayMs: 0,
     syncWorldBook: async () => null,
     writeEnvelope: async () => {},
     emitProgress: () => {},
@@ -46,7 +48,7 @@ function uploader(
     log: { info: () => {}, warn: (message) => { warns.push(message); } },
     errMsg: (error) => error instanceof Error ? error.message : String(error),
   };
-  return { value: createModuleUploader(deps), batches, journaled, warns, uploadedOne: () => uploadedOne };
+  return { value: createModuleUploader(deps), batches, journaled, warns, discarded, uploadedOne: () => uploadedOne };
 }
 
 describe('ModuleUploader.uploadSource', () => {
@@ -95,38 +97,36 @@ describe('ModuleUploader.uploadSource', () => {
     expect(batches).toEqual([1, 1]);
   });
 
-  test('keeps successful assets when a batch item fails', async () => {
-    const { value, journaled, warns } = uploader(
+  test('a failed item refuses the module after the source was read only once', async () => {
+    const { value, batches, journaled, discarded } = uploader(
       moduleBody(['ok', 'bad']),
-      async () => [{ id: 'image-ok' }, { error: 'failed' }],
+      async (items) => items.map(item => item.filename === 'ok' ? { id: 'image-ok' } : { error: 'failed' }),
     );
+    const indexes: number[] = [];
 
-    const result = await value.uploadSource({
+    await expect(value.uploadSource({
       module: {},
       assetCount: 2,
-      async readAsset(index) { return Uint8Array.of(index); },
-    }, 'module.risum', 'user-1');
+      async readAsset(index) { indexes.push(index); return Uint8Array.of(index); },
+    }, 'module.risum', 'user-1')).rejects.toThrow('Failed to save 1 module asset(s) (bad): failed');
 
-    expect(result.envelope.asset_index).toEqual({ ok: { imageId: 'image-ok' } });
+    expect(indexes).toEqual([0, 1]);
+    expect(batches).toEqual([2, 1, 1, 1]);
     expect(journaled).toEqual([['image-ok']]);
-    expect(warns.some((message) => message.includes('upload failed name=bad'))).toBe(true);
+    expect(discarded).toEqual(['image-ok']);
   });
 
-  test('keeps the module when a batch upload throws', async () => {
-    const { value, journaled, warns } = uploader(
-      moduleBody(['a', 'b']),
-      async () => { throw new Error('network'); },
-    );
+  test('a batch that keeps throwing stops before later batches', async () => {
+    const names = Array.from({ length: 65 }, (_, index) => `asset-${index}`);
+    const { value, batches } = uploader(moduleBody(names), async () => { throw new Error('network'); });
 
-    const result = await value.uploadSource({
+    await expect(value.uploadSource({
       module: {},
-      assetCount: 2,
-      async readAsset(index) { return Uint8Array.of(index); },
-    }, 'module.risum', 'user-1');
+      assetCount: names.length,
+      async readAsset() { return Uint8Array.of(1); },
+    }, 'module.risum', 'user-1')).rejects.toThrow('Failed to save 64 module asset(s) (asset-0, asset-1, asset-2, …): network');
 
-    expect(result.envelope.asset_index).toEqual({});
-    expect(journaled).toEqual([]);
-    expect(warns.filter((message) => message.includes('upload failed name='))).toHaveLength(2);
+    expect(batches).toEqual([64, 64, 64, 64]);
   });
 
   test('uploads and journals the module icon through the single-image API', async () => {
