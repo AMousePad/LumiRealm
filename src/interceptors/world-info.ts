@@ -101,6 +101,15 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
           content: typeof e.content === 'string' ? e.content : '',
           priority: typeof e.priority === 'number' ? e.priority : 0,
           order_value: e.order_value,
+          selective: e.selective,
+          selective_logic: e.selective_logic,
+          use_regex: e.use_regex,
+          case_sensitive: e.case_sensitive,
+          match_whole_words: e.match_whole_words,
+          probability: e.probability,
+          use_probability: e.use_probability,
+          prevent_recursion: e.prevent_recursion,
+          exclude_recursion: e.exclude_recursion,
           extensions: e.extensions,
         })),
         messages: ctx.messages.map((m) => ({
@@ -113,6 +122,7 @@ export function registerWorldInfoInterceptor(deps: CreateLumiInterceptorsDeps): 
         chatTurn: ctx.chatTurn,
         chatMetadata: ctx.chatMetadata,
         defaultScanDepth: ctx.activationSettings.globalScanDepth,
+        maxRecursionPasses: activationOverrides?.disableRecursion ? 0 : ctx.activationSettings.maxRecursionPasses,
       },
       verboseFn,
     );

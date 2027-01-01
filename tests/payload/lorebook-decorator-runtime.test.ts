@@ -17,10 +17,10 @@ import {
   applyInjectAtToMessages,
   TIER2_PRE_ACTIVATION_GATES,
   type WorldInfoCtx,
-  type WorldInfoEntryView,
   type InjectAtPlan,
   type ApplyInjectAtMessage,
 } from "../../src/payload/lorebook-decorator-runtime.js";
+import type { WorldInfoEntryView } from "../../src/payload/world-info-entry.js";
 
 function ctx(input: Partial<WorldInfoCtx> = {}): WorldInfoCtx {
   return {
@@ -1053,6 +1053,7 @@ describe("runWorldInfoInterceptor — Tier 3 integration", () => {
       entries: [
         entry({
           id: "injector",
+          constant: true,
           priority: 10,
           content: "EXTRA",
           extensions: { _risu_decorators: [{ name: "inject_lore", args: ["target"] }] },
@@ -1093,11 +1094,13 @@ describe("runWorldInfoInterceptor — Tier 3 integration", () => {
       entries: [
         entry({
           id: "inj_a",
+          constant: true,
           content: "before-desc",
           extensions: { _risu_decorators: [{ name: "inject_at", args: ["description"] }] },
         }),
         entry({
           id: "pt_e",
+          constant: true,
           content: "anchor content",
           extensions: { _risu_decorators: [{ name: "position", args: ["pt_HEADER"] }] },
         }),
@@ -1188,6 +1191,7 @@ describe("runWorldInfoInterceptor — inline decorator fallback", () => {
       entries: [
         entry({
           id: "stashed",
+          constant: true,
           // Inline content has @@position pt_FOO but stash has @@position pt_BAR.
           // Stash wins.
           content: "@@position pt_FOO\nstashed-body",

@@ -1,0 +1,80 @@
+import { describe, expect, test } from 'bun:test';
+import { runWorldInfoInterceptor } from '../../src/payload/lorebook-decorator-runtime.js';
+import type { WorldInfoEntryView } from '../../src/payload/world-info-entry.js';
+import { createEntryActivity } from '../../src/payload/lorebook-key-match.js';
+
+const entry = (id: string, fields: Partial<WorldInfoEntryView> = {}): WorldInfoEntryView => ({
+  id, disabled: false, comment: id, key: [], keysecondary: [], content: id, priority: 0, extensions: {}, ...fields,
+});
+const run = (entries: WorldInfoEntryView[], text = 'The dragon sleeps', maxRecursionPasses = 0) => runWorldInfoInterceptor({
+  entries, messages: [{ role: 'user', content: text }], chatTurn: 1, chatMetadata: {}, maxRecursionPasses,
+});
+const active = (fields: Partial<WorldInfoEntryView>, text = 'The dragon sleeps', random = () => 0.5) => createEntryActivity({
+  entries: () => [entry('e', fields)], forcedIds: new Set(), maxRecursionPasses: 0,
+  scanWindow: () => [text], contentOf: value => value.content, random,
+})(entry('e', fields));
+
+describe('injected lore needs a key match, like Risu loadLoreBookV3Prompt', () => {
+  const injectors = (key: string[], constant = false) => [
+    entry('target', { content: 'BASE', constant: true }),
+    entry('lore', { key, constant, content: '@@inject_lore target\nEXTRA' }),
+    entry('at', { key, constant, content: '@@inject_at description\nAT' }),
+    entry('slot', { key, constant, content: '@@position pt_x\nSLOT' }),
+  ];
+
+  test('an unmatched entry contributes nothing and stays out of the prompt', () => {
+    const result = run(injectors(['phoenix']));
+    expect(result.mutated).toEqual([]);
+    expect(result.injectAt).toEqual([]);
+    expect(result.positionPt).toEqual([]);
+    expect([...result.disabled].sort()).toEqual(['at', 'lore', 'slot']);
+  });
+
+  test.each([['a matching key', ['Dragon'], false], ['an always-active entry', [], true]] as const)('%s injects', (_name, key, constant) => {
+    const result = run(injectors([...key], constant));
+    expect(result.mutated).toEqual([{ entryId: 'target', content: 'BASE EXTRA' }]);
+    expect(result.injectAt.map(plan => plan.content)).toEqual(['AT']);
+    expect(result.positionPt).toEqual([{ name: 'x', content: 'SLOT' }]);
+  });
+
+  test('inline @@activate and @@dont_activate override the keys', () => {
+    expect(run([entry('slot', { key: ['phoenix'], content: '@@position pt_x\n@@activate\nSLOT' })]).positionPt).toHaveLength(1);
+    expect(run([entry('slot', { key: ['dragon'], content: '@@position pt_x\n@@dont_activate\nSLOT' })]).positionPt).toEqual([]);
+  });
+
+  test('a key found only in another active entry needs recursion', () => {
+    const entries = [entry('lair', { key: ['dragon'], content: 'It guards gold' }), entry('slot', { key: ['gold'], content: '@@position pt_x\nSLOT' })];
+    expect(run(entries).positionPt).toEqual([]);
+    expect(run(entries, undefined, 1).positionPt).toHaveLength(1);
+    expect(run([entries[0]!, { ...entries[1]!, exclude_recursion: true }], undefined, 1).positionPt).toEqual([]);
+    expect(run([{ ...entries[0]!, prevent_recursion: true }, entries[1]!], undefined, 1).positionPt).toEqual([]);
+  });
+
+  test('of two targets with one name the active one is extended', () => {
+    const result = run([
+      entry('a', { comment: 'target', key: ['phoenix'], content: 'A', priority: 2 }),
+      entry('b', { comment: 'target', key: ['dragon'], content: 'B', priority: 1 }),
+      entry('lore', { constant: true, content: '@@inject_lore target\nEXTRA' }),
+    ]);
+    expect(result.mutated).toEqual([{ entryId: 'b', content: 'B EXTRA' }]);
+  });
+});
+
+describe('key matching', () => {
+  test('ignores case, spaces and comment macros', () => {
+    expect(active({ key: ['Dra gon'] })).toBe(true);
+    expect(active({ key: ['dragon'] }, 'The {{// dragon }}cat')).toBe(false);
+  });
+  test('whole words, regex and secondary keys', () => {
+    expect(active({ key: ['drag'], match_whole_words: true })).toBe(false);
+    expect(active({ key: ['dragon'], match_whole_words: true })).toBe(true);
+    expect(active({ key: ['/DRAG\\w+/i'], use_regex: true })).toBe(true);
+    expect(active({ key: ['('], use_regex: true })).toBe(false);
+    expect(active({ key: ['dragon'], selective: true, keysecondary: ['wakes', 'sleeps'] })).toBe(true);
+    expect(active({ key: ['dragon'], selective: true, keysecondary: ['wakes'] })).toBe(false);
+  });
+  test('probability is rolled once and also applies to always-active entries', () => {
+    expect(active({ constant: true, use_probability: true, probability: 40 })).toBe(false);
+    expect(active({ constant: true, use_probability: true, probability: 60 })).toBe(true);
+  });
+});

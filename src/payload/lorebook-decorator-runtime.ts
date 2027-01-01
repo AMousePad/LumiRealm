@@ -1,32 +1,13 @@
 import { applyDecoratorsToEntry } from '../core/mappers/lorebook-decorators.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
+import { createEntryActivity, type ActivatableEntry } from './lorebook-key-match.js';
+import type { WorldInfoEntryView } from './world-info-entry.js';
 
 // Tier 2 + Tier 3 lorebook decorator runtime. Tier 2 are pre-activation gates
 // (is_greeting, activate_only_after/every, keep/dont_activate_after_match,
 // exclude_keys/_all). Tier 3 covers cross-entry merge (inject_lore), slot
 // injection (inject_at + replace/prepend modifiers), and pt_* content
 // collection for {{position::NAME}}. disable_ui_prompt is a Risu-side no-op.
-
-export interface WorldInfoEntryView {
-  readonly id: string;
-  readonly disabled: boolean;
-  /** Always-active entries skip every key query and latch without a key match. */
-  readonly constant?: boolean;
-  /** The entry's own scan window, null for the default. */
-  readonly scan_depth?: number | null;
-  /** Used by inject_lore to find injection targets (matches target.comment). */
-  readonly comment: string;
-  readonly key: readonly string[];
-  /** Secondary keys for sticky-var match scans alongside primary. */
-  readonly keysecondary: readonly string[];
-  /** Post-decorator-strip entry content. Used as inject_lore base and
-   *  surfaces verbatim into the position pt_* macro. */
-  readonly content: string;
-  readonly priority: number;
-  /** Risu's insertorder. Priority only ranks the token budget there. */
-  readonly order_value?: number;
-  readonly extensions: Readonly<Record<string, unknown>>;
-}
 
 interface WorldInfoMessageView {
   readonly role: 'system' | 'user' | 'assistant';
@@ -43,6 +24,7 @@ export interface WorldInfoCtx {
   readonly chatMetadata: Readonly<Record<string, unknown>>;
   /** Default scan window for predicate scans. Null scans all messages. */
   readonly defaultScanDepth?: number | null;
+  readonly maxRecursionPasses?: number;
 }
 
 const RISU_FALLBACK_SCAN_DEPTH = 4;
@@ -145,6 +127,22 @@ function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
   const { applied, stashed, dropped } = applyDecoratorsToEntry({ key: [], extensions: {} }, parsed);
   const reached = new Set([...applied, ...stashed, ...dropped.map((drop) => drop.decorator)]);
   return parsed.filter((record) => reached.has(record));
+}
+
+/** Entries written in the host keep every decorator in their text, including those an import turns into fields. */
+function withDeclaredActivation(entry: WorldInfoEntryView): ActivatableEntry {
+  const records = readDecorators(entry).map((record, lineIndex) => ({ ...record, isFallback: false, lineIndex }));
+  const { patch } = applyDecoratorsToEntry({ key: [], extensions: {} }, records);
+  const force = records.filter((record) => record.name === 'activate' || record.name === 'dont_activate').at(-1)?.name;
+  return {
+    ...entry,
+    ...(patch.scan_depth !== undefined ? { scan_depth: patch.scan_depth } : {}),
+    ...(patch.probability !== undefined ? { probability: patch.probability, use_probability: true } : {}),
+    ...(patch.match_whole_words !== undefined ? { match_whole_words: patch.match_whole_words } : {}),
+    ...(patch.prevent_recursion !== undefined ? { prevent_recursion: patch.prevent_recursion } : {}),
+    ...(patch.exclude_recursion !== undefined ? { exclude_recursion: patch.exclude_recursion } : {}),
+    ...(force ? { forced: force === 'activate' } : {}),
+  };
 }
 
 function readDeclaredDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
@@ -580,6 +578,7 @@ export function computeInjectAndPositionPlans(
   entries: readonly WorldInfoEntryView[],
   /** Disabled entry ids, not eligible as inject_lore targets. */
   disabledIds: ReadonlySet<string>,
+  isActive: (entry: WorldInfoEntryView) => boolean = () => true,
 ): {
   readonly mutated: readonly MutatedEntry[];
   readonly injectAt: readonly InjectAtPlan[];
@@ -628,12 +627,10 @@ export function computeInjectAndPositionPlans(
   // entry that's also an inject_lore target must surface mutated content.
   for (const c of classified) {
     if (c.plan === null) continue;
-    if (!c.plan.lore) continue;
+    if (!c.plan.lore || !isActive(c.entry)) continue;
 
-    // Find target by comment match.
-    const target = classified.find(
-      (t) => t.plan === null && t.entry.comment === c.plan!.location,
-    );
+    const targets = classified.filter((t) => t.plan === null && t.entry.comment === c.plan!.location);
+    const target = targets.length > 1 ? targets.find((t) => isActive(t.entry)) ?? targets[0] : targets[0];
     if (!target) continue;
 
     const current = targetContent.get(target.entry.id) ?? getStrippedContent(target.entry);
@@ -651,7 +648,7 @@ export function computeInjectAndPositionPlans(
   // Risu reverses its list after the inject_lore pass, so pt_* and inject_at run ascending.
   classified.reverse();
   for (const c of classified) {
-    if (c.posPt === null) continue;
+    if (c.posPt === null || !isActive(c.entry)) continue;
     const content = c.plan === null
       ? (targetContent.get(c.entry.id) ?? getStrippedContent(c.entry))
       : getStrippedContent(c.entry);
@@ -663,7 +660,7 @@ export function computeInjectAndPositionPlans(
   // inject_at plans, consumed post-assembly by registerInterceptor.
   for (const c of classified) {
     if (c.plan === null) continue;
-    if (c.plan.lore) continue;
+    if (c.plan.lore || !isActive(c.entry)) continue;
     injectAt.push({
       entryId: c.entry.id,
       loc: c.plan.location,
@@ -673,8 +670,7 @@ export function computeInjectAndPositionPlans(
     });
   }
 
-  // Single-pass disabled-voting: each entry contributes at most one disable
-  // vote regardless of how many decorator roles it carries.
+  // Inactive ones are disabled too, or the host could insert their text by its own matching.
   for (const c of classified) {
     const isInjector = c.plan !== null;
     const isSlotFiller = c.posPt !== null;
@@ -739,7 +735,13 @@ export function runWorldInfoInterceptor(
 
   // Pass 2: Tier 3 inject + position over Tier-2 survivors only.
   const disabledSet = new Set<string>(disabled);
-  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet);
+  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, createEntryActivity({
+    entries: () => ctx.entries.filter((entry) => !entry.disabled && !disabledSet.has(entry.id)).map(withDeclaredActivation),
+    forcedIds: new Set(forced),
+    maxRecursionPasses: ctx.maxRecursionPasses ?? 0,
+    scanWindow: (entry) => buildScanWindow(ctx.messages, entry.scan_depth ?? ctx.defaultScanDepth),
+    contentOf: getStrippedContent,
+  }));
   for (const id of t3.addDisabled) {
     if (!disabledSet.has(id)) {
       disabled.push(id);

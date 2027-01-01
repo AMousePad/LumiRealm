@@ -26369,6 +26369,84 @@ function mergeLlmText(content, text) {
   return parts;
 }
 
+// src/payload/lorebook-key-match.ts
+function regexOf(key, caseSensitive) {
+  const literal = /^\/([\s\S]*)\/([a-z]*)$/.exec(key);
+  try {
+    return literal ? new RegExp(literal[1], literal[2]) : new RegExp(key, caseSensitive ? "" : "i");
+  } catch {
+    return null;
+  }
+}
+function matchesAnyKey(texts, keys, entry) {
+  const wanted = keys.map((key) => key.trim()).filter((key) => key.length > 0);
+  if (entry.use_regex) {
+    const patterns = wanted.map((key) => regexOf(key, entry.case_sensitive === true));
+    return texts.some((text) => patterns.some((pattern) => {
+      if (!pattern)
+        return false;
+      pattern.lastIndex = 0;
+      return pattern.test(text);
+    }));
+  }
+  const fold = (text) => entry.case_sensitive ? text : text.toLocaleLowerCase();
+  return texts.some((raw) => {
+    const text = fold(raw).replace(COMMENT_MACROS, "");
+    if (entry.match_whole_words) {
+      const words = text.split(" ");
+      return wanted.some((key) => words.includes(fold(key)));
+    }
+    const packed = text.replace(/ /g, "");
+    return wanted.some((key) => packed.includes(fold(key).replace(/ /g, "")));
+  });
+}
+function secondaryKeysPass(texts, entry) {
+  if (!entry.selective || !entry.keysecondary.some((key) => key.trim()))
+    return true;
+  const hits = () => entry.keysecondary.filter((key) => matchesAnyKey(texts, [key], entry)).length;
+  switch (entry.selective_logic) {
+    case 1:
+      return hits() === 0;
+    case 3:
+      return hits() < entry.keysecondary.length;
+    default:
+      return matchesAnyKey(texts, entry.keysecondary, entry);
+  }
+}
+function createEntryActivity(input) {
+  const { forcedIds, maxRecursionPasses, scanWindow, contentOf, random = Math.random } = input;
+  let activeIds;
+  function evaluate() {
+    const entries = input.entries();
+    const active = new Set([...forcedIds, ...entries.filter((entry) => entry.forced === true).map((entry) => entry.id)]);
+    const pending = entries.filter((entry) => !active.has(entry.id) && entry.forced !== false && (entry.constant === true || entry.key.some((key) => key.trim())) && (!entry.use_probability || (entry.probability ?? 100) >= 100 || random() * 100 < entry.probability));
+    const recursiveText = entries.filter((entry) => active.has(entry.id) && !entry.prevent_recursion).map(contentOf);
+    for (let pass = 0;pass <= maxRecursionPasses; pass++) {
+      const found = pending.filter((entry) => {
+        if (active.has(entry.id))
+          return false;
+        if (entry.constant === true)
+          return true;
+        const texts = entry.exclude_recursion || maxRecursionPasses === 0 ? scanWindow(entry) : [...scanWindow(entry), ...recursiveText];
+        return matchesAnyKey(texts, entry.key, entry) && secondaryKeysPass(texts, entry);
+      });
+      if (found.length === 0)
+        break;
+      for (const entry of found) {
+        active.add(entry.id);
+        if (!entry.prevent_recursion)
+          recursiveText.push(contentOf(entry));
+      }
+    }
+    return active;
+  }
+  return (entry) => (activeIds ??= evaluate()).has(entry.id);
+}
+var COMMENT_MACROS;
+var init_lorebook_key_match = __esm(() => {
+  COMMENT_MACROS = /\{\{\/\/(.+?)\}\}|\{\{comment:(.+?)\}\}/g;
+});
+
 // src/payload/lorebook-decorator-runtime.ts
 function readDecorators(entry) {
   const records = readDeclaredDecorators(entry);
@@ -26378,6 +26456,20 @@ function readDecorators(entry) {
   const { applied, stashed, dropped } = applyDecoratorsToEntry({ key: [], extensions: {} }, parsed);
   const reached = new Set([...applied, ...stashed, ...dropped.map((drop) => drop.decorator)]);
   return parsed.filter((record) => reached.has(record));
+}
+function withDeclaredActivation(entry) {
+  const records = readDecorators(entry).map((record, lineIndex) => ({ ...record, isFallback: false, lineIndex }));
+  const { patch } = applyDecoratorsToEntry({ key: [], extensions: {} }, records);
+  const force = records.filter((record) => record.name === "activate" || record.name === "dont_activate").at(-1)?.name;
+  return {
+    ...entry,
+    ...patch.scan_depth !== undefined ? { scan_depth: patch.scan_depth } : {},
+    ...patch.probability !== undefined ? { probability: patch.probability, use_probability: true } : {},
+    ...patch.match_whole_words !== undefined ? { match_whole_words: patch.match_whole_words } : {},
+    ...patch.prevent_recursion !== undefined ? { prevent_recursion: patch.prevent_recursion } : {},
+    ...patch.exclude_recursion !== undefined ? { exclude_recursion: patch.exclude_recursion } : {},
+    ...force ? { forced: force === "activate" } : {}
+  };
 }
 function readDeclaredDecorators(entry) {
   const raw = entry.extensions["_risu_decorators"];
@@ -26716,7 +26808,7 @@ function readPositionPtName(decorators) {
   }
   return null;
 }
-function computeInjectAndPositionPlans(entries, disabledIds) {
+function computeInjectAndPositionPlans(entries, disabledIds, isActive = () => true) {
   const mutated = [];
   const injectAt = [];
   const positionPtByName = new Map;
@@ -26742,9 +26834,10 @@ function computeInjectAndPositionPlans(entries, disabledIds) {
   for (const c of classified) {
     if (c.plan === null)
       continue;
-    if (!c.plan.lore)
+    if (!c.plan.lore || !isActive(c.entry))
       continue;
-    const target = classified.find((t) => t.plan === null && t.entry.comment === c.plan.location);
+    const targets = classified.filter((t) => t.plan === null && t.entry.comment === c.plan.location);
+    const target = targets.length > 1 ? targets.find((t) => isActive(t.entry)) ?? targets[0] : targets[0];
     if (!target)
       continue;
     const current = targetContent.get(target.entry.id) ?? getStrippedContent(target.entry);
@@ -26753,7 +26846,7 @@ function computeInjectAndPositionPlans(entries, disabledIds) {
   }
   classified.reverse();
   for (const c of classified) {
-    if (c.posPt === null)
+    if (c.posPt === null || !isActive(c.entry))
       continue;
     const content = c.plan === null ? targetContent.get(c.entry.id) ?? getStrippedContent(c.entry) : getStrippedContent(c.entry);
     const list = positionPtByName.get(c.posPt) ?? [];
@@ -26763,7 +26856,7 @@ function computeInjectAndPositionPlans(entries, disabledIds) {
   for (const c of classified) {
     if (c.plan === null)
       continue;
-    if (c.plan.lore)
+    if (c.plan.lore || !isActive(c.entry))
       continue;
     injectAt.push({
       entryId: c.entry.id,
@@ -26828,7 +26921,13 @@ function runWorldInfoInterceptor(ctx, verbose) {
       stickyWrites.push(...writes);
   }
   const disabledSet = new Set(disabled);
-  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet);
+  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, createEntryActivity({
+    entries: () => ctx.entries.filter((entry) => !entry.disabled && !disabledSet.has(entry.id)).map(withDeclaredActivation),
+    forcedIds: new Set(forced),
+    maxRecursionPasses: ctx.maxRecursionPasses ?? 0,
+    scanWindow: (entry) => buildScanWindow(ctx.messages, entry.scan_depth ?? ctx.defaultScanDepth),
+    contentOf: getStrippedContent
+  }));
   for (const id of t3.addDisabled) {
     if (!disabledSet.has(id)) {
       disabled.push(id);
@@ -26924,6 +27023,7 @@ ${plan.content}` });
 var RISU_FALLBACK_SCAN_DEPTH = 4, TIER2_PRE_ACTIVATION_GATES, INJECT_DECORATOR_NAMES, RISU_SLOT_TOKENS;
 var init_lorebook_decorator_runtime = __esm(() => {
   init_lorebook_decorators();
+  init_lorebook_key_match();
   TIER2_PRE_ACTIVATION_GATES = new Set([
     "is_greeting",
     "activate_only_after",
@@ -27900,6 +28000,15 @@ function registerWorldInfoInterceptor(deps) {
         content: typeof e.content === "string" ? e.content : "",
         priority: typeof e.priority === "number" ? e.priority : 0,
         order_value: e.order_value,
+        selective: e.selective,
+        selective_logic: e.selective_logic,
+        use_regex: e.use_regex,
+        case_sensitive: e.case_sensitive,
+        match_whole_words: e.match_whole_words,
+        probability: e.probability,
+        use_probability: e.use_probability,
+        prevent_recursion: e.prevent_recursion,
+        exclude_recursion: e.exclude_recursion,
         extensions: e.extensions
       })),
       messages: ctx.messages.map((m) => ({
@@ -27911,7 +28020,8 @@ function registerWorldInfoInterceptor(deps) {
       })),
       chatTurn: ctx.chatTurn,
       chatMetadata: ctx.chatMetadata,
-      defaultScanDepth: ctx.activationSettings.globalScanDepth
+      defaultScanDepth: ctx.activationSettings.globalScanDepth,
+      maxRecursionPasses: activationOverrides?.disableRecursion ? 0 : ctx.activationSettings.maxRecursionPasses
     }, verboseFn);
     const outcomeContentById = new Map(outcome.mutated.map((mutation) => [mutation.entryId, mutation.content]));
     const selectionMutations = new Map;
