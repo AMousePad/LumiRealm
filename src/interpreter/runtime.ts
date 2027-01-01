@@ -38,7 +38,7 @@ import {
   splitString,
 } from './runtime/strings-regex.js';
 import { toStr } from '../util/coerce.js';
-import { encodeFullChatParts, luaMessageData, luaMessageEdit, luaMessageFields } from '../util/lua-message-data.js';
+import { encodeFullChatParts, longestIncreasingPositions, luaMessageData, luaMessageEdit, luaMessageFields, luaMessageRow } from '../util/lua-message-data.js';
 import { makeSafeLogger } from '../util/safe-log.js';
 import { samplersToWire } from '../util/samplers-wire.js';
 import { risuRoleToLumi, lumiRoleToRisu } from '../util/role-coerce.js';
@@ -495,41 +495,66 @@ export async function makeRisuTriggerRuntime(
     const parsed = JSON.parse(value as string);
 
     const previous = [...messagesCache];
-    const desired = parsed.map((raw: { role?: unknown; data?: unknown }) => {
-      return {
-        role: risuRoleToLumi(toStr(raw.role)),
-        ...luaMessageFields(raw.data),
-      };
+    const desired: Pick<HostMessage, 'role' | 'content' | 'luaData'>[] = parsed.map((raw: { role?: unknown; data?: unknown }) => ({
+      role: risuRoleToLumi(toStr(raw.role)),
+      ...luaMessageFields(raw.data ?? ''),
+    }));
+    const indexById = new Map<unknown, number>();
+    previous.forEach((message, index) => { if (message.id) indexById.set(message.id, index); });
+    const matches: (number | undefined)[] = parsed.map(({ chatId }: { chatId?: unknown }) => {
+      const index = indexById.get(chatId);
+      indexById.delete(chatId);
+      return index;
     });
-    const overlap = Math.min(previous.length, desired.length);
-    const roleChange = previous.findIndex(
-      (entry, index) => index < overlap && entry.role !== desired[index]!.role,
-    );
-    const stablePrefixLength = roleChange >= 0 ? roleChange : overlap;
+    // The host cannot reorder rows, so a matched row that moved is deleted and sent again.
+    const inPlace = longestIncreasingPositions(matches);
+    const claimed = new Set(matches);
     const edits: Array<{ previous: HostMessage; next: HostMessage }> = [];
-    const deletes = previous.slice(roleChange >= 0 ? roleChange : overlap);
-    const sends: HostMessage[] = [];
+    const deletes: HostMessage[] = [];
     const next: HostMessage[] = [];
+    const added = new Set<HostMessage>();
 
-    for (let i = 0; i < stablePrefixLength; i++) {
-      const oldEntry = previous[i]!;
-      const wanted = desired[i]!;
-      if (luaMessageData(oldEntry) === luaMessageData(wanted) && (oldEntry.createdAt ?? 0) === 0) {
+    function keep(oldEntry: HostMessage, wanted: typeof desired[number], createdAt: number | undefined): void {
+      if (luaMessageData(oldEntry) === luaMessageData(wanted) && oldEntry.role === wanted.role && (oldEntry.createdAt ?? 0) === (createdAt ?? 0)) {
         next.push(oldEntry);
-        continue;
+        return;
       }
-      const replacement: HostMessage = { ...oldEntry, ...wanted, createdAt: 0 };
+      const replacement: HostMessage = { ...oldEntry, ...wanted, ...(createdAt !== undefined ? { createdAt } : {}) };
       inheritPendingSend(oldEntry, replacement);
       edits.push({ previous: oldEntry, next: replacement });
       next.push(replacement);
     }
+    function add(wanted: typeof desired[number], createdAt?: number): void {
+      const entry: HostMessage = { id: '', ...wanted, ...(createdAt !== undefined ? { createdAt } : {}) };
+      added.add(entry);
+      next.push(entry);
+    }
 
-    const desiredTailStart = roleChange >= 0 ? roleChange : overlap;
-    for (let i = desiredTailStart; i < desired.length; i++) {
-      const wanted = desired[i]!;
-      const added: HostMessage = { id: '', ...wanted };
-      sends.push(added);
-      next.push(added);
+    let desiredStart = 0, previousStart = 0;
+    for (const position of [...inPlace, desired.length]) {
+      const previousEnd = position < desired.length ? matches[position]! : previous.length;
+      // Rows without a known chatId reuse the host rows at their place until the roles diverge.
+      const unclaimed = previous.slice(previousStart, previousEnd).filter((_, offset) => !claimed.has(previousStart + offset));
+      let reused = 0, reusing = true;
+      for (let i = desiredStart; i < position; i++) {
+        const match = matches[i];
+        if (match !== undefined) { add(desired[i]!, previous[match]!.createdAt); continue; }
+        const candidate = unclaimed[reused];
+        reusing &&= candidate?.role === desired[i]!.role;
+        if (reusing) { keep(candidate!, desired[i]!, 0); reused++; } else add(desired[i]!);
+      }
+      deletes.push(...unclaimed.slice(reused));
+      if (position === desired.length) break;
+      keep(previous[previousEnd]!, desired[position]!, previous[previousEnd]!.createdAt);
+      desiredStart = position + 1;
+      previousStart = previousEnd + 1;
+    }
+    const kept = new Set(inPlace);
+    matches.forEach((match, i) => { if (match !== undefined && !kept.has(i)) deletes.push(previous[match]!); });
+    const sends: { entry: HostMessage; before: HostMessage | undefined }[] = [];
+    for (let i = next.length - 1, before: HostMessage | undefined; i >= 0; i--) {
+      if (added.has(next[i]!)) sends.unshift({ entry: next[i]!, before });
+      else before = next[i];
     }
     messagesCache.splice(0, messagesCache.length, ...next);
 
@@ -537,9 +562,9 @@ export async function makeRisuTriggerRuntime(
       const completion = enqueueChatMutation('setFullChat', async () => {
         for (const edit of edits) await persistChatEdit(edit.previous, edit.next);
         for (const entry of deletes) await persistChatDelete(entry);
-        for (const entry of sends) await persistChatSend(entry);
+        for (const { entry, before } of sends) await persistChatSend(entry, before);
       });
-      for (const entry of sends) trackPendingSend(entry, completion);
+      for (const { entry } of sends) trackPendingSend(entry, completion);
     }
     _logSetFullChat.info(
       `reconciled old=${previous.length} new=${next.length} edits=${edits.length} ` +
@@ -939,7 +964,7 @@ export async function makeRisuTriggerRuntime(
         const m = readMessages().at(Number(index));
         // Risu chat.message[i].role is 'user' | 'char' (scriptings.ts:154-165,182).
         // Cards branch on `msg.role == "char"`; surface Lumi roles in Risu shape.
-        return m ? JSON.stringify({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }) : JSON.stringify(null);
+        return JSON.stringify(m ? luaMessageRow(m) : null);
       },
       setChat: (_id: unknown, index: unknown, value: unknown) => {
         const n = Math.trunc(Number(index)) || 0;
@@ -1056,10 +1081,10 @@ export async function makeRisuTriggerRuntime(
       },
       getChatData: (_id: unknown, index: number) => { const message = readMessages().at(index); return message ? luaMessageData(message) ?? '' : ''; },
       getChatRole: (_id: unknown, index: number) => { const message = readMessages().at(index); return message ? lumiRoleToRisu(message.role) : ''; },
-      getRecentChatsMain: (_id: unknown, count: number) => JSON.stringify(readMessages().slice(Math.max(0, messagesCache.length - Math.max(0, Math.floor(count || 0)))).map(m => ({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }))),
+      getRecentChatsMain: (_id: unknown, count: number) => JSON.stringify(readMessages().slice(Math.max(0, messagesCache.length - Math.max(0, Math.floor(count || 0)))).map(luaMessageRow)),
       getChatLength: (_id: unknown) => readMessages().length,
-      getFullChatMain: (_id: unknown) => JSON.stringify(readMessages().map((m) => ({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }))),
-      getFullChatPartsMain: (_id: unknown) => encodeFullChatParts(readMessages().map((m) => ({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }))),
+      getFullChatMain: (_id: unknown) => JSON.stringify(readMessages().map(luaMessageRow)),
+      getFullChatPartsMain: (_id: unknown) => encodeFullChatParts(readMessages().map(luaMessageRow)),
       setFullChatMain: (_id: unknown, value: unknown) => { reconcileFullChat(value); },
       sleep: (_id: unknown, ms: number) => new Promise<boolean>(resolve => setTimeout(() => resolve(true), ms)),
       cbs: luaCbs,

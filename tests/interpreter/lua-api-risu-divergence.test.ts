@@ -25,15 +25,15 @@ describe('Lua API Risu divergences', () => {
   test('getChat includes the original message timestamp', async () => {
     const fixture = await captureLuaRuntime();
     expect(JSON.parse(String(await fixture.call('getChatMain', 0)))).toEqual({
-      role: 'user', data: 'Hello', time: 1700000000000,
+      role: 'user', data: 'Hello', time: 1700000000000, chatId: 'user',
     });
   });
 
   test('getFullChat includes timestamps for every message', async () => {
     const fixture = await captureLuaRuntime();
     expect(JSON.parse(String(await fixture.call('getFullChatMain')))).toEqual([
-      { role: 'user', data: 'Hello', time: 1700000000000 },
-      { role: 'char', data: 'Welcome', time: 1700000005000 },
+      { role: 'user', data: 'Hello', time: 1700000000000, chatId: 'user' },
+      { role: 'char', data: 'Welcome', time: 1700000005000, chatId: 'reply' },
     ]);
   });
 

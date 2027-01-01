@@ -670,6 +670,20 @@ function toStr(v) {
   }
 }
 
+// src/util/role-coerce.ts
+function lumiRoleToRisu(r) {
+  return r === "user" ? "user" : "char";
+}
+function normalizeRoleToLumi(r) {
+  if (r === "user" || r === "assistant" || r === "system")
+    return r;
+  if (r === "char" || r === "bot")
+    return "assistant";
+  if (r === "sys")
+    return "system";
+  return null;
+}
+
 // src/util/lua-message-data.ts
 function luaOwnMetadata(options) {
   if (options?.createdAt === undefined && !options?.luaData)
@@ -15080,20 +15094,6 @@ var init_vars = __esm(() => {
 
 // src/interpreter/current-trigger-id.ts
 var currentTriggerId = null, getCurrentTriggerId = () => currentTriggerId;
-
-// src/util/role-coerce.ts
-function lumiRoleToRisu(r) {
-  return r === "user" ? "user" : "char";
-}
-function normalizeRoleToLumi(r) {
-  if (r === "user" || r === "assistant" || r === "system")
-    return r;
-  if (r === "char" || r === "bot")
-    return "assistant";
-  if (r === "sys")
-    return "system";
-  return null;
-}
 
 // spindle.json
 var spindle_default;

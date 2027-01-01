@@ -22,7 +22,7 @@ const wrapperStart = source.indexOf('return `', source.indexOf('function luaCode
 assert.equal((await Bun.file('src/interpreter/lua-wrapper.lua').text()).replace(/\r\n/g, '\n').trimEnd(), source.slice(wrapperStart, source.indexOf('${code}', wrapperStart)).replace(/\r\n/g, '\n').trimEnd());
 
 export function oracle(parse?: (text: string, options: unknown) => string) {
-  const chat: any = { message: [{ role: 'user', data: 'Hello', time: 1700000000000 }, { role: 'char', data: 'Welcome', time: 1700000005000 }], scriptstate: { $x: '2' } };
+  const chat: any = { message: [{ role: 'user', data: 'Hello', time: 1700000000000, chatId: 'user' }, { role: 'char', data: 'Welcome', time: 1700000005000, chatId: 'reply' }], scriptstate: { $x: '2' } };
   const char: any = { type: 'character', name: 'Character', desc: 'Description', firstMessage: 'Greeting', alternateGreetings: ['Alt 0', 'Alt 1'], chatPage: 0, chats: [chat], triggerscript: [] };
   const db = { characters: [char] }; const errors: string[] = [];
   const env: any = {
@@ -51,6 +51,24 @@ if (import.meta.main) {
     `function onStart(id) stopChat(id) end`,
     `function onStart(id) local ok=pcall(getState,id,'x');return ok end`,
     `function onStart(id) return getCharacterFirstMessage(id)..'|'..getCharacterFirstMessage(id,-1)..'|'..getCharacterFirstMessage(id,0)..'|'..getCharacterFirstMessage(id,1)..'|'..getCharacterFirstMessage(id,2)..'|'..getCharacterFirstMessage(id,0.5) end`,
+    ...[
+      `setFullChat(id,getFullChat(id))`,
+      `local r=getFullChat(id);r[1].data='changed';r[1].time=5;setFullChat(id,r)`,
+      `local r=getFullChat(id);table.insert(r,2,{role='user',data='mid'});setFullChat(id,r)`,
+      `local r=getFullChat(id);table.remove(r,1);setFullChat(id,r)`,
+      `local r=getFullChat(id);setFullChat(id,{r[1],r[1],r[2]})`,
+      `local r=getFullChat(id);r[2].role='system';r[1].data=nil;setFullChat(id,r)`,
+      `setFullChat(id,{});`,
+      `addChat(id,'user','tail');local r=getFullChat(id);r[3].data='tail2';setFullChat(id,r)`,
+    ].map(body => `function onStart(id) ${body}; local fields='';for _,m in ipairs(getFullChat(id)) do fields=fields..m.role..tostring(m.data)..tostring(m.time)..tostring(m.chatId)..';' end return fields..getFullChatMain(id)..getRecentChatsMain(id,2)..getChatMain(id,0) end`),
+    // The host stores a moved row under a new id and reuses rows for unknown ids, so only content, role and time are comparable.
+    ...[
+      `local r=getFullChat(id);r[2].chatId='unknown';setFullChat(id,r)`,
+      `setFullChat(id,{{role='char',data='Hello'},{role='user',data='Welcome'}})`,
+      `setFullChatMain(id,'[{"role":"user","data":null},{"role":"char","data":false},{"role":"char","data":"x","chatId":"reply"}]')`,
+      `local r=getFullChat(id);setFullChat(id,{r[2],r[1]})`,
+      `local r=getFullChat(id);setFullChat(id,{{role='user',data='new'},r[2],r[1],{role='char',data='end'}})`,
+    ].map(body => `function onStart(id) ${body};local out='';for _,m in ipairs(getFullChat(id)) do out=out..m.role..tostring(m.data)..tostring(m.time)..';' end return out end`),
     `function onStart(id) cutChat(id,0,1);return getCharacterLastMessage(id) end`,
   ];
   let count = 0;
@@ -62,7 +80,9 @@ if (import.meta.main) {
         binding:'start', characterId:'test-character', templateContext:basicTriggerContext,
       });
       const actual=await rt.runLua(code);await rt.flush();
-      assert.deepEqual({res:actual,stopSending:rt.stopSending},{res:expected.res,stopSending:expected.stopSending},code);
+      // Risu never gives an added row an id, the host does once it is stored.
+      const visible=typeof actual==='string'?actual.replace(/,"chatId":"sent-\d+"/g,'').replace(/sent-\d+;/g,'nil;'):actual;
+      assert.deepEqual({res:visible,stopSending:rt.stopSending},{res:expected.res,stopSending:expected.stopSending},code);
       count++;
     }
     r.close();

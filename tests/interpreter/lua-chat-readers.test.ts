@@ -12,8 +12,8 @@ const messages: HostMessage[] = [
   { id: 'answer', role: 'assistant', content: 'Welcome' },
 ];
 const expectedChat = [
-  { role: 'user', data: 'Hello', time: 1700000000000 },
-  { role: 'char', data: 'Welcome', time: 0 },
+  { role: 'user', data: 'Hello', time: 1700000000000, chatId: 'user' },
+  { role: 'char', data: 'Welcome', time: 0, chatId: 'answer' },
 ];
 
 async function run(body: string, messagesRaw = messages) {

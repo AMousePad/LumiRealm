@@ -52,13 +52,13 @@ describe('Lua editDisplay permissions', () => {
   for (const [name, expression] of mutations) {
     test(`${name} cannot change cached or persisted display history`, async () => {
       const result = await run('editDisplay', `${expression}; return json.encode(getFullChat(id))`);
-      expect(JSON.parse(result.output)).toEqual([{ role: 'user', data: 'Original', time: 0 }]);
+      expect(JSON.parse(result.output)).toEqual([{ role: 'user', data: 'Original', time: 0, chatId: 'message' }]);
       expect(result.calls).toEqual([]);
     });
 
     test(`${name} remains available in editOutput`, async () => {
       const result = await run('editOutput', `${expression}; return json.encode(getFullChat(id))`);
-      expect(JSON.parse(result.output)).not.toEqual([{ role: 'user', data: 'Original', time: 0 }]);
+      expect(JSON.parse(result.output)).not.toEqual([{ role: 'user', data: 'Original', time: 0, chatId: 'message' }]);
       expect(result.calls.length).toBeGreaterThan(0);
     });
   }

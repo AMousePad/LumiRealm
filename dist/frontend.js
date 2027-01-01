@@ -15436,15 +15436,40 @@ function luaMessageFields(value) {
   const content = toStr(value);
   return { content, luaData: typeof value === "string" ? undefined : { value, text: textStamp(content) } };
 }
+function luaMessageRow(message) {
+  return { role: lumiRoleToRisu(message.role), data: luaMessageData(message), time: message.createdAt ?? 0, ...message.id ? { chatId: message.id } : {} };
+}
+function longestIncreasingPositions(values) {
+  const tails = [];
+  const before = new Array(values.length);
+  values.forEach((value, position) => {
+    if (value === undefined)
+      return;
+    let low = 0, high = tails.length;
+    while (low < high) {
+      const middle = low + high >> 1;
+      if (values[tails[middle]] < value)
+        low = middle + 1;
+      else
+        high = middle;
+    }
+    before[position] = tails[low - 1];
+    tails[low] = position;
+  });
+  const out = [];
+  for (let position = tails.at(-1);position !== undefined; position = before[position])
+    out.unshift(position);
+  return out;
+}
 var LUA_UNSAFE_STRING = /[\0\p{Cs}]/u;
 var utf8 = new TextEncoder;
 function encodeFullChatParts(rows) {
   const bodies = [];
-  const head = rows.map(({ role, data, time }) => {
+  const head = rows.map(({ data, ...row }) => {
     if (typeof data !== "string" || LUA_UNSAFE_STRING.test(data))
-      return { role, data, time };
+      return { ...row, data };
     bodies.push(data);
-    return { role, time, len: utf8.encode(data).length };
+    return { ...row, len: utf8.encode(data).length };
   });
   return `${JSON.stringify(head)}
 ${bodies.join("")}`;
@@ -19555,37 +19580,78 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
   function reconcileFullChat(value) {
     const parsed = JSON.parse(value);
     const previous = [...messagesCache];
-    const desired = parsed.map((raw) => {
-      return {
-        role: risuRoleToLumi(toStr(raw.role)),
-        ...luaMessageFields(raw.data)
-      };
+    const desired = parsed.map((raw) => ({
+      role: risuRoleToLumi(toStr(raw.role)),
+      ...luaMessageFields(raw.data ?? "")
+    }));
+    const indexById = new Map;
+    previous.forEach((message, index) => {
+      if (message.id)
+        indexById.set(message.id, index);
     });
-    const overlap = Math.min(previous.length, desired.length);
-    const roleChange = previous.findIndex((entry, index) => index < overlap && entry.role !== desired[index].role);
-    const stablePrefixLength = roleChange >= 0 ? roleChange : overlap;
+    const matches = parsed.map(({ chatId }) => {
+      const index = indexById.get(chatId);
+      indexById.delete(chatId);
+      return index;
+    });
+    const inPlace = longestIncreasingPositions(matches);
+    const claimed = new Set(matches);
     const edits = [];
-    const deletes = previous.slice(roleChange >= 0 ? roleChange : overlap);
-    const sends = [];
+    const deletes = [];
     const next = [];
-    for (let i = 0;i < stablePrefixLength; i++) {
-      const oldEntry = previous[i];
-      const wanted = desired[i];
-      if (luaMessageData(oldEntry) === luaMessageData(wanted) && (oldEntry.createdAt ?? 0) === 0) {
+    const added = new Set;
+    function keep(oldEntry, wanted, createdAt) {
+      if (luaMessageData(oldEntry) === luaMessageData(wanted) && oldEntry.role === wanted.role && (oldEntry.createdAt ?? 0) === (createdAt ?? 0)) {
         next.push(oldEntry);
-        continue;
+        return;
       }
-      const replacement = { ...oldEntry, ...wanted, createdAt: 0 };
+      const replacement = { ...oldEntry, ...wanted, ...createdAt !== undefined ? { createdAt } : {} };
       inheritPendingSend(oldEntry, replacement);
       edits.push({ previous: oldEntry, next: replacement });
       next.push(replacement);
     }
-    const desiredTailStart = roleChange >= 0 ? roleChange : overlap;
-    for (let i = desiredTailStart;i < desired.length; i++) {
-      const wanted = desired[i];
-      const added = { id: "", ...wanted };
-      sends.push(added);
-      next.push(added);
+    function add(wanted, createdAt) {
+      const entry = { id: "", ...wanted, ...createdAt !== undefined ? { createdAt } : {} };
+      added.add(entry);
+      next.push(entry);
+    }
+    let desiredStart = 0, previousStart = 0;
+    for (const position of [...inPlace, desired.length]) {
+      const previousEnd = position < desired.length ? matches[position] : previous.length;
+      const unclaimed = previous.slice(previousStart, previousEnd).filter((_, offset) => !claimed.has(previousStart + offset));
+      let reused = 0, reusing = true;
+      for (let i = desiredStart;i < position; i++) {
+        const match = matches[i];
+        if (match !== undefined) {
+          add(desired[i], previous[match].createdAt);
+          continue;
+        }
+        const candidate = unclaimed[reused];
+        reusing &&= candidate?.role === desired[i].role;
+        if (reusing) {
+          keep(candidate, desired[i], 0);
+          reused++;
+        } else
+          add(desired[i]);
+      }
+      deletes.push(...unclaimed.slice(reused));
+      if (position === desired.length)
+        break;
+      keep(previous[previousEnd], desired[position], previous[previousEnd].createdAt);
+      desiredStart = position + 1;
+      previousStart = previousEnd + 1;
+    }
+    const kept = new Set(inPlace);
+    matches.forEach((match, i) => {
+      if (match !== undefined && !kept.has(i))
+        deletes.push(previous[match]);
+    });
+    const sends = [];
+    for (let i = next.length - 1, before;i >= 0; i--) {
+      if (added.has(next[i]))
+        sends.unshift({ entry: next[i], before });
+      else
+        before = next[i];
     }
     messagesCache.splice(0, messagesCache.length, ...next);
     if (edits.length > 0 || deletes.length > 0 || sends.length > 0) {
@@ -19594,10 +19660,10 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
           await persistChatEdit(edit.previous, edit.next);
         for (const entry of deletes)
           await persistChatDelete(entry);
-        for (const entry of sends)
-          await persistChatSend(entry);
+        for (const { entry, before } of sends)
+          await persistChatSend(entry, before);
       });
-      for (const entry of sends)
+      for (const { entry } of sends)
         trackPendingSend(entry, completion);
     }
     _logSetFullChat.info(`reconciled old=${previous.length} new=${next.length} edits=${edits.length} ` + `deletes=${deletes.length} sends=${sends.length} chatId=${portalChatId ?? "<none>"}`);
@@ -20015,7 +20081,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
       },
       getChatMain: (_id, index) => {
         const m = readMessages().at(Number(index));
-        return m ? JSON.stringify({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }) : JSON.stringify(null);
+        return JSON.stringify(m ? luaMessageRow(m) : null);
       },
       setChat: (_id, index, value) => {
         const n = Math.trunc(Number(index)) || 0;
@@ -20106,10 +20172,10 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
         const message = readMessages().at(index);
         return message ? lumiRoleToRisu(message.role) : "";
       },
-      getRecentChatsMain: (_id, count) => JSON.stringify(readMessages().slice(Math.max(0, messagesCache.length - Math.max(0, Math.floor(count || 0)))).map((m) => ({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }))),
+      getRecentChatsMain: (_id, count) => JSON.stringify(readMessages().slice(Math.max(0, messagesCache.length - Math.max(0, Math.floor(count || 0)))).map(luaMessageRow)),
       getChatLength: (_id) => readMessages().length,
-      getFullChatMain: (_id) => JSON.stringify(readMessages().map((m) => ({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }))),
-      getFullChatPartsMain: (_id) => encodeFullChatParts(readMessages().map((m) => ({ role: lumiRoleToRisu(m.role), data: luaMessageData(m), time: m.createdAt ?? 0 }))),
+      getFullChatMain: (_id) => JSON.stringify(readMessages().map(luaMessageRow)),
+      getFullChatPartsMain: (_id) => encodeFullChatParts(readMessages().map(luaMessageRow)),
       setFullChatMain: (_id, value) => {
         reconcileFullChat(value);
       },

@@ -59,10 +59,10 @@ describe('Risu runScripted chat timestamps', () => {
       end`, { entry: 'probe', args: ['key'] });
       await runtime.flush();
       const all = [
-        { role: 'user', data: 'Hello', time: 1700000000000 },
-        { role: 'char', data: 'Reply', time: 1700000001000 },
-        { role: 'user', data: 'Zero', time: 0 },
-        { role: 'user', data: 'Missing', time: 0 },
+        { role: 'user', data: 'Hello', time: 1700000000000, chatId: 'user' },
+        { role: 'char', data: 'Reply', time: 1700000001000, chatId: 'answer' },
+        { role: 'user', data: 'Zero', time: 0, chatId: 'zero' },
+        { role: 'user', data: 'Missing', time: 0, chatId: 'missing' },
         { role: 'char', data: 'New', time: 0 },
       ];
       expect(JSON.parse(output as string)).toEqual({ first: all[0], last: all[3], all, recent: all.slice(-2) });

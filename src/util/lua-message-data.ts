@@ -1,6 +1,7 @@
 import type { HostMessage } from '../interpreter/host.js';
 import { toStr } from './coerce.js';
 import { fnv1a } from './fnv1a.js';
+import { lumiRoleToRisu } from './role-coerce.js';
 
 type LuaMessageData = NonNullable<HostMessage['luaData']>;
 type LuaMessageOptions = { createdAt?: number; luaData?: LuaMessageData };
@@ -16,17 +17,43 @@ export function luaMessageFields(value: unknown): Pick<HostMessage, 'content' | 
   return { content, luaData: typeof value === 'string' ? undefined : { value, text: textStamp(content) } };
 }
 
+export interface LuaMessageRow { readonly role: string; readonly data: unknown; readonly time: number; readonly chatId?: string }
+
+// A row a script added has no id until the host stores it, like Risu's.
+export function luaMessageRow(message: HostMessage): LuaMessageRow {
+  return { role: lumiRoleToRisu(message.role), data: luaMessageData(message), time: message.createdAt ?? 0, ...(message.id ? { chatId: message.id } : {}) };
+}
+
+/** Positions of the longest strictly increasing run of values, skipping undefined ones. */
+export function longestIncreasingPositions(values: readonly (number | undefined)[]): number[] {
+  const tails: number[] = [];
+  const before = new Array<number | undefined>(values.length);
+  values.forEach((value, position) => {
+    if (value === undefined) return;
+    let low = 0, high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (values[tails[middle]!]! < value) low = middle + 1; else high = middle;
+    }
+    before[position] = tails[low - 1];
+    tails[low] = position;
+  });
+  const out: number[] = [];
+  for (let position = tails.at(-1); position !== undefined; position = before[position]) out.unshift(position);
+  return out;
+}
+
 const LUA_UNSAFE_STRING = /[\0\p{Cs}]/u;
 const utf8 = new TextEncoder();
 
 // Rows as JSON, a newline, then string bodies back to back, so Lua can slice bodies instead of JSON-decoding them.
 // NUL and lone surrogates stay in the JSON because a pushed Lua string cannot carry them unchanged.
-export function encodeFullChatParts(rows: readonly { readonly role: string; readonly data: unknown; readonly time: number }[]): string {
+export function encodeFullChatParts(rows: readonly LuaMessageRow[]): string {
   const bodies: string[] = [];
-  const head = rows.map(({ role, data, time }) => {
-    if (typeof data !== 'string' || LUA_UNSAFE_STRING.test(data)) return { role, data, time };
+  const head = rows.map(({ data, ...row }) => {
+    if (typeof data !== 'string' || LUA_UNSAFE_STRING.test(data)) return { ...row, data };
     bodies.push(data);
-    return { role, time, len: utf8.encode(data).length };
+    return { ...row, len: utf8.encode(data).length };
   });
   return `${JSON.stringify(head)}\n${bodies.join('')}`;
 }

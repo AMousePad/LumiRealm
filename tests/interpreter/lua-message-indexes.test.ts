@@ -9,8 +9,8 @@ import { execute, clearLuaEngines } from '../helpers/lua-bridge.js';
 afterEach(clearLuaEngines);
 
 const initial = [
-  { role: 'user', data: 'A', time: 0 }, { role: 'char', data: 'B', time: 0 },
-  { role: 'user', data: 'C', time: 0 }, { role: 'char', data: 'D', time: 0 },
+  { role: 'user', data: 'A', time: 0, chatId: 'row-0' }, { role: 'char', data: 'B', time: 0, chatId: 'row-1' },
+  { role: 'user', data: 'C', time: 0, chatId: 'row-2' }, { role: 'char', data: 'D', time: 0, chatId: 'row-3' },
 ];
 
 async function run(body: string, staged: boolean) {
@@ -59,7 +59,7 @@ async function run(body: string, staged: boolean) {
   if (staged) { expect(calls).toEqual([]); await commitInvocation(state); }
   expect(rows[0]).toEqual(greeting);
   return { output, persisted: rows.slice(1).map(row => ({
-    role: row.role === 'user' ? 'user' : 'char', data: row.content, time: 0,
+    role: row.role === 'user' ? 'user' : 'char', data: row.content, time: 0, chatId: row.id,
   })), calls };
 }
 

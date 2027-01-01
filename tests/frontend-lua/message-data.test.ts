@@ -32,11 +32,10 @@ test('copied trigger adoption persists scalar data and same-text string writes c
   expect(f.dto.messages[1]?.content).toBe('42');
 });
 
-test.each(['{"role":"user"}', '{"role":"user","data":null}', '{"role":"user","data":false}'])('full replacement preserves missing/null/scalar data: %s', async row => {
+test.each(['{"role":"user"}', '{"role":"user","data":null}', '{"role":"user","data":false}'])('full replacement turns missing data into text and keeps scalars: %s', async row => {
   const f = frontendRuntime();
   const json = `[${row}]`;
-  const expected = row.includes('false') ? '[{"role":"user","data":false,"time":0}]'
-    : row.includes('null') ? '[{"role":"user","data":null,"time":0}]' : '[{"role":"user","time":0}]';
+  const expected = `[{"role":"user","data":${row.includes('false') ? 'false' : '""'},"time":0,"chatId":"user"}]`;
   expect(await f.run(`listenEdit('editInput',function(id,text) setFullChatMain(id,'${json}');return getFullChatMain(id) end)`)).toBe(expected);
   expect(await frontendRuntime(f.dto).run("listenEdit('editInput',function(id,text) return getFullChatMain(id) end)")).toBe(expected);
 });
