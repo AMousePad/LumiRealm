@@ -15401,6 +15401,272 @@ function runPipeline(input, opts) {
   return evaluate(input.template, ctx);
 }
 
+// src/display/regex-apply.ts
+function isRisuRegexScript(script) {
+  const source = script.metadata?.["_risu"];
+  return source !== null && typeof source === "object" && !Array.isArray(source);
+}
+function compileRegex(pattern, flags) {
+  try {
+    return new RegExp(pattern, flags);
+  } catch {
+    return null;
+  }
+}
+function substituteRegexCaptures(template, fullMatch, groups, offset, input, namedGroups) {
+  return template.replace(/\$(?:(\$)|(&)|(`)|(')|(\d{1,2})|<([^>]*)>)/g, (token, dollar, amp, backtick, quote, digits, name) => {
+    if (dollar !== undefined)
+      return "$";
+    if (amp !== undefined)
+      return fullMatch;
+    if (backtick !== undefined)
+      return input.slice(0, offset);
+    if (quote !== undefined)
+      return input.slice(offset + fullMatch.length);
+    if (digits !== undefined) {
+      const idx = Number.parseInt(digits, 10);
+      if (idx >= 1 && idx <= groups.length)
+        return groups[idx - 1] ?? "";
+      return token;
+    }
+    if (name !== undefined && namedGroups) {
+      return Object.prototype.hasOwnProperty.call(namedGroups, name) ? namedGroups[name] ?? "" : token;
+    }
+    return token;
+  });
+}
+function applyTrimStrings(result, trims) {
+  let out = result;
+  for (const trim of trims) {
+    if (!trim)
+      continue;
+    while (out.includes(trim))
+      out = out.replaceAll(trim, "");
+  }
+  return out;
+}
+
+// src/display/regex-core.ts
+var LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
+function hasCbsSyntax(s) {
+  return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
+}
+var MAX_SCRIPT_CBS_PASSES = 5;
+function evaluateScriptText(text, evalTemplate) {
+  let current = text;
+  for (let pass = 0;pass < MAX_SCRIPT_CBS_PASSES && hasCbsSyntax(current); pass++) {
+    const next = evalTemplate(current);
+    if (next === current)
+      break;
+    current = next;
+  }
+  return current;
+}
+function formatRuleTimings(rules, limit = 8) {
+  return [...rules].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, ms]) => `${name}=${ms.toFixed(1)}ms`).join(", ");
+}
+function applyRegexScriptsCore(content, scripts, opts) {
+  const { onRuleTiming } = opts;
+  const state = { evaluated: opts.evaluateFirst !== true };
+  if (!onRuleTiming)
+    return applyRules(content, scripts, opts, state);
+  let result = content;
+  for (const script of scripts) {
+    const startedAt = performance.now();
+    result = applyRules(result, [script], opts, state);
+    onRuleTiming(script, performance.now() - startedAt);
+  }
+  return result;
+}
+function applyRules(content, scripts, opts, state) {
+  const {
+    placement,
+    depth,
+    evalTemplate: defaultEvalTemplate,
+    reResolveAfterRule,
+    previousContent
+  } = opts;
+  let result = content;
+  for (const script of scripts) {
+    if (script.disabled === true)
+      continue;
+    if (!script.placement.includes(placement))
+      continue;
+    if (depth !== undefined) {
+      if (script.min_depth !== null && depth < script.min_depth)
+        continue;
+      if (script.max_depth !== null && depth > script.max_depth)
+        continue;
+    }
+    const before = result;
+    const evalTemplate = script.evalTemplate ?? defaultEvalTemplate;
+    let findRegex = script.find_regex;
+    if (script.preResolvedFind !== undefined) {
+      findRegex = script.preResolvedFind;
+    } else if (script.risuActions !== undefined ? script.risuActions.includes("cbs") : script.substitute_macros !== "none") {
+      findRegex = evalTemplate(findRegex);
+    }
+    const movesMatch = script.matchActions?.includes("move_top") === true || script.matchActions?.includes("move_bottom") === true;
+    const effectiveFlags = movesMatch ? script.flags.replace(/g/g, "") || "u" : script.flags;
+    const regex = compileRegex(findRegex, effectiveFlags);
+    if (!regex)
+      continue;
+    try {
+      if (script.risuActions !== undefined) {
+        if (!state.evaluated)
+          result = evaluateScriptText(result, evalTemplate);
+        state.evaluated = true;
+        result = applyRisuRule(result, regex, script, evalTemplate, previousContent);
+        continue;
+      }
+      const behaviorResult = applyMatchActions(result, regex, script, previousContent, evalTemplate);
+      if (behaviorResult.handled) {
+        result = applyTrimStrings(behaviorResult.content, script.trim_strings);
+        continue;
+      }
+      if (script.substitute_macros === "raw") {
+        result = replaceWithDecoration(result, regex, script.replace_string, script.decorateReplacement, evalTemplate);
+      } else if (script.substitute_macros === "after") {
+        const substituted = replaceWithDecoration(result, regex, script.replace_string, script.decorateReplacement);
+        result = evalTemplate(substituted);
+      } else {
+        let replaceString = script.replace_string;
+        if (script.preResolvedReplace !== undefined) {
+          replaceString = script.substitute_macros === "escaped" ? script.preResolvedReplace.replace(/\$/g, "$$$$") : script.preResolvedReplace;
+        } else if (script.substitute_macros !== "none" && script.substitute_macros !== "find") {
+          const resolved = evalTemplate(replaceString);
+          replaceString = script.substitute_macros === "escaped" ? resolved.replace(/\$/g, "$$$$") : resolved;
+        }
+        result = replaceWithDecoration(result, regex, replaceString, script.decorateReplacement);
+      }
+      result = applyTrimStrings(result, script.trim_strings);
+      if ((script.reResolveAfterRule ?? reResolveAfterRule) && script.substitute_macros !== "after" && script.substitute_macros !== "raw" && result !== before && hasCbsSyntax(result)) {
+        result = evalTemplate(result);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return result;
+}
+function applyRisuRule(content, regex, script, evalTemplate, previousContent) {
+  const movesTop = script.matchActions?.includes("move_top");
+  const movesBottom = script.matchActions?.includes("move_bottom");
+  const requiresMatch = script.risuActions.length > 0 || (script.matchActions?.length ?? 0) > 0 || script.replace_string.startsWith("@@");
+  if (requiresMatch && !regex.test(content)) {
+    return script.matchActions?.includes("repeat_back") ? evaluateChanged(content, applyMatchActions(content, regex, script, previousContent, evalTemplate).content, evalTemplate) : content;
+  }
+  if (movesTop || movesBottom) {
+    const match = content.match(regex);
+    const remainder = content.replace(regex, "");
+    if (!match)
+      return evaluateChanged(content, remainder, evalTemplate);
+    const replacement = script.replace_string.replace(/(?<!\$)\$[0-9]+/g, (token) => {
+      const index = Number.parseInt(token.slice(1), 10);
+      return index < match.length ? String(match[index]) : token;
+    }).replace(/\$&/g, match[0]).replace(/(?<!\$)\$<([^>]+)>/g, (token) => {
+      const name = Number.parseInt(token.slice(2, -1), 10);
+      return match.groups?.[name] || token;
+    });
+    const moved = applyTrimStrings(movesTop ? `${replacement}
+${remainder}` : `${remainder}
+${replacement}`, script.trim_strings);
+    return evaluateChanged(content, moved, evalTemplate);
+  }
+  const replaced = replaceWithDecoration(content, regex, script.replace_string, script.decorateReplacement);
+  return evaluateChanged(content, applyTrimStrings(replaced, script.trim_strings), evalTemplate);
+}
+function evaluateChanged(before, after, evalTemplate) {
+  return after === before ? after : evaluateScriptText(after, evalTemplate);
+}
+function replaceWithDecoration(input, regex, replacement, decorate, evalReplacement) {
+  if (!decorate && !evalReplacement)
+    return input.replace(regex, replacement);
+  return input.replace(regex, (fullMatch, ...args) => {
+    const tail = args[args.length - 1];
+    const namedGroups = typeof tail === "object" && tail !== null ? tail : undefined;
+    const offsetIndex = args.length - (namedGroups ? 3 : 2);
+    const match = {
+      fullMatch,
+      index: args[offsetIndex],
+      groups: args.slice(0, offsetIndex),
+      ...namedGroups ? { namedGroups } : {}
+    };
+    const substituted = substituteRegexCaptures(replacement, fullMatch, match.groups, match.index, input, namedGroups);
+    const resolved = evalReplacement ? evalReplacement(substituted) : substituted;
+    return decorate ? decorate(resolved, match, input) : resolved;
+  });
+}
+function applyMatchActions(content, regex, script, previousContent, evalTemplate) {
+  const actions = script.matchActions;
+  if (!actions || actions.length === 0) {
+    return { handled: false, content };
+  }
+  const movesTop = actions.includes("move_top");
+  const movesBottom = actions.includes("move_bottom");
+  const match = regex.exec(content);
+  regex.lastIndex = 0;
+  if (!match) {
+    if (!actions.includes("repeat_back") || previousContent === undefined) {
+      return { handled: true, content };
+    }
+    const priorMatch = regex.exec(previousContent);
+    regex.lastIndex = 0;
+    if (!priorMatch)
+      return { handled: true, content };
+    const position = script.repeatPosition ?? script.replace_string.split(" ", 2)[1];
+    const groups = Array.from(priorMatch).slice(1);
+    let piece = priorMatch[0];
+    if (script.repeatRawMatch !== true) {
+      if (script.substitute_macros === "raw" || script.substitute_macros === "after") {
+        piece = substituteRegexCaptures(script.replace_string, priorMatch[0], groups, priorMatch.index, previousContent, priorMatch.groups);
+        piece = evalTemplate(piece);
+      } else {
+        let replacement = script.replace_string;
+        if (script.preResolvedReplace !== undefined) {
+          replacement = script.substitute_macros === "escaped" ? script.preResolvedReplace.replace(/\$/g, "$$$$") : script.preResolvedReplace;
+        } else if (script.substitute_macros !== "none" && script.substitute_macros !== "find") {
+          const resolved = evalTemplate(replacement);
+          replacement = script.substitute_macros === "escaped" ? resolved.replace(/\$/g, "$$$$") : resolved;
+        }
+        piece = substituteRegexCaptures(replacement, priorMatch[0], groups, priorMatch.index, previousContent, priorMatch.groups);
+      }
+      if (script.decorateReplacement) {
+        piece = script.decorateReplacement(piece, {
+          fullMatch: priorMatch[0],
+          index: priorMatch.index,
+          groups,
+          ...priorMatch.groups ? { namedGroups: priorMatch.groups } : {}
+        }, previousContent);
+      }
+    }
+    if (!position)
+      return { handled: true, content: content + piece };
+    if (position === "start")
+      return { handled: true, content: piece + content };
+    if (position === "end")
+      return { handled: true, content: content + piece };
+    if (position === "start_nl")
+      return { handled: true, content: `${piece}
+${content}` };
+    if (position === "end_nl")
+      return { handled: true, content: `${content}
+${piece}` };
+    return { handled: true, content };
+  }
+  if (movesTop || movesBottom) {
+    const replacement = substituteRegexCaptures(script.replace_string, match[0], Array.from(match).slice(1), match.index, content, match.groups);
+    const remainder = content.replace(regex, "");
+    return {
+      handled: true,
+      content: movesTop ? `${replacement}
+${remainder}` : `${remainder}
+${replacement}`
+    };
+  }
+  return { handled: false, content };
+}
+
 // src/util/coerce.ts
 function errMsg(err) {
   return err instanceof Error ? err.message : String(err);
@@ -15824,7 +16090,8 @@ async function runAtActionsForPhase(actions, phase, data, ctx) {
   for (let i = 0;i < eligible.length; i++) {
     const action = eligible[i];
     try {
-      current = await applyOne(action, current, ctx);
+      const next = await applyOne(action, current, ctx);
+      current = next === current || !ctx.resolveTemplate ? next : evaluateScriptText(next, ctx.resolveTemplate);
     } catch (err) {
       log.warn(`action[${i}] kind=${action.action} phase=${phase} THREW — ${errMsg(err)}; keeping prior data`);
     }
@@ -15837,7 +16104,7 @@ async function applyOne(action, data, ctx) {
   const moveTop = directAction === "move_top" || flagActions.has("move_top");
   const moveBottom = directAction === "move_bottom" || flagActions.has("move_bottom");
   const moveAction = moveTop || moveBottom;
-  const rawFind = flagActions.has("cbs") && ctx.resolveTemplate ? await ctx.resolveTemplate(action.findRegex) : action.findRegex;
+  const rawFind = flagActions.has("cbs") && ctx.resolveTemplate ? ctx.resolveTemplate(action.findRegex) : action.findRegex;
   const findRegex = typeof rawFind === "string" ? rawFind : String(rawFind);
   let regexFlag = action.flag;
   if (moveAction)
@@ -15866,8 +16133,7 @@ async function applyOne(action, data, ctx) {
     if (moveAction) {
       return applyMove(data, regex, outScript, moveTop ? "move_top" : "move_bottom");
     }
-    const replaced = data.replace(regex, outScript);
-    return ctx.resolveTemplate ? await ctx.resolveTemplate(replaced) : replaced;
+    return data.replace(regex, outScript);
   }
   if ((directAction === "repeat_back" || flagActions.has("repeat_back")) && ctx.chatIndex !== -1) {
     return applyRepeatBack(outScript, data, regex, ctx);
@@ -16228,51 +16494,6 @@ function snapshotMessagesChanged(prev, next) {
 }
 function isDisplayResolutionReady(chatId) {
   return snapshots.has(chatId);
-}
-
-// src/display/regex-apply.ts
-function isRisuRegexScript(script) {
-  const source = script.metadata?.["_risu"];
-  return source !== null && typeof source === "object" && !Array.isArray(source);
-}
-function compileRegex(pattern, flags) {
-  try {
-    return new RegExp(pattern, flags);
-  } catch {
-    return null;
-  }
-}
-function substituteRegexCaptures(template, fullMatch, groups, offset, input, namedGroups) {
-  return template.replace(/\$(?:(\$)|(&)|(`)|(')|(\d{1,2})|<([^>]*)>)/g, (token, dollar, amp, backtick, quote, digits, name) => {
-    if (dollar !== undefined)
-      return "$";
-    if (amp !== undefined)
-      return fullMatch;
-    if (backtick !== undefined)
-      return input.slice(0, offset);
-    if (quote !== undefined)
-      return input.slice(offset + fullMatch.length);
-    if (digits !== undefined) {
-      const idx = Number.parseInt(digits, 10);
-      if (idx >= 1 && idx <= groups.length)
-        return groups[idx - 1] ?? "";
-      return token;
-    }
-    if (name !== undefined && namedGroups) {
-      return Object.prototype.hasOwnProperty.call(namedGroups, name) ? namedGroups[name] ?? "" : token;
-    }
-    return token;
-  });
-}
-function applyTrimStrings(result, trims) {
-  let out = result;
-  for (const trim of trims) {
-    if (!trim)
-      continue;
-    while (out.includes(trim))
-      out = out.replaceAll(trim, "");
-  }
-  return out;
 }
 
 // src/display/activation-patterns.ts
@@ -16668,209 +16889,6 @@ function createRisuButtonClickHandler(deps) {
       }).catch((error) => deps.log.error("Risu message reload failed", error));
     }
   };
-}
-
-// src/display/regex-core.ts
-var LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
-function hasCbsSyntax(s) {
-  return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
-}
-function formatRuleTimings(rules, limit = 8) {
-  return [...rules].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, ms]) => `${name}=${ms.toFixed(1)}ms`).join(", ");
-}
-function applyRegexScriptsCore(content, scripts, opts) {
-  const { onRuleTiming } = opts;
-  if (!onRuleTiming)
-    return applyRules(content, scripts, opts);
-  let result = content;
-  for (const script of scripts) {
-    const startedAt = performance.now();
-    result = applyRules(result, [script], opts);
-    onRuleTiming(script, performance.now() - startedAt);
-  }
-  return result;
-}
-function applyRules(content, scripts, opts) {
-  const {
-    placement,
-    depth,
-    evalTemplate: defaultEvalTemplate,
-    reResolveAfterRule,
-    previousContent
-  } = opts;
-  let result = content;
-  for (const script of scripts) {
-    if (script.disabled === true)
-      continue;
-    if (!script.placement.includes(placement))
-      continue;
-    if (depth !== undefined) {
-      if (script.min_depth !== null && depth < script.min_depth)
-        continue;
-      if (script.max_depth !== null && depth > script.max_depth)
-        continue;
-    }
-    const before = result;
-    const evalTemplate = script.evalTemplate ?? defaultEvalTemplate;
-    let findRegex = script.find_regex;
-    if (script.preResolvedFind !== undefined) {
-      findRegex = script.preResolvedFind;
-    } else if (script.risuActions !== undefined ? script.risuActions.includes("cbs") : script.substitute_macros !== "none") {
-      findRegex = evalTemplate(findRegex);
-    }
-    const movesMatch = script.matchActions?.includes("move_top") === true || script.matchActions?.includes("move_bottom") === true;
-    const effectiveFlags = movesMatch ? script.flags.replace(/g/g, "") || "u" : script.flags;
-    const regex = compileRegex(findRegex, effectiveFlags);
-    if (!regex)
-      continue;
-    try {
-      if (script.risuActions !== undefined) {
-        result = applyRisuRule(result, regex, script, evalTemplate, previousContent);
-        continue;
-      }
-      const behaviorResult = applyMatchActions(result, regex, script, previousContent, evalTemplate);
-      if (behaviorResult.handled) {
-        result = applyTrimStrings(behaviorResult.content, script.trim_strings);
-        continue;
-      }
-      if (script.substitute_macros === "raw") {
-        result = replaceWithDecoration(result, regex, script.replace_string, script.decorateReplacement, evalTemplate);
-      } else if (script.substitute_macros === "after") {
-        const substituted = replaceWithDecoration(result, regex, script.replace_string, script.decorateReplacement);
-        result = evalTemplate(substituted);
-      } else {
-        let replaceString = script.replace_string;
-        if (script.preResolvedReplace !== undefined) {
-          replaceString = script.substitute_macros === "escaped" ? script.preResolvedReplace.replace(/\$/g, "$$$$") : script.preResolvedReplace;
-        } else if (script.substitute_macros !== "none" && script.substitute_macros !== "find") {
-          const resolved = evalTemplate(replaceString);
-          replaceString = script.substitute_macros === "escaped" ? resolved.replace(/\$/g, "$$$$") : resolved;
-        }
-        result = replaceWithDecoration(result, regex, replaceString, script.decorateReplacement);
-      }
-      result = applyTrimStrings(result, script.trim_strings);
-      if ((script.reResolveAfterRule ?? reResolveAfterRule) && script.substitute_macros !== "after" && script.substitute_macros !== "raw" && result !== before && hasCbsSyntax(result)) {
-        result = evalTemplate(result);
-      }
-    } catch {
-      continue;
-    }
-  }
-  return result;
-}
-function applyRisuRule(content, regex, script, evalTemplate, previousContent) {
-  const movesTop = script.matchActions?.includes("move_top");
-  const movesBottom = script.matchActions?.includes("move_bottom");
-  const requiresMatch = script.risuActions.length > 0 || (script.matchActions?.length ?? 0) > 0 || script.replace_string.startsWith("@@");
-  if (requiresMatch && !regex.test(content)) {
-    return script.matchActions?.includes("repeat_back") ? applyMatchActions(content, regex, script, previousContent, evalTemplate).content : content;
-  }
-  if (movesTop || movesBottom) {
-    const match = content.match(regex);
-    const remainder = content.replace(regex, "");
-    if (!match)
-      return remainder;
-    const replacement = script.replace_string.replace(/(?<!\$)\$[0-9]+/g, (token) => {
-      const index = Number.parseInt(token.slice(1), 10);
-      return index < match.length ? String(match[index]) : token;
-    }).replace(/\$&/g, match[0]).replace(/(?<!\$)\$<([^>]+)>/g, (token) => {
-      const name = Number.parseInt(token.slice(2, -1), 10);
-      return match.groups?.[name] || token;
-    });
-    return applyTrimStrings(movesTop ? `${replacement}
-${remainder}` : `${remainder}
-${replacement}`, script.trim_strings);
-  }
-  const replaced = replaceWithDecoration(content, regex, script.replace_string, script.decorateReplacement);
-  const trimmed = applyTrimStrings(replaced, script.trim_strings);
-  return hasCbsSyntax(trimmed) ? evalTemplate(trimmed) : trimmed;
-}
-function replaceWithDecoration(input, regex, replacement, decorate, evalReplacement) {
-  if (!decorate && !evalReplacement)
-    return input.replace(regex, replacement);
-  return input.replace(regex, (fullMatch, ...args) => {
-    const tail = args[args.length - 1];
-    const namedGroups = typeof tail === "object" && tail !== null ? tail : undefined;
-    const offsetIndex = args.length - (namedGroups ? 3 : 2);
-    const match = {
-      fullMatch,
-      index: args[offsetIndex],
-      groups: args.slice(0, offsetIndex),
-      ...namedGroups ? { namedGroups } : {}
-    };
-    const substituted = substituteRegexCaptures(replacement, fullMatch, match.groups, match.index, input, namedGroups);
-    const resolved = evalReplacement ? evalReplacement(substituted) : substituted;
-    return decorate ? decorate(resolved, match, input) : resolved;
-  });
-}
-function applyMatchActions(content, regex, script, previousContent, evalTemplate) {
-  const actions = script.matchActions;
-  if (!actions || actions.length === 0) {
-    return { handled: false, content };
-  }
-  const movesTop = actions.includes("move_top");
-  const movesBottom = actions.includes("move_bottom");
-  const match = regex.exec(content);
-  regex.lastIndex = 0;
-  if (!match) {
-    if (!actions.includes("repeat_back") || previousContent === undefined) {
-      return { handled: true, content };
-    }
-    const priorMatch = regex.exec(previousContent);
-    regex.lastIndex = 0;
-    if (!priorMatch)
-      return { handled: true, content };
-    const position = script.repeatPosition ?? script.replace_string.split(" ", 2)[1];
-    const groups = Array.from(priorMatch).slice(1);
-    let piece = priorMatch[0];
-    if (script.repeatRawMatch !== true) {
-      if (script.substitute_macros === "raw" || script.substitute_macros === "after") {
-        piece = substituteRegexCaptures(script.replace_string, priorMatch[0], groups, priorMatch.index, previousContent, priorMatch.groups);
-        piece = evalTemplate(piece);
-      } else {
-        let replacement = script.replace_string;
-        if (script.preResolvedReplace !== undefined) {
-          replacement = script.substitute_macros === "escaped" ? script.preResolvedReplace.replace(/\$/g, "$$$$") : script.preResolvedReplace;
-        } else if (script.substitute_macros !== "none" && script.substitute_macros !== "find") {
-          const resolved = evalTemplate(replacement);
-          replacement = script.substitute_macros === "escaped" ? resolved.replace(/\$/g, "$$$$") : resolved;
-        }
-        piece = substituteRegexCaptures(replacement, priorMatch[0], groups, priorMatch.index, previousContent, priorMatch.groups);
-      }
-      if (script.decorateReplacement) {
-        piece = script.decorateReplacement(piece, {
-          fullMatch: priorMatch[0],
-          index: priorMatch.index,
-          groups,
-          ...priorMatch.groups ? { namedGroups: priorMatch.groups } : {}
-        }, previousContent);
-      }
-    }
-    if (!position)
-      return { handled: true, content: content + piece };
-    if (position === "start")
-      return { handled: true, content: piece + content };
-    if (position === "end")
-      return { handled: true, content: content + piece };
-    if (position === "start_nl")
-      return { handled: true, content: `${piece}
-${content}` };
-    if (position === "end_nl")
-      return { handled: true, content: `${content}
-${piece}` };
-    return { handled: true, content };
-  }
-  if (movesTop || movesBottom) {
-    const replacement = substituteRegexCaptures(script.replace_string, match[0], Array.from(match).slice(1), match.index, content, match.groups);
-    const remainder = content.replace(regex, "");
-    return {
-      handled: true,
-      content: movesTop ? `${replacement}
-${remainder}` : `${remainder}
-${replacement}`
-    };
-  }
-  return { handled: false, content };
 }
 
 // src/display/regex-actions.ts
@@ -23124,7 +23142,7 @@ function createDisplayResolver(writeback, activationPatterns = createActivationP
         body = displayTriggerResult.content;
         if (displayTriggerResult.ran)
           recorder.volatile = true;
-        body = evalTemplate(liveSnap, body, args.context, recorder);
+        body = evaluateScriptText(body, (text) => evalTemplate(liveSnap, text, args.context, recorder));
         if (rowlessAtActions.length > 0) {
           for (const action of rowlessAtActions) {
             const dependencies = getRuntimeAtActionDependencies(action);

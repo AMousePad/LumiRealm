@@ -29,7 +29,7 @@ import { isRisuRegexScript, type FeRegexScript, type FeRegexMatch } from './rege
 import { ActivationPatternError, createActivationPatternCache, type ActivationPatternCache } from './activation-patterns.js';
 import { preserveRisuForms } from './risu-form.js';
 import { messageReloadDepKey } from './risu-button-click.js';
-import { applyRegexScriptsCore, formatRuleTimings, type RegexCoreScript } from './regex-core.js';
+import { applyRegexScriptsCore, evaluateScriptText, formatRuleTimings, type RegexCoreScript } from './regex-core.js';
 import { logStore } from '../log/store.js';
 import { decorateNativeRegexActions } from './regex-actions.js';
 import { createNativeVariableMacros, type NativePresetVariables } from './native-variable-macros.js';
@@ -428,7 +428,7 @@ export function createDisplayResolver(
         const displayTriggerResult = await runDisplayTriggerChain(liveSnap, body);
         body = displayTriggerResult.content;
         if (displayTriggerResult.ran) recorder.volatile = true;
-        body = evalTemplate(liveSnap, body, args.context, recorder);
+        body = evaluateScriptText(body, (text) => evalTemplate(liveSnap, text, args.context, recorder));
         if (rowlessAtActions.length > 0) {
           for (const action of rowlessAtActions) {
             const dependencies = getRuntimeAtActionDependencies(action);

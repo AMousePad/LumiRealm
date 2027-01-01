@@ -202,16 +202,16 @@ describe('frontend display resolver message context', () => {
     }
   });
 
-  test('native nonmatching rules do not parse macros left by a moved Risu fragment', async () => {
+  test('moved Risu fragments are parsed before later native rules', async () => {
     setDisplaySnapshot(snapshot());
     const result = await applyRules([
       displayRule({
         id: 'panel', replace_string: '<div>{{char}}</div>',
         metadata: { _risu: { phase: 'editdisplay' }, match_actions: ['move_bottom'] },
       }),
-      displayRule({ id: 'native', find_regex: 'ABSENT', replace_string: 'unused' }),
+      displayRule({ id: 'native', find_regex: 'Character', replace_string: 'Seen' }),
     ]);
-    expect(result?.content).toBe('\n<div>{{char}}</div>');
+    expect(result?.content).toBe('\n<div>Seen</div>');
   });
 
   test('global native after rules run before character panels despite overlapping UI sort orders', async () => {
@@ -232,7 +232,7 @@ describe('frontend display resolver message context', () => {
     expect(scripts.map(script => script.id)).toEqual(['panel', 'preset', 'ordinary', 'chat']);
   });
 
-  test.each(['none', 'after', 'escaped'] as const)('flagged Risu %s rules require a match before parsing moved macros', async (mode) => {
+  test.each(['none', 'after', 'escaped'] as const)('flagged Risu %s rules see moved macros already parsed', async (mode) => {
     setDisplaySnapshot(snapshot());
     const moved = displayRule({
       id: 'panel', replace_string: '{{char}}',
@@ -242,7 +242,7 @@ describe('frontend display resolver message context', () => {
       id: 'flagged', find_regex: 'ABSENT', substitute_macros: mode,
       metadata: { _risu: { phase: 'editdisplay', has_meta: true, flag_actions: ['no_end_nl'] } },
     });
-    expect((await applyRules([moved, flagged]))?.content).toBe('\n{{char}}');
+    expect((await applyRules([moved, flagged]))?.content).toBe('\nCharacter');
     expect((await applyRules([moved, { ...flagged, find_regex: '$', replace_string: '!' }]))?.content).toBe('\nCharacter!');
   });
 

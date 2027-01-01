@@ -117,7 +117,7 @@ export async function runEditDisplayAtActions(
   context: SpindleDisplayContext,
   actions: readonly RuntimeAtAtAction[] = snap.atActions,
   options: {
-    readonly resolveTemplate?: (text: string) => string | Promise<string>;
+    readonly resolveTemplate?: (text: string) => string;
   } = {},
 ): Promise<string> {
   if (actions.length === 0) return content;

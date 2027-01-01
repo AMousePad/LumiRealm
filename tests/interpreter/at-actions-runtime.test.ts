@@ -122,7 +122,7 @@ describe('@@repeat_back', () => {
         action: 'repeat_back',
         findRegex: '\\[TOKEN: \\w+\\]',
         flag: '',
-        out: '@@repeat_back end',
+        out: '@@repeat_back {{char}}',
         phase: 'editoutput',
         order: 0,
       },
@@ -135,10 +135,10 @@ describe('@@repeat_back', () => {
         api,
         chatIndex: 1,
         role: 'assistant',
-        resolveTemplate: (text) => text.replace('@@repeat_back end', 'resolved'),
+        resolveTemplate: (text) => text.replace('{{char}}', 'resolved'),
       },
     );
-    expect(out).toBe('current has resolved in it');
+    expect(out).toBe('current has @@repeat_back resolved in it');
   });
 
   test('tests only the nearest prior same-role message', async () => {

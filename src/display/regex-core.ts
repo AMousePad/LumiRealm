@@ -38,6 +38,8 @@ export interface ApplyRegexCoreOptions {
   readonly evalTemplate: (text: string) => string;
   // Reparse changed output for callers using the host substitution modes.
   readonly reResolveAfterRule?: boolean;
+  /** Evaluate the text before the first Risu rule, for callers whose text has not been evaluated yet. */
+  readonly evaluateFirst?: boolean;
   /** Nearest earlier same-role message, or the greeting when none exists. */
   readonly previousContent?: string;
   readonly onRuleTiming?: (script: RegexCoreScript, ms: number) => void;
@@ -48,6 +50,19 @@ const LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
 // Mirrors the evaluator's trigger set, including tags it normalizes at entry.
 export function hasCbsSyntax(s: string): boolean {
   return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
+}
+
+const MAX_SCRIPT_CBS_PASSES = 5;
+
+/** Risu's parseScriptCBS: macros that produce more macros resolve too, within a fixed number of passes. */
+export function evaluateScriptText(text: string, evalTemplate: (text: string) => string): string {
+  let current = text;
+  for (let pass = 0; pass < MAX_SCRIPT_CBS_PASSES && hasCbsSyntax(current); pass++) {
+    const next = evalTemplate(current);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
 }
 
 export function formatRuleTimings(rules: Iterable<readonly [string, number]>, limit = 8): string {
@@ -64,11 +79,12 @@ export function applyRegexScriptsCore(
   opts: ApplyRegexCoreOptions,
 ): string {
   const { onRuleTiming } = opts;
-  if (!onRuleTiming) return applyRules(content, scripts, opts);
+  const state = { evaluated: opts.evaluateFirst !== true };
+  if (!onRuleTiming) return applyRules(content, scripts, opts, state);
   let result = content;
   for (const script of scripts) {
     const startedAt = performance.now();
-    result = applyRules(result, [script], opts);
+    result = applyRules(result, [script], opts, state);
     onRuleTiming(script, performance.now() - startedAt);
   }
   return result;
@@ -78,6 +94,7 @@ function applyRules(
   content: string,
   scripts: readonly RegexCoreScript[],
   opts: ApplyRegexCoreOptions,
+  state: { evaluated: boolean },
 ): string {
   const {
     placement,
@@ -117,6 +134,8 @@ function applyRules(
 
     try {
       if (script.risuActions !== undefined) {
+        if (!state.evaluated) result = evaluateScriptText(result, evalTemplate);
+        state.evaluated = true;
         result = applyRisuRule(result, regex, script, evalTemplate, previousContent);
         continue;
       }
@@ -188,13 +207,13 @@ function applyRisuRule(
   // Risu's processScriptFull reuses lastIndex after its metadata-branch probe.
   if (requiresMatch && !regex.test(content)) {
     return script.matchActions?.includes('repeat_back')
-      ? applyMatchActions(content, regex, script, previousContent, evalTemplate).content
+      ? evaluateChanged(content, applyMatchActions(content, regex, script, previousContent, evalTemplate).content, evalTemplate)
       : content;
   }
   if (movesTop || movesBottom) {
     const match = content.match(regex);
     const remainder = content.replace(regex, '');
-    if (!match) return remainder;
+    if (!match) return evaluateChanged(content, remainder, evalTemplate);
     const replacement = script.replace_string
       .replace(/(?<!\$)\$[0-9]+/g, token => {
         const index = Number.parseInt(token.slice(1), 10);
@@ -205,11 +224,15 @@ function applyRisuRule(
         const name = Number.parseInt(token.slice(2, -1), 10);
         return match.groups?.[name] || token;
       });
-    return applyTrimStrings(movesTop ? `${replacement}\n${remainder}` : `${remainder}\n${replacement}`, script.trim_strings);
+    const moved = applyTrimStrings(movesTop ? `${replacement}\n${remainder}` : `${remainder}\n${replacement}`, script.trim_strings);
+    return evaluateChanged(content, moved, evalTemplate);
   }
   const replaced = replaceWithDecoration(content, regex, script.replace_string, script.decorateReplacement);
-  const trimmed = applyTrimStrings(replaced, script.trim_strings);
-  return hasCbsSyntax(trimmed) ? evalTemplate(trimmed) : trimmed;
+  return evaluateChanged(content, applyTrimStrings(replaced, script.trim_strings), evalTemplate);
+}
+
+function evaluateChanged(before: string, after: string, evalTemplate: (text: string) => string): string {
+  return after === before ? after : evaluateScriptText(after, evalTemplate);
 }
 
 function replaceWithDecoration(

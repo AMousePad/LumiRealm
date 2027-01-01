@@ -282,6 +282,7 @@ export async function applyPromptRegexToArray(
         depth,
         evalTemplate,
         reResolveAfterRule: true,
+        evaluateFirst: true,
         ...(previousContent !== undefined ? { previousContent } : {}),
       });
       if (next !== msg.content) {
@@ -298,6 +299,7 @@ export async function applyPromptRegexToArray(
             depth,
             evalTemplate,
             reResolveAfterRule: true,
+            evaluateFirst: true,
             ...(previousContent !== undefined ? { previousContent } : {}),
           });
           if (next !== part.text) {

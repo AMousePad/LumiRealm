@@ -46,11 +46,11 @@ for (const origin of ['character', 'module']) {
     expect((await apply(project(origin, [source]), 'cat', { needle: 'cat' }))?.content).toBe('cat');
     expect((await apply(project(origin, [{ ...source, flag: 'g<cbs>' }]), 'cat', { needle: 'cat' }))?.content).toBe('Character');
   });
-  test(`${origin}: unmatched metadata rules leave moved macros for a later ordinary rule`, async () => {
+  test(`${origin}: moved macros resolve whether or not a later rule matches`, async () => {
     const moved = rule('TOKEN', '{{getvar::value}}', 'g<move_bottom>');
     for (const flag of ['g<no_end_nl>', 'g<cbs>']) {
       const rows = project(origin, [moved, rule('ABSENT', 'unused', flag)]);
-      expect((await apply(rows, 'TOKEN', { value: 'VALUE' }))?.content).toBe('\n{{getvar::value}}');
+      expect((await apply(rows, 'TOKEN', { value: 'VALUE' }))?.content).toBe('\nVALUE');
       expect((await apply([...rows, ...project(origin, [rule('ABSENT', 'unused')])], 'TOKEN', { value: 'VALUE' }))?.content).toBe('\nVALUE');
     }
   });

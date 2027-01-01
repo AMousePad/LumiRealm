@@ -10012,19 +10012,31 @@ var LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
 function hasCbsSyntax(s) {
   return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
 }
+var MAX_SCRIPT_CBS_PASSES = 5;
+function evaluateScriptText(text, evalTemplate) {
+  let current = text;
+  for (let pass = 0;pass < MAX_SCRIPT_CBS_PASSES && hasCbsSyntax(current); pass++) {
+    const next = evalTemplate(current);
+    if (next === current)
+      break;
+    current = next;
+  }
+  return current;
+}
 function applyRegexScriptsCore(content, scripts, opts) {
   const { onRuleTiming } = opts;
+  const state = { evaluated: opts.evaluateFirst !== true };
   if (!onRuleTiming)
-    return applyRules(content, scripts, opts);
+    return applyRules(content, scripts, opts, state);
   let result = content;
   for (const script of scripts) {
     const startedAt = performance.now();
-    result = applyRules(result, [script], opts);
+    result = applyRules(result, [script], opts, state);
     onRuleTiming(script, performance.now() - startedAt);
   }
   return result;
 }
-function applyRules(content, scripts, opts) {
+function applyRules(content, scripts, opts, state) {
   const {
     placement,
     depth,
@@ -10059,6 +10071,9 @@ function applyRules(content, scripts, opts) {
       continue;
     try {
       if (script.risuActions !== undefined) {
+        if (!state.evaluated)
+          result = evaluateScriptText(result, evalTemplate);
+        state.evaluated = true;
         result = applyRisuRule(result, regex, script, evalTemplate, previousContent);
         continue;
       }
@@ -10097,13 +10112,13 @@ function applyRisuRule(content, regex, script, evalTemplate, previousContent) {
   const movesBottom = script.matchActions?.includes("move_bottom");
   const requiresMatch = script.risuActions.length > 0 || (script.matchActions?.length ?? 0) > 0 || script.replace_string.startsWith("@@");
   if (requiresMatch && !regex.test(content)) {
-    return script.matchActions?.includes("repeat_back") ? applyMatchActions(content, regex, script, previousContent, evalTemplate).content : content;
+    return script.matchActions?.includes("repeat_back") ? evaluateChanged(content, applyMatchActions(content, regex, script, previousContent, evalTemplate).content, evalTemplate) : content;
   }
   if (movesTop || movesBottom) {
     const match = content.match(regex);
     const remainder = content.replace(regex, "");
     if (!match)
-      return remainder;
+      return evaluateChanged(content, remainder, evalTemplate);
     const replacement = script.replace_string.replace(/(?<!\$)\$[0-9]+/g, (token) => {
       const index = Number.parseInt(token.slice(1), 10);
       return index < match.length ? String(match[index]) : token;
@@ -10111,13 +10126,16 @@ function applyRisuRule(content, regex, script, evalTemplate, previousContent) {
       const name = Number.parseInt(token.slice(2, -1), 10);
       return match.groups?.[name] || token;
     });
-    return applyTrimStrings(movesTop ? `${replacement}
+    const moved = applyTrimStrings(movesTop ? `${replacement}
 ${remainder}` : `${remainder}
 ${replacement}`, script.trim_strings);
+    return evaluateChanged(content, moved, evalTemplate);
   }
   const replaced = replaceWithDecoration(content, regex, script.replace_string, script.decorateReplacement);
-  const trimmed = applyTrimStrings(replaced, script.trim_strings);
-  return hasCbsSyntax(trimmed) ? evalTemplate(trimmed) : trimmed;
+  return evaluateChanged(content, applyTrimStrings(replaced, script.trim_strings), evalTemplate);
+}
+function evaluateChanged(before, after, evalTemplate) {
+  return after === before ? after : evaluateScriptText(after, evalTemplate);
 }
 function replaceWithDecoration(input, regex, replacement, decorate, evalReplacement) {
   if (!decorate && !evalReplacement)
@@ -10299,6 +10317,7 @@ async function applyPromptRegexToArray(messages, prebuilt, scripts, onRuleTiming
         depth,
         evalTemplate,
         reResolveAfterRule: true,
+        evaluateFirst: true,
         ...previousContent !== undefined ? { previousContent } : {}
       });
       if (next !== msg.content) {
@@ -10315,6 +10334,7 @@ async function applyPromptRegexToArray(messages, prebuilt, scripts, onRuleTiming
             depth,
             evalTemplate,
             reResolveAfterRule: true,
+            evaluateFirst: true,
             ...previousContent !== undefined ? { previousContent } : {}
           });
           if (next !== part.text) {

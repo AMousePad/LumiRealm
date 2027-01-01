@@ -2,6 +2,7 @@
 // the corresponding live host row remains authoritative for editable fields.
 // Risu source: process/scripts.ts.
 
+import { evaluateScriptText } from '../display/regex-core.js';
 import { luaPlainTextEditOptions } from '../util/lua-message-data.js';
 import type { HostApi, HostMessage } from './host.js';
 import { errMsg } from '../util/coerce.js';
@@ -65,7 +66,7 @@ export interface RunAtActionsCtx {
   readonly chatIndex: number;
   readonly role?: HostMessage['role'];
   /** Risu reparses the full string after every ordinary matched replacement. */
-  readonly resolveTemplate?: (text: string) => string | Promise<string>;
+  readonly resolveTemplate?: (text: string) => string;
 }
 
 export interface LiveAtActionScript {
@@ -203,7 +204,8 @@ export async function runAtActionsForPhase(
   for (let i = 0; i < eligible.length; i++) {
     const action = eligible[i]!;
     try {
-      current = await applyOne(action, current, ctx);
+      const next = await applyOne(action, current, ctx);
+      current = next === current || !ctx.resolveTemplate ? next : evaluateScriptText(next, ctx.resolveTemplate);
     } catch (err) {
       log.warn(
         `action[${i}] kind=${action.action} phase=${phase} THREW — ${errMsg(err)}; keeping prior data`,
@@ -228,7 +230,7 @@ async function applyOne(
   const moveAction = moveTop || moveBottom;
   const rawFind =
     flagActions.has('cbs') && ctx.resolveTemplate
-      ? await ctx.resolveTemplate(action.findRegex)
+      ? ctx.resolveTemplate(action.findRegex)
       : action.findRegex;
   const findRegex =
     typeof rawFind === 'string' ? rawFind : String(rawFind);
@@ -273,10 +275,7 @@ async function applyOne(
     }
 
     // repeat_back is special only when the current text does not match.
-    const replaced = data.replace(regex, outScript);
-    return ctx.resolveTemplate
-      ? await ctx.resolveTemplate(replaced)
-      : replaced;
+    return data.replace(regex, outScript);
   }
 
   if (

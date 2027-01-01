@@ -27339,6 +27339,27 @@ var init_strip_setvar = __esm(() => {
   init_cbs();
   SETVAR_FAMILY = new Set(["setvar", "addvar", "setdefaultvar"].map(normalizeMacroName));
 });
+// src/display/regex-core.ts
+function hasCbsSyntax(s) {
+  return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
+}
+function evaluateScriptText(text, evalTemplate) {
+  let current = text;
+  for (let pass = 0;pass < MAX_SCRIPT_CBS_PASSES && hasCbsSyntax(current); pass++) {
+    const next = evalTemplate(current);
+    if (next === current)
+      break;
+    current = next;
+  }
+  return current;
+}
+function formatRuleTimings(rules, limit = 8) {
+  return [...rules].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, ms]) => `${name}=${ms.toFixed(1)}ms`).join(", ");
+}
+var LEGACY_NAME_TAG_RE, MAX_SCRIPT_CBS_PASSES = 5;
+var init_regex_core = __esm(() => {
+  LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
+});
 
 // src/interpreter/at-actions-runtime.ts
 function isRowlessAtAction(action) {
@@ -27356,7 +27377,8 @@ async function runAtActionsForPhase(actions, phase, data, ctx) {
   for (let i = 0;i < eligible.length; i++) {
     const action = eligible[i];
     try {
-      current = await applyOne2(action, current, ctx);
+      const next = await applyOne2(action, current, ctx);
+      current = next === current || !ctx.resolveTemplate ? next : evaluateScriptText(next, ctx.resolveTemplate);
     } catch (err) {
       log3.warn(`action[${i}] kind=${action.action} phase=${phase} THREW \u2014 ${errMsg(err)}; keeping prior data`);
     }
@@ -27369,7 +27391,7 @@ async function applyOne2(action, data, ctx) {
   const moveTop = directAction === "move_top" || flagActions.has("move_top");
   const moveBottom = directAction === "move_bottom" || flagActions.has("move_bottom");
   const moveAction = moveTop || moveBottom;
-  const rawFind = flagActions.has("cbs") && ctx.resolveTemplate ? await ctx.resolveTemplate(action.findRegex) : action.findRegex;
+  const rawFind = flagActions.has("cbs") && ctx.resolveTemplate ? ctx.resolveTemplate(action.findRegex) : action.findRegex;
   const findRegex = typeof rawFind === "string" ? rawFind : String(rawFind);
   let regexFlag = action.flag;
   if (moveAction)
@@ -27398,8 +27420,7 @@ async function applyOne2(action, data, ctx) {
     if (moveAction) {
       return applyMove(data, regex, outScript, moveTop ? "move_top" : "move_bottom");
     }
-    const replaced = data.replace(regex, outScript);
-    return ctx.resolveTemplate ? await ctx.resolveTemplate(replaced) : replaced;
+    return data.replace(regex, outScript);
   }
   if ((directAction === "repeat_back" || flagActions.has("repeat_back")) && ctx.chatIndex !== -1) {
     return applyRepeatBack(outScript, data, regex, ctx);
@@ -27671,6 +27692,7 @@ function isDirectAction(value) {
 }
 var log3;
 var init_at_actions_runtime = __esm(() => {
+  init_regex_core();
   init_lua_message_data();
   init_safe_log();
   log3 = makeSafeLogger("atActions.runForPhase");
@@ -29164,17 +29186,6 @@ var init_risu_world_info_depth_placement = __esm(() => {
   init_lorebook_hash();
   init_lorebook();
   planByActiveCard = new WeakMap;
-});
-// src/display/regex-core.ts
-function hasCbsSyntax(s) {
-  return s.includes("{{") || s.includes("{#") || LEGACY_NAME_TAG_RE.test(s);
-}
-function formatRuleTimings(rules, limit = 8) {
-  return [...rules].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, ms]) => `${name}=${ms.toFixed(1)}ms`).join(", ");
-}
-var LEGACY_NAME_TAG_RE;
-var init_regex_core = __esm(() => {
-  LEGACY_NAME_TAG_RE = /<(user|char|bot)>/i;
 });
 
 // src/interceptors/prompt-regex-apply.ts
