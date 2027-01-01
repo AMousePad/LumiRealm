@@ -207,7 +207,6 @@ export async function writeIndex(
   });
 }
 
-/** Every index change rewrites the whole file, so overlapping changes would drop entries. */
 function updateIndex(
   storage: UserStorageLike,
   userId: string | undefined,

@@ -17,11 +17,10 @@ export interface EvaluatorCtx extends RisuRuntimeContext {
 export interface EvaluatorOptions {
   // Starting callStack depth for recursive {{call::...}}. Default 0.
   readonly callStack?: number;
-  /** Risu shares one counter across every {{call::...}} in a parse. */
   readonly calls?: { count: number };
 }
 
-// Risu's blockStartMatcher return kinds  - parser.svelte.ts.
+// Risu's blockStartMatcher return kinds.
 export type BlockKind =
   | "ignore"
   | "parse"

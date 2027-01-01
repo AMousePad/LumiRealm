@@ -254,7 +254,7 @@ function runInvariants(cardName: string, raw: CharxBundle, bundle: LumiBundle): 
 
   // 10. lua_scripts[i] non-empty iff triggers[i] has triggerlua effect
   // WITH non-empty `code`. Empty `code` is semantically a no-op trigger
-  // (runLua("") does nothing) — extractLuaScripts in risu-payload.ts
+  // (runLua("") does nothing), so extractLuaScripts
   // correctly produces `lua_scripts[i] = ""` for that case, and we
   // mirror the same predicate here so the cross-surface check matches
   // what the runtime would actually execute.

@@ -153,7 +153,7 @@ test('a failed metadata read degrades to the empty string and is not cached', as
   expect(await call(handlers, 'authornote', { chatId: 'chat1' })).toBe('later');
 });
 
-// Risu's previouschatlog reads chat.message[Number(index)] (cbs.ts). The host
+// Risu's previouschatlog reads chat.message[Number(index)]. The host
 // serializes that same list onto env.extra.messages and indexes it with
 // {{lastmessageid}}, so these tests pin the index frame, the missing-message
 // result and the gate the preset chains through the read.

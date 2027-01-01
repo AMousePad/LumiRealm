@@ -103,7 +103,6 @@ export function triggerMatchesBinding(
 export interface DispatchBindingOutcome {
   /** True when any trigger requested stopSending (Risu stopChat / v1 stop effect). */
   readonly stopSending: boolean;
-  /** True when any trigger asked for another reply. */
   readonly sendAIprompt: boolean;
 }
 

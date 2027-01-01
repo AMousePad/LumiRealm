@@ -4,7 +4,6 @@ import { samplersToWire } from './samplers-wire.js';
 import type { TriggerRuntimeOpts } from './types.js';
 
 export interface ModelRouting {
-  /** Null means the user's default connection, here and below. */
   readonly auxConnectionId: string | null;
   readonly auxModelOverride: string | null;
   readonly auxParamsWire: Record<string, number> | null;

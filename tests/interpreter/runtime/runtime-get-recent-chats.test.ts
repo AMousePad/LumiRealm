@@ -4,7 +4,7 @@ import { execute as luaExecute } from '../../helpers/lua-bridge.js';
 import type { HostApi, HostMessage } from '../../../src/interpreter/host.js';
 import type { ScriptNS, DispatchData } from '../../../src/interpreter/runtime/types.js';
 
-// Risu scriptings.ts declareAPI('getRecentChatsMain') returns the last `count`
+// Risu declareAPI('getRecentChatsMain') returns the last `count`
 // messages as {role, data, time}, oldest first, and the prelude wraps it in
 // getRecentChats(id, count). Cards call it to look back over the tail of the
 // chat, so the slice boundaries and the clamping both matter.

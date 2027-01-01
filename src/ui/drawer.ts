@@ -13,7 +13,7 @@ import {
 } from '../state/regex/regex-cleanup.js';
 import { pickNativeFile } from './native-file-picker.js';
 
-// Mounts into a host element provided by ui/sidebar.ts.
+// Mounts into a host element provided by the sidebar.
 
 const ACCEPT_EXTENSIONS = ['.charx', '.png', '.json', '.jpg', '.jpeg', '.risup', '.risupreset', '.risum'];
 

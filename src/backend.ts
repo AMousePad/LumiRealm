@@ -139,8 +139,6 @@ const EXTENSION_VERSION = runtimeVersionInfo.extensionVersion;
 
 log.info(`backend boot: version=${EXTENSION_VERSION} features=[lorebook-cache,worldbook-events]`);
 
-// ---- Shared state ----
-
 // Users already bootstrapped by `captureUserId`, so the settings preload runs once per session.
 const capturedUserIds = new Set<string>();
 const activeCardByChat = new Map<string, ActiveCard>();
@@ -172,7 +170,6 @@ async function withAssetUpload<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Returns true and tells the user when a repair is running, so the caller bails. */
 function blockedByRepair(userId: string | undefined, messageType: string): boolean {
   if (userId === undefined) return false;
   if (!repairInFlightByUser.has(userId)) return false;
@@ -180,8 +177,6 @@ function blockedByRepair(userId: string | undefined, messageType: string): boole
   toastFor(userId, 'warning', 'A repair is in progress. Try again once it finishes.', { title: 'lumirealm' });
   return true;
 }
-
-// ---- Permissions, LumiAgent bridge and process guards ----
 
 void initPermissions(log);
 
@@ -219,8 +214,6 @@ const userScoped = makeUserScoped(bridge.activate);
 
 installProcessGuards();
 
-// ---- Settings and consent ----
-
 const {
   getSettingsForUser,
   getCachedSettingsSync,
@@ -249,8 +242,6 @@ const promptRegexRunnerClient = createPromptRegexRunnerClient({ log, errMsg });
 const { sendSetActiveChat, dropPromptRegexOwnershipForChat, isPromptRegexOwnedChat } = createActiveChat({
   warmUpPromptRegexRunner: promptRegexRunnerClient.warmUp,
 });
-
-// ---- Image journals and orphan cleanup ----
 
 const {
   buildOrphanDetectDeps,
@@ -310,8 +301,6 @@ const deleteRepairRegexRows = async (userId: string, ids: readonly string[]): Pr
   if (!result.ok) throw new Error('frontend regex cleanup did not complete');
   return result.deleted;
 };
-
-// ---- User bootstrap and card import ----
 
 const { captureUserId, markFrontendReady } = makeCaptureUserId({
   capturedUserIds,
@@ -376,8 +365,6 @@ const deleteCardByChar = makeDeleteCardByChar({
   onActiveChatEvicted: dropPromptRegexOwnershipForChat,
   log,
 });
-
-// ---- Active card, display and variables ----
 
 const { ensureActiveCardForChat, invalidatePending } = createActiveCardLoader({
   extensionVersion: EXTENSION_VERSION,
@@ -486,8 +473,6 @@ const {
   errMsg,
 });
 
-// ---- Lua execution, interceptors and macros ----
-
 const frontendLua = createFrontendLuaBackend(spindle as typeof spindle & FrontendLuaHostContract, async (chatId, characterId, userId) => {
   const active = await ensureActiveCardForChat(chatId, characterId, userId);
   if (!active) throw new Error('The chat has no active Risu runtime');
@@ -540,8 +525,6 @@ try {
 } catch (err) {
   log.warn(`registerSpindleMacros failed: ${errMsg(err)}`);
 }
-
-// ---- Modules, world books and viewer ----
 
 const {
   pushModules,
@@ -699,8 +682,6 @@ const regexImporter = createRegexImporter({
   regexApi: spindle.regex_scripts,
 });
 
-// ---- Migrations and repair ----
-
 const { runCharacterMigration, runModuleMigration } = createMigrationsRunner({
   requestCardAccess: (characterName, message, userId) => spindle.modal.confirm({
     title: `Low-level access: ${characterName}`, message, userId,
@@ -823,8 +804,6 @@ const { applyRepair } = createRepairOrchestrator({
   errMsg,
 });
 
-// ---- Host events ----
-
 const lifecycle = createLifecycleEventHandlers({
   captureUserId,
   extractIds,
@@ -923,8 +902,6 @@ spindle.on('WORLD_BOOK_DELETED', userScoped(lifecycle.WORLD_BOOK_DELETED));
 spindle.on('WORLD_BOOK_ENTRY_CHANGED', userScoped(lifecycle.WORLD_BOOK_ENTRY_CHANGED));
 spindle.on('WORLD_BOOK_ENTRY_DELETED', userScoped(lifecycle.WORLD_BOOK_ENTRY_DELETED));
 
-// ---- Frontend messages ----
-
 const realm = setupRealmBackend({
   importPreparedCard,
   send: (msg, userId) => send(msg, userId),
@@ -949,7 +926,6 @@ const assetsHandlerDeps: AssetsHandlerDeps = {
   errMsg,
 };
 const handlers = createHandlerRegistry({
-  // Import
   pendingImportCompletions,
   lastSentBgHtmlByChat,
   activeCardByChat,
@@ -980,7 +956,6 @@ const handlers = createHandlerRegistry({
   lorebookImporter,
   regexImporter,
 
-  // Consent, triggers, variables and settings
   pendingConsents,
   resolveAlertDismissal,
   resolvePickResolution,
@@ -1016,7 +991,6 @@ const handlers = createHandlerRegistry({
   setScreenDims,
   applyActivePreset: (userId, presetId) => applyActivePreset(spindle.regex_scripts, userId, presetId),
 
-  // Modules
   worldBookIdsByCharacter,
   setGlobalModules,
   recordGlobalModuleArtifacts: async (moduleId, artifacts, userId) => {
@@ -1048,7 +1022,6 @@ const handlers = createHandlerRegistry({
   pushAttachedForCharacter,
   mergeUserOverrides,
 
-  // Viewer, assets and export
   charactersApi,
   updateLumirealm,
   invalidateActiveForCharacter,
@@ -1069,7 +1042,6 @@ const handlers = createHandlerRegistry({
   listCharacterRegexRows,
   listWorldBookEntries,
 
-  // Cleanup, repair and logs
   assetUploadsInFlightRef,
   repairInFlightByUser,
   getImage: (id, userId) => spindle.images.get(id, userId),

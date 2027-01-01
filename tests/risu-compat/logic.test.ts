@@ -3,7 +3,7 @@ import { makeMockContext } from "../helpers/cbs/index.js";
 import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Logic / comparison macros. Risu source: cbs.ts:889-1008 + 1667-1691.
+// Logic / comparison macros.
 
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);

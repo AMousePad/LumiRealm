@@ -80,7 +80,6 @@ export interface ModuleUploaderDeps {
   readonly writeEnvelope: (userId: string, env: ModuleEnvelope) => Promise<void>;
   readonly emitProgress: (frame: UploadProgressFrame, userId: string) => void;
   readonly currentTranslatorSchemaVersion: number;
-  /** Defaults to Risu's 5 seconds. */
   readonly retryDelayMs?: number;
   readonly log: { readonly info: (m: string) => void; readonly warn: (m: string) => void };
   readonly errMsg: (e: unknown) => string;
@@ -118,7 +117,6 @@ interface PendingImage {
 }
 
 export function createModuleUploader(deps: ModuleUploaderDeps): ModuleUploader {
-  /** Retries failed images like Risu's readModule and throws when any still fails. */
   async function uploadWithRetries(
     images: readonly PendingImage[],
     send: (inputs: readonly ImageUploadInput[]) => Promise<readonly ImageUploadResult[]>,
@@ -345,7 +343,6 @@ export function createModuleUploader(deps: ModuleUploaderDeps): ModuleUploader {
               : undefined;
             control?.signal.throwIfAborted();
             if (!meta || !bytes) { i += 1; continue; }
-            // Risu exports an unreadable image as zero bytes, which the host refuses to store.
             if (bytes.byteLength === 0) {
               deps.log.warn(`processModuleUpload: skipped empty asset name=${meta.path}`);
               emptyAssets += 1;

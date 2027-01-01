@@ -49,7 +49,7 @@ describe("crypt (cbs.ts:1973)", () => {
     expect(call("crypt", [enc, "-1000"])).toBe("hello");
   });
   test("surrogate-pair handling (Risu parity — shifts each UTF-16 unit)", () => {
-    // cbs.ts:1984 guards codes > 65535, but charCodeAt always returns 0-65535
+    // Risu guards codes > 65535, but charCodeAt always returns 0-65535
     // for a UTF-16 code unit, so the guard never fires. 😀 (surrogate pair)
     // gets shifted unit-by-unit, producing mangled output. Round-trip still
     // works with matching +/- shifts.

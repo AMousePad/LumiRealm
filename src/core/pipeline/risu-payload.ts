@@ -98,7 +98,7 @@ export function extractEmotionImages(
   const out: RisuAsset[] = [];
   for (const raw of emotions as unknown[]) {
     if (Array.isArray(raw)) {
-      // Risu rpack.ts legacy tuple form [name, src, ext?]
+      // Risu legacy tuple form [name, src, ext?]
       const [n, s, e] = raw as unknown[];
       const name = typeof n === "string" ? n : "";
       const rawSrc = typeof s === "string" ? s : "";
@@ -139,7 +139,6 @@ export function parseScriptstateDefaults(
     if (!key) continue;
     let value = line.slice(eq + 1);
     if (value.endsWith("\r")) value = value.slice(0, -1);
-    // Risu skips empty values and resolves duplicate names to the first line.
     if (!value || Object.hasOwn(out, key)) continue;
     out[key] = value;
   }

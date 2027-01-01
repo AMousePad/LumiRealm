@@ -26,7 +26,6 @@ export function buildAssetIndexes(
       bucket = a.ext ? { imageIds: [], ext: a.ext } : { imageIds: [] };
       assetIndex[key] = bucket;
     }
-    // Risu keeps the first extension seen for a name and drops images with another one.
     if (bucket.ext === a.ext) {
       bucket.imageIds.push(imageId);
       mappedCount++;

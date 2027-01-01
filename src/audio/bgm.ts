@@ -105,7 +105,7 @@ export function setupBgmPlayer(log: BgmLog): BgmHandle {
     }
   }
 
-  // MutationObserver for dynamically-added nodes. Risu observer.svelte.ts.
+  // MutationObserver for dynamically-added nodes.
   // Declarative shadow roots are parsed with the host, so we catch the host
   // insertion and walk inside. Mutations inside existing shadows hit the poll.
   let observer: MutationObserver | null = null;

@@ -1,9 +1,7 @@
 export interface WorldInfoEntryView {
   readonly id: string;
   readonly disabled: boolean;
-  /** Always-active entries skip every key query and latch without a key match. */
   readonly constant?: boolean;
-  /** The entry's own scan window, null for the default. */
   readonly scan_depth?: number | null;
   /** Used by inject_lore to find injection targets (matches target.comment). */
   readonly comment: string;
@@ -14,7 +12,6 @@ export interface WorldInfoEntryView {
    *  surfaces verbatim into the position pt_* macro. */
   readonly content: string;
   readonly priority: number;
-  /** Risu's insertorder. Priority only ranks the token budget there. */
   readonly order_value?: number;
   readonly selective?: boolean;
   readonly selective_logic?: number;

@@ -1,5 +1,5 @@
 // HostApi - surface the interpreter needs from its host.
-// Tests inject MockHostApi; production uses spindle-host.ts.
+// Tests inject MockHostApi, production uses the Spindle host.
 // Throws RisuCompatUnsupportedError when a needed surface is absent.
 
 import type { LoreBook } from '../core/schemas/lorebook.js';
@@ -117,7 +117,7 @@ export interface HostApi {
   };
   readonly ui?: {
     toast?: (msg: string, kind?: 'info' | 'error' | 'warning' | 'success') => void;
-    // Risu scriptings.ts alertNormal/alertError; awaits acknowledgement.
+    // Risu alertNormal/alertError; awaits acknowledgement.
     alert?: (msg: string, kind?: 'info' | 'error' | 'warning' | 'success') => Promise<void>;
     prompt?: (message: string, defaultValue?: string) => Promise<string | null>;
     confirm?: (message: string, defaultValue?: string) => Promise<boolean>;

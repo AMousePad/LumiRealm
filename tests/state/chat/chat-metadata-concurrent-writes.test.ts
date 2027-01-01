@@ -17,7 +17,6 @@ const service = createVariablesTogglesService({
 let metadata: Record<string, unknown>;
 beforeEach(() => {
   metadata = {};
-  // The host replaces the whole metadata object, and each call is one request/reply round trip.
   (globalThis as { spindle?: unknown }).spindle = {
     chats: {
       get: async () => { await Bun.sleep(0); return { metadata: structuredClone(metadata) }; },

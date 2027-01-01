@@ -1,6 +1,6 @@
 // Risu parity: parse a standalone regex export file and project to Risu's
-// customscript[] shape. Mirrors Risu's importRegex (process/scripts.ts) +
-// the module-import regex branch (process/modules.ts).
+// customscript[] shape. Mirrors Risu's importRegex +
+// the module-import regex branch.
 
 import { customscriptSchema, type CustomScript } from '../core/schemas/customscript.js';
 

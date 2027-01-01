@@ -11,7 +11,6 @@ export interface PngCardConversionResult {
 }
 
 const ASSET_KEY_PREFIX = 'chara-ext-asset_';
-// Risu keeps replacing the card chunk until the one it holds reaches this size.
 const CARD_CHUNK_LIMIT = 5 * 1024 * 1024;
 
 interface DecodedAsset {

@@ -9,18 +9,15 @@ function register(name: string, handler: MacroHandler, description: string): voi
   registry.register({ name, handler, description, category: "Risu / Metadata", scoped: false });
 }
 
-// cbs.ts.
 register("emotionlist", (ctx) => {
   return makeArray(ctx.character.emotionImages.map((e) => e.name));
 }, "JSON array of emotion image names for the current character.");
 
-// cbs.ts.
 register("assetlist", (ctx) => {
   if (ctx.character.type === "group") return "";
   return makeArray(ctx.character.additionalAssets.map((a) => a.name));
 }, "JSON array of additional asset names. '' for group characters.");
 
-// cbs.ts.
 register("prefillsupported", (ctx) => {
   if (!ctx.aiModel.startsWith("claude")) return "0";
   // Risu's model list stops granting prefill from Claude 4.6 on, and a trailing date is not a minor version.
@@ -35,7 +32,6 @@ register("file", (ctx, a) => {
   return base64ToUtf8(a[1]!);
 }, "Shows the filename when visualization is enabled; otherwise decodes base64 content to UTF-8.");
 
-// cbs.ts.
 register("chardisplayasset", (ctx) => {
   if (!ctx.character.prebuiltAssetCommand) return makeArray([]);
   const excludes = ctx.character.prebuiltAssetExclude;

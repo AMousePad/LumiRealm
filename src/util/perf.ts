@@ -4,7 +4,7 @@
 // spindle worker, like RISU_COMPAT_VERBOSE). When disabled, every entry point
 // is a single boolean check.
 //
-// Mirrors Lumiverse's src/utils/regex-perf.ts. The headline metric this answers:
+// Mirrors Lumiverse's regex perf counters. The headline metric this answers:
 // how many fresh Lua VMs get created per chat-open / render and how much
 // wall-clock they burn — the prime suspect behind the "~12s per chat-open on
 // listenEdit-heavy cards" note.

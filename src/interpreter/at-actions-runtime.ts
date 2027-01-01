@@ -1,6 +1,5 @@
 // Risu regex-action runtime. Raw module metadata describes semantics, while
 // the corresponding live host row remains authoritative for editable fields.
-// Risu source: process/scripts.ts.
 
 import { evaluateScriptText } from '../core/regex/regex-core.js';
 import { luaPlainTextEditOptions } from './lua-message-data.js';

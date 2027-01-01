@@ -15,7 +15,6 @@ import {
 import { dominantScriptLang } from './browser-translator.js';
 
 // Renders customModuleToggle DSL for the active chat.
-// Risu citations: util.ts, modules.ts, Toggles.svelte:86,95,100,118-119
 // Checkbox stores "1"/"0"; select stores option index as string; text/textarea store raw input.
 
 interface ToggleDefinitionsSnapshot {
@@ -108,7 +107,6 @@ export function mountTogglesPanel(opts: MountTogglesPanelOptions): TogglesTabHan
     if (defs.toggles.length === 0) {
       return;
     }
-    // Risu Toggles.svelte:54-71
     const tree = groupFlat(defs.toggles);
     for (const node of tree) {
       const el = renderNode(node as GroupedNode);

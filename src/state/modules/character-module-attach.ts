@@ -158,7 +158,6 @@ export function createCharacterModuleAttach(deps: CharacterModuleAttachDeps): Ch
         try {
           reactivated = await ensureActiveCardForChat(chatId, null, userId);
         } finally {
-          // Nothing claims the chat again until it is reopened, so a reloaded card keeps its claim.
           if (!reactivated) onActiveChatEvicted?.(chatId);
         }
         if (reactivated) {

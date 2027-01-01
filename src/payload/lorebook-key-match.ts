@@ -4,22 +4,18 @@ const COMMENT_MACROS = /\{\{\/\/(.+?)\}\}|\{\{comment:(.+?)\}\}/g;
 
 export interface KeyQuery {
   readonly keys: readonly string[];
-  /** Every scanned text must contain every key. */
   readonly all?: boolean;
   readonly negative?: boolean;
 }
 
-/** `forced` is Risu's forceState: it replaces the result of keys and probability. */
 export interface ActivatableEntry extends WorldInfoEntryView {
   readonly forced?: boolean;
-  /** Extra searches that narrow the main keys. */
   readonly queries?: readonly KeyQuery[];
 }
 
 interface LiteralMode {
   readonly caseSensitive: boolean;
   readonly wholeWords: boolean;
-  /** Keys by their first two characters, so a text is read once for any number of entries. */
   readonly byPrefix: Map<number, string[]>;
   readonly single: Set<string>;
 }
@@ -51,7 +47,6 @@ function regexOf(key: string, caseSensitive: boolean): RegExp | null {
   }
 }
 
-/** One chat message or activated entry, with the keys found in it. */
 class ScannedText {
   private readonly found = new Map<LiteralMode, Set<string>>();
 
@@ -78,7 +73,6 @@ class ScannedText {
   }
 }
 
-/** Texts visible to one entry. Recursive ones are merged because most queries only ask whether a key occurs anywhere. */
 class RecursiveTexts {
   readonly texts: ScannedText[] = [];
   private readonly merged = new Map<LiteralMode, { upTo: number; keys: Set<string> }>();
@@ -94,9 +88,7 @@ class RecursiveTexts {
 const NO_RECURSION = new RecursiveTexts();
 
 export interface LoreMatcherInput {
-  /** In Risu's source order, because an exclusion only sees entries activated before it. */
   readonly entries: readonly ActivatableEntry[];
-  /** Entries held active by a latched decorator. */
   readonly forcedIds: ReadonlySet<string>;
   readonly maxRecursionPasses: number;
   readonly scanWindow: (entry: WorldInfoEntryView) => readonly string[];
@@ -106,11 +98,9 @@ export interface LoreMatcherInput {
 
 export interface LoreActivity {
   isActive(id: string): boolean;
-  /** Index of the first extra search an entry fails against everything that was activated, or -1. */
   failedQuery(id: string): number;
 }
 
-/** Decides activation like Risu's loadLoreBookV3Prompt. */
 export function createLoreMatcher(input: LoreMatcherInput) {
   const { forcedIds, maxRecursionPasses, scanWindow, contentOf, random = Math.random } = input;
   const modes: LiteralMode[] = [];
@@ -233,7 +223,6 @@ export function createLoreMatcher(input: LoreMatcherInput) {
   let certain: LoreActivity | undefined;
   let rolled: LoreActivity | undefined;
   return {
-    /** For entries whose probability the host rolls itself. */
     beforeProbability: (): LoreActivity => certain ??= evaluate(false),
     final: (): LoreActivity => rolled ??= rolls ? evaluate(true) : (certain ??= evaluate(false)),
     mentionsKeys(id: string, texts: readonly string[]): boolean {

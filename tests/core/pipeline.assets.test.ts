@@ -102,7 +102,7 @@ describe("extractAdditionalAssets (card.data.assets → RisuAsset[])", () => {
 
   test("preserves duplicate-name entries (for srcPaths-style multi-asset names)", () => {
     // Risu's getAssetSrc pushes multiple srcPaths under the same lowercased
-    // key (parser.svelte.ts:411-420). We preserve both at the translator
+    // key. We preserve both at the translator
     // layer so the extension can decide how to collapse.
     const out = extractAdditionalAssets([
       { type: "x-risu-asset", uri: "embeded://a.png", name: "same", ext: "png" },

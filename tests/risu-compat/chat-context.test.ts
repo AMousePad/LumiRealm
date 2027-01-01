@@ -4,7 +4,7 @@ import { registry } from "../../src/risu-compat/index.js";
 import { runPipeline, type RunPipelineInput } from "../../src/interpreter/evaluator/pipeline.js";
 import "../../src/risu-compat/handlers/index.js";
 
-// Deep chat-context macros. Risu source: cbs.ts referenced inline.
+// Deep chat-context macros.
 
 function call(name: string, args: string[] = [], ctx = makeMockContext()): string {
   const reg = registry.get(name);
@@ -166,9 +166,9 @@ describe("lastmessage / lastmessageid (cbs.ts:722, 737)", () => {
   });
   test("empty chat", () => {
     expect(call("lastmessage")).toBe("");
-    // Risu cbs.ts:746 returns `(chat.message.length - 1).toString()`
+    // Risu returns `(chat.message.length - 1).toString()`
     // unconditionally when a character is selected; empty chat → "-1".
-    // (The `""` fallback at :742-744 is only the no-character case, which
+    // (The `""` fallback is only the no-character case, which
     // our runtime guards elsewhere.)
     expect(call("lastmessageid")).toBe("-1");
   });
@@ -192,7 +192,7 @@ describe("previous-message aliases match Risu registerCBS", () => {
     });
   }
 
-  // Risu cbs.ts:195-233 uses chatID, independent of current role or display mode.
+  // Risu uses chatID, independent of current role or display mode.
   for (const [name, index, character, user] of [
     ["default index", undefined, "a1", ""],
     ["greeting index", -1, "a1", ""],

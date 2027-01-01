@@ -208,14 +208,12 @@ export function reconcileRegexScripts(
     // resolved asset URLs, but keeping the stale source would silently discard
     // the user's edit, which is the whole point of exporting.
     if (replaceChanged) {
-      // mapRegex strips only the move prefixes, every other @@-action stays in the live row.
       const prefix = /^@@move_(?:top|bottom) /.exec(String(source.out ?? ""))?.[0];
       next["out"] = prefix ? `${prefix}${liveRepl}` : liveRepl;
       // Marks the value as post-transform so reimport does not rewrite it again.
       next[TRANSFORMED_FLAG] = true;
     }
     if (flagsChanged) {
-      // Row flags carry no Risu meta tags, and Risu ignores `flag` unless ableFlag is set.
       const meta = source.ableFlag ? String(source.flag ?? "").match(/<[^>]*>/g)?.join("") ?? "" : "";
       next["flag"] = `${meta}${String(primaryLive.flags ?? "")}`;
       next["ableFlag"] = true;

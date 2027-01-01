@@ -19,7 +19,6 @@ export interface AssetsHandlerDeps {
   readonly errMsg: (e: unknown) => string;
 }
 
-/** Changes the index, then refreshes everything derived from it. */
 export async function applyAssetMutation(
   msg: AssetMutationMessage,
   userId: string,

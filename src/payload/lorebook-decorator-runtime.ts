@@ -125,7 +125,6 @@ const INJECT_DECORATOR_NAMES = new Set<string>([
   'inject_prepend',
 ]);
 
-/** Drops the @@@ lines Risu would not reach. */
 function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
   const records = readDeclaredDecorators(entry);
   if (!records.some((record) => record.fallback)) return records;
@@ -135,7 +134,6 @@ function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
   return parsed.filter((record) => reached.has(record));
 }
 
-/** Entries written in the host keep every decorator in their text, including those an import turns into fields. */
 function withDeclaredActivation(entry: WorldInfoEntryView): ActivatableEntry {
   const declared = readDecorators(entry);
   if (declared.length === 0) return entry;
@@ -155,7 +153,6 @@ function withDeclaredActivation(entry: WorldInfoEntryView): ActivatableEntry {
   };
 }
 
-/** Risu searches these separately, so they narrow the main keys. */
 function keyQueries(decorators: readonly DecoratorRecord[]): readonly (KeyQuery & { readonly name: string })[] {
   return decorators.flatMap(({ name, args }) => {
     if (!(name in QUERY_FAILURES) || (args.length === 0 && name !== 'additional_keys')) return [];
@@ -185,7 +182,7 @@ function readDeclaredDecorators(entry: WorldInfoEntryView): readonly DecoratorRe
   // Fallback: parse decorators inline from content. Translate-time stash isn't
   // populated for entries authored manually in Lumi's UI or for entries imported
   // before the decorator-aware pipeline shipped. Risu re-parses on every
-  // activation (lorebook.svelte.ts:299) so this matches its semantic.
+  // activation so this matches its semantic.
   return parseInlineDecorators(entry.content).decorators;
 }
 
@@ -281,7 +278,6 @@ function scanKeysMatch(windowMessages: readonly string[], keys: readonly string[
   });
 }
 
-/** Risu's loadLoreBookV3Prompt counts the greeting even though chat.message excludes it. */
 function chatLengthRisuFrame(messages: readonly WorldInfoMessageView[]): number {
   const first = messages[0];
   const firstIsGreeting = first !== undefined
@@ -382,7 +378,6 @@ export function evaluatePreActivationGates(
   const decorators = readDecorators(entry);
   if (decorators.length === 0) return { keep: true };
 
-  // Risu applies a latched activation state after every other gate, last line winning.
   const latch = decorators.filter((dec) =>
     (dec.name === 'keep_activate_after_match' && getStickyState(ctx.chatMetadata, 'ka', stickyIdentity(entry)))
     || (dec.name === 'dont_activate_after_match' && getStickyState(ctx.chatMetadata, 'da', stickyIdentity(entry)))).at(-1);
@@ -605,7 +600,6 @@ export function computeInjectAndPositionPlans(
 
   // pt_*: each pt_<NAME> contributes under NAME. Reads from targetContent
   // so post-merge content surfaces. Injectors carry stripped content.
-  // Risu reverses its list after the inject_lore pass, so pt_* and inject_at run ascending.
   classified.reverse();
   for (const c of classified) {
     if (c.posPt === null || !isActive(c.entry)) continue;
@@ -628,7 +622,6 @@ export function computeInjectAndPositionPlans(
     });
   }
 
-  // Inactive ones are disabled too, or the host could insert their text by its own matching.
   for (const c of classified) {
     const isInjector = c.plan !== null;
     const isSlotFiller = c.posPt !== null;
@@ -657,7 +650,6 @@ export function computeInjectAndPositionPlans(
   return { mutated, injectAt, positionPt, addDisabled };
 }
 
-/** Risu reads character lore, then chat lore, then modules, each in array order. */
 function inSourceOrder(entries: readonly WorldInfoEntryView[]): readonly WorldInfoEntryView[] {
   const rank = ({ extensions }: WorldInfoEntryView) => extensions['_risu_module_id'] ? 2 : extensions['_risu_chat_local'] === true ? 1 : 0;
   const index = ({ extensions }: WorldInfoEntryView) => Number(extensions['_risu_array_index'] ?? 0);
@@ -715,7 +707,6 @@ export function runWorldInfoInterceptor(
     perEntry[index] = { entryId: id, keep: false, reason };
   };
   const history = ctx.messages.filter((message) => message.is_greeting !== true).map((message) => message.content);
-  /** Messages the host scans for an imported entry and Risu does not. */
   const hostOnlyMessages = (entry: WorldInfoEntryView): readonly string[] => {
     const depth = entry.scan_depth ?? ctx.defaultScanDepth;
     if (depth == null || depth <= history.length || typeof entry.extensions['_risu_source_hash'] !== 'string') return [];
@@ -731,7 +722,6 @@ export function runWorldInfoInterceptor(
       continue;
     }
     if (decorators.length === 0) continue;
-    // The host never sees placed entries, so their full activation is decided below.
     const placed = decorators.some((record) => INJECT_DECORATOR_NAMES.has(record.name)) || readPositionPtName(decorators) !== null;
     const queries = placed || entry.constant === true || forcedSet.has(entry.id) ? [] : keyQueries(decorators);
     if (queries.length > 0) {

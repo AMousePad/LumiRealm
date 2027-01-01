@@ -131,7 +131,7 @@ export async function writeLumirealm(
 ): Promise<void> {
   const t0 = Date.now();
   // Mark the upcoming CHARACTER_EDITED echo as our own so the handler skips
-  // a redundant invalidate. See own-character-edit.ts.
+  // a redundant invalidate.
   expectCharacterEdit(characterId);
   try {
     await api.update(

@@ -4,7 +4,7 @@ import type { TriggerEffect } from "../../../../src/core/schemas/triggerscript.j
 
 
 function emitSetvar(op: TriggerEffect, ctx: EmitContext): EmitResult {
-  // Risu triggers.ts: setvar coerces both sides via Number(), falls back to 0 on NaN.
+  // Risu: setvar coerces both sides via Number(), falls back to 0 on NaN.
   const effect = op as unknown as {
     var: string;
     value: string;

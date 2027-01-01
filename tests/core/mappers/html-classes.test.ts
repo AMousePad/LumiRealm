@@ -7,9 +7,6 @@ import {
 } from "../../../src/core/mappers/html-classes.js";
 import { BG_CSS_SCOPE } from "../../../src/bghtml/mount.js";
 
-// Evidence for the expected shape of every case below is cited against
-// Risu's parser.svelte.ts.
-
 // ─── Class token rewriter ────────────────────────────────────────────
 
 describe("rewriteClassValue", () => {
@@ -22,12 +19,12 @@ describe("rewriteClassValue", () => {
   });
 
   test("preserves hljs-* tokens (code highlighting carve-out)", () => {
-    // Risu parser.svelte.ts:91 — `if (v.startsWith('hljs')) return v;`
+    // Risu: `if (v.startsWith('hljs')) return v;`
     expect(rewriteClassValue("hljs-keyword foo")).toBe("hljs-keyword x-risu-foo");
   });
 
   test("idempotent on already-prefixed x-risu-* tokens", () => {
-    // Risu parser.svelte.ts:94 — `if (v.startsWith('x-risu-')) return v;`
+    // Risu: `if (v.startsWith('x-risu-')) return v;`
     expect(rewriteClassValue("x-risu-foo bar")).toBe("x-risu-foo x-risu-bar");
   });
 
@@ -64,7 +61,7 @@ describe("rewriteHtmlClasses", () => {
   });
 
   test("preserves hljs and hljs-* tokens inside class attr", () => {
-    // Risu parser.svelte.ts:91 uses `.startsWith('hljs')` (no dash) so
+    // Risu uses `.startsWith('hljs')` (no dash) so
     // BOTH `hljs` (bare) and `hljs-keyword` are carved out.
     const input = '<code class="hljs hljs-keyword foo">x</code>';
     expect(rewriteHtmlClasses(input)).toBe(
@@ -89,7 +86,7 @@ describe("rewriteHtmlClasses", () => {
 
 describe("rewriteCss — single simple rule", () => {
   test("prefixes class selector + adds .chattext scope", () => {
-    // Risu parser.svelte.ts:901-910 — walkClasses renames + `.chattext ` prefix.
+    // Risu: walkClasses renames + `.chattext ` prefix.
     const out = rewriteCss(".foo { color: red }");
     expect(out).toContain(".chattext .x-risu-foo");
     expect(out).toContain("color: red");
@@ -323,7 +320,6 @@ describe("rewriteCss — at-rule handling", () => {
   });
 
   test("@import url(data:...) stubbed to data:, (Risu security posture)", () => {
-    // parser.svelte.ts:921-923
     const out = rewriteCss("@import url('data:text/css,body{color:red}');");
     expect(out).toContain("data:,");
     expect(out).not.toContain("body{color:red}");

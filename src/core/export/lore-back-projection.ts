@@ -196,7 +196,6 @@ function liveEntryToRisuLore(
     extentions,
     useRegex: entry.use_regex === true,
   };
-  // Risu turns activationPercent into another @@probability line, which would roll twice.
   if (entry.use_probability === true && typeof entry.probability === "number"
     && !decorators.some((line) => decoratorName(line) === "probability")) {
     built["activationPercent"] = entry.probability;

@@ -700,7 +700,7 @@ describe("parseInjectPlan", () => {
   });
 
   test("inject_replace before inject_lore — Risu's `??=` keeps replace operation", () => {
-    // Risu source :390-399: `inject ??= {operation: 'append', ...}` means the
+    // Risu source: `inject ??= {operation: 'append', ...}` means the
     // ??= initializes ONLY if undefined. If a prior inject_replace set the
     // operation to 'replace', the inject_lore call doesn't reset operation.
     expect(parseInjectPlan([
@@ -1021,7 +1021,7 @@ describe("computeInjectAndPositionPlans — position pt_*", () => {
 
   test("pt_<NAME> on a target entry surfaces POST-mutation content via positionPt (Risu parity)", () => {
     // Risu source: positionParser reads `lorepmt.actives` AFTER the inject_lore
-    // mutation pass at lorebook.svelte.ts:622-654. A pt_X entry that was
+    // mutation pass. A pt_X entry that was
     // mutated by an injector should expose mutated content through {{position::X}}.
     const entries: WorldInfoEntryView[] = [
       entry({

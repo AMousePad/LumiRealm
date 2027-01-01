@@ -5,7 +5,6 @@ import { createWorldBookOps, type WorldBookOpsDeps } from '../../../src/state/lo
 const previous = (globalThis as { spindle?: unknown }).spindle;
 afterAll(() => { (globalThis as { spindle?: unknown }).spindle = previous; });
 
-/** Each call yields once, as the host request/reply pair does, and extensions merge by top-level key. */
 function host() {
   const row = {
     id: 'ch1', name: 'Card', world_book_ids: [] as string[],

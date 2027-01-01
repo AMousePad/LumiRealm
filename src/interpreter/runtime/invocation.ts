@@ -12,9 +12,7 @@ export interface TriggerInvocationState {
   messagesCache?: HostMessage[];
   firstMessage?: string;
   stopSending: boolean;
-  /** Risu's arg.recursiveCount: calls made by this frame plus those of its callers. */
   recursiveCount?: number;
-  /** Risu's varChanged: this frame wrote a stored variable, so finishing it makes its map the live one. */
   varChanged?: boolean;
   live?: {
     varsCache: Variables;

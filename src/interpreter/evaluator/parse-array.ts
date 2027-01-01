@@ -1,4 +1,3 @@
-// Risu parser.svelte.ts
 
 export function parseArray(p1: string): unknown[] {
   try {

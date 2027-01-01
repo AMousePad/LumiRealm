@@ -5,7 +5,6 @@ const BUSY_TIMEOUT_MS = 10_000;
 
 export interface ReplyRequestTiming { readonly retryMs: number; readonly timeoutMs: number }
 
-/** Sends with an empty composer, which the host treats as a request for a fresh reply, and keeps the user's draft. */
 async function sendEmpty(composer: SpindleComposerAPI): Promise<void> {
   const draft = composer.getState().text;
   if (!draft) return composer.send();

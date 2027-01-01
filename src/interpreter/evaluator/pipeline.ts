@@ -36,7 +36,7 @@ export function runPipeline(input: RunPipelineInput, opts?: RunPipelineOptions):
     character: input.character,
     chat: input.chat,
     variables: input.variables,
-    // Risu chatVar.svelte.ts default fallback.
+    // Risu default fallback.
     ...(input.scriptstateDefaults ? { scriptstateDefaults: input.scriptstateDefaults } : {}),
     ...(input.system ? { system: input.system } : {}),
     ...(input.screenWidth !== undefined ? { screenWidth: input.screenWidth } : {}),

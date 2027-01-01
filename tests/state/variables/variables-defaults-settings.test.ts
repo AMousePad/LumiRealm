@@ -1,6 +1,6 @@
 /**
  * Coverage for three pure state stores that were previously untested:
- * `variables-state.ts`, `defaults-cache.ts`, `settings-store.ts`.
+ * variables state, defaults cache, settings store.
  *
  * Each is small and isolated; this batch ensures their semantic
  * contracts (signature dedup, character-vs-chat scoping, sampler
@@ -139,7 +139,7 @@ describe('defaults-cache: setActiveScriptstateDefaults + lookups', () => {
     setActiveScriptstateDefaults('chat-A', 'char-1', { phase: 'A' });
     setActiveScriptstateDefaults('chat-B', 'char-1', { phase: 'B' });
     // Both chats resolve via the byCharacter map, which got the LAST
-    // write (overwrite). Per the comment in defaults-cache.ts this is
+    // write (overwrite). This is
     // intentional: defaults are character-level, not chat-level. Last
     // import wins.
     expect(getActiveScriptstateDefaults('chat-A')).toEqual({ phase: 'B' });

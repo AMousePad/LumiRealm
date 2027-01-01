@@ -3,7 +3,7 @@ import {
   computeEntrySourceHash,
 } from "../../src/core/mappers/lorebook-hash.js";
 
-// Pinned by the module-migration over-archival bug: backend.ts injected
+// Pinned by the module-migration over-archival bug: the import path injected
 // `_risu_module_id` into extensions after the hash was stamped, so the
 // recomputed hash never matched the stored one. Both `_risu_source_hash`
 // and `_risu_module_id` must be stripped from the hash input.

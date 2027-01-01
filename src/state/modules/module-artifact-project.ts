@@ -1,5 +1,5 @@
 // Pure shape-conversion: Risu module body → Lumi world_book / regex_script wire shapes.
-// Lifted from backend.ts for unit-testability. Synchronous + side-effect-free.
+// Synchronous + side-effect-free.
 
 import type {
   ModuleLorebookEntry,
@@ -128,7 +128,6 @@ export function projectModuleLorebookEntries(
         ? [keyRaw]
         : [];
     if (key.length === 0 && content.length === 0) continue;
-    // Only alwaysActive activates in Risu, mode='constant' alone is editor metadata.
     const isConstant =
       eo['constant'] === true ||
       eo['alwaysActive'] === true;

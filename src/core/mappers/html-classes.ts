@@ -26,7 +26,6 @@ export function rewriteClassValue(value: string): string {
 }
 
 const HTML_TAG_RE = /<[a-z](?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
-// The trailing alternatives consume other quoted values so a `class=` inside them is not rewritten.
 const CLASS_ATTR_RE = /(?<=[\s"'/])class\s*=\s*(?:("[^"]*"|'[^']*')|([^\s"'>]+))|"[^"]*"|'[^']*'/gi;
 
 export function rewriteHtmlClasses(html: string): string {

@@ -1,4 +1,4 @@
-// Asset macros. Risu source: parser.svelte.ts.
+// Asset macros.
 // `raw` is an alias of `path` registered by the evaluator's catalog alias walk.
 
 import type { CharacterAsset, MacroHandler, RisuRuntimeContext } from "../../core/cbs/index.js";
@@ -15,7 +15,6 @@ function register(name: string, handler: MacroHandler, description: string): voi
 /** Risu's assetWidth style string. Empty when the host setting is unavailable. */
 const ASSET_WIDTH_STYLE = "";
 
-/** parser.svelte.ts. */
 const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "avi", "m4p", "m4v"]);
 
 const TRIMMER_EXTS = [
@@ -34,7 +33,7 @@ function trimAssetKey(s: string): string {
   return out.trim().replace(/[_ -.]/g, '');
 }
 
-/** parser.svelte.ts. 1D Int16Array DP table. */
+/** 1D Int16Array DP table. */
 function getDistance(a: string, b: string): number {
   const h = a.length + 1;
   const w = b.length + 1;
@@ -53,7 +52,7 @@ function getDistance(a: string, b: string): number {
   return d[h * w - 1]!;
 }
 
-/** database.svelte.ts. Candidates beyond this Levenshtein distance are rejected. */
+/** Candidates beyond this Levenshtein distance are rejected. */
 const ASSET_MAX_DIFFERENCE = 4;
 
 function findAsset(
@@ -73,7 +72,7 @@ function findAsset(
   }
   if (matches !== null) {
     if (matches.length === 1) return matches[0]!;
-    // parser.svelte.ts. Falls back to -1 for greeting frame.
+    // Falls back to -1 for greeting frame.
     const chatID = ctx.currentMessageIndex ?? -1;
     const seedWord = (ctx.character.chaId || 'global') + String(chatID);
     const cx = pickHashRand(chatID, seedWord);
@@ -99,12 +98,10 @@ function findAsset(
   return closest;
 }
 
-/** parser.svelte.ts. */
 function imgTag(src: string): string {
   return `<img src="${src}" alt="${src}" style="${ASSET_WIDTH_STYLE} "/>`;
 }
 
-/** parser.svelte.ts/564. */
 function videoTag(src: string, opts: { controls: boolean; muted: boolean }): string {
   const controls = opts.controls ? "controls " : "";
   const muted = opts.muted ? "muted " : "";
@@ -112,7 +109,7 @@ function videoTag(src: string, opts: { controls: boolean; muted: boolean }): str
 }
 
 
-// parser.svelte.ts. Bare URL (canonical; `raw` is an alias).
+// Bare URL (canonical; `raw` is an alias).
 register("path", (ctx, args) => {
   const name = String(args[0] ?? "");
   if (!name) return "";
@@ -156,7 +153,7 @@ register("asset", (ctx, args) => {
   return `${imgTag(hit.src)}\n`;
 }, "Asset by name — img or video depending on extension. parser.svelte.ts.");
 
-// parser.svelte.ts. Risu emits only in "back" mode; this handler always emits the back-mode div.
+// Risu emits only in "back" mode; this handler always emits the back-mode div.
 register("bg", (ctx, args) => {
   const name = String(args[0] ?? "");
   if (!name) return "";
@@ -198,7 +195,7 @@ register("bgm", (ctx, args) => {
   return `<div risu-ctrl="bgm___auto___${hit.src}" style="display:none;"></div>\n`;
 }, "BGM control marker. parser.svelte.ts. Lumi has no engine to act on it.");
 
-// parser.svelte.ts. `<id>` is a Lumi image UUID; `/api/v1/images/<id>` serves the bytes.
+// `<id>` is a Lumi image UUID; `/api/v1/images/<id>` serves the bytes.
 // All three handlers assume image; audio/video inlays are a known gap.
 register("inlay", (_ctx, args) => {
   const id = String(args[0] ?? "");
@@ -218,7 +215,7 @@ register("inlayeddata", (_ctx, args) => {
   return `<div class="risu-inlay-image x-risu-risu-inlay-image"><img src="/api/v1/images/${id}"/></div>\n\n`;
 }, "Wrapped inlay image (data variant). Risu parser.svelte.ts + 688.");
 
-// parser.svelte.ts. Returns stable `/api/v1/images/<id>` URLs.
+// Returns stable `/api/v1/images/<id>` URLs.
 register("source", (ctx, args) => {
   const kind = String(args[0] ?? "").toLowerCase();
   if (kind === "char") return ctx.character.image;

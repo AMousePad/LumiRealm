@@ -64,7 +64,6 @@ export function makeCharacterNoteApi(
     async getReplaceGlobalNote(): Promise<string> {
       const written = vars.getVar('__risu_global_note__');
       if (written !== 'null') return written;
-      // Until a script writes one, Risu returns the note authored on the card, or an empty string.
       const cid = state.characterId || state.data.characterId;
       return toStr(cid ? (await api.characters.get(cid))?.['post_history_instructions'] : '');
     },
@@ -79,7 +78,6 @@ export function makeCharacterNoteApi(
           return an.content;
         }
       } catch { /* */ }
-      // getVar spells a missing variable "null", while Risu reads a chat without a note as empty.
       const legacy = vars.getVar('__risu_author_note__');
       return legacy === 'null' ? '' : legacy;
     },
@@ -89,7 +87,7 @@ export function makeCharacterNoteApi(
       // served from that memo.
       invalidateAuthorsNoteCache();
       vars.setVar('__risu_author_note__', v);
-      // Lumi prompt-assembly.service.ts reads from authors_note; preserve existing depth/role/position.
+      // Lumi reads from authors_note; preserve existing depth/role/position.
       try {
         const prev = (await api.chat.getMetadata('authors_note')) as
           | { depth?: unknown; role?: unknown; position?: unknown }

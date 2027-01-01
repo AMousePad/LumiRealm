@@ -22,7 +22,7 @@ import { execute as luaExecute } from '../helpers/lua-bridge.js';
 // Tests run upstream Wasmoon via the lua-bridge without host
 // dependencies. HostApi is a minimal in-memory mock; listenEdit
 // hooks generally don't touch chat APIs (lowLevelAccess is hardcoded
-// false at edit-time per Risu scriptings.ts:1390).
+// false at edit-time in Risu).
 
 function makeMockHostApi(messages: HostMessage[] = []): HostApi {
   return {

@@ -53,11 +53,11 @@ describe("evaluator: identity and plain text", () => {
   // `{{user}}/{{char}}/{{charName}}/{{notChar}}/{{not_char}}` and the
   // `<USER>/<BOT>/<CHAR>` legacy tokens are deliberately NOT registered in
   // our in-worker evaluator. Lumi's frontend `resolveDisplayMacros`
-  // (Lumiverse `frontend/src/lib/resolveDisplayMacros.ts`) resolves them at
+  // resolves them at
   // render time against the active persona context. Server-side resolution
   // would freeze the values into the render-MCP / display-preprocess caches
   // (neither keys on personaId), breaking persona-swap reactivity.
-  // `{{bot}}` is the one exception — registered in `builtins.ts`.
+  // `{{bot}}` is the one exception.
 });
 
 describe("evaluator: unknown macro passthrough", () => {
@@ -108,9 +108,9 @@ describe("evaluator: variables", () => {
     expect(evaluate("{{settempvar::t::hi}}{{tempvar::t}}", ctx)).toBe("hi");
   });
   test("dry-fire ({commit:false}) disables {{setvar}} writes (emits literal, Risu parity)", () => {
-    // Risu cbs.ts:826-840: setvar with rmVar:false runVar:false returns null,
-    // and parser.svelte.ts:1758 emits the macro literal when matcher returns
-    // null. Our dry-fire path mirrors that — write does not commit AND the
+    // Risu: setvar with rmVar:false runVar:false returns null,
+    // and its parser emits the macro literal when matcher returns
+    // null. Our dry-fire path mirrors that: the write does not commit AND the
     // {{setvar::...}} text remains in the output exactly as the card author
     // wrote it. Regression guard against silently dropping the macro.
     const ctx = makeCtx({ commit: false });
@@ -118,7 +118,7 @@ describe("evaluator: variables", () => {
     expect(out).toBe("{{setvar::x::9}}<null>");
   });
   test("dry-fire does NOT disable {{settempvar}} — temp is per-pass scratchpad", () => {
-    // Risu's settempvar/gettempvar are pass-local (cbs.ts:752-776) and power
+    // Risu's settempvar/gettempvar are pass-local and power
     // display-regex chains (settempvar, #each, gettempvar, #if) that swap an
     // `<img src=NAME>` tag via `{{assetlist}}`. Gating temp writes on `commit`
     // collapsed the chain and made `<img>` tags vanish in display mode, so temp

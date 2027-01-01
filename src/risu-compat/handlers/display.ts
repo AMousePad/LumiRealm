@@ -1,14 +1,14 @@
 import type { MacroHandler } from "../../core/cbs/index.js";
 import { registry } from "../registry.js";
 
-// Display / markup macros. Risu registers these as `callback: 'doc_only'` (cbs.ts+).
+// Display / markup macros. Risu registers these as `callback: 'doc_only'`.
 // At prompt time they return ''. A future renderer extension handles display-time output.
 
 function register(name: string, handler: MacroHandler, description: string): void {
   registry.register({ name, handler, description, category: "Risu / Display", scoped: false });
 }
 
-// cbs.ts. Return PUA chars so the parser doesn't re-lex them as syntax.
+// Return PUA chars so the parser doesn't re-lex them as syntax.
 register("decbo", () => "\uE9B8",
   "Displays as { without being re-lexed by the parser (PUA sentinel).");
 register("decbc", () => "\uE9B9",
@@ -37,10 +37,8 @@ register("cbr", (_c, a, raw) => {
   return raw.repeat(n);
 }, "Returns a literal '\\n' without args; with a count, repeats the raw macro payload.");
 
-// Asset family (img/image/asset/bg/emotion/video/audio/bgm/source/path/raw) and inlay* are in handlers/assets.ts.
-//
-// `position` is the {{position::NAME}} macro substituted by Risu's positionParser
-// (index.svelte.ts:575-584). It joins content from active lorebook entries
+// `position` is the {{position::NAME}} macro substituted by Risu's positionParser.
+// It joins content from active lorebook entries
 // decorated with `@@position pt_<NAME>`. Backend populates `ctx.positionPt`
 // from the worldInfoInterceptor pass; we look up by NAME (the part after pt_)
 // and return the joined content. Empty string when no entries declare pt_<NAME>.

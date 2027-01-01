@@ -2,7 +2,7 @@
  * Probe tests for the lumirealm-character helpers — covers behaviors I
  * COULDN'T predict from the spec.
  *
- * The behavior-I-knew tests live in `state-lumirealm-character.test.ts`:
+ * The behavior-I-knew tests live in the unit test file:
  * happy-path round-trip, soft-remove sentinel, list pagination, etc.
  * These are different — they're DELIBERATELY HOSTILE. The hypothesis
  * for each test is "if X happened, what would the helpers do?" with X
@@ -197,7 +197,7 @@ describe('PROBE: Lumi DTO shape drift', () => {
   });
 
   test('extensions array (illegal — Lumi requires object) is rejected', async () => {
-    // worker-host.ts:4430-4432 throws on `Array.isArray(input.extensions)`,
+    // Lumi's worker host throws on `Array.isArray(input.extensions)`,
     // so this state can't arrive via Spindle. But REST PUT could
     // theoretically (Lumi DOES validate? let's not assume). Probe:
     const api: SpindleCharactersApi = {
@@ -347,7 +347,7 @@ describe('PROBE: concurrent + ordering', () => {
   });
 
   test('listLumirealmCharacters returns characters in Spindle-list order, NOT imported_at order', async () => {
-    // List ordering is the caller's concern (backend.ts listCards
+    // List ordering is the caller's concern (listCards
     // sorts by imported_at desc). The helper preserves Spindle's
     // ordering — usually created_at desc. Pin so a future "reverse
     // for ergonomics" change doesn't silently break listCards.

@@ -70,7 +70,7 @@ export interface LifecycleEventHandlerDeps {
     userId: string | undefined,
     frontendSessionId?: string,
   ) => Promise<{ stopSending: boolean }>;
-  // Risu runVar pass: strip + persist message-text setvar (see message-var-pass.ts).
+  // Risu runVar pass: strip + persist message-text setvar.
   readonly runMessageVarPass: (chatId: string, characterId: string, userId: string) => Promise<void>;
   readonly generationEndedBindings: readonly RisuBinding[];
 
@@ -102,7 +102,6 @@ export interface LifecycleEventHandlerDeps {
     userId: string | undefined,
     mode: 'soft' | 'cascade',
   ) => Promise<void>;
-  /** True only for a book the import created for this character, never one the user linked. */
   readonly isCharacterOwnedWorldBook: (worldBookId: string, characterId: string, userId: string) => Promise<boolean>;
   readonly journalStorage: () => JournalStorage;
   readonly readImageJournalFile: (

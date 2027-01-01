@@ -6,7 +6,7 @@ import { withCurrentDisplayMessage } from '../../src/display/host-shim.js';
 import { type DisplayRuntimeEffect } from '../helpers/snapshot-host.js';
 import { setWasmoonEnabled } from '../helpers/wasmoon-mode.js';
 
-// RisuAI e565563a: src/ts/process/scriptings.ts runScripted and runLuaEditTrigger.
+// RisuAI e565563a: runScripted and runLuaEditTrigger.
 // Strict mode makes these executable known failures red until their fixes land.
 const divergence = test;
 import { chatId, context, snapshot } from '../helpers/display-lua-fixture.js';

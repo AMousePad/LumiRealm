@@ -36,7 +36,6 @@ import {
   type UserStorageLike as ModuleStorage,
 } from '../state/modules/modules-store.js';
 
-// The host types these surfaces more narrowly than the stores that read them.
 export const userStorage = (): UserStorageLike => spindle.userStorage as unknown as UserStorageLike;
 export const journalStorage = (): JournalStorage => spindle.userStorage as unknown as JournalStorage;
 export const moduleStorage = (): ModuleStorage => spindle.userStorage as unknown as ModuleStorage;

@@ -43,7 +43,7 @@ function emitV2DeclareLocalVar(op: TriggerEffect, ctx: EmitContext): EmitResult 
 
 
 function emitStructuralNoop(_op: TriggerEffect, _ctx: EmitContext): EmitResult {
-  // Structural opcodes are handled by compile.ts directly; this is a safe fallback.
+  // Structural opcodes are handled by the compiler directly, this is a safe fallback.
   return { code: "", needsAwait: false };
 }
 
@@ -875,7 +875,7 @@ function emitV2RunTrigger(op: TriggerEffect, ctx: EmitContext): EmitResult {
 export const V2_EMITTERS: Readonly<Record<string, EmitFn>> = {
   v2Header: emitV2Header,
   v2If: emitStructuralNoop,
-  // Risu triggers.ts: v2IfVar is an alias for v2If.
+  // Risu: v2IfVar is an alias for v2If.
   v2IfVar: emitStructuralNoop,
   v2IfAdvanced: emitStructuralNoop,
   v2Else: emitStructuralNoop,

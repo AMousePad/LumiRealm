@@ -1,4 +1,4 @@
-// Risu scriptings.ts runLuaEditTrigger.
+// Risu runLuaEditTrigger.
 // Iterates all triggerlua triggers, threading data through each in sequence.
 
 import type { HostApi } from "./host.js";
@@ -54,7 +54,7 @@ export interface ListenEditOpts {
 //
 // The host gives an interceptor a fixed wall-clock budget (10s by default) and
 // drops the *entire* result when it overruns, keeping the pre-interceptor
-// messages (interceptor-pipeline.ts catches the timeout and continues). A slow
+// messages. A slow
 // listenEdit chain therefore surfaces as one console error and a silently
 // un-mutated prompt. These probes exist to name the culprit: they time every
 // HostApi call and every resolveTemplate (`cbs`) call the chain makes, so an
@@ -168,7 +168,7 @@ export async function runListenEditChain<T>(
   scriptNS: ScriptNS,
   opts: ListenEditOpts = {},
 ): Promise<T> {
-  // Risu scriptings.ts: skip non-triggerlua effect kinds.
+  // Risu: skip non-triggerlua effect kinds.
   const eligible = triggers.filter((t) => {
     const luaTrigger = t.source.effect?.[0]?.type === "triggerlua";
     return luaTrigger;
@@ -220,7 +220,7 @@ export async function runListenEditChain<T>(
     const t = eligible[i]!;
     const tStart = Date.now();
     try {
-      // Risu scriptings.ts: lowLevelAccess false; edit hooks are text transforms.
+      // Risu: lowLevelAccess false; edit hooks are text transforms.
       const tFactoryStart = Date.now();
       const probe = createChainProbe();
       const apiMsBefore = probe.apiMs();

@@ -32,7 +32,7 @@ const CACHE_TTL_MS = 150;
 const cache = new Map<string, CachedSnapshot>();
 
 /**
- * Invalidate the snapshot for a specific chat. Called from backend.ts on
+ * Invalidate the snapshot for a specific chat. Called on
  * any chat-state mutation event we observe (CHAT_CHANGED, MESSAGE_*).
  */
 export function invalidateListenEditPreload(chatId: string): void {
@@ -56,8 +56,8 @@ export function resetListenEditPreloadCache(): void {
  * Returns a fully-populated TriggerRuntimePreloaded:
  *   - varsCache (loadVars)
  *   - globalVars (macro_variables.global)
- *   - messagesRaw (api.chat.getMessages , pre-frame-shift; runtime.ts owns
- *     buildRisuChatView per-trigger so each Lua sees an identical view)
+ *   - messagesRaw (api.chat.getMessages , pre-frame-shift: the trigger runtime
+ *     owns buildRisuChatView per-trigger so each Lua sees an identical view)
  *   - lorebook (api.characters.get → api.worldInfo.entries.list)
  *
  * Each fetch is wrapped so a single field's failure doesn't poison the

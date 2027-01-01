@@ -6,7 +6,7 @@ import type { ScriptNS, DispatchData } from '../../../src/interpreter/runtime/ty
 
 // Risu's `setAuthorNote(value)` / `getAuthorNote()` Lua API maps to Lumi's
 // `chat.metadata.authors_note: {content, depth, role, position}` slot
-// consumed at [prompt-assembly.service.ts:1992]. Without this sync, Lua
+// consumed by Lumi's prompt assembly. Without this sync, Lua
 // changes to author's-note land only in the legacy `__risu_author_note__`
 // chat var and never reach the prompt.
 

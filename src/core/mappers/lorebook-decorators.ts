@@ -196,7 +196,6 @@ export function applyDecoratorsToEntry(
 }
 
 
-// Risu's decorator callback returns false for these, which arms the next @@@ line.
 const SUSPENDING_DECORATORS: ReadonlySet<string> = new Set([
   "keep_activate_after_match",
   "dont_activate_after_match",

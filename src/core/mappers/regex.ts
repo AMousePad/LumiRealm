@@ -15,7 +15,6 @@ import { applyIframePolicy } from "./iframe-policy.js";
 import { unprefixHtmlClasses, normalizeIncompleteHtmlEntities, unprefixCssInStyleBlocks } from "./html-classes.js";
 
 
-// Risu scripts.ts+
 const AT_ACTION_PREFIXES = [
   "@@emo",
   "@@inject",
@@ -24,7 +23,6 @@ const AT_ACTION_PREFIXES = [
   "@@repeat_back",
 ] as const;
 
-// Risu scripts.ts
 const ALLOWED_FLAG_LETTERS = "dgimsuvy";
 
 /** Set on scripts our exporter emitted with the live, already-rewritten replace
@@ -378,7 +376,7 @@ export interface NormalisedFlag {
   readonly order?: number;
 }
 
-// Port of Risu's flag-meta parser + char-filter from scripts.ts.
+// Port of Risu's flag-meta parser + char-filter.
 export function normaliseRisuFlag(rawFlag: string | undefined, ableFlag: boolean): NormalisedFlag {
   let raw = ableFlag ? (rawFlag || "g") : "g";
   const actions: string[] = [];

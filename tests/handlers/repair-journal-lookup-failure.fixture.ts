@@ -1,4 +1,3 @@
-/** Unlisted host calls resolve to undefined. */
 function hostApi(known: Record<string, unknown>): Record<string, unknown> {
   const stub = (): unknown => new Proxy(() => {}, {
     get: (_target, key) => key === 'then' ? undefined : stub(),

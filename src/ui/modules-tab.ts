@@ -21,7 +21,7 @@ import { newUuid } from '../util/uuid.js';
 
 type ConnectionWire = Extract<BackendToFrontend, { type: 'connections_list_pushed' }>['connections'][number];
 
-// Mounts into a host element provided by ui/sidebar.ts.
+// Mounts into a host element provided by the sidebar.
 
 const UPLOAD_ENDPOINT = '/api/v1/spindle-uploads';
 const UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;

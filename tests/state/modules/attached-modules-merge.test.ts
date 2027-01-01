@@ -346,7 +346,7 @@ describe('buildSyntheticStoredCard — attached modules contribute to runtime ca
   test('module asset shape (single imageId) is preserved as multi-source AssetIndexEntry shape', () => {
     // The merge-helper consumes AttachedModuleForRuntime which already
     // expects the imageIds[] shape (the projection from envelope happens
-    // upstream in backend.ts loadAttachedModulesForRuntime).
+    // upstream in loadAttachedModulesForRuntime).
     const data = lumirealmFixture(basePayload());
     const m: AttachedModuleForRuntime = modFixture({
       asset_index: { x: { imageIds: ['only-one'], ext: 'png' } },
@@ -356,7 +356,7 @@ describe('buildSyntheticStoredCard — attached modules contribute to runtime ca
   });
 });
 
-// ─── module_background_embedding concatenation (Risu modules.ts:501-516) ──
+// ─── module_background_embedding concatenation ──
 
 describe('mergeAttachedModulesIntoPayload — backgroundEmbedding concat', () => {
   test('no modules → empty string', () => {
@@ -404,8 +404,8 @@ describe('mergeAttachedModulesIntoPayload — backgroundEmbedding concat', () =>
 // ─── lowLevelAccess flag overlay on per-trigger objects ──────────────────
 //
 // Risu sets `t.lowLevelAccess = module.lowLevelAccess` for every trigger
-// originating from a low-level module (modules.ts:407-411), so the
-// per-effect runtime gate (triggers.ts:1469+) sees the inherited
+// originating from a low-level module, so the
+// per-effect runtime gate sees the inherited
 // permission. We mirror via shallow-clone.
 
 describe('mergeAttachedModulesIntoPayload — lowLevelAccess flag overlay', () => {

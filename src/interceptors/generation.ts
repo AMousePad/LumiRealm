@@ -181,7 +181,6 @@ export function registerInterceptor(deps: CreateLumiInterceptorsDeps): void {
         const { applyInjectAtToMessages } = await import(
           '../payload/lorebook-decorator-runtime.js'
         );
-        // The host never evaluates these entries: injectors are disabled for native insertion.
         const contents = await deps.resolveReadonlyMany(
           buffers.injectAt.map((plan) => plan.content),
           chatId,

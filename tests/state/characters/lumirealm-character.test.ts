@@ -3,7 +3,7 @@
  *
  * Covers `readLumirealm` / `writeLumirealm` / `updateLumirealm` /
  * `clearLumirealm` / `listLumirealmCharacters` / `mergeUserOverrides`
- * against a mock Spindle that mimics the real `worker-host.ts:4406-4448`
+ * against a mock Spindle that mimics the real worker host's
  * shallow-merge semantics.
  *
  * The mock is the load-bearing piece: it reproduces the
@@ -37,7 +37,7 @@ import {
   type RisuPayload,
 } from '../../../src/core/payload/types.js';
 
-// ─── Mock Spindle that mirrors worker-host.ts shallow-merge ─────────────
+// ─── Mock Spindle that mirrors Lumi's shallow-merge ─────────────
 
 interface MockChar {
   id: string;
@@ -79,7 +79,7 @@ function makeMockSpindle(): SpindleCharactersApi & {
     async update(characterId, input) {
       const existing = chars.get(characterId);
       if (!existing) throw new Error('Character not found');
-      // Match Lumi worker-host.ts:4433 shallow-merge.
+      // Match Lumi shallow-merge.
       if (input.extensions !== undefined) {
         existing.extensions = {
           ...existing.extensions,

@@ -107,7 +107,6 @@ export class FrontendRuntimeState {
     if (keys.some(key => key.startsWith('["lore",'))) this.cachedLore = undefined;
     if (keys.some(key => key.startsWith('["message",'))) {
       this.cachedMessages = undefined;
-      // A later swipe blanks a filled row in place, and that blank is the host's placeholder again.
       for (const id of this.scriptEmptyIds) if (this.state.get(key('message', id, 'content'))) this.scriptEmptyIds.delete(id);
       const view = this.chatView(this.hostMessages());
       this.messages.splice(0, this.messages.length, ...view.messages);

@@ -95,7 +95,7 @@ export function parseDirectLorebook(json: string): DirectLorebookParse {
   }
   const obj = parsed as Record<string, unknown>;
 
-  // Risu native shape (lorebook.svelte.ts:678)
+  // Risu native shape
   if (obj['type'] === 'risu' && Array.isArray(obj['data'])) {
     const out: LoreBook[] = [];
     let dropped = 0;
@@ -109,7 +109,7 @@ export function parseDirectLorebook(json: string): DirectLorebookParse {
     return { entries: out, dropped, format: 'risu' };
   }
 
-  // CCSv3 / TavernAI shape (lorebook.svelte.ts:684 , entries is an object map)
+  // CCSv3 / TavernAI shape (entries is an object map)
   if (obj['entries'] && typeof obj['entries'] === 'object' && !Array.isArray(obj['entries'])) {
     const entries = obj['entries'] as Record<string, unknown>;
     const out: LoreBook[] = [];

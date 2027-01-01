@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { applyIframePolicy } from '../../src/core/mappers/iframe-policy.js';
 
-// Mirrors Lumi's `extractTrustedYouTubeEmbed` validator at
-// frontend/src/components/chat/MessageContent.tsx:993-1019. Output must be a
+// Mirrors Lumi's `extractTrustedYouTubeEmbed` validator.
+// Output must be a
 // pure-iframe markup pointing at youtube-nocookie.com so the React component
 // detects + sandboxes it.
 

@@ -1,4 +1,4 @@
-// Risu triggers.ts, scriptings.ts. V2 runLLM opcode + Lua prompt-arg parser.
+// V2 runLLM opcode + Lua prompt-arg parser.
 
 import { toStr } from '../../util/coerce.js';
 import { makeSafeLogger } from '../../log/safe-log.js';
@@ -15,15 +15,13 @@ export interface SubmodelRouting {
   /** Optional debug-capture sink. When set + Settings → Debug → Capture
    *  toggles enabled, the V2 submodel path emits request/response/error
    *  events tagged `channel: 'submodel'`. (Aux channel is wired separately
-   *  in runtime.ts axLLMMain.) */
+   *  in axLLMMain.) */
   readonly auxDebugCapture?: ((event: AuxDebugCaptureEvent) => void) | undefined;
   readonly submodelPrefillCompat?: boolean;
   readonly auxPrefillCompat?: boolean;
-  /** Evaluates each ChatML body, which Risu's parseChatML does after splitting. */
   readonly parseTemplate?: (text: string) => string;
 }
 
-// Risu's parseChatML. Returns null when the text does not open with a ChatML marker.
 function parseChatML(data: string): { role: string; content: string }[] | null {
   const text = data.trim();
   if (!text.startsWith('<|im_start|>')) return null;
@@ -143,7 +141,6 @@ export function parseLuaPromptArg(promptStr: unknown): { role: string; content: 
   if (Array.isArray(parsed)) {
     return parsed.map((m) => {
       const o = m as { role?: unknown; content?: unknown };
-      // Risu's LLMMain sends every role it does not recognise, including a missing one, as the assistant.
       const role = typeof o.role === 'string' ? normalizeRoleToLumi(o.role) : null;
       return { role: role ?? 'assistant', content: toStr(o.content) };
     });

@@ -315,7 +315,6 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
         triggers: entry.config.luaTriggers, atActions: entry.config.atActions,
       }, signal);
     } finally { await entry.state.flush(); publish(entry); }
-    // Risu reads this flag only from the output trigger.
     if (operation.kind === 'binding' && operation.binding === 'output' && (result as DispatchBindingOutcome).sendAIprompt) {
       void startReply(entry).catch(report);
     }

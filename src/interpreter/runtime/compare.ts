@@ -1,4 +1,3 @@
-// Risu triggers.ts.
 
 import { toStr } from '../../util/coerce.js';
 

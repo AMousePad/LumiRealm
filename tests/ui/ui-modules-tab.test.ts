@@ -1,5 +1,5 @@
 /**
- * Pin behaviour of the Modules sub-panel (`ui/modules-tab.ts`):
+ * Pin behaviour of the Modules sub-panel:
  *   - Mounts an intro + library section + characters section.
  *   - Renders module rows from `modules_pushed` with name + sub counts.
  *   - Renders character rows from `cards_updated`; each character

@@ -3,7 +3,6 @@ import { ANY_SECONDARY_KEY } from '../core/mappers/lorebook.js';
 
 type Row = Readonly<Record<string, unknown>>;
 
-/** The projection as it was while secondary keys were imported with the host's "all keys" default. */
 export function beforeAnySecondaryKey<T>(projected: readonly T[]): readonly T[] {
   return projected.map((entry) => {
     const row = entry as Row;
@@ -13,7 +12,6 @@ export function beforeAnySecondaryKey<T>(projected: readonly T[]): readonly T[] 
   });
 }
 
-/** New source hash by old one, for rows whose secondary keys need the new mode. */
 export function anySecondaryKeyTargets(projected: readonly Row[]): ReadonlyMap<string, string> {
   const targets = new Map<string, string>();
   for (const entry of projected) {

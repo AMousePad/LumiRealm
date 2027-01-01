@@ -84,7 +84,6 @@ export interface MigrationsRunner {
   ) => Promise<{ ok: boolean }>;
 }
 
-/** Migrations work from a snapshot, so only the fields a step changed may replace what is stored now. */
 function applyChanges<T extends object>(live: T, before: T, after: T): T {
   const out = { ...live };
   for (const key of Object.keys(after) as (keyof T)[]) {

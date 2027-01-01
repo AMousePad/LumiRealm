@@ -1,4 +1,3 @@
-// Enforces the import rules that keep one source tree safe to ship as three bundles.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
@@ -9,7 +8,6 @@ export interface Edge {
   readonly typeOnly: boolean;
 }
 
-/** Folders that may only import the listed folders, type imports included. */
 const LAYERS: Readonly<Record<string, readonly string[]>> = {
   util: ['util'],
   log: ['log', 'util', 'types'],
@@ -18,7 +16,6 @@ const LAYERS: Readonly<Record<string, readonly string[]>> = {
   'host-services': ['host-services', 'util'],
 };
 
-/** Import diagnostics need the interpreter's own opcode table, so unsupported opcodes cannot drift. */
 const LAYER_EXCEPTIONS: ReadonlySet<string> = new Set([
   'core/mappers/triggers.ts -> interpreter/trigger-interpreter.ts',
 ]);
@@ -29,7 +26,6 @@ const WORKER_ONLY = [
   'frontend-lua/backend.ts', 'frontend-lua/rpc.ts', 'realm/backend.ts', 'host-services/backend.ts', 'host-services/files.ts',
 ];
 
-/** Files of worker folders that the browser bundle also runs. */
 const SHARED_WITH_BROWSER: ReadonlySet<string> = new Set([
   'state/chat/authors-note-cache.ts',
   'state/chat/chat-metadata-queue.ts',

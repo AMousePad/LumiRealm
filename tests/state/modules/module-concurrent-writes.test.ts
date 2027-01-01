@@ -6,7 +6,6 @@ import {
   writeGlobalModuleArtifacts, type ModuleEnvelope, type UserStorageLike,
 } from '../../../src/state/modules/modules-store.js';
 
-/** Each call yields once, as the host request/reply pair does. */
 function memoryStorage(): UserStorageLike {
   const files = new Map<string, string>();
   return {

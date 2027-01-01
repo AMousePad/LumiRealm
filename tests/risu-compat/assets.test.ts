@@ -4,9 +4,8 @@ import { registry } from "../../src/risu-compat/index.js";
 import "../../src/risu-compat/handlers/index.js";
 import type { CharacterAsset } from "../helpers/cbs/index.js";
 
-// Asset-macro handler diff tests. Every case cites
-// parser.svelte.ts:495-582 (Risu imageCBS dispatch) for the expected
-// return shape.
+// Asset-macro handler diff tests. Risu's imageCBS dispatch
+// gives the expected return shape.
 
 function get(name: string) {
   const reg = registry.get(name);
@@ -40,7 +39,7 @@ const ASAHI: CharacterAsset = {
 
 describe("phase independence (ctx.commit does NOT gate)", () => {
   // Lumi's display-regex `resolveMacrosBatch` path passes `commit: true`
-  // by default ([Lumiverse src/routes/macros.routes.ts:200]). An earlier
+  // by default. An earlier
   // version of this handler family gated HTML emission on commit=true→''
   // to mirror Risu's "strip at prompt stage" behavior; that broke display
   // rendering because `commit` isn't a phase signal in Lumi — it's the
@@ -88,7 +87,7 @@ describe("{{path::name}} / raw alias — bare URL", () => {
 describe("{{img::name}} — <img> tag", () => {
   test("wraps matched asset in Risu-shaped <img>", () => {
     const out = get("img")(ctxWithAssets([CAFETERIA]), ["BG_Cafeteria"], "");
-    // parser.svelte.ts:558 — `<img src="..." alt="..." style="... "/>`.
+    // `<img src="..." alt="..." style="... "/>`.
     // Our assetWidthString is empty since we don't expose Risu's
     // DBState.db.assetWidth; matches the "no setting" branch.
     expect(out).toBe('<img src="/api/v1/images/img-001" alt="/api/v1/images/img-001" style=" "/>');
@@ -101,7 +100,7 @@ describe("{{img::name}} — <img> tag", () => {
 describe("{{image::name}} — inlay wrapper", () => {
   test("wraps in <div class=x-risu-risu-inlay-image><img></div>", () => {
     const out = get("image")(ctxWithAssets([CAFETERIA]), ["BG_Cafeteria"], "");
-    // Risu's parser at parser.svelte.ts emits `<div class="risu-inlay-image">`,
+    // Risu's parser emits `<div class="risu-inlay-image">`,
     // then the parser's class-rewrite pass prefixes every class with
     // `x-risu-`, so the post-rewrite class is `x-risu-risu-inlay-image`.
     // We emit the post-rewrite form directly since we don't go through
@@ -137,7 +136,7 @@ describe("{{asset::name}} — image-or-video branching", () => {
   test("video extension → <video autoplay muted loop>", () => {
     const clip: CharacterAsset = { name: "clip", src: "/api/v1/images/v1", ext: "mp4" };
     const out = get("asset")(ctxWithAssets([clip]), ["clip"], "");
-    // parser.svelte.ts:574 — autoplay+muted+loop (no controls).
+    // autoplay+muted+loop (no controls).
     expect(out).toBe('<video muted autoplay loop><source src="/api/v1/images/v1" type="video/mp4"></video>\n');
   });
   test("webm treated as video", () => {
@@ -155,7 +154,7 @@ describe("{{asset::name}} — image-or-video branching", () => {
 describe("{{bg::name}} — background panel div", () => {
   test("returns linear-gradient-darken bg wrapper", () => {
     const out = get("bg")(ctxWithAssets([CAFETERIA]), ["BG_Cafeteria"], "");
-    // parser.svelte.ts:569. Literal match against Risu's output.
+    // Literal match against Risu's output.
     expect(out).toBe(
       '<div style="width:100%;height:100%;background: linear-gradient(rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0.8)),url(/api/v1/images/img-001); background-size: cover;"></div>',
     );
@@ -304,7 +303,7 @@ describe("multi-source-per-name pick (Phase 3 — Risu parser.svelte.ts:543-549)
   });
 
   test("multi-source: chaId='' falls back to 'global' seed-word (Risu parity)", () => {
-    // parser.svelte.ts:546 — `cx = pickHashRand(chatID, (char.chaId || 'global') + chatID)`
+    // `cx = pickHashRand(chatID, (char.chaId || 'global') + chatID)`
     // Empty chaId still produces a stable pick — just uses the literal
     // string 'global' as the seed prefix.
     const ctx = makeMockContext({

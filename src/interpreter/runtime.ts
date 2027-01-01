@@ -1,4 +1,3 @@
-// Risu parity: triggers.ts, scripts.ts, parser.svelte.ts, scriptings.ts.
 
 import type { HostApi, HostMessage } from './host.js';
 import type { DispatchData, RisuTriggerRuntime, ScriptNS, TriggerRuntimeOpts } from './runtime/types.js';
@@ -75,7 +74,6 @@ export async function makeRisuTriggerRuntime(
 
   // Side-channel wins for `binding` so the dispatcher can run a start-declared
   // Lua trigger on output mode (Risu type-bypass; see DispatchContext.binding).
-  // Compiled triggers' options are frozen as JSON, so functions and sets arrive through this context.
   const dispatchCtx: DispatchContext = getDispatchContext() ?? {};
   const binding = toStr(dispatchCtx.binding ?? opts.binding ?? '');
   const portalChatId: string | undefined = opts.chatId ?? dispatchCtx.chatId;
@@ -659,7 +657,7 @@ export async function makeRisuTriggerRuntime(
         }
       },
       similarity: luaReject('similarity', 'requires vector-store bridge'),
-      // Risu parity: scriptings.ts declareAPI('request', ...). Mirrors upstream
+      // Risu parity: declareAPI('request', ...). Mirrors upstream
       // exactly: no lowLevelAccess -> nil (upstream `return`), every other path
       // resolves JSON and never rejects, so one bad URL cannot kill the trigger.
       request: async (_id: unknown, urlVal: unknown): Promise<string | undefined> => {
@@ -712,7 +710,7 @@ export async function makeRisuTriggerRuntime(
     deleteLorebookByIndex, setLorebookActivation, setLorebookAlwaysActive,
   } = _lore;
 
-  // Risu parity: scriptings.ts declareAPI('request', ...). Rate-limit state is
+  // Risu parity: declareAPI('request', ...). Rate-limit state is
   // module-scoped inside makeLuaRequest, so every runtime shares one window.
   const _luaRequest = makeLuaRequest({ corsFetch: api.corsFetch });
 

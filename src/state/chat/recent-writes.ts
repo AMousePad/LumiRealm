@@ -1,5 +1,5 @@
 // Content-hash cache to discriminate our own `updateMessage` writes from user edits.
-// Metadata-marker approach rejected: Lumi worker-host.ts preserves
+// Metadata-marker approach rejected: Lumi preserves
 // `extra.spindle_metadata` across later updateMessage calls, making it row-scoped
 // instead of event-scoped. Content-hash is one-shot.
 

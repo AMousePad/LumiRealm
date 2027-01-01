@@ -128,7 +128,6 @@ export function createFrontendHost(state: FrontendRuntimeState, snapshot: () => 
         preloaded: {
           varsCache: Object.fromEntries(Object.entries(state.variables()).map(([name, value]) => ['$' + name, value])),
           globalVars: state.globalVariables(), scriptstateDefaults: snap.scriptstateDefaults, messagesRaw: state.hostMessages(),
-          // Read per runtime: one dispatch runs several, and each must see lore writes made by the previous one.
           get lorebook() {
             return { entries: withModuleLorebooks(sortLorebookEntriesBySourceOrder(state.lore()), snap.lorebookHost, state.character().worldBookIds),
               primaryBookId: state.character().worldBookIds?.find(id => !attachedModuleWorldBookIds.includes(id)) ?? null };
