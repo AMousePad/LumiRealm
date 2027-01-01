@@ -26378,73 +26378,195 @@ function regexOf(key, caseSensitive) {
     return null;
   }
 }
-function matchesAnyKey(texts, keys, entry) {
-  const wanted = keys.map((key) => key.trim()).filter((key) => key.length > 0);
-  if (entry.use_regex) {
-    const patterns = wanted.map((key) => regexOf(key, entry.case_sensitive === true));
-    return texts.some((text) => patterns.some((pattern) => {
-      if (!pattern)
-        return false;
-      pattern.lastIndex = 0;
-      return pattern.test(text);
-    }));
+
+class ScannedText {
+  raw;
+  found = new Map;
+  constructor(raw) {
+    this.raw = raw;
   }
-  const fold = (text) => entry.case_sensitive ? text : text.toLocaleLowerCase();
-  return texts.some((raw) => {
-    const text = fold(raw).replace(COMMENT_MACROS, "");
-    if (entry.match_whole_words) {
-      const words = text.split(" ");
-      return wanted.some((key) => words.includes(fold(key)));
-    }
+  keys(mode) {
+    let found = this.found.get(mode);
+    if (!found)
+      this.found.set(mode, found = this.scan(mode));
+    return found;
+  }
+  scan(mode) {
+    const text = (mode.caseSensitive ? this.raw : this.raw.toLocaleLowerCase()).replace(COMMENT_MACROS, "");
+    if (mode.wholeWords)
+      return new Set(text.split(" "));
     const packed = text.replace(/ /g, "");
-    return wanted.some((key) => packed.includes(fold(key).replace(/ /g, "")));
-  });
-}
-function secondaryKeysPass(texts, entry) {
-  if (!entry.selective || !entry.keysecondary.some((key) => key.trim()))
-    return true;
-  const hits = () => entry.keysecondary.filter((key) => matchesAnyKey(texts, [key], entry)).length;
-  switch (entry.selective_logic) {
-    case 1:
-      return hits() === 0;
-    case 3:
-      return hits() < entry.keysecondary.length;
-    default:
-      return matchesAnyKey(texts, entry.keysecondary, entry);
-  }
-}
-function createEntryActivity(input) {
-  const { forcedIds, maxRecursionPasses, scanWindow, contentOf, random = Math.random } = input;
-  let activeIds;
-  function evaluate() {
-    const entries = input.entries();
-    const active = new Set([...forcedIds, ...entries.filter((entry) => entry.forced === true).map((entry) => entry.id)]);
-    const pending = entries.filter((entry) => !active.has(entry.id) && entry.forced !== false && (entry.constant === true || entry.key.some((key) => key.trim())) && (!entry.use_probability || (entry.probability ?? 100) >= 100 || random() * 100 < entry.probability));
-    const recursiveText = entries.filter((entry) => active.has(entry.id) && !entry.prevent_recursion).map(contentOf);
-    for (let pass = 0;pass <= maxRecursionPasses; pass++) {
-      const found = pending.filter((entry) => {
-        if (active.has(entry.id))
-          return false;
-        if (entry.constant === true)
-          return true;
-        const texts = entry.exclude_recursion || maxRecursionPasses === 0 ? scanWindow(entry) : [...scanWindow(entry), ...recursiveText];
-        return matchesAnyKey(texts, entry.key, entry) && secondaryKeysPass(texts, entry);
-      });
-      if (found.length === 0)
-        break;
-      for (const entry of found) {
-        active.add(entry.id);
-        if (!entry.prevent_recursion)
-          recursiveText.push(contentOf(entry));
+    const found = new Set;
+    for (const key of mode.single)
+      if (packed.includes(key))
+        found.add(key);
+    if (mode.byPrefix.size === 0)
+      return found;
+    for (let at = 0;at < packed.length - 1; at++) {
+      const candidates = mode.byPrefix.get(prefixOf(packed, at));
+      if (candidates) {
+        for (const key of candidates)
+          if (packed.startsWith(key, at))
+            found.add(key);
       }
     }
-    return active;
+    return found;
   }
-  return (entry) => (activeIds ??= evaluate()).has(entry.id);
 }
-var COMMENT_MACROS;
+
+class RecursiveTexts {
+  texts = [];
+  merged = new Map;
+  has(mode, key) {
+    let merged = this.merged.get(mode);
+    if (!merged)
+      this.merged.set(mode, merged = { upTo: 0, keys: new Set });
+    while (merged.upTo < this.texts.length)
+      for (const found of this.texts[merged.upTo++].keys(mode))
+        merged.keys.add(found);
+    return merged.keys.has(key);
+  }
+}
+function createLoreMatcher(input) {
+  const { forcedIds, maxRecursionPasses, scanWindow, contentOf, random = Math.random } = input;
+  const modes = [];
+  const scanned = new Map;
+  const textOf = (raw) => {
+    let text = scanned.get(raw);
+    if (!text)
+      scanned.set(raw, text = new ScannedText(raw));
+    return text;
+  };
+  const prepared = new Map;
+  for (const entry of input.entries)
+    prepared.set(entry.id, prepare(entry));
+  function modeOf(entry) {
+    const caseSensitive = entry.case_sensitive === true;
+    const wholeWords = entry.match_whole_words === true;
+    let mode = modes.find((value) => value.caseSensitive === caseSensitive && value.wholeWords === wholeWords);
+    if (!mode)
+      modes.push(mode = { caseSensitive, wholeWords, byPrefix: new Map, single: new Set });
+    return mode;
+  }
+  function prepareQuery(keys, entry, mode, query = {}) {
+    const base = { all: query.all === true, negative: query.negative === true, patternHits: new Map };
+    const wanted = keys.map((key) => key.trim()).filter((key) => key.length > 0);
+    if (entry.use_regex) {
+      return { ...base, literals: [], patterns: wanted.flatMap((key) => regexOf(key, mode.caseSensitive) ?? []) };
+    }
+    const literals = wanted.map((key) => {
+      const folded = mode.caseSensitive ? key : key.toLocaleLowerCase();
+      return mode.wholeWords ? folded : folded.replace(/ /g, "");
+    });
+    if (!mode.wholeWords)
+      for (const key of literals) {
+        if (key.length === 1) {
+          mode.single.add(key);
+          continue;
+        }
+        const prefix = prefixOf(key, 0);
+        const bucket = mode.byPrefix.get(prefix);
+        if (!bucket)
+          mode.byPrefix.set(prefix, [key]);
+        else if (!bucket.includes(key))
+          bucket.push(key);
+      }
+    return { ...base, literals, patterns: null };
+  }
+  function prepare(entry) {
+    const mode = modeOf(entry);
+    const secondary = entry.selective ? entry.keysecondary.filter((key) => key.trim()) : [];
+    const anyOf = entry.selective_logic !== 1 && entry.selective_logic !== 3;
+    return {
+      entry,
+      mode,
+      primary: prepareQuery(entry.key, entry, mode),
+      secondary: secondary.length === 0 ? [] : anyOf ? [prepareQuery(secondary, entry, mode)] : secondary.map((key) => prepareQuery([key], entry, mode)),
+      queries: (entry.queries ?? []).map((query) => prepareQuery(query.keys, entry, mode, query))
+    };
+  }
+  function matches(query, mode, window, recursive) {
+    const { patterns, literals } = query;
+    if (patterns) {
+      const hit = (text) => {
+        let found = query.patternHits.get(text);
+        if (found === undefined) {
+          found = patterns.some((pattern) => {
+            pattern.lastIndex = 0;
+            return pattern.test(text.raw);
+          });
+          query.patternHits.set(text, found);
+        }
+        return found;
+      };
+      return window.some(hit) || recursive.texts.some(hit);
+    }
+    if (literals.length === 0)
+      return false;
+    if (query.all) {
+      const full = (text) => literals.every((key) => text.keys(mode).has(key));
+      return window.every(full) && recursive.texts.every(full);
+    }
+    return literals.some((key) => window.some((text) => text.keys(mode).has(key)) || recursive.has(mode, key));
+  }
+  const windowOf = (entry) => scanWindow(entry).map(textOf);
+  const failedQuery = ({ queries, mode }, window, recursive) => queries.findIndex((query) => matches(query, mode, window, recursive) === query.negative);
+  function secondaryAllows({ entry, secondary, mode }, window, recursive) {
+    if (secondary.length === 0)
+      return true;
+    const hit = (query) => matches(query, mode, window, recursive);
+    if (entry.selective_logic === 1)
+      return !secondary.some(hit);
+    if (entry.selective_logic === 3)
+      return !secondary.every(hit);
+    return secondary.every(hit);
+  }
+  function evaluate(roll) {
+    const active = new Set;
+    const recursive = new RecursiveTexts;
+    const visible = (entry) => entry.exclude_recursion ? NO_RECURSION : recursive;
+    let pending = [...prepared.values()].filter(({ entry }) => forcedIds.has(entry.id) || entry.forced === true || entry.forced !== false && (entry.constant === true || entry.key.some((key) => key.trim())) && (!roll || !entry.use_probability || (entry.probability ?? 100) >= 100 || random() * 100 < entry.probability));
+    const windows = new Map;
+    for (let pass = 0;pass <= maxRecursionPasses; pass++) {
+      const before = recursive.texts.length;
+      pending = pending.filter((item) => {
+        const { entry, mode, primary } = item;
+        if (!forcedIds.has(entry.id) && entry.forced !== true && entry.constant !== true) {
+          let window = windows.get(item);
+          if (!window)
+            windows.set(item, window = windowOf(entry));
+          const more = visible(entry);
+          if (!matches(primary, mode, window, more) || !secondaryAllows(item, window, more) || failedQuery(item, window, more) >= 0)
+            return true;
+        }
+        active.add(entry.id);
+        if (maxRecursionPasses > 0 && !entry.prevent_recursion)
+          recursive.texts.push(textOf(contentOf(entry)));
+        return false;
+      });
+      if (recursive.texts.length === before)
+        break;
+    }
+    return {
+      isActive: (id) => active.has(id),
+      failedQuery: (id) => {
+        const item = prepared.get(id);
+        return item ? failedQuery(item, windowOf(item.entry), visible(item.entry)) : -1;
+      }
+    };
+  }
+  const rolls = input.entries.some((entry) => entry.use_probability === true && (entry.probability ?? 100) < 100);
+  let certain;
+  let rolled;
+  return {
+    beforeProbability: () => certain ??= evaluate(false),
+    final: () => rolled ??= rolls ? evaluate(true) : certain ??= evaluate(false)
+  };
+}
+var COMMENT_MACROS, prefixOf = (text, at) => text.charCodeAt(at) << 16 | text.charCodeAt(at + 1), NO_RECURSION;
 var init_lorebook_key_match = __esm(() => {
   COMMENT_MACROS = /\{\{\/\/(.+?)\}\}|\{\{comment:(.+?)\}\}/g;
+  NO_RECURSION = new RecursiveTexts;
 });
 
 // src/payload/lorebook-decorator-runtime.ts
@@ -26458,7 +26580,11 @@ function readDecorators(entry) {
   return parsed.filter((record) => reached.has(record));
 }
 function withDeclaredActivation(entry) {
-  const records = readDecorators(entry).map((record, lineIndex) => ({ ...record, isFallback: false, lineIndex }));
+  const declared = readDecorators(entry);
+  if (declared.length === 0)
+    return entry;
+  const queries = keyQueries(declared);
+  const records = declared.map((record, lineIndex) => ({ ...record, isFallback: false, lineIndex }));
   const { patch } = applyDecoratorsToEntry({ key: [], extensions: {} }, records);
   const force = records.filter((record) => record.name === "activate" || record.name === "dont_activate").at(-1)?.name;
   return {
@@ -26468,8 +26594,16 @@ function withDeclaredActivation(entry) {
     ...patch.match_whole_words !== undefined ? { match_whole_words: patch.match_whole_words } : {},
     ...patch.prevent_recursion !== undefined ? { prevent_recursion: patch.prevent_recursion } : {},
     ...patch.exclude_recursion !== undefined ? { exclude_recursion: patch.exclude_recursion } : {},
-    ...force ? { forced: force === "activate" } : {}
+    ...force ? { forced: force === "activate" } : {},
+    ...queries.length > 0 ? { queries } : {}
   };
+}
+function keyQueries(decorators) {
+  return decorators.flatMap(({ name, args }) => {
+    if (!(name in QUERY_FAILURES) || args.length === 0 && name !== "additional_keys")
+      return [];
+    return [{ name, keys: args, all: name === "exclude_keys_all", negative: name !== "additional_keys" }];
+  });
 }
 function readDeclaredDecorators(entry) {
   const raw = entry.extensions["_risu_decorators"];
@@ -26555,25 +26689,13 @@ function buildScanWindow(messages, scanDepth) {
   }
   return out;
 }
-function scanKeysMatch(windowMessages, keys, all) {
-  const trimmedKeys = keys.map((k) => k.trim()).filter((k) => k.length > 0);
-  if (trimmedKeys.length === 0)
-    return false;
-  const lowered = trimmedKeys.map((k) => k.toLocaleLowerCase().replace(/ /g, ""));
-  if (all) {
-    return windowMessages.every((msg) => {
-      const m = msg.toLocaleLowerCase().replace(/ /g, "");
-      return lowered.every((key) => m.includes(key));
-    });
-  }
-  for (const msg of windowMessages) {
-    const m = msg.toLocaleLowerCase().replace(/ /g, "");
-    for (const key of lowered) {
-      if (m.includes(key))
-        return true;
-    }
-  }
-  return false;
+function scanKeysMatch(windowMessages, keys) {
+  const packed = (text) => text.toLocaleLowerCase().replace(/ /g, "");
+  const wanted = keys.filter((key) => key.trim()).map((key) => packed(key.trim()));
+  return wanted.length > 0 && windowMessages.some((message) => {
+    const text = packed(message);
+    return wanted.some((key) => text.includes(key));
+  });
 }
 function chatLengthRisuFrame(messages) {
   const first = messages[0];
@@ -26638,34 +26760,12 @@ function keepActivateAfterMatchPredicate(args, ctx, entryId) {
     return { keep: true, force: true, reason: "keep_activate_after_match:sticky" };
   return { keep: true };
 }
-function additionalKeysPredicate(args, ctx) {
-  const matched = scanKeysMatch(buildScanWindow(ctx.messages, ctx.defaultScanDepth), args, false);
-  return matched ? { keep: true } : { keep: false, reason: "additional_keys:unmatched" };
-}
-function excludeKeysPredicate(args, ctx) {
-  if (args.length === 0)
-    return { keep: true };
-  const win = buildScanWindow(ctx.messages, ctx.defaultScanDepth);
-  const matched = scanKeysMatch(win, args, false);
-  if (matched)
-    return { keep: false, reason: `exclude_keys:matched` };
-  return { keep: true };
-}
-function excludeKeysAllPredicate(args, ctx) {
-  if (args.length === 0)
-    return { keep: true };
-  const win = buildScanWindow(ctx.messages, ctx.defaultScanDepth);
-  const matched = scanKeysMatch(win, args, true);
-  if (matched)
-    return { keep: false, reason: `exclude_keys_all:all_matched` };
-  return { keep: true };
-}
 function entryMatchedScanWindow(entry, ctx) {
   const allKeys = [...entry.key, ...entry.keysecondary];
   if (allKeys.length === 0)
     return false;
   const win = buildScanWindow(ctx.messages, ctx.defaultScanDepth);
-  return scanKeysMatch(win, allKeys, false);
+  return scanKeysMatch(win, allKeys);
 }
 function stickyIdentity(entry) {
   const sourceId = entry.extensions?._risu_state_id;
@@ -26679,7 +26779,6 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
   if (latch) {
     return latch.name === "keep_activate_after_match" ? keepActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry)) : dontActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry));
   }
-  const queryCtx = entry.scan_depth == null ? ctx : { ...ctx, defaultScanDepth: entry.scan_depth };
   for (const dec of decorators) {
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name))
       continue;
@@ -26693,15 +26792,6 @@ function evaluatePreActivationGates(entry, ctx, verbose) {
         break;
       case "activate_only_every":
         result = activateOnlyEveryPredicate(dec.args, ctx);
-        break;
-      case "additional_keys":
-        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, queryCtx);
-        break;
-      case "exclude_keys":
-        result = entry.constant === true ? { keep: true } : excludeKeysPredicate(dec.args, queryCtx);
-        break;
-      case "exclude_keys_all":
-        result = entry.constant === true ? { keep: true } : excludeKeysAllPredicate(dec.args, queryCtx);
         break;
       default:
         result = { keep: true };
@@ -26890,6 +26980,11 @@ function computeInjectAndPositionPlans(entries, disabledIds, isActive = () => tr
   }
   return { mutated, injectAt, positionPt, addDisabled };
 }
+function inSourceOrder(entries) {
+  const rank = ({ extensions }) => extensions["_risu_module_id"] ? 2 : extensions["_risu_chat_local"] === true ? 1 : 0;
+  const index = ({ extensions }) => Number(extensions["_risu_array_index"] ?? 0);
+  return [...entries].sort((a, b) => rank(a) - rank(b) || index(a) - index(b));
+}
 function runWorldInfoInterceptor(ctx, verbose) {
   const disabled = [];
   const forced = [];
@@ -26916,18 +27011,41 @@ function runWorldInfoInterceptor(ctx, verbose) {
     }
     if (result.force)
       forced.push(entry.id);
-    const writes = computeStickyWrites(entry, ctx);
-    if (writes.length > 0)
-      stickyWrites.push(...writes);
   }
+  const gated = new Set(disabled);
   const disabledSet = new Set(disabled);
-  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, createEntryActivity({
-    entries: () => ctx.entries.filter((entry) => !entry.disabled && !disabledSet.has(entry.id)).map(withDeclaredActivation),
-    forcedIds: new Set(forced),
+  const forcedSet = new Set(forced);
+  let matcher;
+  const lore = () => matcher ??= createLoreMatcher({
+    entries: inSourceOrder(ctx.entries.filter((entry) => !entry.disabled && !gated.has(entry.id))).map(withDeclaredActivation),
+    forcedIds: forcedSet,
     maxRecursionPasses: ctx.maxRecursionPasses ?? 0,
     scanWindow: (entry) => buildScanWindow(ctx.messages, entry.scan_depth ?? ctx.defaultScanDepth),
     contentOf: getStrippedContent
-  }));
+  });
+  for (const [index, entry] of ctx.entries.entries()) {
+    if (entry.disabled || gated.has(entry.id))
+      continue;
+    const decorators = readDecorators(entry);
+    if (decorators.length === 0)
+      continue;
+    const placed = decorators.some((record) => INJECT_DECORATOR_NAMES.has(record.name)) || readPositionPtName(decorators) !== null;
+    const queries = placed || entry.constant === true || forcedSet.has(entry.id) ? [] : keyQueries(decorators);
+    if (queries.length > 0) {
+      const activity = lore().beforeProbability();
+      const failed = activity.isActive(entry.id) ? undefined : queries[activity.failedQuery(entry.id)];
+      if (failed) {
+        disabled.push(entry.id);
+        disabledSet.add(entry.id);
+        reasonCounts[failed.name] = (reasonCounts[failed.name] ?? 0) + 1;
+        perEntry[index] = { entryId: entry.id, keep: false, reason: QUERY_FAILURES[failed.name] };
+        verbose?.(`entry=${entry.id} dec=${failed.name}(${failed.keys.join(",")}) keep=false`);
+        continue;
+      }
+    }
+    stickyWrites.push(...computeStickyWrites(entry, ctx));
+  }
+  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, (entry) => lore().final().isActive(entry.id));
   for (const id of t3.addDisabled) {
     if (!disabledSet.has(id)) {
       disabled.push(id);
@@ -27020,7 +27138,7 @@ ${plan.content}` });
   }
   return { messages: out, mutationCount, synthesizedCount, fallbackAppendCount, perPlan };
 }
-var RISU_FALLBACK_SCAN_DEPTH = 4, TIER2_PRE_ACTIVATION_GATES, INJECT_DECORATOR_NAMES, RISU_SLOT_TOKENS;
+var RISU_FALLBACK_SCAN_DEPTH = 4, TIER2_PRE_ACTIVATION_GATES, QUERY_FAILURES, INJECT_DECORATOR_NAMES, RISU_SLOT_TOKENS;
 var init_lorebook_decorator_runtime = __esm(() => {
   init_lorebook_decorators();
   init_lorebook_key_match();
@@ -27034,6 +27152,11 @@ var init_lorebook_decorator_runtime = __esm(() => {
     "exclude_keys",
     "exclude_keys_all"
   ]);
+  QUERY_FAILURES = {
+    additional_keys: "additional_keys:unmatched",
+    exclude_keys: "exclude_keys:matched",
+    exclude_keys_all: "exclude_keys_all:all_matched"
+  };
   INJECT_DECORATOR_NAMES = new Set([
     "inject_lore",
     "inject_at",

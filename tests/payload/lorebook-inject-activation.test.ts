@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { runWorldInfoInterceptor } from '../../src/payload/lorebook-decorator-runtime.js';
 import type { WorldInfoEntryView } from '../../src/payload/world-info-entry.js';
-import { createEntryActivity } from '../../src/payload/lorebook-key-match.js';
+import { createLoreMatcher } from '../../src/payload/lorebook-key-match.js';
 
 const entry = (id: string, fields: Partial<WorldInfoEntryView> = {}): WorldInfoEntryView => ({
   id, disabled: false, comment: id, key: [], keysecondary: [], content: id, priority: 0, extensions: {}, ...fields,
@@ -9,10 +9,10 @@ const entry = (id: string, fields: Partial<WorldInfoEntryView> = {}): WorldInfoE
 const run = (entries: WorldInfoEntryView[], text = 'The dragon sleeps', maxRecursionPasses = 0) => runWorldInfoInterceptor({
   entries, messages: [{ role: 'user', content: text }], chatTurn: 1, chatMetadata: {}, maxRecursionPasses,
 });
-const active = (fields: Partial<WorldInfoEntryView>, text = 'The dragon sleeps', random = () => 0.5) => createEntryActivity({
-  entries: () => [entry('e', fields)], forcedIds: new Set(), maxRecursionPasses: 0,
+const active = (fields: Partial<WorldInfoEntryView>, text = 'The dragon sleeps', random = () => 0.5) => createLoreMatcher({
+  entries: [entry('e', fields)], forcedIds: new Set(), maxRecursionPasses: 0,
   scanWindow: () => [text], contentOf: value => value.content, random,
-})(entry('e', fields));
+}).final().isActive('e');
 
 describe('injected lore needs a key match, like Risu loadLoreBookV3Prompt', () => {
   const injectors = (key: string[], constant = false) => [
@@ -60,6 +60,37 @@ describe('injected lore needs a key match, like Risu loadLoreBookV3Prompt', () =
   });
 });
 
+describe('additional and exclude keys also read activated entries, like Risu searchMatch', () => {
+  const lair = entry('lair', { key: ['dragon'], content: 'It guards gold' });
+  const keyed = (content: string, fields: Partial<WorldInfoEntryView> = {}) => entry('e', { key: ['dragon'], content, ...fields });
+  const disabled = (entries: WorldInfoEntryView[], passes = 1) => run(entries, undefined, passes).disabled;
+
+  test('an additional key is found in an activated entry', () => {
+    expect(disabled([lair, keyed('@@additional_keys gold\nE')])).toEqual([]);
+    expect(disabled([lair, keyed('@@additional_keys gold\nE')], 0)).toEqual(['e']);
+    expect(disabled([lair, keyed('@@additional_keys silver\nE')])).toEqual(['e']);
+    expect(disabled([{ ...lair, key: ['phoenix'] }, keyed('@@additional_keys gold\nE')])).toEqual(['e']);
+    expect(disabled([lair, keyed('@@additional_keys gold\n@@no_recursive_search\nE')])).toEqual(['e']);
+  });
+
+  test('an excluded key in an entry activated earlier vetoes, a later one comes too late', () => {
+    const at = (value: WorldInfoEntryView, index: number) => ({ ...value, extensions: { _risu_array_index: index } });
+    const excluding = keyed('@@exclude_keys gold\nE');
+    expect(disabled([at(excluding, 1), at(lair, 0)])).toEqual(['e']);
+    expect(disabled([at(excluding, 0), at(lair, 1)])).toEqual([]);
+  });
+
+  test('an unmatched entry whose extra keys pass is left to the host', () => {
+    expect(disabled([keyed('@@exclude_keys gold\nE', { key: ['phoenix'] })])).toEqual([]);
+  });
+
+  test('a probability belongs to the host unless the entry is injected', () => {
+    const never = { use_probability: true, probability: 0 };
+    expect(disabled([lair, keyed('@@additional_keys gold\nE', never)])).toEqual([]);
+    expect(run([entry('slot', { key: ['dragon'], content: '@@position pt_x\nSLOT', ...never })]).positionPt).toEqual([]);
+  });
+});
+
 describe('key matching', () => {
   test('ignores case, spaces and comment macros', () => {
     expect(active({ key: ['Dra gon'] })).toBe(true);
@@ -70,7 +101,9 @@ describe('key matching', () => {
     expect(active({ key: ['dragon'], match_whole_words: true })).toBe(true);
     expect(active({ key: ['/DRAG\\w+/i'], use_regex: true })).toBe(true);
     expect(active({ key: ['('], use_regex: true })).toBe(false);
-    expect(active({ key: ['dragon'], selective: true, keysecondary: ['wakes', 'sleeps'] })).toBe(true);
+    expect(active({ key: ['dragon'], selective: true, selective_logic: 2, keysecondary: ['wakes', 'sleeps'] })).toBe(true);
+    expect(active({ key: ['dragon'], selective: true, selective_logic: 1, keysecondary: ['wakes', 'sleeps'] })).toBe(false);
+    expect(active({ key: ['dragon'], selective: true, selective_logic: 3, keysecondary: ['wakes', 'sleeps'] })).toBe(true);
     expect(active({ key: ['dragon'], selective: true, keysecondary: ['wakes'] })).toBe(false);
   });
   test('probability is rolled once and also applies to always-active entries', () => {

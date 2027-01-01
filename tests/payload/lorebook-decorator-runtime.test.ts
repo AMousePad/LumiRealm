@@ -5,8 +5,6 @@ import {
   activateOnlyEveryPredicate,
   dontActivateAfterMatchPredicate,
   keepActivateAfterMatchPredicate,
-  excludeKeysPredicate,
-  excludeKeysAllPredicate,
   entryMatchedScanWindow,
   evaluatePreActivationGates,
   runWorldInfoInterceptor,
@@ -225,8 +223,14 @@ describe("keepActivateAfterMatchPredicate (READ side)", () => {
   });
 });
 
+const queried = (lore: WorldInfoEntryView, c: WorldInfoCtx) => runWorldInfoInterceptor({ ...c, entries: [lore] }).perEntry[0]!;
+const excludeKeysPredicate = (args: string[], c: WorldInfoCtx) =>
+  queried(entry({ extensions: { _risu_decorators: [{ name: "exclude_keys", args }] } }), c);
+const excludeKeysAllPredicate = (args: string[], c: WorldInfoCtx) =>
+  queried(entry({ extensions: { _risu_decorators: [{ name: "exclude_keys_all", args }] } }), c);
+
 describe("additional_keys gate", () => {
-  const gated = (constant: boolean, text: string) => evaluatePreActivationGates(
+  const gated = (constant: boolean, text: string) => queried(
     { ...entry({ key: ["dragon"], content: "@@additional_keys red, blue\n@@additional_keys wing\nbody" }), constant },
     ctx({ messages: [{ role: "user", content: text }] }),
   ).keep;
@@ -318,7 +322,7 @@ describe("excludeKeysAllPredicate", () => {
   });
 
   test("exclusion follows the entry's scan depth and ignores always-active entries", () => {
-    const keep = (patch: Partial<WorldInfoEntryView>) => evaluatePreActivationGates(
+    const keep = (patch: Partial<WorldInfoEntryView>) => queried(
       entry({ content: "@@exclude_keys foo\nbody", ...patch }),
       ctx({ messages: [{ role: "user", content: "foo" }, { role: "assistant", content: "dragon" }] }),
     ).keep;

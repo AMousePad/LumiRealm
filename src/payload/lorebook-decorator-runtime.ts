@@ -1,6 +1,6 @@
 import { applyDecoratorsToEntry } from '../core/mappers/lorebook-decorators.js';
 import { mergeLlmText, projectLlmText } from '../util/llm-message-content.js';
-import { createEntryActivity, type ActivatableEntry } from './lorebook-key-match.js';
+import { createLoreMatcher, type ActivatableEntry, type KeyQuery } from './lorebook-key-match.js';
 import type { WorldInfoEntryView } from './world-info-entry.js';
 
 // Tier 2 + Tier 3 lorebook decorator runtime. Tier 2 are pre-activation gates
@@ -111,6 +111,12 @@ export const TIER2_PRE_ACTIVATION_GATES = new Set<string>([
   'exclude_keys_all',
 ]);
 
+const QUERY_FAILURES: Readonly<Record<string, string>> = {
+  additional_keys: 'additional_keys:unmatched',
+  exclude_keys: 'exclude_keys:matched',
+  exclude_keys_all: 'exclude_keys_all:all_matched',
+};
+
 /** Decorators that participate in Tier 3 inject/position machinery. */
 const INJECT_DECORATOR_NAMES = new Set<string>([
   'inject_lore',
@@ -131,7 +137,10 @@ function readDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
 
 /** Entries written in the host keep every decorator in their text, including those an import turns into fields. */
 function withDeclaredActivation(entry: WorldInfoEntryView): ActivatableEntry {
-  const records = readDecorators(entry).map((record, lineIndex) => ({ ...record, isFallback: false, lineIndex }));
+  const declared = readDecorators(entry);
+  if (declared.length === 0) return entry;
+  const queries = keyQueries(declared);
+  const records = declared.map((record, lineIndex) => ({ ...record, isFallback: false, lineIndex }));
   const { patch } = applyDecoratorsToEntry({ key: [], extensions: {} }, records);
   const force = records.filter((record) => record.name === 'activate' || record.name === 'dont_activate').at(-1)?.name;
   return {
@@ -142,7 +151,16 @@ function withDeclaredActivation(entry: WorldInfoEntryView): ActivatableEntry {
     ...(patch.prevent_recursion !== undefined ? { prevent_recursion: patch.prevent_recursion } : {}),
     ...(patch.exclude_recursion !== undefined ? { exclude_recursion: patch.exclude_recursion } : {}),
     ...(force ? { forced: force === 'activate' } : {}),
+    ...(queries.length > 0 ? { queries } : {}),
   };
+}
+
+/** Risu searches these separately, so they narrow the main keys. */
+function keyQueries(decorators: readonly DecoratorRecord[]): readonly (KeyQuery & { readonly name: string })[] {
+  return decorators.flatMap(({ name, args }) => {
+    if (!(name in QUERY_FAILURES) || (args.length === 0 && name !== 'additional_keys')) return [];
+    return [{ name, keys: args, all: name === 'exclude_keys_all', negative: name !== 'additional_keys' }];
+  });
 }
 
 function readDeclaredDecorators(entry: WorldInfoEntryView): readonly DecoratorRecord[] {
@@ -256,28 +274,13 @@ function buildScanWindow(
   return out;
 }
 
-function scanKeysMatch(
-  windowMessages: readonly string[],
-  keys: readonly string[],
-  all: boolean,
-): boolean {
-  const trimmedKeys = keys.map((k) => k.trim()).filter((k) => k.length > 0);
-  if (trimmedKeys.length === 0) return false;
-  const lowered = trimmedKeys.map((k) => k.toLocaleLowerCase().replace(/ /g, ''));
-  // Risu's searchMatch fails "all" as soon as one scanned message lacks one key.
-  if (all) {
-    return windowMessages.every((msg) => {
-      const m = msg.toLocaleLowerCase().replace(/ /g, '');
-      return lowered.every((key) => m.includes(key));
-    });
-  }
-  for (const msg of windowMessages) {
-    const m = msg.toLocaleLowerCase().replace(/ /g, '');
-    for (const key of lowered) {
-      if (m.includes(key)) return true;
-    }
-  }
-  return false;
+function scanKeysMatch(windowMessages: readonly string[], keys: readonly string[]): boolean {
+  const packed = (text: string) => text.toLocaleLowerCase().replace(/ /g, '');
+  const wanted = keys.filter((key) => key.trim()).map((key) => packed(key.trim()));
+  return wanted.length > 0 && windowMessages.some((message) => {
+    const text = packed(message);
+    return wanted.some((key) => text.includes(key));
+  });
 }
 
 /** Risu's loadLoreBookV3Prompt counts the greeting even though chat.message excludes it. */
@@ -358,37 +361,6 @@ export function keepActivateAfterMatchPredicate(
   return { keep: true };
 }
 
-/** Risu searches these as a query of their own, so they narrow the main keys. */
-export function additionalKeysPredicate(
-  args: readonly string[],
-  ctx: WorldInfoCtx,
-): DecoratorEvalResult {
-  const matched = scanKeysMatch(buildScanWindow(ctx.messages, ctx.defaultScanDepth), args, /* all */ false);
-  return matched ? { keep: true } : { keep: false, reason: 'additional_keys:unmatched' };
-}
-
-export function excludeKeysPredicate(
-  args: readonly string[],
-  ctx: WorldInfoCtx,
-): DecoratorEvalResult {
-  if (args.length === 0) return { keep: true };
-  const win = buildScanWindow(ctx.messages, ctx.defaultScanDepth);
-  const matched = scanKeysMatch(win, args, /* all */ false);
-  if (matched) return { keep: false, reason: `exclude_keys:matched` };
-  return { keep: true };
-}
-
-export function excludeKeysAllPredicate(
-  args: readonly string[],
-  ctx: WorldInfoCtx,
-): DecoratorEvalResult {
-  if (args.length === 0) return { keep: true };
-  const win = buildScanWindow(ctx.messages, ctx.defaultScanDepth);
-  const matched = scanKeysMatch(win, args, /* all */ true);
-  if (matched) return { keep: false, reason: `exclude_keys_all:all_matched` };
-  return { keep: true };
-}
-
 export function entryMatchedScanWindow(
   entry: WorldInfoEntryView,
   ctx: WorldInfoCtx,
@@ -396,7 +368,7 @@ export function entryMatchedScanWindow(
   const allKeys = [...entry.key, ...entry.keysecondary];
   if (allKeys.length === 0) return false;
   const win = buildScanWindow(ctx.messages, ctx.defaultScanDepth);
-  return scanKeysMatch(win, allKeys, /* all */ false);
+  return scanKeysMatch(win, allKeys);
 }
 
 function stickyIdentity(entry: WorldInfoEntryView): string {
@@ -422,7 +394,6 @@ export function evaluatePreActivationGates(
       : dontActivateAfterMatchPredicate(latch.args, ctx, stickyIdentity(entry));
   }
 
-  const queryCtx = entry.scan_depth == null ? ctx : { ...ctx, defaultScanDepth: entry.scan_depth };
   for (const dec of decorators) {
     if (!TIER2_PRE_ACTIVATION_GATES.has(dec.name)) continue;
     let result: DecoratorEvalResult;
@@ -435,15 +406,6 @@ export function evaluatePreActivationGates(
         break;
       case 'activate_only_every':
         result = activateOnlyEveryPredicate(dec.args, ctx);
-        break;
-      case 'additional_keys':
-        result = entry.constant === true ? { keep: true } : additionalKeysPredicate(dec.args, queryCtx);
-        break;
-      case 'exclude_keys':
-        result = entry.constant === true ? { keep: true } : excludeKeysPredicate(dec.args, queryCtx);
-        break;
-      case 'exclude_keys_all':
-        result = entry.constant === true ? { keep: true } : excludeKeysAllPredicate(dec.args, queryCtx);
         break;
       default:
         result = { keep: true };
@@ -699,6 +661,13 @@ export function computeInjectAndPositionPlans(
   return { mutated, injectAt, positionPt, addDisabled };
 }
 
+/** Risu reads character lore, then chat lore, then modules, each in array order. */
+function inSourceOrder(entries: readonly WorldInfoEntryView[]): readonly WorldInfoEntryView[] {
+  const rank = ({ extensions }: WorldInfoEntryView) => extensions['_risu_module_id'] ? 2 : extensions['_risu_chat_local'] === true ? 1 : 0;
+  const index = ({ extensions }: WorldInfoEntryView) => Number(extensions['_risu_array_index'] ?? 0);
+  return [...entries].sort((a, b) => rank(a) - rank(b) || index(a) - index(b));
+}
+
 export function runWorldInfoInterceptor(
   ctx: WorldInfoCtx,
   verbose?: (msg: string) => void,
@@ -729,19 +698,44 @@ export function runWorldInfoInterceptor(
       continue;
     }
     if (result.force) forced.push(entry.id);
-    const writes = computeStickyWrites(entry, ctx);
-    if (writes.length > 0) stickyWrites.push(...writes);
   }
 
-  // Pass 2: Tier 3 inject + position over Tier-2 survivors only.
+  const gated = new Set<string>(disabled);
   const disabledSet = new Set<string>(disabled);
-  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, createEntryActivity({
-    entries: () => ctx.entries.filter((entry) => !entry.disabled && !disabledSet.has(entry.id)).map(withDeclaredActivation),
-    forcedIds: new Set(forced),
+  const forcedSet = new Set<string>(forced);
+  let matcher: ReturnType<typeof createLoreMatcher> | undefined;
+  const lore = () => matcher ??= createLoreMatcher({
+    entries: inSourceOrder(ctx.entries.filter((entry) => !entry.disabled && !gated.has(entry.id))).map(withDeclaredActivation),
+    forcedIds: forcedSet,
     maxRecursionPasses: ctx.maxRecursionPasses ?? 0,
     scanWindow: (entry) => buildScanWindow(ctx.messages, entry.scan_depth ?? ctx.defaultScanDepth),
     contentOf: getStrippedContent,
-  }));
+  });
+
+  for (const [index, entry] of ctx.entries.entries()) {
+    if (entry.disabled || gated.has(entry.id)) continue;
+    const decorators = readDecorators(entry);
+    if (decorators.length === 0) continue;
+    // The host never sees placed entries, so their full activation is decided below.
+    const placed = decorators.some((record) => INJECT_DECORATOR_NAMES.has(record.name)) || readPositionPtName(decorators) !== null;
+    const queries = placed || entry.constant === true || forcedSet.has(entry.id) ? [] : keyQueries(decorators);
+    if (queries.length > 0) {
+      const activity = lore().beforeProbability();
+      const failed = activity.isActive(entry.id) ? undefined : queries[activity.failedQuery(entry.id)];
+      if (failed) {
+        disabled.push(entry.id);
+        disabledSet.add(entry.id);
+        reasonCounts[failed.name] = (reasonCounts[failed.name] ?? 0) + 1;
+        perEntry[index] = { entryId: entry.id, keep: false, reason: QUERY_FAILURES[failed.name]! };
+        verbose?.(`entry=${entry.id} dec=${failed.name}(${failed.keys.join(',')}) keep=false`);
+        continue;
+      }
+    }
+    stickyWrites.push(...computeStickyWrites(entry, ctx));
+  }
+
+  // Pass 2: Tier 3 inject + position over Tier-2 survivors only.
+  const t3 = computeInjectAndPositionPlans(ctx.entries, disabledSet, (entry) => lore().final().isActive(entry.id));
   for (const id of t3.addDisabled) {
     if (!disabledSet.has(id)) {
       disabled.push(id);
