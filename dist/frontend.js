@@ -26133,9 +26133,9 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
 }
 
 // src/ui/styles/base.css
-var base_default = `/* The host pads its drawer panel. This UI scrolls and pads itself. */
-:has(> [data-spindle-drawer-tab] > .lr-root),
-:has(> div > [data-spindle-drawer-tab] > .lr-root) { padding: 0 !important; }
+var base_default = `/* The host pads its drawer panel. This UI scrolls and pads itself. Selectors that match any element slow down every chat render. */
+[class*="panelContent"]:has(> [data-spindle-drawer-tab] > .lr-root),
+[class*="panelContent"]:has(> div > [data-spindle-drawer-tab] > .lr-root) { padding: 0 !important; }
 [data-spindle-drawer-tab]:has(> .lr-root) { height: 100%; min-height: 0; }
 
 .lr-root, .lr-surface {
@@ -26161,7 +26161,6 @@ var base_default = `/* The host pads its drawer panel. This UI scrolls and pads 
   min-width: 0;
 }
 .lr-root { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--lr-bg); container: lr-root / inline-size; }
-:is(.lr-root, .lr-surface), :is(.lr-root, .lr-surface) *, :is(.lr-root, .lr-surface)::before, :is(.lr-root, .lr-surface)::after, :is(.lr-root, .lr-surface) *::before, :is(.lr-root, .lr-surface) *::after { box-sizing: border-box; }
 .lr-surface[hidden], :is(.lr-root, .lr-surface) [hidden] { display: none !important; }
 :is(.lr-root, .lr-surface) h3 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -.1px; }
 :is(.lr-root, .lr-surface) p { margin: 0; }
@@ -26323,7 +26322,7 @@ details[open] > summary > .lr-chevron { transform: rotate(90deg); }
   .lr-chip > .lr-icon-button { min-width: 28px; min-height: 28px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.lr-root, .lr-surface), :is(.lr-root, .lr-surface) *, :is(.lr-root, .lr-surface)::before, :is(.lr-root, .lr-surface)::after, :is(.lr-root, .lr-surface) *::before, :is(.lr-root, .lr-surface) *::after { animation: none !important; transition: none !important; }
+  [class*="lr-"], [class*="lr-"]::before, [class*="lr-"]::after, .lr-progress > i { animation: none !important; transition: none !important; }
 }
 `;
 
@@ -39303,7 +39302,7 @@ function createDetail(card, actions) {
 
 // src/realm/styles.css
 var styles_default = `/* The host modal sizes itself to its content and scrolls its body. This browser takes the full height and scrolls only its results. */
-:has(> .lr-realm-host) { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
+.lr-realm-body { display: flex; flex-direction: column; padding: 0 !important; overflow: hidden !important; }
 .lr-realm-host { display: flex; flex: 1 1 200vh; min-height: 0; }
 .lr-realm { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; container: lr-realm / inline-size; }
 .lr-realm-browser, .lr-realm-detail { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
@@ -39705,6 +39704,7 @@ function setupRealmModal(deps) {
       importLink: (id) => startImport(id, `RisuRealm character ${id}`)
     });
     modal.root.classList.add("lr-realm-host");
+    modal.root.parentElement?.classList.add("lr-realm-body");
     const root = el("div", "lr-surface lr-realm", browser.root);
     root.tabIndex = -1;
     root.setAttribute("role", "dialog");

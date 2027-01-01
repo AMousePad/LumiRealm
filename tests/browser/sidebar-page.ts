@@ -23,7 +23,7 @@ export async function openSidebar(browser: Browser, width: number, options: { he
     const url = route.request().url();
     if (url.endsWith('/fixture.js')) return route.fulfill({ contentType: 'text/javascript', body: script! });
     if (url.includes('/api/')) return route.fulfill({ status: 404, body: '' });
-    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html style="${THEMES[options.theme ?? 'dark']}"><head><style>*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}body{font-size:14px;line-height:1.5;background:#0d0b12;font-family:system-ui,sans-serif}input,button,textarea,select{font:inherit}ul{list-style:none}</style></head><body><div style="height:100vh;display:flex;flex-direction:column"><div style="flex:1;min-height:0;overflow-y:auto;padding:12px 12px 0"><div data-spindle-drawer-tab="t" id="drawer"></div></div></div></body></html>` });
+    return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html style="${THEMES[options.theme ?? 'dark']}"><head><style>*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}body{font-size:14px;line-height:1.5;background:#0d0b12;font-family:system-ui,sans-serif}input,button,textarea,select{font:inherit}ul{list-style:none}</style></head><body><div style="height:100vh;display:flex;flex-direction:column"><div class="_panelContent_x" style="flex:1;min-height:0;overflow-y:auto;padding:12px 12px 0"><div data-spindle-drawer-tab="t" id="drawer"></div></div></div></body></html>` });
   });
   await page.goto('http://sidebar.test/');
   await page.addScriptTag({ type: 'module', url: '/fixture.js' });

@@ -282,6 +282,7 @@ export function setupRealmModal(deps: RealmFrontendDeps): RealmFrontendHandle {
       importLink: id => startImport(id, `RisuRealm character ${id}`),
     });
     modal.root.classList.add('lr-realm-host');
+    modal.root.parentElement?.classList.add('lr-realm-body');
     const root = el('div', 'lr-surface lr-realm', browser.root);
     root.tabIndex = -1;
     root.setAttribute('role', 'dialog');
