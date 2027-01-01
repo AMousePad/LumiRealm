@@ -30,6 +30,7 @@ test('lorebook fetch combines character and live attached rows with global modul
 });
 
 test.each(['card', 'lore', 'concurrent'])('a %s load publishes script defaults before returning', async stage => {
+  globals.spindle = { chats: { get: async () => ({ metadata: {} }) } };
   const activeCardByChat = new Map<string, ActiveCard>();
   const defaults: string[] = [];
   let version = 'old';

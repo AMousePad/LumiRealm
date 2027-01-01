@@ -40,7 +40,8 @@ export class FrontendRuntimeState {
   private localLoreWrites: Promise<unknown> = Promise.resolve();
   private greeting: string | undefined;
   private readonly messageObservers = new Set<(ids: ReadonlySet<string>) => void>();
-  private toggles: { preferences: Record<string, string> | null; preset: Readonly<Record<string, string>> } = { preferences: null, preset: {} };
+  private toggles: { preferences: Record<string, string> | null; preset: Readonly<Record<string, string>>;
+    pinned: Readonly<Record<string, string>> } = { preferences: null, preset: {}, pinned: {} };
 
   constructor(initial: RuntimeStateDto,
     private readonly persist: (command: RuntimeStateCommand, mutationId: string) => Promise<RuntimeStateWrite>,
@@ -164,13 +165,16 @@ export class FrontendRuntimeState {
   metadata(name: string): unknown { return name === 'chat_variables' ? this.variables() : this.state.get(key('metadata', '', name)); }
   variables(): Record<string, string | null> { return this.object('vars') as Record<string, string | null>; }
   // Same overlay the backend applies in readEffectiveGlobals: saved toggles live outside chat metadata.
-  setToggles(preferences: Record<string, string> | null, preset: Readonly<Record<string, string>>): void { this.toggles = { preferences, preset }; }
+  setToggles(preferences: Record<string, string> | null, preset: Readonly<Record<string, string>>, pinned: Readonly<Record<string, string>> = {}): void {
+    this.toggles = { preferences, preset, pinned };
+  }
   globalVariables(): Record<string, string | null> {
-    return mergeEffectiveGlobals(this.object('global') as Record<string, string | null>, this.toggles.preferences, this.toggles.preset);
+    return mergeEffectiveGlobals(this.object('global') as Record<string, string | null>, this.toggles.preferences, this.toggles.preset, this.toggles.pinned);
   }
   variable(name: string, global = false): string | null | undefined {
     if (!global) return this.state.get(key('vars', '', name)) as string | null | undefined;
-    const { preferences, preset } = this.toggles;
+    const { preferences, preset, pinned } = this.toggles;
+    if (Object.hasOwn(pinned, name)) return pinned[name];
     if (preferences !== null && Object.hasOwn(preferences, name)) return preferences[name];
     if (preferences === null || !name.startsWith('toggle_')) {
       const value = this.state.get(key('global', '', name)) as string | null | undefined;

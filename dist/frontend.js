@@ -23388,13 +23388,14 @@ function runtimeLore(value) {
 
 // src/state/toggle-preferences.ts
 var chains2 = new Map;
-function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}) {
+function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}, pinned = {}) {
   if (preferences === null)
-    return { ...presetToggles, ...legacy };
+    return { ...presetToggles, ...legacy, ...pinned };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith("toggle_"))),
-    ...preferences
+    ...preferences,
+    ...pinned
   };
 }
 
@@ -23432,7 +23433,7 @@ class FrontendRuntimeState {
   localLoreWrites = Promise.resolve();
   greeting;
   messageObservers = new Set;
-  toggles = { preferences: null, preset: {} };
+  toggles = { preferences: null, preset: {}, pinned: {} };
   constructor(initial, persist, changed) {
     this.persist = persist;
     this.changed = changed;
@@ -23582,16 +23583,18 @@ class FrontendRuntimeState {
   variables() {
     return this.object("vars");
   }
-  setToggles(preferences, preset) {
-    this.toggles = { preferences, preset };
+  setToggles(preferences, preset, pinned = {}) {
+    this.toggles = { preferences, preset, pinned };
   }
   globalVariables() {
-    return mergeEffectiveGlobals(this.object("global"), this.toggles.preferences, this.toggles.preset);
+    return mergeEffectiveGlobals(this.object("global"), this.toggles.preferences, this.toggles.preset, this.toggles.pinned);
   }
   variable(name, global2 = false) {
     if (!global2)
       return this.state.get(key("vars", "", name));
-    const { preferences, preset } = this.toggles;
+    const { preferences, preset, pinned } = this.toggles;
+    if (Object.hasOwn(pinned, name))
+      return pinned[name];
     if (preferences !== null && Object.hasOwn(preferences, name))
       return preferences[name];
     if (preferences === null || !name.startsWith("toggle_")) {
@@ -24238,7 +24241,7 @@ function isQuestionAnswered(question, value) {
 }
 
 // src/frontend-lua/snapshot.ts
-function runtimeDisplaySnapshot({ moduleLorebooks, cardVersion: _card, togglePreferences: _preferences, presetToggles: _preset, ...config }, state) {
+function runtimeDisplaySnapshot({ moduleLorebooks, cardVersion: _card, togglePreferences: _preferences, presetToggles: _preset, pinnedToggles: _pinned, ...config }, state) {
   const character = state.character();
   const persona = state.persona();
   const messagesHost = state.hostMessages();
@@ -24352,7 +24355,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       for (const entry of entries.values()) {
         if (entry.state.chatId === config.chatId)
           continue;
-        entry.state.setToggles(sharedPreferences.values, entry.config.presetToggles);
+        entry.state.setToggles(sharedPreferences.values, entry.config.presetToggles, entry.config.pinnedToggles);
         publish(entry, []);
       }
     return sharedPreferences.values;
@@ -24397,7 +24400,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
         entry.lifetime.signal.throwIfAborted();
       }
       entry.config = config;
-      entry.state.setToggles(updateSharedPreferences(config), config.presetToggles);
+      entry.state.setToggles(updateSharedPreferences(config), config.presetToggles, config.pinnedToggles);
       publish(entry);
     });
     try {
@@ -24509,7 +24512,7 @@ function setupFrontendLua(ctx, invalidate, report, capture) {
       try {
         if (invalidated)
           throw invalidated;
-        state.setToggles(updateSharedPreferences(value.snapshot), value.snapshot.presetToggles);
+        state.setToggles(updateSharedPreferences(value.snapshot), value.snapshot.presetToggles, value.snapshot.pinnedToggles);
         entries.set(chatId, entry);
         for (const event of events)
           observe(entry, event);
@@ -28306,6 +28309,18 @@ var styles_default = `.risu-compat-drawer {\r
 .lr-toggle-checkbox {\r
   margin: 0;\r
   cursor: pointer;\r
+}\r
+\r
+.lr-toggle-pin {\r
+  border: 0;\r
+  padding: 0;\r
+  background: none;\r
+  cursor: pointer;\r
+  font-size: 12px;\r
+}\r
+\r
+.lr-toggles-drawer [hidden] {\r
+  display: none;\r
 }\r
 \r
 .lr-toggle-select,\r
@@ -39739,6 +39754,17 @@ function mountTogglesPanel(opts) {
   const listHost = document.createElement("div");
   listHost.className = "lr-toggles-list";
   root.appendChild(listHost);
+  const localToggle = document.createElement("input");
+  localToggle.type = "checkbox";
+  localToggle.className = "lr-toggle-checkbox lr-toggle-local";
+  const localLabel = document.createElement("label");
+  localLabel.className = "lr-toggle-row lr-toggle-label";
+  localLabel.append(localToggle, "Local Toggles");
+  localToggle.addEventListener("change", () => {
+    if (activeChatId)
+      sendToBackend({ type: "set_local_toggles", chatId: activeChatId, enabled: localToggle.checked });
+  });
+  root.appendChild(localLabel);
   let activeChatId = null;
   let defs = null;
   let values = null;
@@ -39976,7 +40002,27 @@ function mountTogglesPanel(opts) {
       row.appendChild(label);
       row.appendChild(ta);
     }
+    row.appendChild(createPin(key));
     return row;
+  }
+  function createPin(key) {
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "lr-toggle-pin";
+    pin.textContent = "\uD83D\uDCCC";
+    pin.hidden = !isPinned(key);
+    pin.addEventListener("click", () => {
+      if (activeChatId)
+        sendToBackend({ type: "remove_local_toggle", chatId: activeChatId, key });
+    });
+    return pin;
+  }
+  function isPinned(key) {
+    return values?.localToggles.pinned.includes("toggle_" + key) === true;
+  }
+  function renderLocalToggle() {
+    localLabel.hidden = !activeChatId;
+    localToggle.checked = values?.localToggles.enabled === true;
   }
   function pickGroupAttribution(children) {
     if (!defs)
@@ -40033,6 +40079,9 @@ function mountTogglesPanel(opts) {
     for (const row of listHost.querySelectorAll(".lr-toggle-row")) {
       const key = row.dataset["key"] ?? "";
       const stored = readToggle(key);
+      const pin = row.querySelector(".lr-toggle-pin");
+      if (pin)
+        pin.hidden = !isPinned(key);
       switch (row.dataset["kind"]) {
         case "checkbox": {
           const cb = row.querySelector(".lr-toggle-checkbox");
@@ -40062,6 +40111,7 @@ function mountTogglesPanel(opts) {
   function render() {
     renderStatus();
     renderList();
+    renderLocalToggle();
   }
   function seedScopeLangs(toggles) {
     const corpusByModule = new Map;
@@ -40117,8 +40167,10 @@ function mountTogglesPanel(opts) {
       values = {
         chatId: msg.chatId,
         seq: msg.seq,
-        scopes: msg.scopes
+        scopes: msg.scopes,
+        localToggles: msg.localToggles ?? { enabled: false, pinned: [] }
       };
+      renderLocalToggle();
       if (defs && defs.chatId === activeChatId) {
         applyValues();
       }

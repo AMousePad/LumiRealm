@@ -81,7 +81,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
     sharedPreferences = { version, values: config.togglePreferences };
     if (changed) for (const entry of entries.values()) {
       if (entry.state.chatId === config.chatId) continue;
-      entry.state.setToggles(sharedPreferences.values, entry.config.presetToggles);
+      entry.state.setToggles(sharedPreferences.values, entry.config.presetToggles, entry.config.pinnedToggles);
       publish(entry, []);
     }
     return sharedPreferences.values;
@@ -125,7 +125,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
         entry.lifetime.signal.throwIfAborted();
       }
       entry.config = config;
-      entry.state.setToggles(updateSharedPreferences(config), config.presetToggles);
+      entry.state.setToggles(updateSharedPreferences(config), config.presetToggles, config.pinnedToggles);
       publish(entry);
     });
     try { await entry.updates; }
@@ -210,7 +210,7 @@ export function setupFrontendLua(ctx: SpindleFrontendContext, invalidate: (chatI
       const invalidated = loading.get(chatId)?.invalidated;
       try {
         if (invalidated) throw invalidated;
-        state.setToggles(updateSharedPreferences(value.snapshot), value.snapshot.presetToggles);
+        state.setToggles(updateSharedPreferences(value.snapshot), value.snapshot.presetToggles, value.snapshot.pinnedToggles);
         entries.set(chatId, entry);
         for (const event of events) observe(entry, event);
       } catch (error) {

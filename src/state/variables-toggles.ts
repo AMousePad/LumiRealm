@@ -12,12 +12,14 @@ import {
   type SidebarToggle,
 } from '../core/toggle-syntax.js';
 import { expectChatChange } from './own-chat-change.js';
+import type { RuntimeStateCommand } from '../frontend-lua/state-contract.js';
 import { invalidateRecentFlush } from './recent-flush-cache.js';
 import { invalidateMacroInterceptorForChat } from './macro-interceptor-cache.js';
 import type { VariableStateStore } from './variables-state.js';
 import type { ToggleStateStore } from './toggle-state.js';
 import { initializeTogglePreferences, readEffectiveGlobals, writeTogglePreference } from './toggle-preferences.js';
 import { presetToggleValues } from './preset-toggle-values.js';
+import { LOCAL_TOGGLES_KEY, localToggles, pinnedToggleValues, recordLocalToggles, type LocalToggles } from './local-toggles.js';
 
 function sanitizeVarMap(raw: unknown): Record<string, string | null> {
   if (!raw || typeof raw !== 'object') return {};
@@ -157,6 +159,8 @@ export interface VariablesTogglesService {
     userId: string | undefined,
     opts?: { force?: boolean },
   ) => Promise<void>;
+  readonly setLocalTogglesEnabled: (chatId: string, enabled: boolean, userId: string) => Promise<{ ok: boolean; reason?: string }>;
+  readonly removeLocalToggle: (chatId: string, key: string, userId: string) => Promise<{ ok: boolean; reason?: string }>;
   readonly writeToggleValue: (
     chatId: string,
     key: string,
@@ -206,13 +210,14 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     }
     const scopes = {
       local: sanitizeVarMap(meta.chat_variables),
-      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
       chat: sanitizeVarMap(undefined),
     };
     // FE Default subtab needs both effective and card-side defaults to flag overridden entries and offer "Reset to card default".
     const cardSide = active.card.risuPayload.scriptstate_defaults ?? {};
     const overrides = active.lumirealm.user_overrides.default_variables_overrides ?? {};
     const defaults: Record<string, string> = { ...cardSide, ...overrides };
+    const local = localToggles(chatId, userId);
     const result = variableState.applySnapshot(chatId, scopes, defaults);
     if (result.changed || opts?.force) {
       send({
@@ -223,6 +228,7 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
         defaults: result.entry.defaults,
         defaultsCardSide: cardSide,
         characterId: active.card.character_id,
+        localToggles: { enabled: local.enabled, pinned: Object.keys(pinnedToggleValues(chatId, userId)) },
         ts: result.entry.ts,
       }, userId);
       const counts =
@@ -430,6 +436,14 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     const meta = (chat?.metadata ?? {}) as Record<string, unknown>;
     const legacyGlobals = sanitizeVarMap((meta['macro_variables'] as { global?: unknown } | undefined)?.global);
     const storeKey = `toggle_${trimmedKey}`;
+    const local = localToggles(chatId, userId);
+    if (local.enabled && value !== null) {
+      return updateLocalToggles(active, chatId, userId, (current) => ({ ...current, values: { ...current.values, [storeKey]: value } }));
+    }
+    if (Object.hasOwn(local.values, storeKey)) {
+      const removed = await removeLocalToggle(chatId, trimmedKey, userId);
+      if (!removed.ok) return removed;
+    }
     try {
       await writeTogglePreference(userId, storeKey, value, legacyGlobals);
     } catch (err) {
@@ -449,5 +463,44 @@ export function createVariablesTogglesService(deps: VariablesTogglesDeps): Varia
     return { ok: true };
   }
 
-  return { refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue };
+  async function updateLocalToggles(
+    active: ActiveCard,
+    chatId: string,
+    userId: string,
+    change: (current: LocalToggles) => LocalToggles,
+  ): Promise<{ ok: boolean; reason?: string }> {
+    const previous = localToggles(chatId, userId);
+    const next = change(previous);
+    // Recorded before the write so quick successive changes build on each other.
+    recordLocalToggles(chatId, userId, next);
+    try {
+      const host = spindle as typeof spindle & { runtimeState: { write(chatId: string, command: RuntimeStateCommand, userId: string): Promise<unknown> } };
+      expectChatChange(chatId);
+      await host.runtimeState.write(chatId, { kind: 'chat.metadata', key: LOCAL_TOGGLES_KEY, value: next }, userId);
+    } catch (err) {
+      if (localToggles(chatId, userId) === next) recordLocalToggles(chatId, userId, previous);
+      return { ok: false, reason: `local toggles write failed: ${errMsg(err)}` };
+    }
+    invalidateMacroInterceptorForChat(chatId);
+    await refreshBgHtml(active, chatId, userId);
+    await refreshVariables(active, chatId, userId, { force: true });
+    return { ok: true };
+  }
+
+  async function setLocalTogglesEnabled(chatId: string, enabled: boolean, userId: string): Promise<{ ok: boolean; reason?: string }> {
+    const active = await ensureActiveCardForChat(chatId, null, userId);
+    if (!active) return { ok: false, reason: 'not a Risu-imported chat' };
+    return updateLocalToggles(active, chatId, userId, (current) => ({ ...current, enabled }));
+  }
+
+  async function removeLocalToggle(chatId: string, key: string, userId: string): Promise<{ ok: boolean; reason?: string }> {
+    const active = await ensureActiveCardForChat(chatId, null, userId);
+    if (!active) return { ok: false, reason: 'not a Risu-imported chat' };
+    return updateLocalToggles(active, chatId, userId, (current) => {
+      const { [`toggle_${key}`]: _removed, ...values } = current.values;
+      return { ...current, values };
+    });
+  }
+
+  return { refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, setLocalTogglesEnabled, removeLocalToggle };
 }

@@ -29,6 +29,7 @@ interface ValuesSnapshot {
   readonly chatId: string;
   readonly seq: number;
   readonly scopes: VariableScopes;
+  readonly localToggles: { readonly enabled: boolean; readonly pinned: readonly string[] };
 }
 
 export interface TogglesTabHandle {
@@ -62,6 +63,17 @@ export function mountTogglesPanel(opts: MountTogglesPanelOptions): TogglesTabHan
   const listHost = document.createElement('div');
   listHost.className = 'lr-toggles-list';
   root.appendChild(listHost);
+
+  const localToggle = document.createElement('input');
+  localToggle.type = 'checkbox';
+  localToggle.className = 'lr-toggle-checkbox lr-toggle-local';
+  const localLabel = document.createElement('label');
+  localLabel.className = 'lr-toggle-row lr-toggle-label';
+  localLabel.append(localToggle, 'Local Toggles');
+  localToggle.addEventListener('change', () => {
+    if (activeChatId) sendToBackend({ type: 'set_local_toggles', chatId: activeChatId, enabled: localToggle.checked });
+  });
+  root.appendChild(localLabel);
 
   let activeChatId: string | null = null;
   let defs: ToggleDefinitionsSnapshot | null = null;
@@ -290,7 +302,29 @@ export function mountTogglesPanel(opts: MountTogglesPanelOptions): TogglesTabHan
       row.appendChild(ta);
     }
 
+    row.appendChild(createPin(key));
     return row;
+  }
+
+  function createPin(key: string): HTMLButtonElement {
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'lr-toggle-pin';
+    pin.textContent = '\u{1F4CC}';
+    pin.hidden = !isPinned(key);
+    pin.addEventListener('click', () => {
+      if (activeChatId) sendToBackend({ type: 'remove_local_toggle', chatId: activeChatId, key });
+    });
+    return pin;
+  }
+
+  function isPinned(key: string): boolean {
+    return values?.localToggles.pinned.includes('toggle_' + key) === true;
+  }
+
+  function renderLocalToggle(): void {
+    localLabel.hidden = !activeChatId;
+    localToggle.checked = values?.localToggles.enabled === true;
   }
 
   function pickGroupAttribution(children: readonly SidebarToggleWire[]): AttributionWire | null {
@@ -346,6 +380,8 @@ export function mountTogglesPanel(opts: MountTogglesPanelOptions): TogglesTabHan
     for (const row of listHost.querySelectorAll<HTMLElement>('.lr-toggle-row')) {
       const key = row.dataset['key'] ?? '';
       const stored = readToggle(key);
+      const pin = row.querySelector<HTMLButtonElement>('.lr-toggle-pin');
+      if (pin) pin.hidden = !isPinned(key);
       switch (row.dataset['kind']) {
         case 'checkbox': {
           const cb = row.querySelector<HTMLInputElement>('.lr-toggle-checkbox');
@@ -375,6 +411,7 @@ export function mountTogglesPanel(opts: MountTogglesPanelOptions): TogglesTabHan
   function render(): void {
     renderStatus();
     renderList();
+    renderLocalToggle();
   }
 
   function seedScopeLangs(toggles: readonly SidebarToggleWire[]): void {
@@ -428,7 +465,9 @@ export function mountTogglesPanel(opts: MountTogglesPanelOptions): TogglesTabHan
         chatId: msg.chatId,
         seq: msg.seq,
         scopes: msg.scopes,
+        localToggles: msg.localToggles ?? { enabled: false, pinned: [] },
       };
+      renderLocalToggle();
       if (defs && defs.chatId === activeChatId) {
         applyValues();
       }

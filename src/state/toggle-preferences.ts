@@ -89,12 +89,14 @@ export function mergeEffectiveGlobals<T extends string | null>(
   legacy: Record<string, T>,
   preferences: Record<string, string> | null,
   presetToggles: Readonly<Record<string, string>> = {},
+  pinned: Readonly<Record<string, string>> = {},
 ): Record<string, T | string> {
-  if (preferences === null) return { ...presetToggles, ...legacy };
+  if (preferences === null) return { ...presetToggles, ...legacy, ...pinned };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith('toggle_'))),
     ...preferences,
+    ...pinned,
   };
 }
 
@@ -107,8 +109,9 @@ export async function readEffectiveGlobals<T extends string | null>(
   userId: string,
   legacy: Record<string, T>,
   presetToggles: Readonly<Record<string, string>> = {},
+  pinned: Readonly<Record<string, string>> = {},
 ): Promise<Record<string, T | string>> {
-  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles));
+  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles, pinned));
 }
 
 export async function writeTogglePreference(userId: string, key: string, value: string | null, legacy: Record<string, string | null>): Promise<void> {

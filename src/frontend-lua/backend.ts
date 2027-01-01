@@ -6,6 +6,7 @@ import type { RuntimeServiceCall, RuntimeServiceReply } from './services.js';
 import { makeSpindleHost } from '../interpreter/spindle-host.js';
 import { readEffectiveGlobals } from '../state/toggle-preferences.js';
 import { baseToggleValues } from '../state/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/local-toggles.js';
 import { createCharacterLoreEntry } from '../state/character-lorebook.js';
 import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/local-lore.js';
 import { runtimeMessage } from './state-contract.js';
@@ -36,7 +37,7 @@ export function createFrontendLuaBackend(host: Omit<SpindleAPI, keyof FrontendLu
   const rpc = createFrontendLuaRpc(send);
   async function readState(chatId: string, characterId: string, userId: string): Promise<RuntimeStateDto> {
     const state = await host.runtimeState.read(chatId, characterId, userId);
-    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, baseToggleValues(chatId, userId)) };
+    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)) };
   }
   return {
     async call<T>(chatId: string, characterId: string, operation: FrontendLuaOperation, userId: string | undefined, sessionId: string | undefined, signal?: AbortSignal): Promise<T> {

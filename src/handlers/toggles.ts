@@ -8,6 +8,8 @@ export interface TogglesHandlerDeps {
     value: string | null,
     userId: string,
   ) => Promise<{ ok: boolean; reason?: string }>;
+  readonly setLocalTogglesEnabled: (chatId: string, enabled: boolean, userId: string) => Promise<{ ok: boolean; reason?: string }>;
+  readonly removeLocalToggle: (chatId: string, key: string, userId: string) => Promise<{ ok: boolean; reason?: string }>;
   readonly ensureActiveCardForChat: (
     chatId: string,
     characterId: string | null,
@@ -25,8 +27,17 @@ export interface TogglesHandlerDeps {
 export function createTogglesHandlers(deps: TogglesHandlerDeps): {
   readonly request_toggle_definitions: Handler<'request_toggle_definitions'>;
   readonly set_toggle: Handler<'set_toggle'>;
+  readonly set_local_toggles: Handler<'set_local_toggles'>;
+  readonly remove_local_toggle: Handler<'remove_local_toggle'>;
 } {
+  const report = (result: { ok: boolean; reason?: string }, name: string, ctx: Parameters<Handler<'set_toggle'>>[1]): void => {
+    if (result.ok) return;
+    deps.log.warn(`${name} failed: ${result.reason ?? 'unknown'}`);
+    ctx.send({ type: 'error', message: `set toggle failed: ${result.reason ?? 'unknown'}` }, ctx.userId);
+  };
   return {
+    set_local_toggles: async (msg, ctx) => report(await deps.setLocalTogglesEnabled(msg.chatId, msg.enabled, ctx.userId), msg.type, ctx),
+    remove_local_toggle: async (msg, ctx) => report(await deps.removeLocalToggle(msg.chatId, msg.key, ctx.userId), msg.type, ctx),
     request_toggle_definitions: async (msg, ctx) => {
       const active = await deps.ensureActiveCardForChat(msg.chatId, null, ctx.userId);
       if (active) {
@@ -42,12 +53,6 @@ export function createTogglesHandlers(deps: TogglesHandlerDeps): {
         }, ctx.userId);
       }
     },
-    set_toggle: async (msg, ctx) => {
-      const result = await deps.writeToggleValue(msg.chatId, msg.key, msg.value, ctx.userId);
-      if (!result.ok) {
-        deps.log.warn(`set_toggle failed: ${result.reason ?? 'unknown'}`);
-        ctx.send({ type: 'error', message: `set toggle failed: ${result.reason ?? 'unknown'}` }, ctx.userId);
-      }
-    },
+    set_toggle: async (msg, ctx) => report(await deps.writeToggleValue(msg.chatId, msg.key, msg.value, ctx.userId), msg.type, ctx),
   };
 }

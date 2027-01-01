@@ -24635,7 +24635,15 @@ function createVariablesHandlers(deps) {
 
 // src/handlers/toggles.ts
 function createTogglesHandlers(deps) {
+  const report = (result, name, ctx) => {
+    if (result.ok)
+      return;
+    deps.log.warn(`${name} failed: ${result.reason ?? "unknown"}`);
+    ctx.send({ type: "error", message: `set toggle failed: ${result.reason ?? "unknown"}` }, ctx.userId);
+  };
   return {
+    set_local_toggles: async (msg, ctx) => report(await deps.setLocalTogglesEnabled(msg.chatId, msg.enabled, ctx.userId), msg.type, ctx),
+    remove_local_toggle: async (msg, ctx) => report(await deps.removeLocalToggle(msg.chatId, msg.key, ctx.userId), msg.type, ctx),
     request_toggle_definitions: async (msg, ctx) => {
       const active = await deps.ensureActiveCardForChat(msg.chatId, null, ctx.userId);
       if (active) {
@@ -24651,13 +24659,7 @@ function createTogglesHandlers(deps) {
         }, ctx.userId);
       }
     },
-    set_toggle: async (msg, ctx) => {
-      const result = await deps.writeToggleValue(msg.chatId, msg.key, msg.value, ctx.userId);
-      if (!result.ok) {
-        deps.log.warn(`set_toggle failed: ${result.reason ?? "unknown"}`);
-        ctx.send({ type: "error", message: `set toggle failed: ${result.reason ?? "unknown"}` }, ctx.userId);
-      }
-    }
+    set_toggle: async (msg, ctx) => report(await deps.writeToggleValue(msg.chatId, msg.key, msg.value, ctx.userId), msg.type, ctx)
   };
 }
 
@@ -27850,20 +27852,21 @@ function collectLegacyGlobals(sources) {
   copy(sources.promptVariables, true);
   return out;
 }
-function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}) {
+function mergeEffectiveGlobals(legacy, preferences, presetToggles = {}, pinned = {}) {
   if (preferences === null)
-    return { ...presetToggles, ...legacy };
+    return { ...presetToggles, ...legacy, ...pinned };
   return {
     ...presetToggles,
     ...Object.fromEntries(Object.entries(legacy).filter(([key]) => !key.startsWith("toggle_"))),
-    ...preferences
+    ...preferences,
+    ...pinned
   };
 }
 async function readTogglePreferences(userId) {
   return exclusive(userId, () => read(userId));
 }
-async function readEffectiveGlobals(userId, legacy, presetToggles = {}) {
-  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles));
+async function readEffectiveGlobals(userId, legacy, presetToggles = {}, pinned = {}) {
+  return exclusive(userId, async () => mergeEffectiveGlobals(legacy, await read(userId), presetToggles, pinned));
 }
 async function writeTogglePreference(userId, key, value, legacy) {
   if (!key.startsWith("toggle_"))
@@ -27933,6 +27936,33 @@ var snapshots, definitionDefaults;
 var init_preset_toggle_values = __esm(() => {
   snapshots = new Map;
   definitionDefaults = new Map;
+});
+
+// src/state/local-toggles.ts
+function readLocalToggles(metadata) {
+  const raw = metadata?.[LOCAL_TOGGLES_KEY];
+  if (!raw || typeof raw !== "object")
+    return NONE;
+  const values = raw.values && typeof raw.values === "object" ? raw.values : {};
+  return {
+    enabled: raw.enabled === true,
+    values: Object.fromEntries(Object.entries(values).filter(([key, value]) => key.startsWith("toggle_") && typeof value === "string"))
+  };
+}
+function recordLocalToggles(chatId, userId, toggles) {
+  chats.set(chatId, { ownerUserId: userId, toggles });
+}
+function localToggles(chatId, userId) {
+  const hit = chats.get(chatId);
+  return hit && userId && hit.ownerUserId === userId ? hit.toggles : NONE;
+}
+function pinnedToggleValues(chatId, userId) {
+  return Object.fromEntries(Object.entries(localToggles(chatId, userId).values).filter(([, value]) => value !== "" && value !== "null"));
+}
+var LOCAL_TOGGLES_KEY = "lumirealm_local_toggles", NONE, chats;
+var init_local_toggles = __esm(() => {
+  NONE = { enabled: false, values: {} };
+  chats = new Map;
 });
 
 // src/state/recent-writes.ts
@@ -28290,7 +28320,7 @@ function makeSpindleHost(ctx) {
       const raw = await getMetadata("macro_variables");
       const global = raw?.global;
       const legacy = global && typeof global === "object" ? Object.fromEntries(Object.entries(global).map(([key, value]) => [key, toStr(value)])) : {};
-      return readEffectiveGlobals(uid, legacy, baseToggleValues(chatId, uid));
+      return readEffectiveGlobals(uid, legacy, baseToggleValues(chatId, uid), pinnedToggleValues(chatId, uid));
     },
     chat: {
       upsertLocalLore: async (entry) => {
@@ -28557,6 +28587,7 @@ var init_spindle_host = __esm(() => {
   init_character_lorebook();
   init_local_lore2();
   init_preset_toggle_values();
+  init_local_toggles();
   init_own_chat_change();
   init_own_character_edit();
   init_safe_log();
@@ -29275,7 +29306,7 @@ async function buildBackendPipelineInput(chatId, characterId, userId, deps, pers
     },
     variables: {
       ...mv.local ? { local: mv.local } : {},
-      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
       ...chatVars ? { chat: chatVars } : {}
     },
     legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -29332,6 +29363,7 @@ var PROMPT_REGEX_PHASE = "commit";
 var init_prompt_regex_apply = __esm(() => {
   init_toggle_preferences();
   init_preset_toggle_values();
+  init_local_toggles();
   init_pipeline2();
   init_regex_core();
   init_asset_cache();
@@ -30057,7 +30089,7 @@ function createLumiInterceptors(deps) {
         local: ctx.env.variables.local,
         promptVariables: envExtra?.promptVariables
       });
-      const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, baseToggleValues(chatId, ownerUserId));
+      const effectiveGlobals = await readEffectiveGlobals(ownerUserId, legacyGlobals, baseToggleValues(chatId, ownerUserId), pinnedToggleValues(chatId, ownerUserId));
       const micDynForKey = ctx.env.dynamicMacros;
       const micCtxKey = `${micDynForKey?.chat_index ?? ""}|${micDynForKey?.role ?? ""}|${ownedSource}|${JSON.stringify(effectiveGlobals)}`;
       const hit = lookupMacroInterceptor(chatId, ctx.template, ctx.commit !== false, micCtxKey);
@@ -30583,6 +30615,7 @@ var init_lumi_hooks = __esm(() => {
   init_macro_interceptor_cache();
   init_toggle_preferences();
   init_preset_toggle_values();
+  init_local_toggles();
   init_recent_writes();
   init_own_chat_change();
   init_recent_flush_cache();
@@ -30840,7 +30873,7 @@ async function effectiveGlobals(ctx, caller) {
     return legacy;
   try {
     const presetToggles = presetToggleLayer(ctx, promptVariables, userId);
-    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles);
+    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles, pinnedToggleValues(readChatId(ctx), userId));
   } catch (err) {
     log6.warn(`${caller}: toggle preference read failed, using chat globals: ` + `${err instanceof Error ? err.message : String(err)}`);
     return legacy;
@@ -31000,6 +31033,7 @@ var init_spindle_macros = __esm(() => {
   init_risu_helpers();
   init_toggle_preferences();
   init_preset_toggle_values();
+  init_local_toggles();
   init_authors_note_cache();
   init_safe_log();
   log6 = makeSafeLogger("spindle-macros");
@@ -31228,7 +31262,7 @@ function createReadonlyResolver(deps) {
       },
       variables: {
         ...mv.local ? { local: mv.local } : {},
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId)),
+        global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
         ...chatVars ? { chat: chatVars } : {}
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,
@@ -31335,6 +31369,7 @@ var init_readonly_resolver = __esm(() => {
   init_lorebook_fetch();
   init_local_lore();
   init_preset_toggle_values();
+  init_local_toggles();
   init_pipeline2();
   init_regex_core();
   init_context();
@@ -31676,7 +31711,7 @@ function createFrontendLuaBackend(host, bootstrap, onConfigFailure) {
   const rpc = createFrontendLuaRpc(send);
   async function readState(chatId, characterId, userId) {
     const state = await host.runtimeState.read(chatId, characterId, userId);
-    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, baseToggleValues(chatId, userId)) };
+    return { ...state, globalVariables: await readEffectiveGlobals(userId, state.globalVariables, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)) };
   }
   return {
     async call(chatId, characterId, operation, userId, sessionId, signal) {
@@ -31787,6 +31822,7 @@ var init_backend3 = __esm(() => {
   init_spindle_host();
   init_toggle_preferences();
   init_preset_toggle_values();
+  init_local_toggles();
   init_character_lorebook();
   init_local_lore2();
   init_state_contract();
@@ -33540,7 +33576,13 @@ function createActiveCardLoader(deps) {
     }
     const attachedIds = resolveEffectiveModuleIds(getGlobalModuleIds(userId), fetched.data.user_overrides.attached_module_ids);
     const tModules0 = Date.now();
-    const attachedForRuntime = attachedIds.length > 0 ? await loadAttachedModulesForRuntime(userId, attachedIds) : [];
+    const [attachedForRuntime, pinned] = await Promise.all([
+      attachedIds.length > 0 ? loadAttachedModulesForRuntime(userId, attachedIds) : [],
+      spindle.chats.get(chatId, userId).then((chat) => readLocalToggles(chat?.metadata), (err) => {
+        log.error(`ensureActiveCardForChat: local toggles of chat=${chatId} could not be read: ${errMsg(err)}`);
+        return readLocalToggles(null);
+      })
+    ]);
     if (!current())
       return ensureActiveCardForChat(chatId, characterId, userId);
     const tModules = Date.now() - tModules0;
@@ -33566,6 +33608,7 @@ function createActiveCardLoader(deps) {
     pending.get(chatId).active = active;
     activeCardByChat.set(chatId, active);
     recordToggleDefaults(chatId, userId, card.toggle_defaults);
+    recordLocalToggles(chatId, userId, pinned);
     worldBookIdsByCharacter.set(characterId, characterOwnedWbIds);
     let loreEntries;
     try {
@@ -33598,6 +33641,7 @@ var init_active_card = __esm(() => {
   init_global_modules_cache();
   init_lorebook_fetch();
   init_preset_toggle_values();
+  init_local_toggles();
 });
 
 // src/boot/svg-raster-apply.ts
@@ -33947,12 +33991,13 @@ function createVariablesTogglesService(deps) {
     }
     const scopes = {
       local: sanitizeVarMap(meta.chat_variables),
-      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId)),
+      global: await readEffectiveGlobals(userId, legacyGlobals, presetToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
       chat: sanitizeVarMap(undefined)
     };
     const cardSide = active.card.risuPayload.scriptstate_defaults ?? {};
     const overrides = active.lumirealm.user_overrides.default_variables_overrides ?? {};
     const defaults = { ...cardSide, ...overrides };
+    const local = localToggles(chatId, userId);
     const result = variableState.applySnapshot(chatId, scopes, defaults);
     if (result.changed || opts?.force) {
       send({
@@ -33963,6 +34008,7 @@ function createVariablesTogglesService(deps) {
         defaults: result.entry.defaults,
         defaultsCardSide: cardSide,
         characterId: active.card.character_id,
+        localToggles: { enabled: local.enabled, pinned: Object.keys(pinnedToggleValues(chatId, userId)) },
         ts: result.entry.ts
       }, userId);
       const counts = `local=${Object.keys(scopes.local).length} ` + `global=${Object.keys(scopes.global).length} ` + `chat=${Object.keys(scopes.chat).length} ` + `defaults=${Object.keys(defaults).length} ` + `overrides=${Object.keys(overrides).length}`;
@@ -34089,6 +34135,15 @@ function createVariablesTogglesService(deps) {
     const meta = chat?.metadata ?? {};
     const legacyGlobals = sanitizeVarMap(meta["macro_variables"]?.global);
     const storeKey = `toggle_${trimmedKey}`;
+    const local = localToggles(chatId, userId);
+    if (local.enabled && value !== null) {
+      return updateLocalToggles(active, chatId, userId, (current) => ({ ...current, values: { ...current.values, [storeKey]: value } }));
+    }
+    if (Object.hasOwn(local.values, storeKey)) {
+      const removed = await removeLocalToggle(chatId, trimmedKey, userId);
+      if (!removed.ok)
+        return removed;
+    }
     try {
       await writeTogglePreference(userId, storeKey, value, legacyGlobals);
     } catch (err) {
@@ -34102,7 +34157,40 @@ function createVariablesTogglesService(deps) {
     log.info(`toggles.write: chat=${chatId} key=${storeKey} ` + (value === null ? "deleted" : `len=${String(value).length}`));
     return { ok: true };
   }
-  return { refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue };
+  async function updateLocalToggles(active, chatId, userId, change) {
+    const previous = localToggles(chatId, userId);
+    const next = change(previous);
+    recordLocalToggles(chatId, userId, next);
+    try {
+      const host = spindle;
+      expectChatChange(chatId);
+      await host.runtimeState.write(chatId, { kind: "chat.metadata", key: LOCAL_TOGGLES_KEY, value: next }, userId);
+    } catch (err) {
+      if (localToggles(chatId, userId) === next)
+        recordLocalToggles(chatId, userId, previous);
+      return { ok: false, reason: `local toggles write failed: ${errMsg(err)}` };
+    }
+    invalidateMacroInterceptorForChat(chatId);
+    await refreshBgHtml(active, chatId, userId);
+    await refreshVariables(active, chatId, userId, { force: true });
+    return { ok: true };
+  }
+  async function setLocalTogglesEnabled(chatId, enabled, userId) {
+    const active = await ensureActiveCardForChat(chatId, null, userId);
+    if (!active)
+      return { ok: false, reason: "not a Risu-imported chat" };
+    return updateLocalToggles(active, chatId, userId, (current) => ({ ...current, enabled }));
+  }
+  async function removeLocalToggle(chatId, key, userId) {
+    const active = await ensureActiveCardForChat(chatId, null, userId);
+    if (!active)
+      return { ok: false, reason: "not a Risu-imported chat" };
+    return updateLocalToggles(active, chatId, userId, (current) => {
+      const { [`toggle_${key}`]: _removed, ...values } = current.values;
+      return { ...current, values };
+    });
+  }
+  return { refreshVariables, writeLocalVariable, refreshToggleDefinitions, writeToggleValue, setLocalTogglesEnabled, removeLocalToggle };
 }
 var init_variables_toggles = __esm(() => {
   init_modules_store();
@@ -34113,6 +34201,7 @@ var init_variables_toggles = __esm(() => {
   init_macro_interceptor_cache();
   init_toggle_preferences();
   init_preset_toggle_values();
+  init_local_toggles();
 });
 
 // src/frontend-lua/ordered-state.ts
@@ -34146,7 +34235,8 @@ function createDisplayDelivery(deps) {
       ...displayInputs(deps, active, chatId, ownerUserId),
       cardVersion,
       togglePreferences,
-      presetToggles: baseToggleValues(chatId, ownerUserId)
+      presetToggles: baseToggleValues(chatId, ownerUserId),
+      pinnedToggles: pinnedToggleValues(chatId, ownerUserId)
     };
   }
   function measure(kind, snapshot) {
@@ -34201,6 +34291,7 @@ var init_display_delivery = __esm(() => {
   init_ordered_state();
   init_display_snapshot_assembly();
   init_preset_toggle_values();
+  init_local_toggles();
   init_toggle_preferences();
 });
 
@@ -37984,6 +38075,8 @@ var init_backend4 = __esm(() => {
   });
   togglesHandlers = createTogglesHandlers({
     writeToggleValue,
+    setLocalTogglesEnabled: variablesTogglesService.setLocalTogglesEnabled,
+    removeLocalToggle: variablesTogglesService.removeLocalToggle,
     ensureActiveCardForChat,
     refreshToggleDefinitions,
     log: log7

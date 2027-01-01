@@ -11,6 +11,7 @@ import { getActiveScriptstateDefaults } from './defaults-cache.js';
 import { calcString, parseArray } from '../risu-compat/risu-helpers.js';
 import { collectLegacyGlobals, mergeEffectiveGlobals, readTogglePreferences } from '../state/toggle-preferences.js';
 import { baseToggleValues, toggleDefinitionDefaults } from '../state/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/local-toggles.js';
 import { readChatAuthorsNote } from '../state/authors-note-cache.js';
 import { makeSafeLogger } from '../util/safe-log.js';
 
@@ -147,7 +148,7 @@ async function effectiveGlobals(ctx: unknown, caller: string): Promise<Record<st
   if (!userId) return legacy;
   try {
     const presetToggles = presetToggleLayer(ctx, promptVariables, userId);
-    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles);
+    return mergeEffectiveGlobals(legacy, await readPreferencesCached(userId), presetToggles, pinnedToggleValues(readChatId(ctx), userId));
   } catch (err) {
     log.warn(
       `${caller}: toggle preference read failed, using chat globals: ` +

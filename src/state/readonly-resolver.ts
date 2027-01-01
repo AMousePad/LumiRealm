@@ -5,6 +5,7 @@ import { getActiveLorebook } from './lorebook-cache.js';
 import { lumiEntryToRisuLore } from './lorebook-fetch.js';
 import { readLocalLore } from '../interpreter/runtime/local-lore.js';
 import { baseToggleValues } from './preset-toggle-values.js';
+import { pinnedToggleValues } from './local-toggles.js';
 import type { ActiveCard } from '../interpreter/dispatch.js';
 import type { StoredRisuCard } from '../payload/types.js';
 import { runPipeline } from '../interpreter/evaluator/pipeline.js';
@@ -201,7 +202,7 @@ export function createReadonlyResolver(deps: ReadonlyResolverDeps): ReadonlyReso
       },
       variables: {
         ...(mv.local ? { local: mv.local } : {}),
-        global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId)),
+        global: await readEffectiveGlobals(userId, mv.global ?? {}, baseToggleValues(chatId, userId), pinnedToggleValues(chatId, userId)),
         ...(chatVars ? { chat: chatVars } : {}),
       },
       legacyMediaFindings: deps.getCachedSettingsSync(userId).legacyMediaFindings,

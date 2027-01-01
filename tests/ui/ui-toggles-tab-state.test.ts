@@ -71,7 +71,10 @@ interface Harness {
   readonly groups: () => HTMLDetailsElement[];
   readonly checkbox: (key: string) => HTMLInputElement;
   readonly select: (key: string) => HTMLSelectElement;
-  readonly pushValues: (seq: number, global: Record<string, string>) => void;
+  readonly pushValues: (seq: number, global: Record<string, string>, localToggles?: { enabled: boolean; pinned: string[] }) => void;
+  readonly local: () => HTMLInputElement;
+  readonly pin: (key: string) => HTMLButtonElement;
+  readonly leave: () => void;
 }
 
 // The host drawer scrolls the panel, so the panel is mounted inside a scroller.
@@ -109,7 +112,10 @@ function mountPanel(): Harness {
     groups: () => Array.from(root.querySelectorAll<HTMLDetailsElement>('details.lr-toggle-group')),
     checkbox: (key) => row(key).querySelector<HTMLInputElement>('input.lr-toggle-checkbox')!,
     select: (key) => row(key).querySelector<HTMLSelectElement>('select.lr-toggle-select')!,
-    pushValues: (seq, global) => {
+    local: () => root.querySelector<HTMLInputElement>('.lr-toggle-local')!,
+    pin: (key) => row(key).querySelector<HTMLButtonElement>('.lr-toggle-pin')!,
+    leave: () => panel.setActiveChatId(null),
+    pushValues: (seq, global, localToggles) => {
       panel.handleBackendMessage({
         type: 'set_variables',
         chatId: CHAT_ID,
@@ -117,6 +123,7 @@ function mountPanel(): Harness {
         ts: seq,
         defaults: {},
         scopes: { local: {}, chat: {}, global },
+        ...(localToggles ? { localToggles } : {}),
       } as BackendToFrontend);
     },
   };
@@ -214,4 +221,20 @@ test('still applies pushed values to the rendered controls', () => {
   h.pushValues(4, { ...BASE_VALUES, toggle_sprites: '0', toggle_mix: '0' });
   expect(h.checkbox('sprites').checked).toBe(false);
   expect(h.select('mix').value).toBe('0');
+});
+
+test('local toggles can be switched on and a pinned toggle released', () => {
+  const h = mountPanel();
+  h.pushValues(2, BASE_VALUES);
+  expect([h.local().checked, h.pin('bgm').hidden]).toEqual([false, true]);
+  h.local().click();
+  expect(h.sent.at(-1)).toEqual({ type: 'set_local_toggles', chatId: CHAT_ID, enabled: true });
+  h.pushValues(3, { ...BASE_VALUES, toggle_bgm: '1' }, { enabled: true, pinned: ['toggle_bgm'] });
+  expect([h.local().checked, h.pin('bgm').hidden, h.pin('sprites').hidden]).toEqual([true, false, true]);
+  h.pin('bgm').click();
+  expect(h.sent.at(-1)).toEqual({ type: 'remove_local_toggle', chatId: CHAT_ID, key: 'bgm' });
+  h.pushValues(4, BASE_VALUES, { enabled: false, pinned: [] });
+  expect([h.local().checked, h.pin('bgm').hidden]).toEqual([false, true]);
+  h.leave();
+  expect(h.local().parentElement!.hidden).toBe(true);
 });

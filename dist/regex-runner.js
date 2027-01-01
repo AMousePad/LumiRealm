@@ -9548,6 +9548,9 @@ var chains = new Map;
 var snapshots = new Map;
 var definitionDefaults = new Map;
 
+// src/state/local-toggles.ts
+var chats = new Map;
+
 // src/interpreter/evaluator/pipeline.ts
 init_scanner();
 

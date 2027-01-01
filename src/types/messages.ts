@@ -440,6 +440,8 @@ export type FrontendToBackend =
       key: string;
       value: string | null;
     }
+  | { type: 'set_local_toggles'; chatId: string; enabled: boolean }
+  | { type: 'remove_local_toggle'; chatId: string; key: string }
   // Sent after FE finishes canvas-rasterizing each non-templated SVG (from a
   // `rasterize_svgs` push) and POSTing each PNG to /api/v1/images. Maps marker
   // index to image_id so backend can substitute `<img data-lumirealm-svg-pending="N">`.
@@ -580,6 +582,7 @@ export type BackendToFrontend =
       chatId: string;
       seq: number;
       scopes: VariableScopes;
+      localToggles?: { readonly enabled: boolean; readonly pinned: readonly string[] };
       /** Character-level `defaultVariables` — EFFECTIVE values (card defaults
        *  with `user_overrides.default_variables_overrides` applied on top).
        *  Risu's getChatVar consults these on miss before returning "null". */

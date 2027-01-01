@@ -1648,6 +1648,8 @@ const variablesHandlers = createVariablesHandlers({
 });
 const togglesHandlers = createTogglesHandlers({
   writeToggleValue,
+  setLocalTogglesEnabled: variablesTogglesService.setLocalTogglesEnabled,
+  removeLocalToggle: variablesTogglesService.removeLocalToggle,
   ensureActiveCardForChat,
   refreshToggleDefinitions,
   log,

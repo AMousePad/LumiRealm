@@ -20,6 +20,7 @@ import { readEffectiveGlobals } from '../state/toggle-preferences.js';
 import { createCharacterLoreEntry } from '../state/character-lorebook.js';
 import { persistLocalLore, replaceLocalLore, type LocalLoreHost } from '../state/local-lore.js';
 import { baseToggleValues } from '../state/preset-toggle-values.js';
+import { pinnedToggleValues } from '../state/local-toggles.js';
 import { toStr } from '../util/coerce.js';
 import { expectChatChange } from '../state/own-chat-change.js';
 import { expectCharacterEdit } from '../state/own-character-edit.js';
@@ -208,7 +209,7 @@ export function makeSpindleHost(ctx: SpindleHostCtx): HostApi {
       const legacy = global && typeof global === 'object'
         ? Object.fromEntries(Object.entries(global).map(([key, value]) => [key, toStr(value)]))
         : {};
-      return readEffectiveGlobals(uid, legacy, baseToggleValues(chatId, uid));
+      return readEffectiveGlobals(uid, legacy, baseToggleValues(chatId, uid), pinnedToggleValues(chatId, uid));
     },
     chat: {
       upsertLocalLore: async entry => {
