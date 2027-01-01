@@ -48,9 +48,16 @@ test('a chunk abort preserves writes made with a retained display key', async ()
 test.each([false, 0, '', 'not JSON'])('Risu edit callbacks retain overridden callListenMain result %j', async value => {
   const host = makeLuaDivergenceHost();
   const result = await runListenEditChain<unknown>([{ source: { effect: [{ type: 'triggerlua' }] },
-    luaCode: `function callListenMain() return ${JSON.stringify(value)} end`,
+    luaCode: `listenEdit('editOutput', function(id, v) return v end); function callListenMain() return ${JSON.stringify(value)} end`,
   }], 'editOutput', 'original', {}, host.api, {}, divergenceLuaScriptNS, { preloaded: host.preloaded });
   expect(result).toBe(value);
+});
+
+test('a hook without a listener for its type is not called', async () => {
+  const host = makeLuaDivergenceHost();
+  expect(await runListenEditChain<unknown>([{ source: { effect: [{ type: 'triggerlua' }] },
+    luaCode: `listenEdit('editInput', function(id, v) return v end); function callListenMain() return '"replaced"' end`,
+  }], 'editOutput', 'original', {}, host.api, {}, divergenceLuaScriptNS, { preloaded: host.preloaded })).toBe('original');
 });
 
 test('writes before a chunk failure survive while later chunks do not run', async () => {

@@ -4,6 +4,7 @@ export interface LuaHostState {
   character: HostCharacter | null;
   persona: HostPersona | null;
   authorsNote: string;
+  readonly selectedGreetingIndex?: number;
   updateCharacter?: (patch: Partial<HostCharacter>) => Promise<void>;
   synchronize?: (refresh?: boolean) => Promise<void>;
 }
@@ -88,6 +89,7 @@ export function hostCharacterState(ch: Record<string, unknown>): HostCharacter {
     id: String(ch.id), name: typeof ch.name === 'string' ? ch.name : '',
     description: typeof ch.description === 'string' ? ch.description : '',
     firstMessage: typeof ch.first_mes === 'string' ? ch.first_mes : '',
+    alternateGreetings: Array.isArray(ch.alternate_greetings) ? ch.alternate_greetings as string[] : [],
     worldBookIds: Array.isArray(ch.world_book_ids) ? ch.world_book_ids as string[] : [],
     imageId: typeof ch.image_id === 'string' && ch.image_id.length > 0 ? ch.image_id : null,
   };

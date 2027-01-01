@@ -84,12 +84,13 @@ describe('listenEdit nullish script results', () => {
       expect(result.metadata.get('chat_variables')).toEqual({ touched: '1' });
     });
 
-    test(`${mode} passes nil to the next listener inside the same script`, async () => {
+    test(`${mode} handles a nil result before the next listener inside the same script`, async () => {
       const result = await runChain(mode, [
         `listenEdit('${mode}', function(id, v) return nil end)
          listenEdit('${mode}', function(id, v) return type(v) end)`,
       ], mode === 'editRequest' ? [{ role: 'user', content: 'Input' }] : 'Input');
-      expect(result.output).toBe('nil');
+      // Only display listeners keep the last string.
+      expect(result.output).toBe(mode === 'editDisplay' ? 'string' : 'nil');
     });
   }
 

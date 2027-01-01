@@ -132,6 +132,7 @@ export function createFrontendHost(state: FrontendRuntimeState, snapshot: () => 
           luaState: {
             get character() { return state.character(); }, get persona() { return state.persona(); },
             get authorsNote() { const note = state.metadata('authors_note'); return typeof note === 'string' ? note : (note as { content?: string } | null)?.content ?? ''; },
+            get selectedGreetingIndex() { return snapshot().character.selectedAlternateGreetingIndex; },
             updateCharacter: patch => api.characters.update(state.characterId, patch),
             synchronize: services.synchronize,
           },

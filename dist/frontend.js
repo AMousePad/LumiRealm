@@ -17542,21 +17542,25 @@ local editOutputFuncs = {}\r
 function listenEdit(type, func)\r
     if type == 'editRequest' then\r
         editRequestFuncs[#editRequestFuncs + 1] = func\r
+        __registerEditListener(type)\r
         return\r
     end\r
 \r
     if type == 'editDisplay' then\r
         editDisplayFuncs[#editDisplayFuncs + 1] = func\r
+        __registerEditListener(type)\r
         return\r
     end\r
 \r
     if type == 'editInput' then\r
         editInputFuncs[#editInputFuncs + 1] = func\r
+        __registerEditListener(type)\r
         return\r
     end\r
 \r
     if type == 'editOutput' then\r
         editOutputFuncs[#editOutputFuncs + 1] = func\r
+        __registerEditListener(type)\r
         return\r
     end\r
 \r
@@ -17608,29 +17612,39 @@ function async(callback)\r
     end\r
 end\r
 \r
-callListenMain = async(function(type, id, value, meta)\r
-    local realValue = json.decode(value)\r
+callListenMain = async(function(eventType, id, value, meta)\r
+    local realValue = value\r
     local realMeta = json.decode(meta)\r
 \r
-    if type == 'editRequest' then\r
+    if eventType == 'editDisplay' then\r
+        local realValue = value\r
+        for _, func in ipairs(editDisplayFuncs) do\r
+            local output = func(id, realValue, realMeta)\r
+            local outputType = type(output)\r
+            if outputType == 'string' then\r
+                realValue = output\r
+            else\r
+                print('Error: Lua editDisplay must return a string, received ' .. outputType)\r
+            end\r
+        end\r
+        return realValue\r
+    end\r
+\r
+    realValue = json.decode(value)\r
+\r
+    if eventType == 'editRequest' then\r
         for _, func in ipairs(editRequestFuncs) do\r
             realValue = func(id, realValue, realMeta)\r
         end\r
     end\r
 \r
-    if type == 'editDisplay' then\r
-        for _, func in ipairs(editDisplayFuncs) do\r
-            realValue = func(id, realValue, realMeta)\r
-        end\r
-    end\r
-\r
-    if type == 'editInput' then\r
+    if eventType == 'editInput' then\r
         for _, func in ipairs(editInputFuncs) do\r
             realValue = func(id, realValue, realMeta)\r
         end\r
     end\r
 \r
-    if type == 'editOutput' then\r
+    if eventType == 'editOutput' then\r
         for _, func in ipairs(editOutputFuncs) do\r
             realValue = func(id, realValue, realMeta)\r
         end\r
@@ -17638,6 +17652,7 @@ callListenMain = async(function(type, id, value, meta)\r
 \r
     return json.encode(realValue)\r
 end)\r
+\r
 `;
 
 // src/interpreter/lua-engine.ts
@@ -17717,13 +17732,17 @@ function createLuaExecutor(getFactory) {
       if (code !== current.code) {
         current.engine?.global.close();
         try {
-          current.engine = await (await getFactory()).createEngine({ injectObjects: true });
+          current.engine = await (await getFactory()).createEngine({ injectObjects: true, enableProxy: false });
         } catch (cause) {
           delete current.code;
           delete current.engine;
           throw new LuaInitializationError(cause);
         }
         current.code = code;
+        const listeners = current.listeners = new Set;
+        current.engine.global.set("__registerEditListener", (type) => {
+          listeners.add(type);
+        });
         for (const [name, value] of Object.entries(globals)) {
           if (typeof value !== "function") {
             current.engine.global.set(name, value);
@@ -17783,6 +17802,8 @@ function createLuaExecutor(getFactory) {
       try {
         if (!opts.entry)
           return;
+        if (opts.entry === "callListenMain" && !current.listeners?.has(args[0]))
+          return args[2];
         const func = current.engine.global.get(opts.entry);
         if (func)
           return await func(...args);
@@ -18714,6 +18735,14 @@ async function runLLM(api, routing, value, model, _streaming) {
     }
     return "Error: " + message;
   }
+}
+var AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
+function axLLMMode(optionsStr) {
+  let options;
+  try {
+    options = JSON.parse(toStr(optionsStr));
+  } catch {}
+  return options?.mode ?? "otherAx";
 }
 function parseLuaPromptArg(promptStr) {
   let parsed;
@@ -19745,6 +19774,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
   }
   let luaState = preloaded?.luaState;
   let parseLuaTemplate = opts.luaTemplate;
+  let selectedGreetingIndex = -1;
   const identityWrites = [];
   let localLore = opts.localLore ?? invocation.localLoreAccess;
   async function prepareLocalLore() {
@@ -19786,6 +19816,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     if (!prepare)
       return;
     const input = await prepare();
+    selectedGreetingIndex = input.character?.selectedAlternateGreetingIndex ?? -1;
     parseLuaTemplate = createLuaTemplateParser(() => ({
       ...input,
       charName: luaState.character?.name ?? input.charName,
@@ -19798,12 +19829,19 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
         messageCount: messagesCache.length,
         lastMessage: messagesCache.at(-1)?.content ?? "",
         lastUserMessage: getLastUserMessage(""),
-        lastCharMessage: getLastCharMessage(luaState.character?.firstMessage ?? "")
+        lastCharMessage: getLastCharMessage(selectedGreetingText())
       }
     }), (scope, name) => {
       onVarRead?.(name, scope === "global" ? "global" : "chat");
       return opts.luaVariables ? opts.luaVariables.get(name, scope === "global" ? "global" : "chat") : scope === "global" ? globalVarsCache[name] ?? "null" : _vars.getStoredVar(name);
     });
+  }
+  function characterGreeting(index) {
+    const character = luaState.character;
+    return index === -1 ? character?.firstMessage : character?.alternateGreetings?.[index] ?? "";
+  }
+  function selectedGreetingText() {
+    return characterGreeting(luaState.selectedGreetingIndex ?? selectedGreetingIndex) ?? "";
   }
   function luaCbs(value) {
     if (!parseLuaTemplate)
@@ -19858,7 +19896,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
         effective["entry"] = ["input", "output", "start"].includes(mode) ? entryMap[mode] : mode;
         if (["editInput", "editOutput", "editDisplay", "editRequest"].includes(mode)) {
           effective["entry"] = "callListenMain";
-          effective["args"] ??= [mode, undefined, '""', "{}"];
+          effective["args"] ??= [mode, undefined, mode === "editDisplay" ? "" : '""', "{}"];
         } else if (mode === "onButtonClick")
           effective["args"] ??= [undefined, ""];
       } else
@@ -19880,7 +19918,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     const wasmoonKey = typeof effective["wasmoonKey"] === "string" ? effective["wasmoonKey"] : null;
     try {
       let result = wasmoonKey && _wasmoonExec ? await _wasmoonExec(codeStr, globals, { ...effective, wasmoonKey }) : await lua.execute(codeStr, globals, effective);
-      if (effective["entry"] === "callListenMain") {
+      if (effective["entry"] === "callListenMain" && effective["mode"] !== "editDisplay") {
         try {
           result = JSON.parse(result);
         } catch (err) {
@@ -19962,10 +20000,10 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
           api.ui?.toast?.(toStr(value), "info");
         } catch {}
       },
-      alertInput: (_id, value) => {
+      alertInput: (_id, value, defaultValue) => {
         if (!api.ui?.prompt)
           return Promise.reject(new Error("risu-compat: lua.alertInput requires api.ui.prompt"));
-        return api.ui.prompt(toStr(value), "").then((r) => toStr(r ?? ""));
+        return api.ui.prompt(toStr(value), toStr(defaultValue ?? "")).then((r) => toStr(r ?? ""));
       },
       alertSelect: (_id, options) => {
         return alertSelect(undefined, options);
@@ -20099,7 +20137,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
       setDescription: (_id, description) => {
         updateLuaCharacter({ description });
       },
-      getCharacterFirstMessage: (_id) => luaState.character?.firstMessage,
+      getCharacterFirstMessage: (_id, index) => characterGreeting(index ?? -1),
       setCharacterFirstMessage: (_id, firstMessage) => {
         if (typeof firstMessage !== "string")
           return false;
@@ -20129,7 +20167,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
       },
       getCharacterLastMessage: (_id) => {
         readMessages();
-        return getLastCharMessage(luaState.character?.firstMessage ?? "");
+        return getLastCharMessage(selectedGreetingText());
       },
       getUserLastMessage: (_id) => {
         readMessages();
@@ -20159,11 +20197,17 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
           return JSON.stringify({ success: false, result: "Error: " + msg });
         }
       },
-      axLLMMain: async (_id, promptStr, _useMulti, _optionsStr) => {
+      axLLMMain: async (_id, promptStr, _useMulti, optionsStr) => {
         if (!lowLevelAccess) {
           JSON.parse(promptStr);
           return;
         }
+        const mode = axLLMMode(optionsStr);
+        if (!AX_LLM_MODES.has(mode)) {
+          return JSON.stringify({ result: "Error: Invalid axLLM mode: " + String(mode), success: false });
+        }
+        const channel = mode === "submodel" ? "submodel" : "aux";
+        const route = mode === "submodel" ? { connectionId: submodelConnectionId, model: submodelModelOverride, params: submodelParamsWire, prefill: submodelPrefillCompat } : { connectionId: auxConnectionId, model: auxModelOverride, params: auxParamsWire, prefill: auxPrefillCompat };
         if (!api.llm?.generate) {
           return JSON.stringify({
             success: false,
@@ -20174,18 +20218,18 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
         const tStart = Date.now();
         const generateReq = {
           messages: msgs,
-          ...auxConnectionId ? { connectionId: auxConnectionId } : {},
-          ...auxModelOverride ? { model: auxModelOverride } : {},
-          ...auxParamsWire ? { parameters: auxParamsWire } : {},
-          ...auxPrefillCompat ? { prefillCompat: true } : {}
+          ...route.connectionId ? { connectionId: route.connectionId } : {},
+          ...route.model ? { model: route.model } : {},
+          ...route.params ? { parameters: route.params } : {},
+          ...route.prefill ? { prefillCompat: true } : {}
         };
         if (auxDebugCapture) {
           try {
             auxDebugCapture({
               kind: "request",
-              channel: "aux",
-              auxConnectionId,
-              auxModelOverride,
+              channel,
+              auxConnectionId: route.connectionId,
+              auxModelOverride: route.model,
               elapsedMs: null,
               payload: generateReq
             });
@@ -20195,14 +20239,14 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
           const r = await api.llm.generate(generateReq);
           const out = toStr(r && r.content);
           const elapsed = Date.now() - tStart;
-          _logAxLLMMain.info(`msgs=${msgs.length} elapsed=${elapsed}ms ` + `out_len=${out.length} chatId=${portalChatId ?? "<none>"} ` + `auxConn=${auxConnectionId ?? "<default>"} auxModel=${auxModelOverride ?? "<connection>"}`);
+          _logAxLLMMain.info(`msgs=${msgs.length} elapsed=${elapsed}ms ` + `out_len=${out.length} chatId=${portalChatId ?? "<none>"} ` + `mode=${mode} conn=${route.connectionId ?? "<default>"} model=${route.model ?? "<connection>"}`);
           if (auxDebugCapture) {
             try {
               auxDebugCapture({
                 kind: "response",
-                channel: "aux",
-                auxConnectionId,
-                auxModelOverride,
+                channel,
+                auxConnectionId: route.connectionId,
+                auxModelOverride: route.model,
                 elapsedMs: elapsed,
                 payload: { content: out }
               });
@@ -20217,9 +20261,9 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
             try {
               auxDebugCapture({
                 kind: "error",
-                channel: "aux",
-                auxConnectionId,
-                auxModelOverride,
+                channel,
+                auxConnectionId: route.connectionId,
+                auxModelOverride: route.model,
                 elapsedMs: elapsed,
                 payload: { message: errMsg }
               });
@@ -20786,7 +20830,7 @@ async function runListenEditChain(triggers, mode, value, meta, api, data, script
       const factoryMs = Date.now() - tFactoryStart;
       totalFactoryMs += factoryMs;
       const tSerdeStart = Date.now();
-      const valueJson = JSON.stringify(current);
+      const valueJson = mode === "editDisplay" ? current : JSON.stringify(current);
       const metaJson = JSON.stringify(meta ?? {});
       const serdeMs = Date.now() - tSerdeStart;
       totalSerdeMs += serdeMs;
@@ -20915,6 +20959,9 @@ function buildPreloaded(snap) {
       },
       get authorsNote() {
         return current().chatAuthorsNote?.content ?? "";
+      },
+      get selectedGreetingIndex() {
+        return current().character.selectedAlternateGreetingIndex;
       }
     }
   };
@@ -23200,6 +23247,7 @@ function runtimeCharacter(value) {
     name: String(value.name ?? ""),
     description: String(value.description ?? ""),
     firstMessage: String(value.first_mes ?? ""),
+    alternateGreetings: value.alternate_greetings ?? [],
     worldBookIds: value.world_book_ids ?? [],
     imageId: value.image_id ?? null
   };
@@ -23849,6 +23897,9 @@ function createFrontendHost(state, snapshot, settings, services, attachedModuleW
             get authorsNote() {
               const note = state.metadata("authors_note");
               return typeof note === "string" ? note : note?.content ?? "";
+            },
+            get selectedGreetingIndex() {
+              return snapshot().character.selectedAlternateGreetingIndex;
             },
             updateCharacter: (patch) => api.characters.update(state.characterId, patch),
             synchronize: services.synchronize

@@ -2,7 +2,7 @@ import type { LuaEngine, LuaFactory } from 'wasmoon';
 import { newUuid } from '../util/uuid.js';
 import wrapper from './lua-wrapper.lua' with { type: 'text' };
 
-// lua-wrapper.lua is verbatim luaCodeWrapper from RisuAI e565563a (GPL-3.0).
+// lua-wrapper.lua is verbatim luaCodeWrapper from RisuAI c39132e7 (GPL-3.0).
 // Engine lifetime, access IDs, and error boundaries follow runScripted.
 
 // Replaces the wrapper's getFullChat because decoding every body on each display update grows with chat length.
@@ -46,6 +46,7 @@ export interface ExecuteOpts {
 
 interface EngineState {
   engine?: LuaEngine;
+  listeners?: Set<unknown>;
   code?: string;
   tail: Promise<unknown>;
   globals: Record<string, unknown>;
@@ -95,10 +96,12 @@ export function createLuaExecutor(getFactory: () => Promise<LuaFactory>) {
       await current.synchronize?.();
       if (code !== current.code) {
         current.engine?.global.close();
-        try { current.engine = await (await getFactory()).createEngine({ injectObjects: true }); }
+        try { current.engine = await (await getFactory()).createEngine({ injectObjects: true, enableProxy: false }); }
         catch (cause) { delete current.code; delete current.engine; throw new LuaInitializationError(cause); }
         // Risu records the source before doString, including a failed initialization.
         current.code = code;
+        const listeners = current.listeners = new Set<unknown>();
+        current.engine.global.set('__registerEditListener', (type: unknown) => { listeners.add(type); });
         for (const [name, value] of Object.entries(globals)) {
           if (typeof value !== 'function') {
             current.engine.global.set(name, value);
@@ -141,6 +144,7 @@ export function createLuaExecutor(getFactory: () => Promise<LuaFactory>) {
       }
       try {
         if (!opts.entry) return;
+        if (opts.entry === 'callListenMain' && !current.listeners?.has(args[0])) return args[2];
         const func = current.engine!.global.get(opts.entry);
         if (func) return await func(...args);
       } catch (cause) {

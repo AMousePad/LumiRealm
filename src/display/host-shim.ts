@@ -129,6 +129,7 @@ export function buildPreloaded(snap: DisplaySnapshot): TriggerRuntimePreloaded {
       get character() { const value = current(); return { id: value.characterId, ...value.character, name: value.charName }; },
       get persona() { const value = current(); return { id: '', name: value.userName, description: value.personaText, imageId: value.personaImageId }; },
       get authorsNote() { return current().chatAuthorsNote?.content ?? ''; },
+      get selectedGreetingIndex() { return current().character.selectedAlternateGreetingIndex; },
     },
   };
 }

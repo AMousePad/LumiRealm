@@ -10,7 +10,7 @@ import { basicTriggerContext } from '../helpers/trigger-runtime';
 const risuDir = process.env.RISUAI_DIR;
 if (!risuDir) throw new Error('Set RISUAI_DIR to the Risu checkout.');
 const revision = Bun.spawnSync(['git', '-C', risuDir, 'rev-parse', 'HEAD']).stdout.toString().trim();
-if (revision !== 'e565563a288ebe4c65b6099a1645ba477d1c84b4') throw new Error('The Risu oracle revision changed; review its caller contracts first.');
+if (revision !== 'c39132e74800087086718516d1dd130a71b0fd5b') throw new Error('The Risu oracle revision changed; review its caller contracts first.');
 const source = await Bun.file(risuDir + '/src/ts/process/scriptings.ts').text();
 const ast = ts.createSourceFile('scriptings.ts', source, ts.ScriptTarget.Latest, true);
 const stripped = ast.statements.filter(s => !ts.isImportDeclaration(s) && !(ts.isClassDeclaration(s) && s.name?.text === 'PyodideContext')).map(s => s.getFullText(ast)).join('\n').replace(/^export /gm, '');
@@ -23,7 +23,7 @@ assert.equal((await Bun.file('src/interpreter/lua-wrapper.lua').text()).replace(
 
 export function oracle(parse?: (text: string, options: unknown) => string) {
   const chat: any = { message: [{ role: 'user', data: 'Hello', time: 1700000000000 }, { role: 'char', data: 'Welcome', time: 1700000005000 }], scriptstate: { $x: '2' } };
-  const char: any = { type: 'character', name: 'Character', desc: 'Description', firstMessage: 'Greeting', chatPage: 0, chats: [chat], triggerscript: [] };
+  const char: any = { type: 'character', name: 'Character', desc: 'Description', firstMessage: 'Greeting', alternateGreetings: ['Alt 0', 'Alt 1'], chatPage: 0, chats: [chat], triggerscript: [] };
   const db = { characters: [char] }; const errors: string[] = [];
   const env: any = {
     factory, getCurrentCharacter: () => char, getCurrentChat: () => chat,
@@ -50,6 +50,8 @@ if (import.meta.main) {
     `function onStart(id) return type(setStateChanged(id,'x',1))..'|'..type(setStateChanged(id,'x',1)) end`,
     `function onStart(id) stopChat(id) end`,
     `function onStart(id) local ok=pcall(getState,id,'x');return ok end`,
+    `function onStart(id) return getCharacterFirstMessage(id)..'|'..getCharacterFirstMessage(id,-1)..'|'..getCharacterFirstMessage(id,0)..'|'..getCharacterFirstMessage(id,1)..'|'..getCharacterFirstMessage(id,2)..'|'..getCharacterFirstMessage(id,0.5) end`,
+    `function onStart(id) cutChat(id,0,1);return getCharacterLastMessage(id) end`,
   ];
   let count = 0;
   for (const code of cases) {
@@ -74,6 +76,12 @@ if (import.meta.main) {
       [`listenEdit('${mode}',function(id,v) return 'first' end)`, `listenEdit('${mode}',function(id,v) error('callback') end)`, `listenEdit('${mode}',function(id,v) return v..'last' end)`],
       [`listenEdit('${mode}',function(id,v) setChat(id,0,'changed'); return getChatData(id,0)..'|'..type(getDescription(id)) end)`],
       [`listenEdit('${mode}',function(id,v) setDescription(id,'changed'); return getDescription(id) end)`],
+      [`listenEdit('${mode}',function(id,v) return 5 end)`],
+      [`listenEdit('${mode}',function(id,v) end)`],
+      [`listenEdit('${mode}',function(id,v) return {1,2} end)`, `listenEdit('${mode}',function(id,v) return v end)`],
+      [`listenEdit('${mode}',function(id,v) return type(v) end)`],
+      [`listenEdit('${mode === 'editInput' ? 'editOutput' : 'editInput'}',function(id,v) return 'other' end)`],
+      [`function onStart(id) end`],
       [`n=0; listenEdit('${mode}',function(id,v) n=n+1;return tostring(n) end)`,'',`n=0; listenEdit('${mode}',function(id,v) n=n+1;return tostring(n) end)`],
     ]) {
       const r=oracle(); const host=makeLuaDivergenceHost(); await clearLuaEngines();

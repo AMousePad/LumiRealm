@@ -19,6 +19,7 @@ export interface HostCharacter {
   readonly name?: string;
   readonly description?: string;
   readonly firstMessage?: string;
+  readonly alternateGreetings?: readonly string[];
   readonly worldBookIds?: readonly string[];
   // Lumi image_id column; null when no avatar uploaded.
   readonly imageId?: string | null;

@@ -27,7 +27,17 @@ probe = async(function()
   local ok, err = pcall(function() return Promise.all({}):await() end)
   local values = Promise.all({worker('one'), worker('two')}):await()
   return {ok, tostring(err), values[1], values[2]}
-end)`, {}, { entry: 'probe' })).toEqual([false, 'Error: argument must be an array of promises', 'one', 'two']);
+end)`, {}, { entry: 'probe' })).toEqual([false, 'argument must be an array of promises', 'one', 'two']);
+  });
+
+  test('host objects reach scripts as plain tables', async () => {
+    expect(await execute(`
+probe = async(function()
+  local value = reply():await()
+  local keys = 0
+  for _ in pairs(value.list) do keys = keys + 1 end
+  return {type(value), json.encode(value.list), keys, value.result}
+end)`, { reply: async () => ({ result: 'text', list: ['a', 'b'] }) }, { entry: 'probe' })).toEqual(['table', '["a","b"]', 2, 'text']);
   });
 
   test('propagates rejected workers through the aggregate await', async () => {

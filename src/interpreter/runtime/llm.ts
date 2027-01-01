@@ -104,6 +104,14 @@ export async function runLLM(
   }
 }
 
+export const AX_LLM_MODES: ReadonlySet<unknown> = new Set(['emotion', 'memory', 'otherAx', 'submodel', 'translate']);
+
+export function axLLMMode(optionsStr: unknown): unknown {
+  let options: unknown;
+  try { options = JSON.parse(toStr(optionsStr)); } catch { /* Risu treats unreadable options as empty. */ }
+  return (options as { mode?: unknown } | null | undefined)?.mode ?? 'otherAx';
+}
+
 export function parseLuaPromptArg(promptStr: unknown): { role: string; content: string }[] {
   let parsed: unknown;
   try { parsed = JSON.parse(toStr(promptStr)); }

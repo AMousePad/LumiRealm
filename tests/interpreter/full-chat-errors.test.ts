@@ -109,7 +109,7 @@ test('display callbacks deny full-chat replacement before parsing', async () => 
   const f = await fixture();
   const code = "listenEdit('editDisplay',function(id,text) setFullChatMain(id,'invalid');return text..' continued' end)";
   expect(await f.runtime.runLua(code, {
-    entry: 'callListenMain', mode: 'editDisplay', args: ['editDisplay', undefined, '"Input"', '{}'],
+    entry: 'callListenMain', mode: 'editDisplay', args: ['editDisplay', undefined, 'Input', '{}'],
   })).toBe('Input continued');
   await f.runtime.flush();
   f.assertUnchanged();

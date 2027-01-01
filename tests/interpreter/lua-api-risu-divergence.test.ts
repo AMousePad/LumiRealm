@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { captureLuaRuntime } from '../helpers/lua-risu-divergence.js';
+import { captureLuaRuntime, divergenceLuaScriptNS, makeLuaDivergenceHost } from '../helpers/lua-risu-divergence.js';
+import { makeRisuTriggerRuntime } from '../../src/interpreter/runtime.js';
 
 
 // RisuAI e565563a288ebe4c65b6099a1645ba477d1c84b4, src/ts/process/scriptings.ts: runScripted declareAPI callbacks.
@@ -181,5 +182,53 @@ describe('Lua API Risu divergences', () => {
   test('sleep resolves true', async () => {
     const fixture = await captureLuaRuntime();
     expect(await fixture.call('sleep', 0)).toBe(true);
+  });
+
+  test.each([[undefined, 'Greeting'], [null, 'Greeting'], [-1, 'Greeting'], [0, 'Alt 0'], [1, 'Alt 1'], [2, ''], [0.5, '']] as const)(
+    'getCharacterFirstMessage(%p) returns %p', async (index, expected) => {
+      const fixture = await captureLuaRuntime();
+      expect(await fixture.call('getCharacterFirstMessage', index)).toBe(expected);
+    });
+
+  test.each([[-1, 'Greeting'], [0, 'Alt 0'], [1, 'Alt 1'], [7, '']] as const)(
+    'getCharacterLastMessage falls back to greeting %p', async (selectedAlternateGreetingIndex, expected) => {
+      const fixture = await captureLuaRuntime({ templateContext: async () => ({ variables: {}, character: { selectedAlternateGreetingIndex }, chat: {}, commit: false, chatId: 'test-chat', charName: 'Character', userName: 'User' }) });
+      expect(await fixture.call('getCharacterLastMessage')).toBe('Welcome');
+      await fixture.call('cutChat', 0, 1);
+      expect(await fixture.call('getCharacterLastMessage')).toBe(expected);
+    });
+
+  test('alertInput passes its default value to the dialog', async () => {
+    const host = makeLuaDivergenceHost();
+    const shown: unknown[] = [];
+    const ui = { prompt: async (...args: unknown[]) => { shown.push(args); return String(args[1]); } } as unknown as NonNullable<typeof host.api.ui>;
+    const runtime = await makeRisuTriggerRuntime({ ...host.api, ui }, {}, divergenceLuaScriptNS, { binding: 'start' });
+    await runtime.runLua(`onStart = async(function(id)
+      setChatVar(id, 'x', alertInput(id, 'Name?', 'Ann'):await() .. '|' .. alertInput(id, 'Name?'):await())
+    end)`);
+    await runtime.flush();
+    expect(shown).toEqual([['Name?', 'Ann'], ['Name?', '']]);
+    expect(host.metadata.chat_variables).toEqual({ x: 'Ann|' });
+  });
+
+  test('axLLM modes choose the submodel connection only for submodel', async () => {
+    const fixture = await captureLuaRuntime({ auxConnectionId: 'aux', submodelConnectionId: 'sub', submodelModelOverride: 'small' });
+    const used = async (options: string) => {
+      fixture.generated.length = 0;
+      await fixture.call('axLLMMain', '[]', false, options);
+      const { connectionId, model } = fixture.generated[0] as { connectionId?: string; model?: string };
+      return [connectionId, model];
+    };
+    for (const options of ['[]', '{}', '', '{"mode":null}', 'broken', '"text"', ...['emotion', 'memory', 'otherAx', 'translate'].map(mode => JSON.stringify({ mode }))]) {
+      expect(await used(options)).toEqual(['aux', undefined]);
+    }
+    expect(await used('{"mode":"submodel"}')).toEqual(['sub', 'small']);
+  });
+
+  test.each(['model', 'SUBMODEL', '', 5, false])('axLLM reports the invalid mode %p without a request', async mode => {
+    const fixture = await captureLuaRuntime();
+    expect(JSON.parse(String(await fixture.call('axLLMMain', '[]', false, JSON.stringify({ mode })))))
+      .toEqual({ success: false, result: 'Error: Invalid axLLM mode: ' + mode });
+    expect(fixture.generated).toEqual([]);
   });
 });

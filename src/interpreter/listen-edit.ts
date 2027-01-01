@@ -255,7 +255,8 @@ export async function runListenEditChain<T>(
       const factoryMs = Date.now() - tFactoryStart;
       totalFactoryMs += factoryMs;
       const tSerdeStart = Date.now();
-      const valueJson = JSON.stringify(current);
+      // Risu hands display listeners the raw string and the other hooks JSON.
+      const valueJson = mode === 'editDisplay' ? current : JSON.stringify(current);
       const metaJson = JSON.stringify(meta ?? {});
       const serdeMs = Date.now() - tSerdeStart;
       totalSerdeMs += serdeMs;

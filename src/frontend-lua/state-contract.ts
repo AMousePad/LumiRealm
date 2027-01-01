@@ -81,7 +81,7 @@ export function runtimeMessage(message: RuntimeMessageDto): HostMessage {
 }
 export function runtimeCharacter(value: RuntimeStateDto['character']): HostCharacter {
   return { ...value, name: String(value.name ?? ''), description: String(value.description ?? ''),
-    firstMessage: String(value.first_mes ?? ''), worldBookIds: value.world_book_ids as string[] ?? [], imageId: value.image_id as string | null ?? null };
+    firstMessage: String(value.first_mes ?? ''), alternateGreetings: value.alternate_greetings as string[] ?? [], worldBookIds: value.world_book_ids as string[] ?? [], imageId: value.image_id as string | null ?? null };
 }
 export function runtimePersona(value: RuntimeStateDto['persona']): HostPersona | null {
   return value ? { ...value, name: String(value.name ?? ''), description: String(value.description ?? ''), imageId: value.image_id as string | null ?? null } : null;

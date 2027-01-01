@@ -11,7 +11,7 @@ export function makeLuaDivergenceHost() {
   const metadata: Record<string, unknown> = { chat_variables: { x: '2' } };
   const character = {
     id: 'test-character', name: 'Character', description: 'Description',
-    firstMessage: 'Greeting', backgroundHTML: '<div>Background</div>', worldBookIds: ['character-book'],
+    firstMessage: 'Greeting', alternateGreetings: ['Alt 0', 'Alt 1'], backgroundHTML: '<div>Background</div>', worldBookIds: ['character-book'],
   };
   const entries: HostWorldInfoEntry[] = [
     { id: 'inventory', worldBookId: 'character-book', comment: 'Inventory', key: 'item', content: 'Item {{char}}' },

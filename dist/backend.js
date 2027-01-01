@@ -21154,6 +21154,7 @@ function hostCharacterState(ch) {
     name: typeof ch.name === "string" ? ch.name : "",
     description: typeof ch.description === "string" ? ch.description : "",
     firstMessage: typeof ch.first_mes === "string" ? ch.first_mes : "",
+    alternateGreetings: Array.isArray(ch.alternate_greetings) ? ch.alternate_greetings : [],
     worldBookIds: Array.isArray(ch.world_book_ids) ? ch.world_book_ids : [],
     imageId: typeof ch.image_id === "string" && ch.image_id.length > 0 ? ch.image_id : null
   };
@@ -21377,10 +21378,11 @@ var init_request = __esm(() => {
 });
 
 // src/interpreter/runtime/llm.ts
-var _log2;
+var _log2, AX_LLM_MODES;
 var init_llm = __esm(() => {
   init_safe_log();
   _log2 = makeSafeLogger("runtime.runLLM");
+  AX_LLM_MODES = new Set(["emotion", "memory", "otherAx", "submodel", "translate"]);
 });
 
 // src/interpreter/runtime/strings-regex.ts

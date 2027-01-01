@@ -104,4 +104,18 @@ describe('Risu Lua frontend boundaries', () => {
     expect(snapshotMessagesChanged(snap, withCurrentDisplayMessage(snap, context, 'Streaming edit'))).toBe(true);
     expect(snapshotMessagesChanged(snap, { ...snap, messagesHost: snap.messagesHost.map(m => ({ ...m })) })).toBe(false);
   });
+
+  test('a display listener that returns no string keeps the text it received', async () => {
+    const result = await render(`listenEdit('editDisplay', function(id, text) return text .. '!' end)
+      listenEdit('editDisplay', function(id, text) end)
+      listenEdit('editDisplay', function(id, text) return 5 end)
+      listenEdit('editDisplay', function(id, text) return text .. '?' end)`);
+    expect(result?.content).toBe('Hello!?');
+  });
+
+  test('display text that looks like JSON reaches the listener unchanged', async () => {
+    setDisplaySnapshot(snapshot(`listenEdit('editDisplay', function(id, text) return type(text) .. text end)`));
+    const result = await createDisplayResolver().resolveBody({ content: '{"a":1}', context });
+    expect(result?.content).toBe('string{"a":1}');
+  });
 });

@@ -29,7 +29,7 @@ import {
 } from './runtime/lorebook.js';
 import { makeDisplayStateApi } from './runtime/display-state.js';
 import { makeLuaRequest } from './runtime/request.js';
-import { runLLM as _runLLM, parseLuaPromptArg } from './runtime/llm.js';
+import { runLLM as _runLLM, parseLuaPromptArg, axLLMMode, AX_LLM_MODES } from './runtime/llm.js';
 import {
   extractRegex,
   runRegexEffect,
@@ -726,6 +726,7 @@ export async function makeRisuTriggerRuntime(
 
   let luaState: LuaHostState | undefined = preloaded?.luaState;
   let parseLuaTemplate = opts.luaTemplate;
+  let selectedGreetingIndex = -1;
   const identityWrites: Promise<void>[] = [];
   let localLore = opts.localLore ?? invocation.localLoreAccess;
   async function prepareLocalLore(): Promise<void> {
@@ -762,6 +763,7 @@ export async function makeRisuTriggerRuntime(
     const prepare = opts.templateContext ?? dispatchCtx.templateContext;
     if (!prepare) return;
     const input = await prepare();
+    selectedGreetingIndex = input.character?.selectedAlternateGreetingIndex ?? -1;
     parseLuaTemplate = createLuaTemplateParser(() => ({
       ...input,
       charName: luaState!.character?.name ?? input.charName,
@@ -770,12 +772,19 @@ export async function makeRisuTriggerRuntime(
       character: { ...input.character, ...luaState!.character },
       chat: { ...input.chat, messages: messagesCache.map(m => ({ ...m, createdAt: m.createdAt ?? 0, role: risuRoleToLumi(lumiRoleToRisu(m.role)) as 'user' | 'assistant' | 'system' })), messageCount: messagesCache.length,
         lastMessage: messagesCache.at(-1)?.content ?? '', lastUserMessage: getLastUserMessage(''),
-        lastCharMessage: getLastCharMessage(luaState!.character?.firstMessage ?? '') },
+        lastCharMessage: getLastCharMessage(selectedGreetingText()) },
     }), (scope, name) => {
       onVarRead?.(name, scope === 'global' ? 'global' : 'chat');
       return opts.luaVariables ? opts.luaVariables.get(name, scope === 'global' ? 'global' : 'chat')
         : scope === 'global' ? globalVarsCache[name] ?? 'null' : _vars.getStoredVar(name);
     });
+  }
+  function characterGreeting(index: unknown): string | undefined {
+    const character = luaState!.character;
+    return index === -1 ? character?.firstMessage : character?.alternateGreetings?.[index as number] ?? '';
+  }
+  function selectedGreetingText(): string {
+    return characterGreeting(luaState!.selectedGreetingIndex ?? selectedGreetingIndex) ?? '';
   }
   function luaCbs(value: unknown): string {
     if (!parseLuaTemplate) return unsupported('lua.cbs', 'no synchronous evaluation context was prepared');
@@ -822,7 +831,7 @@ export async function makeRisuTriggerRuntime(
         effective['entry'] = ['input', 'output', 'start'].includes(mode) ? entryMap[mode] : mode;
         if (['editInput', 'editOutput', 'editDisplay', 'editRequest'].includes(mode)) {
           effective['entry'] = 'callListenMain';
-          effective['args'] ??= [mode, undefined, '""', '{}'];
+          effective['args'] ??= [mode, undefined, mode === 'editDisplay' ? '' : '""', '{}'];
         } else if (mode === 'onButtonClick') effective['args'] ??= [undefined, ''];
       } else effective['entry'] = entryMap[binding] || binding || 'onRun';
     }
@@ -845,7 +854,7 @@ export async function makeRisuTriggerRuntime(
       let result = (wasmoonKey && _wasmoonExec)
         ? await _wasmoonExec(codeStr, globals, { ...effective as ExecuteOpts, wasmoonKey })
         : await lua.execute(codeStr, globals, effective);
-      if (effective['entry'] === 'callListenMain') {
+      if (effective['entry'] === 'callListenMain' && effective['mode'] !== 'editDisplay') {
         try { result = JSON.parse(result as string); }
         catch (err) {
           // runScripted retains the raw return when its JSON.parse assignment fails.
@@ -915,9 +924,9 @@ export async function makeRisuTriggerRuntime(
         }
         try { api.ui?.toast?.(toStr(value), 'info'); } catch { /* */ }
       },
-      alertInput: (_id: unknown, value: unknown) => {
+      alertInput: (_id: unknown, value: unknown, defaultValue: unknown) => {
         if (!api.ui?.prompt) return Promise.reject(new Error('risu-compat: lua.alertInput requires api.ui.prompt'));
-        return api.ui.prompt(toStr(value), '').then((r) => toStr(r ?? ''));
+        return api.ui.prompt(toStr(value), toStr(defaultValue ?? '')).then((r) => toStr(r ?? ''));
       },
       alertSelect: (_id: unknown, options: unknown) => {
         return alertSelect(undefined, options);
@@ -1072,7 +1081,8 @@ export async function makeRisuTriggerRuntime(
       },
       getDescription: (_id: unknown) => luaState!.character?.description,
       setDescription: (_id: unknown, description: string) => { updateLuaCharacter({ description }); },
-      getCharacterFirstMessage: (_id: unknown) => luaState!.character?.firstMessage,
+      // Lua passes -1 or nothing for the first message and counts alternate greetings from 0.
+      getCharacterFirstMessage: (_id: unknown, index: unknown) => characterGreeting(index ?? -1),
       setCharacterFirstMessage: (_id: unknown, firstMessage: unknown) => {
         if (typeof firstMessage !== 'string') return false;
         updateLuaCharacter({ firstMessage });
@@ -1095,9 +1105,7 @@ export async function makeRisuTriggerRuntime(
         updateLuaCharacter({ backgroundHTML });
         return true;
       },
-      // Risu scriptings.ts getCharacterLastMessage falls back to char.firstMessage
-      // (the greeting) when chat.message[] has no char-role message.
-      getCharacterLastMessage: (_id: unknown) => { readMessages(); return getLastCharMessage(luaState!.character?.firstMessage ?? ''); },
+      getCharacterLastMessage: (_id: unknown) => { readMessages(); return getLastCharMessage(selectedGreetingText()); },
       getUserLastMessage: (_id: unknown) => { readMessages(); return getLastUserMessage(''); },
       // Returns {success,result} JSON. Gated on lowLevelAccess.
       LLMMain: async (_id: unknown, promptStr: unknown, _useMulti: unknown, _optionsStr: unknown): Promise<string | undefined> => {
@@ -1127,12 +1135,20 @@ export async function makeRisuTriggerRuntime(
           return JSON.stringify({ success: false, result: 'Error: ' + msg });
         }
       },
-      // Same shape as LLMMain. Routes through auxConnectionId.
-      axLLMMain: async (_id: unknown, promptStr: unknown, _useMulti: unknown, _optionsStr: unknown): Promise<string | undefined> => {
+      // Same shape as LLMMain. Every mode but submodel uses the aux connection, the only other model setting here.
+      axLLMMain: async (_id: unknown, promptStr: unknown, _useMulti: unknown, optionsStr: unknown): Promise<string | undefined> => {
         if (!lowLevelAccess) {
           JSON.parse(promptStr as string);
           return undefined;
         }
+        const mode = axLLMMode(optionsStr);
+        if (!AX_LLM_MODES.has(mode)) {
+          return JSON.stringify({ result: 'Error: Invalid axLLM mode: ' + String(mode), success: false });
+        }
+        const channel = mode === 'submodel' ? 'submodel' : 'aux';
+        const route = mode === 'submodel'
+          ? { connectionId: submodelConnectionId, model: submodelModelOverride, params: submodelParamsWire, prefill: submodelPrefillCompat }
+          : { connectionId: auxConnectionId, model: auxModelOverride, params: auxParamsWire, prefill: auxPrefillCompat };
         if (!api.llm?.generate) {
           return JSON.stringify({
             success: false,
@@ -1149,18 +1165,18 @@ export async function makeRisuTriggerRuntime(
           prefillCompat?: boolean;
         } = {
           messages: msgs,
-          ...(auxConnectionId ? { connectionId: auxConnectionId } : {}),
-          ...(auxModelOverride ? { model: auxModelOverride } : {}),
-          ...(auxParamsWire ? { parameters: auxParamsWire } : {}),
-          ...(auxPrefillCompat ? { prefillCompat: true } : {}),
+          ...(route.connectionId ? { connectionId: route.connectionId } : {}),
+          ...(route.model ? { model: route.model } : {}),
+          ...(route.params ? { parameters: route.params } : {}),
+          ...(route.prefill ? { prefillCompat: true } : {}),
         };
         if (auxDebugCapture) {
           try {
             auxDebugCapture({
               kind: 'request',
-              channel: 'aux',
-              auxConnectionId,
-              auxModelOverride,
+              channel,
+              auxConnectionId: route.connectionId,
+              auxModelOverride: route.model,
               elapsedMs: null,
               payload: generateReq,
             });
@@ -1173,15 +1189,15 @@ export async function makeRisuTriggerRuntime(
           _logAxLLMMain.info(
             `msgs=${msgs.length} elapsed=${elapsed}ms ` +
               `out_len=${out.length} chatId=${portalChatId ?? '<none>'} ` +
-              `auxConn=${auxConnectionId ?? '<default>'} auxModel=${auxModelOverride ?? '<connection>'}`,
+              `mode=${mode} conn=${route.connectionId ?? '<default>'} model=${route.model ?? '<connection>'}`,
           );
           if (auxDebugCapture) {
             try {
               auxDebugCapture({
                 kind: 'response',
-                channel: 'aux',
-                auxConnectionId,
-                auxModelOverride,
+                channel,
+                auxConnectionId: route.connectionId,
+                auxModelOverride: route.model,
                 elapsedMs: elapsed,
                 payload: { content: out },
               });
@@ -1196,9 +1212,9 @@ export async function makeRisuTriggerRuntime(
             try {
               auxDebugCapture({
                 kind: 'error',
-                channel: 'aux',
-                auxConnectionId,
-                auxModelOverride,
+                channel,
+                auxConnectionId: route.connectionId,
+                auxModelOverride: route.model,
                 elapsedMs: elapsed,
                 payload: { message: errMsg },
               });
