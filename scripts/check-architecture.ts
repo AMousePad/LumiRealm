@@ -23,10 +23,30 @@ const LAYER_EXCEPTIONS: ReadonlySet<string> = new Set([
   'core/mappers/triggers.ts -> interpreter/trigger-interpreter.ts',
 ]);
 
-const BUNDLES: readonly { readonly entry: string; readonly forbidden: readonly string[] }[] = [
-  { entry: 'host-backend.ts', forbidden: ['ui', 'audio', 'bghtml', 'host-guard', 'frontend.ts'] },
-  { entry: 'regex-runner.ts', forbidden: ['ui', 'audio', 'bghtml', 'host-guard', 'frontend.ts', 'backend', 'backend.ts', 'handlers', 'events', 'boot', 'migrations'] },
-  { entry: 'host-frontend.ts', forbidden: ['backend', 'backend.ts', 'handlers', 'events', 'boot', 'migrations', 'lumiagent/phoneline.ts'] },
+const BROWSER_ONLY = ['ui', 'audio', 'bghtml', 'host-guard', 'frontend.ts', 'frontend-lua/frontend.ts', 'realm/frontend.ts', 'host-services/client.ts'];
+const WORKER_ONLY = [
+  'backend', 'backend.ts', 'handlers', 'events', 'boot', 'migrations', 'state', 'interceptors', 'lumiagent/phoneline.ts',
+  'frontend-lua/backend.ts', 'frontend-lua/rpc.ts', 'realm/backend.ts', 'host-services/backend.ts', 'host-services/files.ts',
+];
+
+/** Files of worker folders that the browser bundle also runs. */
+const SHARED_WITH_BROWSER: ReadonlySet<string> = new Set([
+  'state/chat/authors-note-cache.ts',
+  'state/chat/chat-metadata-queue.ts',
+  'state/chat/macro-interceptor-cache.ts',
+  'state/chat/recent-flush-cache.ts',
+  'state/display/display-snapshot-assembly.ts',
+  'state/lorebook/lorebook-fetch.ts',
+  'state/modules/module-artifact-project.ts',
+  'state/regex/regex-cleanup.ts',
+  'state/settings/settings-store.ts',
+  'state/variables/toggle-preferences.ts',
+]);
+
+const BUNDLES: readonly { readonly entry: string; readonly forbidden: readonly string[]; readonly shared?: ReadonlySet<string> }[] = [
+  { entry: 'host-backend.ts', forbidden: BROWSER_ONLY },
+  { entry: 'regex-runner.ts', forbidden: [...BROWSER_ONLY, 'backend', 'backend.ts', 'handlers', 'events', 'boot', 'migrations', 'realm', 'frontend-lua', 'host-services'] },
+  { entry: 'host-frontend.ts', forbidden: WORKER_ONLY, shared: SHARED_WITH_BROWSER },
 ];
 
 const area = (file: string): string => file.split('/')[0]!;
@@ -50,6 +70,9 @@ function isTypeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean 
   return !clause.name && !!named && ts.isNamedImports(named) && named.elements.every((e) => e.isTypeOnly);
 }
 
+const isModuleLoad = (callee: ts.Expression): boolean =>
+  callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require');
+
 export function readImports(root: string): Edge[] {
   const edges: Edge[] = [];
   for (const from of sourceFiles(root)) {
@@ -65,7 +88,7 @@ export function readImports(root: string): Edge[] {
         add(node.moduleSpecifier.text, isTypeOnly(node));
       } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
         add(node.argument.literal.text, true);
-      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
+      } else if (ts.isCallExpression(node) && isModuleLoad(node.expression) && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
         add(node.arguments[0].text, false);
       }
       ts.forEachChild(node, visit);
@@ -128,9 +151,10 @@ export function findViolations(edges: readonly Edge[]): string[] {
     if (!allowed || allowed.includes(area(to)) || LAYER_EXCEPTIONS.has(`${from} -> ${to}`)) continue;
     violations.push(`layer: ${from} may not import ${to}`);
   }
-  for (const { entry, forbidden } of BUNDLES) {
+  for (const { entry, forbidden, shared } of BUNDLES) {
+    const banned = (file: string): boolean => within(file, forbidden) && !shared?.has(file);
     for (const [file, importer] of bundlePaths(edges, entry)) {
-      if (within(file, forbidden) && !within(importer, forbidden)) {
+      if (banned(file) && !banned(importer)) {
         violations.push(`bundle ${entry}: ${importer} pulls in ${file}`);
       }
     }

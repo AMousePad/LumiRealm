@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { findViolations, readImports, type Edge } from '../../scripts/check-architecture';
 
 const edge = (from: string, to: string, typeOnly = false): Edge => ({ from, to, typeOnly });
@@ -23,5 +25,23 @@ describe('architecture check', () => {
     expect(findViolations([shared, edge('display/a.ts', 'handlers/b.ts')]))
       .toEqual(['bundle host-frontend.ts: display/a.ts pulls in handlers/b.ts']);
     expect(findViolations([shared, edge('display/a.ts', 'handlers/b.ts', true)])).toEqual([]);
+  });
+
+  test('allows only the listed state files in the browser bundle', () => {
+    expect(findViolations([edge('host-frontend.ts', 'state/variables/toggle-preferences.ts')])).toEqual([]);
+    expect(findViolations([edge('host-frontend.ts', 'state/modules/modules-store.ts')]))
+      .toEqual(['bundle host-frontend.ts: host-frontend.ts pulls in state/modules/modules-store.ts']);
+  });
+
+  test('sees require() and template-literal import()', () => {
+    const root = mkdtempSync(join(tmpdir(), 'architecture-'));
+    try {
+      mkdirSync(join(root, 'a'));
+      writeFileSync(join(root, 'b.ts'), '');
+      writeFileSync(join(root, 'a/x.ts'), "require('../b.js'); import(`../b.js`);");
+      expect(readImports(root)).toEqual([edge('a/x.ts', 'b.ts'), edge('a/x.ts', 'b.ts')]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

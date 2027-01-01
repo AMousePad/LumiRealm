@@ -28,6 +28,6 @@ jobs:
       - name: Check committed bundles match the source
         run: |
           if ! git diff --exit-code --stat -- dist; then
-            echo "::error::dist/ is out of date. Run bun run build and commit the result."
+            echo "::error::dist/ is out of date. Run bun run build with Bun $(bun --version) and commit the result."
             exit 1
           fi

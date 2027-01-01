@@ -25,7 +25,7 @@ Thank you for considering a contribution. Please read this document before openi
 
 Requirements:
 
-- [Bun](https://bun.sh) 1.x — build, tests, and tooling all run on Bun.
+- [Bun](https://bun.sh) 1.4.4 — CI compares `dist/` byte for byte and other versions bundle differently. Build, tests, and tooling all run on Bun.
 - Required: a [Lumiverse](https://github.com/Prolix-OC/Lumiverse) checkout, to deploy and live-test the extension.
 - Optional: a [RisuAI](https://github.com/kwaroran/RisuAI) checkout, required when touching core pipeline behavior (see [parity](#risuai-parity-is-non-negotiable)) and for the handler-parity gate (`RISUAI_DIR`).
 
