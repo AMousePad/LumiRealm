@@ -21,7 +21,7 @@ import { buildRisuChatView } from '../../interpreter/risu-chat-view.js';
 import { toRisuFirstMessageIndex } from '../../interpreter/greeting-index.js';
 import type { Message } from '../../core/cbs/index.js';
 import type { RisuCompatSettings } from '../settings/settings-store.js';
-import { hostMessageTime } from '../../util/message-time.js';
+import { hostMessageTime } from '../../interpreter/message-time.js';
 
 interface ChatMessage {
   readonly id: string;

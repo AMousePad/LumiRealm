@@ -78,10 +78,6 @@ export interface AssetIndexEntry {
   readonly ext?: string;
 }
 
-export function cardStoragePath(characterId: string): string {
-  return `risu-compat/characters/${characterId}.json`;
-}
-
 export interface LumirealmUserOverrides {
   readonly utility_bot_override?: boolean;
   readonly low_level_access_granted?: boolean;

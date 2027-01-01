@@ -2,7 +2,7 @@ declare const spindle: import('lumiverse-spindle-types').SpindleAPI;
 
 import { setCachedMessages } from '../interpreter/messages-cache.js';
 import { errMsg } from '../util/coerce.js';
-import { hostMessageTime } from '../util/message-time.js';
+import { hostMessageTime } from '../interpreter/message-time.js';
 import { log } from './log.js';
 
 // Strip msgs[0] when it's the greeting (non-user) so cached array sits in

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "tests/**/*.ts",
+    "scripts/*.ts",
+    "tools/*.ts"
+  ],
+  "project": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "scripts/**/*.ts",
+    "tools/**/*.ts"
+  ],
+  "playwright": false,
+  "ignoreExportsUsedInFile": true,
+  "ignoreIssues": {
+    "tests/browser/display-host-lifecycle-entry.ts": [
+      "unlisted"
+    ],
+    "src/ui/translate-orchestrator.ts": [
+      "exports"
+    ]
+  }
+}

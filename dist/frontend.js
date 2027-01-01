@@ -19872,6 +19872,15 @@ function splitString(source, delimiter, kind) {
   return toStr(source).split(d);
 }
 
+// src/util/env.ts
+function envFlag(name) {
+  try {
+    return globalThis.process?.env?.[name] === "1";
+  } catch {
+    return false;
+  }
+}
+
 // src/interpreter/runtime.ts
 var _logStateChanged = makeSafeLogger("runtime.stateChanged");
 var _logMake = makeSafeLogger("runtime.makeRisuTriggerRuntime");
@@ -20251,10 +20260,7 @@ async function makeRisuTriggerRuntime(api, data, scriptNs, opts = {}) {
     identityWrites.push(pending);
   }
   async function runLua(code, luaOpts) {
-    let verbose = false;
-    try {
-      verbose = typeof process !== "undefined" && globalThis.process?.env?.RISU_COMPAT_VERBOSE === "1";
-    } catch {}
+    const verbose = envFlag("RISU_COMPAT_VERBOSE");
     const rlog = _logRunLua.info;
     const rverbose = (m) => {
       if (verbose)
@@ -23282,7 +23288,7 @@ function createRuntimeServices(send) {
   };
 }
 
-// src/util/message-time.ts
+// src/interpreter/message-time.ts
 function hostMessageTime(message) {
   const override = hostLuaOwnMetadata(message).createdAt;
   if (override !== undefined)

@@ -42,6 +42,7 @@ import {
   splitString,
 } from './runtime/strings-regex.js';
 import { toStr } from '../util/coerce.js';
+import { envFlag } from '../util/env.js';
 import { makeSafeLogger } from '../log/safe-log.js';
 import { risuRoleToLumi, lumiRoleToRisu } from '../util/role-coerce.js';
 
@@ -465,12 +466,7 @@ export async function makeRisuTriggerRuntime(
   }
 
   async function runLua(code: unknown, luaOpts?: Record<string, unknown>): Promise<unknown> {
-    // RISU_COMPAT_VERBOSE=1 enables phase/globals logging.
-    let verbose = false;
-    try {
-      verbose = typeof process !== 'undefined'
-        && (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RISU_COMPAT_VERBOSE === '1';
-    } catch { /* */ }
+    const verbose = envFlag('RISU_COMPAT_VERBOSE');
     const rlog = _logRunLua.info;
     const rverbose = (m: string) => { if (verbose) rlog(m); };
     const rerr = _logRunLua.error;

@@ -30,7 +30,7 @@ import { awaitAlertDismissal } from './alert-bridge.js';
 import { awaitPickResolution } from './pick-bridge.js';
 import { withSavedOverride } from './runtime/nai-characters.js';
 import { backendLuaStateScope, hostCharacterState } from './runtime/lua-state.js';
-import { hostMessageTime } from '../util/message-time.js';
+import { hostMessageTime } from './message-time.js';
 import { hostLuaMessageData, luaOwnMetadata } from './lua-message-data.js';
 import type { RuntimeStateCommand } from '../frontend-lua/state-contract.js';
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { hostMessageTime } from '../../src/util/message-time.js';
+import { hostMessageTime } from '../../src/interpreter/message-time.js';
 
 test('Lua message time survives runtime replies, chat DTOs and native events', () => {
   const own = { luaMessageTime: 0 };

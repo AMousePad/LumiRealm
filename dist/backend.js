@@ -2695,7 +2695,7 @@ var init_lua_message_data = __esm(() => {
   utf8 = new TextEncoder;
 });
 
-// src/util/message-time.ts
+// src/interpreter/message-time.ts
 function hostMessageTime(message) {
   const override = hostLuaOwnMetadata(message).createdAt;
   if (override !== undefined)
@@ -18351,9 +18351,9 @@ var init_orphan_detect = __esm(() => {
 // src/handlers/module.ts
 function createModuleHandlers(deps) {
   const activeImports = new Map;
-  async function finalizeModuleUpload(process2, signal, ctx) {
+  async function finalizeModuleUpload(process, signal, ctx) {
     try {
-      const { envelope: env } = await process2();
+      const { envelope: env } = await process();
       deps.nudgeGc("module-upload");
       const moduleName = typeof env.module.name === "string" && env.module.name.length > 0 ? env.module.name : env.id;
       ctx.send({ type: "import_progress", phase: "saving_payload", message: `Saved ${moduleName}`, fraction: 0.95 }, ctx.userId);
@@ -27066,6 +27066,15 @@ var init_generation = __esm(() => {
   init_risu_chat_ranges();
 });
 
+// src/util/env.ts
+function envFlag(name) {
+  try {
+    return globalThis.process?.env?.[name] === "1";
+  } catch {
+    return false;
+  }
+}
+
 // src/util/perf.ts
 function emitLine(line) {
   try {
@@ -27129,13 +27138,7 @@ ${lines.join(`
 }
 var ENABLED, buckets, startedAt = 0, dirty = false, flushTimer = null, FLUSH_INTERVAL_MS = 5000;
 var init_perf = __esm(() => {
-  ENABLED = (() => {
-    try {
-      return globalThis.process?.env?.RISU_COMPAT_PERF === "1";
-    } catch {
-      return false;
-    }
-  })();
+  ENABLED = envFlag("RISU_COMPAT_PERF");
   if (ENABLED) {
     emitLine("[lumirealm perf] instrumentation ENABLED (RISU_COMPAT_PERF=1)");
   }

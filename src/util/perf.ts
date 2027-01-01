@@ -16,14 +16,9 @@
 // RISU_COMPAT_PERF=1 is the ONLY switch needed — you do NOT have to enable
 // LumiRealm logging. Perf lines contain only counts/timings, never chat content.
 
-const ENABLED: boolean = (() => {
-  try {
-    return (globalThis as { process?: { env?: Record<string, string | undefined> } })
-      .process?.env?.RISU_COMPAT_PERF === "1";
-  } catch {
-    return false;
-  }
-})();
+import { envFlag } from './env.js';
+
+const ENABLED = envFlag('RISU_COMPAT_PERF');
 
 function emitLine(line: string): void {
   try {

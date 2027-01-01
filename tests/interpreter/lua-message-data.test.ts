@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { HostMessage } from '../../src/interpreter/host.js';
 import { hostLuaMessageData, hostLuaOwnMetadata, luaMessageData, luaMessageEdit, luaMessageFields, luaOwnMetadata, luaPlainTextEditOptions } from '../../src/interpreter/lua-message-data.js';
-import { hostMessageTime } from '../../src/util/message-time.js';
+import { hostMessageTime } from '../../src/interpreter/message-time.js';
 
 const row = (value: unknown, extra: Partial<HostMessage> = {}): HostMessage => ({ id: 'row', role: 'user', createdAt: 5, ...luaMessageFields(value), ...extra });
 const stored = (message: HostMessage, options: Parameters<typeof luaOwnMetadata>[0]) => ({ content: message.content, ...luaOwnMetadata(options) });

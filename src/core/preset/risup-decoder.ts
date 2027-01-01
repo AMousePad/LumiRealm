@@ -30,7 +30,7 @@ async function decryptBuffer(data: Uint8Array, keyStr: string): Promise<ArrayBuf
   }
   const keyArray = await subtle.digest('SHA-256', new TextEncoder().encode(keyStr));
   const key = await subtle.importKey('raw', keyArray, 'AES-GCM', false, ['decrypt']);
-  return await subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(12) }, key, data as unknown as BufferSource);
+  return await subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(12) }, key, data as Parameters<SubtleCrypto['decrypt']>[2]);
 }
 
 export function isRisuPresetBytes(bytes: Uint8Array, fileName = ''): boolean {
