@@ -1,4 +1,4 @@
-.lr-progress-card { box-sizing: border-box; position: fixed; z-index: 10005; right: 12px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 12px 14px 14px; border: 1px solid var(--lr-line); border-radius: 14px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px rgb(0 0 0 / .35); }
+.lr-progress-card { box-sizing: border-box; position: fixed; z-index: 10005; right: 12px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 12px 14px 14px; border: 1px solid var(--lr-line); border-radius: 14px; background: var(--lr-float); -webkit-backdrop-filter: var(--lr-float-filter); backdrop-filter: var(--lr-float-filter); box-shadow: var(--lr-shadow); }
 .lr-progress-card[hidden] { display: none; }
 .lr-progress-card[data-tone=bad] { border-color: color-mix(in srgb, var(--lr-bad) 45%, var(--lr-line)); }
 .lr-progress-head { display: flex; align-items: center; gap: 9px; min-width: 0; }

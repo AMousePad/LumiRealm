@@ -2,9 +2,9 @@
 /* The kit only hides what is inside a surface. */
 .lr-capture[hidden] { display: none; }
 .lr-capture > * { pointer-events: auto; }
-.lr-capture-launcher { background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 4px 16px #00000040; }
-.lr-capture-launcher:hover:not(:disabled) { background: var(--lumiverse-bg-opaque, var(--lr-bg)); }
-.lr-capture-panel { display: flex; flex-direction: column; width: 100%; max-height: min(560px, calc(100vh - 90px)); max-height: min(560px, calc(100dvh - 90px)); border: 1px solid var(--lr-line); border-radius: 13px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; overflow: hidden; }
+.lr-capture-launcher { background: var(--lr-float); -webkit-backdrop-filter: var(--lr-float-filter); backdrop-filter: var(--lr-float-filter); box-shadow: var(--lr-shadow-small); }
+.lr-capture-launcher:hover:not(:disabled) { background: var(--lr-float); }
+.lr-capture-panel { display: flex; flex-direction: column; width: 100%; max-height: min(560px, calc(100vh - 90px)); max-height: min(560px, calc(100dvh - 90px)); border: 1px solid var(--lr-line); border-radius: 13px; background: var(--lr-float); -webkit-backdrop-filter: var(--lr-float-filter); backdrop-filter: var(--lr-float-filter); box-shadow: var(--lr-shadow); overflow: hidden; }
 .lr-surface > .lr-capture-panel:focus-visible { outline: none; }
 .lr-capture-head { display: flex; align-items: center; gap: 4px; flex: none; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--lr-line); }
 .lr-capture-head > h3 { flex: 1; min-width: 0; }

@@ -1,5 +1,5 @@
 .lr-toasts { position: fixed; bottom: 18px; left: 50%; z-index: 10020; display: grid; justify-items: center; gap: 8px; max-width: min(440px, 90vw); transform: translateX(-50%); pointer-events: none; }
-.lr-toast { padding: 10px 16px; border: 1px solid var(--lr-line); border-radius: 12px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; }
+.lr-toast { padding: 10px 16px; border: 1px solid var(--lr-line); border-radius: 12px; background: var(--lr-float); -webkit-backdrop-filter: var(--lr-float-filter); backdrop-filter: var(--lr-float-filter); box-shadow: var(--lr-shadow); }
 
 .lr-dialog { display: flex; flex-direction: column; gap: 14px; overflow-wrap: anywhere; }
 .lr-dialog-lead { font-size: 14px; font-weight: 600; }
@@ -14,7 +14,7 @@
 .lr-dialog-permissions > li { padding: 9px 12px; }
 
 /* Stays under host modals. The width leaves part of a phone screen uncovered. */
-.lr-bridge-banner { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px)); z-index: 9990; width: min(360px, 78vw); border-radius: 11px; background: var(--lumiverse-bg-opaque, var(--lr-bg)); box-shadow: 0 12px 32px #00000059; }
+.lr-bridge-banner { position: fixed; right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px)); z-index: 9990; width: min(360px, 78vw); border-radius: 11px; background: var(--lr-float); -webkit-backdrop-filter: var(--lr-float-filter); backdrop-filter: var(--lr-float-filter); box-shadow: var(--lr-shadow); }
 .lr-bridge-permission { padding: 1px 5px; border-radius: 5px; background: var(--lr-soft); font: 11px/1.5 var(--lr-mono); }
 
 /* The kit hides summary markers for its own rows. Creator notes need them. */

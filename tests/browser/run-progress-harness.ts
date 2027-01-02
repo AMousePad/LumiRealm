@@ -6,7 +6,7 @@ const built = await Bun.build({ entrypoints: ['tests/browser/progress-fixture.ts
 assert(built.success, built.logs.join('\n'));
 const script = await built.outputs[0]!.text();
 const styles = (await Promise.all(['base', 'library', 'progress'].map(name => Bun.file(`src/ui/styles/${name}.css`).text()))).join('\n');
-const THEME = ':root { --lumiverse-bg-opaque: rgb(28, 24, 38); --lumiverse-text: #eee; } body { background: repeating-linear-gradient(45deg, #888 0 12px, #ddd 12px 24px); } #root { height: 560px; }';
+const THEME = ':root { --lumiverse-bg-deep: rgb(28, 24, 38); --lumiverse-text: #eee; } body { background: repeating-linear-gradient(45deg, #888 0 12px, #ddd 12px 24px); } #root { height: 560px; }';
 const HTML = '<!doctype html><html><body><button id="outside">Continue browsing</button><div id="root" class="lr-root"><div id="library" class="lr-view"></div></div></body></html>';
 
 const push = (page: Page, msg: BackendToFrontend): Promise<void> => page.evaluate(value => (window as any).fixture.push(value), msg);

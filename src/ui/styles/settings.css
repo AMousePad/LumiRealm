@@ -20,8 +20,8 @@
 .lr-sampler > .lr-range::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border: 2px solid var(--lr-primary); border-radius: 50%; background: var(--lr-primary); }
 .lr-sampler > .lr-range::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border: 2px solid var(--lr-primary); border-radius: 50%; background: var(--lr-primary); }
 .lr-sampler[data-unset] > .lr-range { background-image: linear-gradient(var(--track), var(--track)); }
-.lr-sampler[data-unset] > .lr-range::-webkit-slider-thumb { border-color: var(--lr-muted); background: var(--lumiverse-bg-opaque, var(--lr-bg)); }
-.lr-sampler[data-unset] > .lr-range::-moz-range-thumb { border-color: var(--lr-muted); background: var(--lumiverse-bg-opaque, var(--lr-bg)); }
+.lr-sampler[data-unset] > .lr-range::-webkit-slider-thumb { border-color: var(--lr-muted); background: var(--lr-solid); }
+.lr-sampler[data-unset] > .lr-range::-moz-range-thumb { border-color: var(--lr-muted); background: var(--lr-solid); }
 .lr-sampler[data-unset] > .lr-field-label { color: var(--lr-muted); }
 .lr-sampler > .lr-input { font-variant-numeric: tabular-nums; }
 .lr-sampler > .lr-icon-button { width: 28px; height: 28px; }

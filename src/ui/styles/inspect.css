@@ -69,11 +69,11 @@
 .lr-tile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; }
 .lr-tile-caption > small { min-height: 14px; font-size: 10px; line-height: 14px; }
 .lr-tile-check { position: absolute; top: 8px; left: 8px; width: 18px; height: 18px; }
-.lr-tile-tools { position: absolute; top: 5px; right: 5px; display: flex; gap: 1px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--lr-bg) 88%, transparent); opacity: 0; transition: opacity .12s; }
+.lr-tile-tools { position: absolute; top: 5px; right: 5px; display: flex; gap: 1px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--lr-solid) 88%, transparent); opacity: 0; transition: opacity .12s; }
 .lr-tile:is(:hover, :focus-within) .lr-tile-tools { opacity: 1; }
 .lr-tile-tools > .lr-icon-button { width: 25px; height: 25px; border-radius: 7px; color: var(--lr-text); }
 .lr-tile-tools .lr-icon { width: 14px; height: 14px; }
-.lr-tile-rename { position: absolute; inset: auto 0 0; display: grid; gap: 5px; padding: 7px; border-top: 1px solid var(--lr-line); background: var(--lr-bg); }
+.lr-tile-rename { position: absolute; inset: auto 0 0; display: grid; gap: 5px; padding: 7px; border-top: 1px solid var(--lr-line); background: var(--lr-solid); }
 .lr-tile-rename > .lr-input { min-height: 28px; padding: 4px 7px; border-radius: 8px; }
 .lr-tile-rename > .lr-actions { flex-wrap: nowrap; gap: 4px; }
 .lr-tile-rename .lr-button { flex: 1; min-width: 0; padding-inline: 4px; }

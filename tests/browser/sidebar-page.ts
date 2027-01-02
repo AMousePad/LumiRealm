@@ -1,8 +1,8 @@
 import type { Browser, Page } from 'playwright';
 
 const THEMES = {
-  dark: '--lumiverse-primary:rgba(147,112,219,.9);--lumiverse-primary-text:rgba(186,135,255,.95);--lumiverse-primary-contrast:#fff;--lumiverse-bg:rgba(28,24,38,.95);--lumiverse-bg-opaque:rgb(28,24,38);--lumiverse-bg-elevated:rgba(35,30,48,.9);--lumiverse-border:rgba(147,112,219,.12);--lumiverse-text:rgba(255,255,255,.9);--lumiverse-text-muted:rgba(255,255,255,.65);--lumiverse-danger:#ef4444;--lumiverse-success:#22c55e;--lumiverse-warning:#f59e0b;color-scheme:dark',
-  light: '--lumiverse-primary:rgba(120,84,200,.95);--lumiverse-primary-text:rgb(98,62,180);--lumiverse-primary-contrast:#fff;--lumiverse-bg:rgb(250,248,253);--lumiverse-bg-opaque:rgb(250,248,253);--lumiverse-bg-elevated:rgb(255,255,255);--lumiverse-border:rgba(90,70,140,.2);--lumiverse-text:rgba(25,20,35,.94);--lumiverse-text-muted:rgba(25,20,35,.66);--lumiverse-danger:#dc2626;--lumiverse-success:#15803d;--lumiverse-warning:#b45309;color-scheme:light',
+  dark: '--lumiverse-primary:rgba(147,112,219,.9);--lumiverse-primary-text:rgba(186,135,255,.95);--lumiverse-primary-contrast:#fff;--lumiverse-bg:rgba(28,24,38,.95);--lumiverse-bg-deep:rgb(10,8,18);--lumiverse-bg-elevated:rgba(35,30,48,.9);--lumiverse-border:rgba(147,112,219,.12);--lumiverse-text:rgba(255,255,255,.9);--lumiverse-text-muted:rgba(255,255,255,.65);--lumiverse-danger:#ef4444;--lumiverse-success:#22c55e;--lumiverse-warning:#f59e0b;color-scheme:dark',
+  light: '--lumiverse-primary:rgba(120,84,200,.95);--lumiverse-primary-text:rgb(98,62,180);--lumiverse-primary-contrast:#fff;--lumiverse-bg:rgb(250,248,253);--lumiverse-bg-deep:rgb(230,225,238);--lumiverse-bg-elevated:rgb(255,255,255);--lumiverse-border:rgba(90,70,140,.2);--lumiverse-text:rgba(25,20,35,.94);--lumiverse-text-muted:rgba(25,20,35,.66);--lumiverse-danger:#dc2626;--lumiverse-success:#15803d;--lumiverse-warning:#b45309;color-scheme:light',
 };
 
 let script: string | undefined;
