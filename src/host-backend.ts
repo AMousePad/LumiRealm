@@ -1,6 +1,9 @@
+import { hasOwnedPresetCapability } from "./core/preset/owned-metadata.js";
+
 declare const spindle: import("lumiverse-spindle-types").SpindleAPI;
 
-const supported = (spindle.host?.capabilities?.["account-scoped-rpc-pool-v1"] ?? 0) >= 1;
+// Only the staging branch of Lumiverse evaluates Risu presets, which main advertises at a level that is too low.
+const supported = (spindle.host?.capabilities?.["account-scoped-rpc-pool-v1"] ?? 0) >= 1 && hasOwnedPresetCapability(spindle.host);
 let branch: "main" | "staging" | null = null;
 let failure: string | undefined;
 if (supported) {
