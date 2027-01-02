@@ -6146,7 +6146,7 @@ function isTruthy(s) {
   return s === "true" || s === "1";
 }
 function trimLines(p1) {
-  return p1.split(`
+  return p1.trim().split(`
 `).map((v) => v.trimStart()).join(`
 `).trim();
 }
@@ -6166,9 +6166,26 @@ function risuEscape(text) {
     }
   });
 }
-function blockStartMatcher(input, ctx) {
-  const p1 = input;
-  if (p1.startsWith("#if") || p1.startsWith("#if_pure ")) {
+function when(truthy, keep = false) {
+  return { type: "when", truthy, keep, evaluated: truthy };
+}
+function isOpaque(block) {
+  switch (block.type) {
+    case "ignore":
+    case "pure":
+    case "pure-display":
+    case "escape":
+    case "each":
+    case "function":
+      return true;
+    case "when":
+      return !block.evaluated;
+    default:
+      return false;
+  }
+}
+function openBlock(p1, ctx) {
+  if (p1.startsWith("#if")) {
     const statement = p1.split(" ", 2);
     const state = statement[1];
     if (state === "true" || state === "1") {
@@ -6180,12 +6197,12 @@ function blockStartMatcher(input, ctx) {
     if (p1.startsWith("#when ")) {
       const statement = p1.split(" ", 2);
       const state = statement[1];
-      return { type: state === "true" || state === "1" ? "newif" : "newif-falsy" };
+      return when(isTruthy(state));
     } else if (p1.startsWith("#when::")) {
       const statement = p1.split("::").slice(1);
       if (statement.length === 1) {
         const state = statement[0];
-        return { type: state === "true" || state === "1" ? "newif" : "newif-falsy" };
+        return when(isTruthy(state));
       }
       let mode = "normal";
       while (statement.length > 1) {
@@ -6277,21 +6294,12 @@ function blockStartMatcher(input, ctx) {
             statement.push(isTruthy(condition) ? "1" : "0");
         }
       }
-      const finalCondition = statement[0];
-      if (isTruthy(finalCondition)) {
-        if (mode === "keep")
-          return { type: "newif", type2: "keep" };
-        if (mode === "legacy")
-          return { type: "parse" };
-        return { type: "newif" };
-      }
-      if (mode === "keep")
-        return { type: "newif-falsy", type2: "keep" };
+      const truthy = isTruthy(statement[0]);
       if (mode === "legacy")
-        return { type: "ignore" };
-      return { type: "newif-falsy" };
+        return { type: truthy ? "parse" : "ignore" };
+      return when(truthy, mode === "keep");
     }
-    return { type: "newif-falsy" };
+    return when(false);
   }
   if (p1 === "#pure")
     return { type: "pure" };
@@ -6299,91 +6307,60 @@ function blockStartMatcher(input, ctx) {
     return { type: "pure-display" };
   if (p1 === "#code")
     return { type: "normalize" };
-  if (p1.startsWith("#escape")) {
-    const t2 = p1.substring(7).trim();
-    const mode = t2 === "::keep" ? "keep" : undefined;
-    return { type: "escape", ...mode ? { mode } : {} };
-  }
+  if (p1.startsWith("#escape"))
+    return { type: "escape", keep: p1.substring(7).trim() === "::keep" };
   if (p1.startsWith("#each")) {
-    let t2 = p1.substring(5).trim();
-    let mode;
-    if (t2.startsWith("::keep ")) {
-      mode = "keep";
-      t2 = t2.substring(7).trim();
-    }
-    if (t2.startsWith("as ")) {
-      t2 = t2.substring(3).trim();
-    }
-    return { type: "each", type2: t2, ...mode ? { mode } : {} };
+    let spec = p1.substring(5).trim();
+    const keep = spec.startsWith("::keep ");
+    if (keep)
+      spec = spec.substring(7).trim();
+    if (spec.startsWith("as "))
+      spec = spec.substring(3).trim();
+    return { type: "each", spec, keep };
   }
-  if (p1.startsWith("#func")) {
-    const statement = p1.split(" ");
-    if (statement.length > 1) {
-      return { type: "function", funcArg: statement.slice(1) };
-    }
-  }
-  return { type: "nothing" };
+  if (p1.startsWith("#func") && p1.includes(" "))
+    return { type: "function", name: p1.split(" ")[1] };
+  return null;
 }
-function blockEndMatcher(p1, type) {
-  const p1Trimmed = p1.trim();
-  switch (type.type) {
+function cropWhenArm(text, keep, beforeElse, afterElse) {
+  const first = text.indexOf(`
+`);
+  if (first === -1)
+    return text;
+  const last = text.lastIndexOf(`
+`);
+  if (beforeElse && text.slice(last + 1).trim() === "")
+    text = text.slice(0, last);
+  if (afterElse && text.slice(0, first).trim() === "")
+    text = text.slice(first + 1);
+  if (keep)
+    return text;
+  const lines = text.split(`
+`);
+  let start = 0;
+  let end = lines.length;
+  while (start < end && lines[start].trim() === "")
+    start++;
+  while (end > start && lines[end - 1].trim() === "")
+    end--;
+  return lines.slice(start, end).join(`
+`);
+}
+function escapeDisplay(text) {
+  return text.trim().replaceAll("{{", "\\{\\{").replaceAll("}}", "\\}\\}");
+}
+function closeBlock(text, block) {
+  switch (block.type) {
     case "pure":
-    case "pure-display":
-    case "function":
-      return p1Trimmed;
+      return text.trim();
     case "parse":
-      return trimLines(p1Trimmed);
-    case "each":
-      if (type.mode === "keep")
-        return p1;
-      return trimLines(p1Trimmed);
+      return trimLines(text);
     case "ifpure":
-      return p1;
-    case "newif":
-    case "newif-falsy": {
-      const findElse = (s) => {
-        const index = s.indexOf("{{:else}}");
-        return { index, len: index === -1 ? 0 : 9 };
-      };
-      const isElseLine = (v) => {
-        return v.trim() === "{{:else}}";
-      };
-      const lines = p1.split(`
-`);
-      if (lines.length === 1) {
-        const hit = findElse(p1);
-        if (hit.index !== -1) {
-          if (type.type === "newif")
-            return p1.substring(0, hit.index);
-          if (type.type === "newif-falsy")
-            return p1.substring(hit.index + hit.len);
-        } else {
-          if (type.type === "newif")
-            return p1;
-          if (type.type === "newif-falsy")
-            return "";
-        }
-      }
-      const elseLine = lines.findIndex(isElseLine);
-      if (elseLine !== -1 && type.type === "newif") {
-        lines.splice(elseLine);
-      }
-      if (elseLine !== -1 && type.type === "newif-falsy") {
-        lines.splice(0, elseLine + 1);
-      }
-      if (elseLine === -1 && type.type === "newif-falsy")
-        return "";
-      if (type.type2 !== "keep") {
-        while (lines.length > 0 && lines[0].trim() === "")
-          lines.shift();
-        while (lines.length > 0 && lines[lines.length - 1].trim() === "")
-          lines.pop();
-      }
-      return lines.join(`
-`);
-    }
+      return text;
+    case "when":
+      return block.evaluated ? cropWhenArm(text, block.keep, false, !block.truthy) : "";
     case "normalize":
-      return p1Trimmed.replaceAll(`
+      return text.trim().replaceAll(`
 `, "").replaceAll("\t", "").replaceAll(/\\u([0-9A-Fa-f]{4})/g, (_m, p) => String.fromCharCode(parseInt(p, 16))).replaceAll(/\\(.)/g, (_m, p) => {
         switch (p) {
           case "n":
@@ -6406,7 +6383,7 @@ function blockEndMatcher(p1, type) {
         }
       });
     case "escape":
-      return risuEscape(type.mode === "keep" ? p1 : p1Trimmed);
+      return risuEscape(block.keep ? text : text.trim());
     default:
       return "";
   }
@@ -6555,7 +6532,7 @@ function dateTimeFormat(main, time = 0, now = Date.now) {
   return main.replace(/YYYY/g, date.getFullYear().toString()).replace(/YY/g, date.getFullYear().toString().substring(2)).replace(/MMMM/g, main.includes("MMMM") ? new Intl.DateTimeFormat("en", { month: "long" }).format(date) : "").replace(/MMM/g, main.includes("MMM") ? new Intl.DateTimeFormat("en", { month: "short" }).format(date) : "").replace(/MM/g, (date.getMonth() + 1).toString().padStart(2, "0")).replace(/DDDD/g, Math.floor((date.getTime() - new Date(date.getFullYear(), 0, 0).getTime()) / (1000 * 60 * 60 * 24)).toString()).replace(/DD/g, date.getDate().toString().padStart(2, "0")).replace(/dddd/g, main.includes("dddd") ? new Intl.DateTimeFormat("en", { weekday: "long" }).format(date) : "").replace(/ddd/g, main.includes("ddd") ? new Intl.DateTimeFormat("en", { weekday: "short" }).format(date) : "").replace(/HH/g, date.getHours().toString().padStart(2, "0")).replace(/hh/g, (date.getHours() % 12 || 12).toString().padStart(2, "0")).replace(/mm/g, date.getMinutes().toString().padStart(2, "0")).replace(/ss/g, date.getSeconds().toString().padStart(2, "0")).replace(/X/g, Math.floor(date.getTime() / 1000).toString()).replace(/x/g, date.getTime().toString()).replace(/A/g, date.getHours() >= 12 ? "PM" : "AM");
 }
 function formatDateTimeArgs(args, now) {
-  const time = args[1] ? Number(args[1]) / 1000 : 0;
+  const time = args[1] ? Number(args[1]) : 0;
   return dateTimeFormat(args[0] ?? "", Number.isNaN(time) ? 0 : time, now);
 }
 function calcString(text, readLocal, readGlobal) {
@@ -6954,11 +6931,14 @@ register5("arraysplice", (_c, a) => {
   arr.splice(Number(a[1]), Number(a[2]), a[3]);
   return makeArray(arr);
 }, "Risu-style splice: (array, start, deleteCount, newElement).");
-register5("arrayassert", (_c, a) => {
+register5("arrayassert", (ctx, a) => {
   const arr = parseArray2(a[0]);
   const idx = Number(a[1]);
-  if (idx >= arr.length)
+  if (idx >= arr.length) {
+    if (idx < 2 ** 32 - 1)
+      ctx.charge?.((idx - arr.length) * 5);
     arr[idx] = a[2];
+  }
   return makeArray(arr);
 }, "Sets arr[idx] = value if idx is out of bounds; else leaves array unchanged.");
 register5("arrayelement", (_c, a) => {
@@ -6976,8 +6956,10 @@ register5("objectassert", (_c, a) => {
   return JSON.stringify(d);
 }, "Sets obj[key] = value if missing or falsy; returns JSON.");
 register5("element", (_c, a) => {
+  if (a.length === 0)
+    throw new TypeError("element needs a value");
   try {
-    let current = a[0] ?? "";
+    let current = a[0];
     for (const step of a.slice(1)) {
       const parsed = JSON.parse(current);
       if (parsed === null || typeof parsed !== "object" && !Array.isArray(parsed))
@@ -7002,15 +6984,16 @@ register5("makedict", (_c, a) => {
   }
   return JSON.stringify(d);
 }, "Creates a JSON object from key=value arguments.");
-register5("range", (_c, a) => {
+register5("range", (ctx, a) => {
   const arr = parseArray2(a[0]);
   const start = arr.length > 1 ? Number(arr[0]) : 0;
   const end = arr.length > 1 ? Number(arr[1]) : Number(arr[0]);
   const step = arr.length > 2 ? Number(arr[2]) : 1;
   const out = [];
-  if (step !== 0) {
-    for (let i = start;i < end; i += step)
-      out.push(i.toString());
+  for (let i = start;i < end; i += step) {
+    const item = i.toString();
+    ctx.charge?.(item.length + 3);
+    out.push(item);
   }
   return makeArray(out);
 }, "Creates a range. [n] → [0,1,…,n-1]. [a,b] → [a,…,b-1]. [a,b,s] → step s.");
@@ -7073,6 +7056,7 @@ register6("roll", (ctx, a) => {
   }
   if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
     return "NaN";
+  ctx.charge?.(Math.max(0, Math.ceil(num)));
   let total = 0;
   for (let i = 0;i < num; i++)
     total += Math.floor(ctx.rng.random() * sides) + 1;
@@ -7092,6 +7076,7 @@ register6("rollp", (ctx, a) => {
   }
   if (isNaN(num) || isNaN(sides) || num < 1 || sides < 1)
     return "NaN";
+  ctx.charge?.(Math.max(0, Math.ceil(num)));
   let total = 0;
   for (let i = 0;i < num; i++) {
     const cid = ctx.messages.count() + i * 15;
@@ -7105,6 +7090,7 @@ register6("dice", (ctx, a) => {
   const sides = Number(notation[1]);
   if (isNaN(num) || isNaN(sides))
     return "NaN";
+  ctx.charge?.(Math.max(0, Math.ceil(num)));
   let total = 0;
   for (let i = 0;i < num; i++)
     total += Math.floor(ctx.rng.random() * sides) + 1;
@@ -7136,14 +7122,14 @@ function setvarMode(ctx) {
 function leaveVarLiteral(ctx) {
   return !ctx.commit || ctx.promptRegexLiteralVars === true;
 }
-register7("getvar", (ctx, a) => ctx.vars.get("local", a[0] ?? ""), "Reads a local chat variable. Empty string if unset.");
+register7("getvar", (ctx, a) => ctx.vars.get("local", String(a[0])), "Reads a local chat variable. Empty string if unset.");
 register7("setvar", (ctx, a, raw) => {
   const mode = setvarMode(ctx);
   if (mode === "hide")
     return "";
   if (mode === "literal")
     return `{{${raw}}}`;
-  ctx.vars.set("local", a[0] ?? "", a[1] ?? "");
+  ctx.vars.set("local", String(a[0]), a[1] ?? "null");
   return "";
 }, "Sets a local chat variable.");
 register7("addvar", (ctx, a, raw) => {
@@ -7152,7 +7138,7 @@ register7("addvar", (ctx, a, raw) => {
     return "";
   if (mode === "literal")
     return `{{${raw}}}`;
-  ctx.vars.add("local", a[0] ?? "", Number(a[1]));
+  ctx.vars.add("local", String(a[0]), Number(a[1]));
   return "";
 }, "Adds delta to a local chat variable (coerces current value to number).");
 register7("setdefaultvar", (ctx, a, raw) => {
@@ -7161,14 +7147,14 @@ register7("setdefaultvar", (ctx, a, raw) => {
     return "";
   if (mode === "literal")
     return `{{${raw}}}`;
-  const name = a[0] ?? "";
+  const name = String(a[0]);
   const current = ctx.vars.get("local", name);
   if (!current || current === "null") {
-    ctx.vars.set("local", name, a[1] ?? "");
+    ctx.vars.set("local", name, a[1] ?? "null");
   }
   return "";
 }, "Sets a local chat variable only if its current value is the empty string (Risu falsy check).");
-register7("getglobalvar", (ctx, a) => ctx.vars.get("global", a[0] ?? ""), "Reads a global chat variable.");
+register7("getglobalvar", (ctx, a) => ctx.vars.get("global", String(a[0])), "Reads a global chat variable.");
 register7("tempvar", (ctx, a) => ctx.tempVars[String(a[0])] ?? "", "Reads a temporary variable (per-evaluation scope).");
 register7("settempvar", (ctx, a) => {
   ctx.tempVars[String(a[0])] = a[1];
@@ -7253,10 +7239,10 @@ function bytesToBase64(bytes) {
 function register8(name, handler, description) {
   registry.register({ name, handler, description, category: "Risu / Misc", scoped: false });
 }
-register8("u", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Returns the character for a hex codepoint.");
-register8("ue", (_c, a) => String.fromCharCode(parseInt(a[0] ?? "0", 16)), "Alias for {{u}}.");
+register8("u", (_c, a) => String.fromCharCode(parseInt(a[0], 16)), "Returns the character for a hex codepoint.");
+register8("ue", (_c, a) => String.fromCharCode(parseInt(a[0], 16)), "Alias for {{u}}.");
 register8("unicodeencode", (_c, a) => a[0].charCodeAt(a[1] ? Number(a[1]) : 0).toString(), "Returns the Unicode code point of a character at the given index (default 0).");
-register8("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0] ?? "0")), "Converts a Unicode code point back to a character.");
+register8("unicodedecode", (_c, a) => String.fromCharCode(Number(a[0])), "Converts a Unicode code point back to a character.");
 register8("fromhex", (_c, a) => Number.parseInt(a[0], 16).toString(), "Converts a hex string to decimal.");
 register8("tohex", (_c, a) => Number.parseInt(a[0]).toString(16), "Converts a decimal number to hex.");
 register8("xor", (_c, a) => {
@@ -7266,7 +7252,7 @@ register8("xor", (_c, a) => {
   return bytesToBase64(bytes);
 }, "XOR-encrypts a string with 0xFF and base64-encodes.");
 register8("xordecrypt", (_c, a) => {
-  const bytes = base64ToBytes(a[0]);
+  const bytes = base64ToBytes(a[0].split("=")[0]);
   for (let i = 0;i < bytes.length; i++)
     bytes[i] ^= 255;
   return new TextDecoder().decode(bytes);
@@ -7309,10 +7295,10 @@ register8("comment", (ctx, a) => {
   const visualize = ctx.visualize ?? !(ctx.commit || ctx.cbsContext);
   if (!visualize)
     return "";
-  return `<div class="risu-comment x-risu-risu-comment">${a[0] ?? ""}</div>`;
+  return `<div class="risu-comment x-risu-risu-comment">${a[0]}</div>`;
 }, "Comment macro. Shown only when the parser caller enables visualization.");
-register8("tex", (_c, a) => `$$${a[0] ?? ""}$$`, "LaTeX/math block.");
-register8("ruby", (_c, a) => `<ruby>${a[0] ?? ""}<rp> (</rp><rt>${a[1] ?? ""}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
+register8("tex", (_c, a) => `$$${a[0]}$$`, "LaTeX/math block.");
+register8("ruby", (_c, a) => `<ruby>${a[0]}<rp> (</rp><rt>${a[1]}</rt><rp>) </rp></ruby>`, "Ruby (furigana) HTML wrapper.");
 register8("codeblock", (_c, a) => {
   const code = a[a.length - 1].replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   if (a.length > 1)
@@ -15274,268 +15260,255 @@ function lookup(name) {
 }
 
 // src/interpreter/evaluator/scanner.ts
-var CALL_STACK_LIMIT = 20;
+var DEPTH_LIMIT = 1e4;
+var ALLOC_LIMIT = 64 << 20;
+var DEPTH_ERROR = "ERROR: Call stack limit reached";
+var ALLOC_ERROR = "ERROR: Allocation limit reached";
+
+class BudgetError extends Error {
+}
 function splitMacroArgs(payload) {
   const colon = payload.indexOf(":");
-  let parts;
-  if (colon !== -1 && payload[colon + 1] === ":") {
-    parts = payload.split("::");
-  } else {
-    parts = payload.split(":");
-  }
+  const parts = payload.split(colon !== -1 && payload[colon + 1] === ":" ? "::" : ":");
   return { name: parts[0] ?? "", args: parts.slice(1) };
 }
-function tryCalcShortcut(payload, ctx) {
-  if (!payload.startsWith("? "))
-    return null;
-  const expr = payload.substring(2);
-  const entry = lookup("calc");
-  if (!entry)
-    return null;
-  try {
-    return entry.handler(ctx, [expr], "calc::" + expr);
-  } catch {
-    return null;
-  }
+function spend(budget, units) {
+  budget.alloc -= units;
+  if (!(budget.alloc >= 0))
+    throw new BudgetError(ALLOC_ERROR);
 }
-function dispatchLeaf(payload, ctx, callStack) {
-  const calc = tryCalcShortcut(payload, ctx);
-  if (calc !== null)
-    return calc;
-  const { name, args } = splitMacroArgs(payload);
-  const resolved = ctx.resolveLeaf?.(name, args, payload);
-  if (resolved) {
-    return !resolved.terminal && resolved.text.includes("{{") && resolved.text !== `{{${payload}}}` ? evaluate(resolved.text, ctx, { callStack }) : resolved.text;
-  }
+function callHandler(payload, name, args, ctx) {
   const entry = lookup(name);
   if (!entry)
     return null;
   try {
-    const result = entry.handler(ctx, args, payload);
-    if (ctx.reparseMacroResults === true && typeof result === "string" && result.includes("{{") && result !== `{{${payload}}}`) {
-      return evaluate(result, ctx, { callStack });
-    }
-    return result;
-  } catch {
+    return entry.handler(ctx, args, payload);
+  } catch (error) {
+    if (error instanceof BudgetError || isStackOverflow(error))
+      throw error;
     return null;
   }
 }
-function rewindLastWord(root) {
-  if (!root)
-    return root;
-  const trimmed = root.trimEnd();
-  let trimPointer = trimmed.length - 1;
-  for (;trimPointer >= 0; trimPointer--) {
-    const char = trimmed[trimPointer];
-    if (trimPointer === 0 || char === " " || char === `
-` || char === "\t")
-      break;
+function isStackOverflow(error) {
+  return error instanceof RangeError && /call stack|too much recursion/i.test(error.message);
+}
+function dispatchLeaf(payload, ctx) {
+  const isRaw = (text) => text === `{{${payload}}}`;
+  if (payload.startsWith("? "))
+    return callHandler("calc::" + payload.slice(2), "calc", [payload.slice(2)], ctx);
+  const { name, args } = splitMacroArgs(payload);
+  const resolved = ctx.resolveLeaf?.(name, args, payload);
+  if (resolved) {
+    return !resolved.terminal && resolved.text.includes("{{") && !isRaw(resolved.text) ? evaluate(resolved.text, ctx) : resolved.text;
   }
-  if (trimPointer === -1)
-    trimPointer = 0;
-  return trimmed.substring(0, trimPointer).trimEnd();
+  const result = callHandler(payload, name, args, ctx);
+  return ctx.reparseMacroResults === true && typeof result === "string" && result.includes("{{") && !isRaw(result) ? evaluate(result, ctx) : result;
+}
+function rewindLastWord(root) {
+  const trimmed = root.trimEnd();
+  let at = trimmed.length - 1;
+  while (at > 0 && trimmed[at] !== " " && trimmed[at] !== `
+` && trimmed[at] !== "\t")
+    at--;
+  return trimmed.slice(0, Math.max(at, 0)).trimEnd();
 }
 function rewindLastSentence(root) {
-  if (!root)
-    return root;
   const trimmed = root.trimEnd();
-  let trimPointer = trimmed.length - 1;
-  let sentenceEndFound = false;
-  for (;trimPointer >= 0; trimPointer--) {
-    const char = trimmed[trimPointer];
-    if (char === "." || char === "!" || char === "?" || char === `
-`) {
-      sentenceEndFound = true;
-      break;
-    }
-    if (trimPointer === 0)
-      break;
-  }
-  if (trimPointer === -1)
-    trimPointer = 0;
-  else if (sentenceEndFound)
-    trimPointer += 1;
-  return trimmed.substring(0, trimPointer).trimEnd();
+  let at = trimmed.length - 1;
+  while (at >= 0 && !`.!?
+`.includes(trimmed[at]))
+    at--;
+  return trimmed.slice(0, at + 1).trimEnd();
 }
-function evaluate(template, ctx, opts = {}) {
-  const calls = opts.calls ?? { count: opts.callStack ?? ctx.callStack ?? 0 };
-  const callStack = ++calls.count;
-  if (callStack > CALL_STACK_LIMIT) {
-    return "ERROR: Call stack limit reached";
-  }
-  const tempVars = {};
-  const innerCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx) ?? null), ctx, {
-    callStack,
-    tempVars
+function newFrame(template, ctx, budget) {
+  if (budget.depth >= DEPTH_LIMIT)
+    throw new BudgetError(DEPTH_ERROR);
+  const source = template.replace(/<(user|char|bot)>/gi, "{{$1}}");
+  spend(budget, source.length);
+  budget.depth++;
+  const frameCtx = Object.assign(Object.create(Object.getPrototypeOf(ctx) ?? null), ctx, {
+    budget,
+    tempVars: Object.create(null),
+    evaluate: (text) => evaluate(text, frameCtx),
+    charge: (units) => spend(budget, units)
   });
-  let da = template.replace(/<(user|char|bot)>/gi, "{{$1}}");
-  let pointer = 0;
-  const nested = [""];
-  const stackType = new Array(512).fill(0);
-  const pureModeNest = new Map;
-  const blockNestType = new Map;
-  const isPureMode = () => pureModeNest.size > 0;
-  while (pointer < da.length) {
-    const ch = da[pointer];
-    switch (ch) {
-      case "{": {
-        if (da[pointer + 1] !== "{" && da[pointer + 1] !== "#") {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        nested.unshift("");
-        stackType[nested.length] = 1;
-        break;
-      }
-      case "#": {
-        if (da[pointer + 1] !== "}" || nested.length === 1 || stackType[nested.length] !== 1) {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        const dat = nested.shift();
-        const mc = legacyBlockMatcher(dat);
-        nested[0] += mc ?? `{#${dat}#}`;
-        break;
-      }
-      case "}": {
-        if (da[pointer + 1] !== "}" || nested.length === 1 || stackType[nested.length] !== 1) {
-          nested[0] += ch;
-          break;
-        }
-        pointer++;
-        const dat = nested.shift();
-        if (dat.startsWith("#") || dat.startsWith(":")) {
-          if (isPureMode()) {
-            nested[0] += `{{${dat}}}`;
-            if (dat !== ":else") {
-              nested.unshift("");
-              stackType[nested.length] = 6;
-            }
-            break;
-          }
-          const matchResult = blockStartMatcher(dat, innerCtx);
-          if (matchResult.type === "nothing") {
-            nested[0] += `{{${dat}}}`;
-            break;
-          }
-          nested.unshift("");
-          stackType[nested.length] = 5;
-          blockNestType.set(nested.length, matchResult);
-          if (matchResult.type === "ignore" || matchResult.type === "pure" || matchResult.type === "each" || matchResult.type === "function" || matchResult.type === "pure-display" || matchResult.type === "escape") {
-            pureModeNest.set(nested.length, true);
-          }
-          break;
-        }
-        if (dat.startsWith("/") && !dat.startsWith("//")) {
-          if (stackType[nested.length] === 5) {
-            const blockType = blockNestType.get(nested.length);
-            if (blockType.type === "ignore" || blockType.type === "pure" || blockType.type === "each" || blockType.type === "function" || blockType.type === "pure-display" || blockType.type === "escape") {
-              pureModeNest.delete(nested.length);
-            }
-            blockNestType.delete(nested.length);
-            const body = nested.shift();
-            const matchResult = blockEndMatcher(body, blockType);
-            if (blockType.type === "each") {
-              const type2 = blockType.type2 ?? "";
-              const asIndex = type2.lastIndexOf(" as ");
-              let sub;
-              let array;
-              if (asIndex === -1) {
-                const subind = type2.lastIndexOf(" ");
-                if (subind === -1) {
-                  break;
-                }
-                sub = type2.substring(subind + 1);
-                array = parseArray(type2.substring(0, subind));
-              } else {
-                sub = type2.substring(asIndex + 4).trim();
-                array = parseArray(type2.substring(0, asIndex));
-              }
-              let added = "";
-              for (let i = 0;i < array.length; i++) {
-                const v = array[i];
-                const valueStr = typeof v === "string" ? v : JSON.stringify(v);
-                added += matchResult.replaceAll(`{{slot::${sub}}}`, valueStr);
-              }
-              const toInsert = blockType.mode === "keep" ? added : added.trim();
-              da = da.substring(0, pointer + 1) + toInsert + da.substring(pointer + 1);
-              break;
-            }
-            if (blockType.type === "function") {
-              const funcArg = blockType.funcArg ?? [];
-              innerCtx.functions.define(funcArg[0] ?? "", matchResult, funcArg.slice(1));
-              break;
-            }
-            if (blockType.type === "ignore") {
-              break;
-            }
-            if (blockType.type === "pure-display") {
-              nested[0] += matchResult.replaceAll("{{", "\\{\\{").replaceAll("}}", "\\}\\}");
-              break;
-            }
-            if (matchResult === "")
-              break;
-            nested[0] += matchResult;
-            break;
-          }
-          if (stackType[nested.length] === 6) {
-            const sft = nested.shift();
-            nested[0] += sft + `{{${dat}}}`;
-            break;
-          }
-        }
-        if (dat.startsWith("call::")) {
-          if (calls.count > CALL_STACK_LIMIT) {
-            nested[0] += "ERROR: Call stack limit reached";
-            break;
-          }
-          const argData = dat.split("::").slice(1);
-          const funcName = argData[0] ?? "";
-          const func = innerCtx.functions.get(funcName);
-          if (func) {
-            let data = func.body;
-            for (let i = 0;i < argData.length; i++) {
-              data = data.replaceAll(`{{arg::${i}}}`, argData[i] ?? "");
-            }
-            nested[0] += evaluate(data, innerCtx, { calls });
-            break;
-          }
-        }
-        const leafName = normalizeMacroName(splitMacroArgs(dat).name);
-        if (!isPureMode() && leafName === "bkspc") {
-          nested[0] = rewindLastWord(nested[0] ?? "");
-          break;
-        }
-        if (!isPureMode() && leafName === "erase") {
-          nested[0] = rewindLastSentence(nested[0] ?? "");
-          break;
-        }
-        const mc = isPureMode() ? null : dispatchLeaf(dat, innerCtx, callStack);
-        if (mc == null) {
-          nested[0] += `{{${dat}}}`;
-        } else {
-          nested[0] += mc;
-        }
-        if (tempVars.__force_return__)
-          return tempVars.__return__ ?? "null";
-        break;
-      }
-      default:
-        nested[0] += ch;
+  return { source, pointer: 0, scopes: [{ block: null, text: "" }], opaque: false, ctx: frameCtx };
+}
+var top = (frame) => frame.scopes[frame.scopes.length - 1];
+function unwind(frame) {
+  let out = frame.scopes[0].text;
+  for (const scope of frame.scopes.slice(1))
+    out += (scope.block ? "<" : "{{") + scope.text;
+  return out;
+}
+function swapWhenArm(frame, when) {
+  const { text } = frame.scopes.pop();
+  if (when.truthy)
+    top(frame).text += cropWhenArm(text, when.keep, true, false);
+  frame.scopes.push({ block: { ...when, evaluated: !when.truthy }, text: "" });
+  frame.opaque = when.truthy;
+}
+function open(frame, tag) {
+  const { block: current } = top(frame);
+  if (tag === ":else" && current?.type === "when" && current.truthy === current.evaluated) {
+    swapWhenArm(frame, current);
+    return;
+  }
+  if (frame.opaque) {
+    top(frame).text += `{{${tag}}}`;
+    if (tag !== ":else")
+      frame.scopes.push({ block: { type: "marker" }, text: "" });
+    return;
+  }
+  const block = openBlock(tag, frame.ctx);
+  if (!block) {
+    top(frame).text += `{{${tag}}}`;
+    return;
+  }
+  frame.scopes.push({ block, text: "" });
+  frame.opaque = isOpaque(block);
+}
+function close(frame, tag, functions, budget) {
+  const { block, text } = frame.scopes.pop();
+  const parent = top(frame);
+  if (block.type === "marker") {
+    parent.text += `${text}{{${tag}}}`;
+    return;
+  }
+  frame.opaque = false;
+  if (block.type === "function") {
+    functions.set(block.name, text.trim());
+  } else if (block.type === "each") {
+    const items = expandEach(block, text, budget);
+    frame.source = items + frame.source.slice(frame.pointer);
+    frame.pointer = 0;
+  } else if (block.type === "pure-display") {
+    parent.text += escapeDisplay(text);
+  } else {
+    parent.text += closeBlock(text, block);
+  }
+}
+function expandEach(block, text, budget) {
+  const at = block.spec.lastIndexOf(" as ");
+  const cut = at === -1 ? block.spec.lastIndexOf(" ") : at;
+  if (cut === -1)
+    return "";
+  const slot = `{{slot::${at === -1 ? block.spec.slice(cut + 1) : block.spec.slice(at + 4).trim()}}}`;
+  const body = block.keep ? text : trimLines(text);
+  let out = "";
+  for (const item of parseArray(block.spec.slice(0, cut))) {
+    const expanded = body.replaceAll(slot, typeof item === "string" ? item : JSON.stringify(item));
+    spend(budget, expanded.length);
+    out += expanded;
+  }
+  return block.keep ? out : out.trim();
+}
+function functionBody(tag, functions) {
+  const args = tag.split("::").slice(1);
+  let body = functions.get(args[0] ?? "");
+  if (body === undefined)
+    return;
+  for (const [i, arg] of args.entries())
+    body = body.replaceAll(`{{arg::${i}}}`, arg);
+  return body;
+}
+function run(template, ctx, budget) {
+  const functions = new Map;
+  const frames = [newFrame(template, ctx, budget)];
+  const token = /\{[{#]|\}\}|#\}/g;
+  const finish = (output) => {
+    frames.pop();
+    budget.depth--;
+    const caller = frames[frames.length - 1];
+    if (caller)
+      top(caller).text += output;
+  };
+  for (;; ) {
+    const frame = frames[frames.length - 1];
+    token.lastIndex = frame.pointer;
+    const match = token.exec(frame.source);
+    if (!match) {
+      top(frame).text += frame.source.slice(frame.pointer);
+      const output = unwind(frame);
+      finish(output);
+      if (frames.length === 0)
+        return output;
+      continue;
     }
-    pointer++;
+    top(frame).text += frame.source.slice(frame.pointer, match.index);
+    frame.pointer = match.index + 2;
+    if (match[0][0] === "{") {
+      frame.scopes.push({ block: null, text: "" });
+      continue;
+    }
+    if (frame.scopes.length === 1 || top(frame).block) {
+      top(frame).text += match[0];
+      continue;
+    }
+    const tag = frame.scopes.pop().text;
+    const scope = top(frame);
+    if (match[0] === "#}") {
+      scope.text += legacyBlockMatcher(tag) ?? `{#${tag}#}`;
+      continue;
+    }
+    if (tag[0] === "#" || tag[0] === ":") {
+      open(frame, tag);
+      continue;
+    }
+    if (tag[0] === "/" && tag[1] !== "/" && scope.block) {
+      close(frame, tag, functions, budget);
+      continue;
+    }
+    if (frame.opaque) {
+      scope.text += `{{${tag}}}`;
+      continue;
+    }
+    if (tag.startsWith("call::")) {
+      const body = functionBody(tag, functions);
+      if (body === undefined)
+        scope.text += `{{${tag}}}`;
+      else
+        frames.push(newFrame(body, frame.ctx, budget));
+      continue;
+    }
+    const name = normalizeMacroName(splitMacroArgs(tag).name);
+    if (name === "bkspc" || name === "erase") {
+      scope.text = name === "bkspc" ? rewindLastWord(scope.text) : rewindLastSentence(scope.text);
+      continue;
+    }
+    const result = dispatchLeaf(tag, frame.ctx);
+    const { tempVars } = frame.ctx;
+    if (tempVars.__force_return__) {
+      const output = tempVars.__return__ ?? "null";
+      finish(output);
+      if (frames.length === 0)
+        return output;
+      continue;
+    }
+    scope.text += result ?? `{{${tag}}}`;
+    spend(budget, result?.length ?? 0);
   }
-  if (nested.length === 1) {
-    return nested[0];
+}
+function evaluate(template, ctx) {
+  if (typeof template !== "string" || !/\{[{#]|<(?:user|char|bot)>/i.test(template))
+    return template ?? "";
+  if (ctx.budget) {
+    const { depth } = ctx.budget;
+    try {
+      return run(template, ctx, ctx.budget);
+    } finally {
+      ctx.budget.depth = depth;
+    }
   }
-  let result = "";
-  while (nested.length > 1) {
-    const dat = (stackType[nested.length] === 1 ? "{{" : "<") + nested.shift();
-    result = dat + result;
+  try {
+    return run(template, ctx, { depth: 0, alloc: ALLOC_LIMIT });
+  } catch (error) {
+    if (error instanceof BudgetError)
+      return error.message;
+    if (isStackOverflow(error))
+      return DEPTH_ERROR;
+    throw error;
   }
-  return nested[0] + result;
 }
 
 // src/core/preset/position-slots.ts
@@ -15564,7 +15537,7 @@ function setCurrentTriggerId(triggerId) {
 }
 // spindle.json
 var spindle_default = {
-  version: "0.12.11",
+  version: "1.0.0-rc.1",
   name: "LumiRealm",
   identifier: "lumirealm",
   author: "amousepad",
@@ -15616,19 +15589,6 @@ var spindle_default = {
 var RISU_APP_VERSION = spindle_default.lumirealm.risu_app_version;
 var RISU_LANGUAGE = spindle_default.lumirealm.risu_language;
 var spindleGlobal = typeof spindle !== "undefined" ? spindle : undefined;
-function makeFunctionRegistry() {
-  const table = new Map;
-  return {
-    define: (name, body, argNames) => {
-      table.set(name, { body, argNames });
-    },
-    get: (name) => table.get(name) ?? null,
-    delete: (name) => {
-      table.delete(name);
-    },
-    has: (name) => table.has(name)
-  };
-}
 var varOverlays = new Map;
 var MAX_OVERLAYS = 100;
 function getOverlay(chatId) {
@@ -15719,23 +15679,11 @@ function buildEvaluatorContext(input) {
         if (scope === "local" && overlay.chat.has(name))
           return overlay.chat.get(name);
       }
-      if (scope === "global")
-        return envGlobal[name] ?? "null";
-      const fromChat = envChat[name];
-      if (fromChat != null)
-        return fromChat;
-      const fromLocal = envLocal[name];
-      if (fromLocal != null)
-        return fromLocal;
-      if (Object.prototype.hasOwnProperty.call(defaults, name)) {
-        const fromDefaults = defaults[name];
-        if (fromDefaults !== undefined)
-          return fromDefaults;
-      }
-      if (Object.prototype.hasOwnProperty.call(presetDefaults, name)) {
-        const fromPreset = presetDefaults[name];
-        if (fromPreset !== undefined)
-          return fromPreset;
+      const layers = scope === "global" ? [envGlobal] : [envChat, envLocal, defaults, presetDefaults];
+      for (const layer of layers) {
+        const value = Object.hasOwn(layer, name) ? layer[name] : undefined;
+        if (value != null)
+          return value;
       }
       return "null";
     },
@@ -15840,7 +15788,7 @@ function buildEvaluatorContext(input) {
     }
   };
   const identity = {
-    charName: input.charName,
+    charName: input.nickname || input.charName,
     userName: input.userName,
     personaText: input.personaText ?? "",
     personaName: input.userName,
@@ -15864,7 +15812,7 @@ function buildEvaluatorContext(input) {
     type: "character",
     additionalAssets: indexToCharacterAssets(card.additionalAssets),
     emotionImages: indexToCharacterAssets(card.emotionImages),
-    prebuiltAssetCommand: false,
+    prebuiltAssetCommand: card.prebuiltAssetCommand === true,
     prebuiltAssetExclude: [],
     chaId: input.characterId ?? "",
     image: card.image ?? ""
@@ -15904,7 +15852,6 @@ function buildEvaluatorContext(input) {
     screenHeight: Number(input.screenHeight ?? 0),
     commit,
     legacyMediaFindings: input.legacyMediaFindings === true,
-    callStack: 0,
     ...input.modulesByNamespace ? { modulesByNamespace: input.modulesByNamespace } : {},
     ...input.positionPt ? { positionPt: input.positionPt } : {},
     ...input.cbsContext ? { cbsContext: true } : {},
@@ -15938,22 +15885,7 @@ function freshParserContext(base) {
         base.vars.delete(scope, name);
     }
   };
-  const out = { ...base, vars, tempVars: {}, functions: makeFunctionRegistry() };
-  out.evaluate = function(text) {
-    if (typeof text !== "string" || text.length === 0)
-      return "";
-    if (text.indexOf("{{") < 0 && text.indexOf("{#") < 0 && text.indexOf("<") < 0)
-      return text;
-    const nested = {
-      ...out,
-      functions: makeFunctionRegistry(),
-      ...out.visualize === true ? { visualize: false } : {}
-    };
-    const callStack = this.callStack ?? 0;
-    if (callStack > 1)
-      this.callStack = callStack + 1;
-    return evaluate(text, nested, { callStack });
-  };
+  const out = { ...base, vars, tempVars: {}, evaluate: (text) => evaluate(text, out) };
   return out;
 }
 
@@ -15969,6 +15901,7 @@ function runPipeline(input, opts) {
     ...input.characterId !== undefined ? { characterId: input.characterId } : {},
     userName: input.userName,
     charName: input.charName,
+    ...input.nickname ? { nickname: input.nickname } : {},
     ...input.personaText !== undefined ? { personaText: input.personaText } : {},
     character: input.character,
     chat: input.chat,
@@ -20120,6 +20053,45 @@ function createLuaImages({ api, lowLevelAccess, characterId, routing }) {
   };
 }
 
+// src/core/preset/thoughts.ts
+var OPEN = "<Thoughts>";
+var CLOSE = "</Thoughts>";
+function blockEnd(text, from) {
+  let depth = 1;
+  let at = from;
+  for (;; ) {
+    const close = text.indexOf(CLOSE, at);
+    if (close === -1)
+      break;
+    const open = text.indexOf(OPEN, at);
+    if (open !== -1 && open < close) {
+      depth++;
+      at = open + OPEN.length;
+      continue;
+    }
+    at = close + CLOSE.length;
+    if (--depth === 0)
+      return at;
+  }
+  const first = text.indexOf(CLOSE, from);
+  return first === -1 ? -1 : first + CLOSE.length;
+}
+function removeThoughts(text, stripTrailingNewlines = false) {
+  let out = "";
+  let cursor = 0;
+  for (;; ) {
+    const open = text.indexOf(OPEN, cursor);
+    let end = open === -1 ? -1 : blockEnd(text, open + OPEN.length);
+    if (end === -1)
+      return out + text.slice(cursor);
+    while (stripTrailingNewlines && text[end] === `
+`)
+      end++;
+    out += text.slice(cursor, open);
+    cursor = end;
+  }
+}
+
 // src/interpreter/runtime/llm.ts
 var _log2 = makeSafeLogger("runtime.runLLM");
 function parseChatML(data) {
@@ -20131,7 +20103,7 @@ function parseChatML(data) {
     const body = (header ? part.slice(header[0].length) : part).trim();
     return {
       role: header?.[1] ?? "user",
-      content: (body.endsWith("<|im_end|>") ? body.slice(0, -"<|im_end|>".length) : body).replace(/<Thoughts>(.+)<\/Thoughts>/gms, "")
+      content: removeThoughts(body.endsWith("<|im_end|>") ? body.slice(0, -"<|im_end|>".length) : body)
     };
   });
 }
@@ -23646,16 +23618,18 @@ function isAtActionPhase(value) {
   return value === "editinput" || value === "editoutput" || value === "editprocess" || value === "editdisplay" || value === "edittrans";
 }
 
-// src/display/caller-parser.ts
-var assetTypes = "raw|path|img|image|video|audio|bgm|bg|emotion|asset|video-img|source";
-var assetPattern = new RegExp(`{{(${assetTypes})::(.+?)}}`, "gms");
-var additionalAssets = new Set(assetTypes.split("|").map(normalizeMacroName));
-var callerAssets = new Set([...additionalAssets, "inlay", "inlayed", "inlayeddata"]);
-function deferAssets(names) {
+// src/interpreter/evaluator/asset-macros.ts
+var ASSET_MACROS = "raw|path|img|image|video|audio|bgm|bg|emotion|asset|video-img|source";
+var assets = new Set(ASSET_MACROS.split("|").map(normalizeMacroName));
+var assetsAndInlays = new Set([...assets, "inlay", "inlayed", "inlayeddata"]);
+function keep(names) {
   return (name, _args, raw) => raw !== undefined && names.has(normalizeMacroName(name)) ? { text: `{{${raw}}}`, terminal: true } : undefined;
 }
-var deferDisplayAssets = deferAssets(additionalAssets);
-var deferCallerAssets = deferAssets(callerAssets);
+var keepAssetMacros = keep(assets);
+var keepMediaMacros = keep(assetsAndInlays);
+
+// src/display/caller-parser.ts
+var assetPattern = new RegExp(`{{(${ASSET_MACROS})::(.+?)}}`, "gms");
 function replaceAssets(body, getContext) {
   if (!body.includes("{{"))
     return body;
@@ -23682,7 +23656,7 @@ function parseDisplayCaller(input, recorder) {
     visualize: true,
     recorder,
     reparseMacroResults: false,
-    resolveLeaf: deferCallerAssets
+    resolveLeaf: keepMediaMacros
   });
   const body = evaluate(input.template, context);
   return replaceAssets(body, () => context);
@@ -23751,6 +23725,7 @@ function buildInput(snap, content, context) {
     characterId: snap.characterId,
     userName: snap.userName,
     charName: snap.charName,
+    ...snap.nickname ? { nickname: snap.nickname } : {},
     personaText: snap.personaText,
     personaImage: snap.personaImage,
     character: snap.character,
@@ -23772,7 +23747,7 @@ function evalTemplate(snap, text, context, recorder) {
     visualize: false,
     rmVar: false,
     reparseMacroResults: false
-  }, { recorder, resolveLeaf: deferDisplayAssets });
+  }, { recorder, resolveLeaf: keepAssetMacros });
 }
 function renderOnboardingTemplate(snap, template) {
   const recorder = { touched: new Set, volatile: false };
@@ -23784,7 +23759,7 @@ function renderOnboardingTemplate(snap, template) {
     runVar: false,
     visualize: false,
     reparseMacroResults: false,
-    resolveLeaf: deferDisplayAssets
+    resolveLeaf: keepAssetMacros
   }));
 }
 var warnedActionBindings = new Set;
